@@ -2,6 +2,9 @@
 //! The themes and palettes are checked by `core/build.rs`.
 
 fn main() {
+    // Without a line like this, Cargo runs the script again, and builds the
+    // app again, whenever any file in the package changes.
+    println!("cargo:rerun-if-changed=build.rs");
     // See `winresource` in `Cargo.toml`.
     #[cfg(windows)]
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
