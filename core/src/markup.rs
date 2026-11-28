@@ -1110,8 +1110,8 @@ fn appear(page: &PdfPage) -> Result<(), String> {
     drawn
 }
 
-/// Take every highlight on `pages` out of the document, in one write. Links,
-/// comments and signatures stay.
+/// Take every highlight on `pages` out of the document, with the replies to
+/// them, in one write. Links, other comments and signatures stay.
 pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
     edit(path, |document| {
         for &number in pages {
@@ -1119,19 +1119,18 @@ pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
                 .pages()
                 .get(number.saturating_sub(1) as i32)
                 .map_err(|e| format!("page {number}: {e}"))?;
-            // Every highlight, and the popup of each that has one.
-            let mut doomed = std::collections::BTreeSet::new();
-            for index in 0..page.annotations().len() {
-                if (page.annotations().get(index).ok().as_ref())
-                    .is_some_and(|a| style_of(a).is_some())
-                {
-                    doomed.insert(index);
-                    doomed.extend(popup_of(&page, index));
-                }
-            }
+            // Every highlight, with the replies to it and their popups.
+            let highlights = (0..page.annotations().len())
+                .filter(|&index| {
+                    (page.annotations().get(index).ok().as_ref())
+                        .is_some_and(|a| style_of(a).is_some())
+                })
+                .map(|index| (index, true))
+                .collect();
+            let doomed = with_replies(&page, highlights);
             let annotations = page.annotations_mut();
             // From the end, so that taking one out moves none still to come.
-            for index in doomed.into_iter().rev() {
+            for (index, _) in doomed.into_iter().rev() {
                 if let Ok(annotation) = annotations.get(index) {
                     annotations
                         .delete_annotation(annotation)

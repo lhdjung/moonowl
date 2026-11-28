@@ -477,3 +477,36 @@ fn a_note_whose_page_went_is_not_written() {
     );
     assert!(notes_in(&path).is_empty());
 }
+
+/// **Taking out every highlight takes their replies too.**
+#[test]
+fn highlights_removed_together_take_their_replies() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-all-{}-replies", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    std::fs::copy(fixture::notes_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut file = lopdf::Document::load(&path).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let list = |file: &lopdf::Document| -> Vec<Object> {
+        let page = file.get_dictionary(page).unwrap();
+        let list = file.dereference(page.get(b"Annots").unwrap()).unwrap().1;
+        list.as_array().unwrap().clone()
+    };
+    // The fixture's highlight is second in the list.
+    let highlight = list(&file)[1].as_reference().unwrap();
+    let reply = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => vec![72.into(), 690.into(), 92.into(), 710.into()],
+        "Contents" => Object::string_literal("An answer."), "IRT" => highlight,
+    });
+    let mut annots = list(&file);
+    annots.push(reply.into());
+    let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    page.set("Annots", annots);
+    file.save(&path).unwrap();
+    moonowl::markup::remove_all(&path, &[1]).unwrap();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Check this against the second edition."]);
+}
