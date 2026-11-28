@@ -222,7 +222,7 @@ pub(crate) fn without_rights(bytes: Vec<u8>, lopdf: crate::objects::Lopdf) -> Ve
 }
 
 /// A copy written whole from a file. See [`write_copy`].
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub enum Copy {
     /// [`unlocked`], opened with this password.
     Unlocked(Option<String>),
@@ -238,6 +238,24 @@ pub enum Copy {
     Smaller(f64),
     /// [`crate::markup::copy_without`].
     Clean(crate::markup::Leaving),
+}
+
+/// A copy's passwords are never printed, so a failed test or a log does
+/// not show them. See [`crate::emit::Password`].
+impl std::fmt::Debug for Copy {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Copy::Unlocked(_) => f.write_str("Unlocked(..)"),
+            Copy::Protected {
+                encrypted, pages, ..
+            } => (f.debug_struct("Protected"))
+                .field("encrypted", encrypted)
+                .field("pages", pages)
+                .finish_non_exhaustive(),
+            Copy::Smaller(longest) => f.debug_tuple("Smaller").field(longest).finish(),
+            Copy::Clean(leaving) => f.debug_tuple("Clean").field(leaving).finish(),
+        }
+    }
 }
 
 /// What [`write_copy`] wrote: the sizes of the document and of the copy, in

@@ -436,3 +436,20 @@ fn the_window_asks_for_the_password_twice() {
     );
     assert!(moonowl::render::open_with(&to, Some("sesame")).is_ok());
 }
+
+/// **A copy's passwords are never printed**, in a log or a failed test.
+#[test]
+fn a_copy_prints_no_password() {
+    use moonowl::export::Copy;
+    let printed = format!(
+        "{:?} {:?}",
+        Copy::Protected {
+            encrypted: true,
+            opened: Some("old secret".into()),
+            password: "new secret".into(),
+            pages: 1,
+        },
+        Copy::Unlocked(Some("old secret".into()))
+    );
+    assert!(!printed.contains("secret"), "{printed}");
+}
