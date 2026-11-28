@@ -1031,6 +1031,35 @@ fn a_stretched_or_tiny_picture_is_saved_at_its_own_pixels() {
     }
 }
 
+/// **A grey picture read at its own pixels is saved in colour**, since
+/// pdfium hands it back one byte a pixel and the PNG is written in RGBA.
+/// Ten pixels a row is padded to twelve.
+#[test]
+fn a_grey_picture_read_at_its_own_pixels_is_saved() {
+    let (dir, _) = draft_in("grey-picture");
+    let from = dir.join("grey.pdf");
+    picture_pdf_sized(&from, b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q", (10, 10));
+    let mut file = lopdf::Document::load(&from).unwrap();
+    let grey: Vec<u8> = (0..100).map(|at| at as u8 * 2).collect();
+    for object in file.objects.values_mut() {
+        if let Ok(picture) = object.as_stream_mut() {
+            if picture.dict.has(b"Width") {
+                picture.dict.set("ColorSpace", "DeviceGray");
+                picture.dict.remove(b"Filter");
+                picture.set_content(grey.clone());
+            }
+        }
+    }
+    file.save(&from).unwrap();
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+    assert_eq!((width, height), (10, 10));
+    let red: Vec<u8> = rgba.chunks(4).map(|pixel| pixel[0]).collect();
+    assert_eq!(red, grey);
+    let to = dir.join("grey.png").to_string_lossy().into_owned();
+    moonowl::export::save_figure(&*document, 0, 0, &to).unwrap();
+}
+
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
 /// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
 fn large_picture_pdf(path: &std::path::Path) {

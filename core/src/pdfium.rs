@@ -1245,7 +1245,16 @@ impl PageSource for Document {
                         };
                         processed.map(|bitmap| {
                             let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
-                            Some((bitmap.as_rgba_bytes(), width, height))
+                            // A grey picture read at its own pixels is one
+                            // byte a pixel, which pdfium-render hands back
+                            // as it is.
+                            let rgba = match bitmap.format() {
+                                Ok(PdfBitmapFormat::Gray) => {
+                                    grey_to_rgba(&bitmap.as_raw_bytes(), width, height)
+                                }
+                                _ => bitmap.as_rgba_bytes(),
+                            };
+                            Some((rgba, width, height))
                         })
                     });
                 }
@@ -1369,6 +1378,17 @@ impl PageSource for Document {
 }
 
 const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
+
+/// A grey bitmap of `width` by `height` pixels, whose rows may be padded,
+/// as RGBA.
+fn grey_to_rgba(grey: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let stride = grey.len() / (height as usize).max(1);
+    (grey.chunks(stride.max(1)))
+        .take(height as usize)
+        .flat_map(|row| row.iter().take(width as usize))
+        .flat_map(|&value| [value, value, value, 255])
+        .collect()
+}
 
 /// The pictures `object` draws, each as its box in the page's space: a
 /// picture's own box, or the box of every picture inside a form (a Form
