@@ -1123,35 +1123,61 @@ impl Leaving {
 /// A copy of the document at `from`, written to `to`, without the
 /// annotations `leaving` names, and without their popups and the replies to
 /// them. Links, form fields, drawn and typed signatures and every other kind
-/// of annotation stay, and the document itself is not changed. A signed
-/// document's copy is appended to its signed bytes, as a mark is, so its
-/// signature still holds. Answers how many annotations were left out, not
-/// counting popups. When there are none, nothing is written.
+/// of annotation stay, and the document itself is not changed. Answers how
+/// many annotations were left out, not counting popups. When there are none,
+/// nothing is written.
+///
+/// The copy is for sharing, so nothing that was left out may remain in the
+/// file. A document is usually changed by appending to it, which would keep
+/// the earlier version, and the annotations with it. So the copy is always
+/// written whole: a signed document is refused, since only appending keeps
+/// its signature, and Adobe's usage rights are taken out, since their
+/// signature no longer holds.
 pub fn copy_without(from: &str, to: &str, leaving: Leaving) -> Result<usize, String> {
+    let bytes = whole_document(from)?;
+    let rights = usage_rights(&bytes);
     let mut count = 0;
-    let written = changed(from, Update::Annotations, |bytes| {
-        saved_by_pdfium(from, bytes, |document| {
-            for mut page in document.pages().iter() {
-                let doomed = leaving_out(&page, leaving);
-                count += doomed.iter().filter(|(_, counted)| *counted).count();
-                let annotations = page.annotations_mut();
-                // From the end, so that taking one out moves none still to come.
-                for &(index, _) in doomed.iter().rev() {
-                    if let Ok(annotation) = annotations.get(index) {
-                        annotations
-                            .delete_annotation(annotation)
-                            .map_err(|e| format!("an annotation could not be taken out: {e}"))?;
-                    }
+    let Saved { bytes, signed } = saved_by_pdfium(from, bytes, |document| {
+        for mut page in document.pages().iter() {
+            let doomed = leaving_out(&page, leaving);
+            count += doomed.iter().filter(|(_, counted)| *counted).count();
+            let annotations = page.annotations_mut();
+            // From the end, so that taking one out moves none still to come.
+            for &(index, _) in doomed.iter().rev() {
+                if let Ok(annotation) = annotations.get(index) {
+                    annotations
+                        .delete_annotation(annotation)
+                        .map_err(|e| format!("an annotation could not be taken out: {e}"))?;
                 }
             }
-            Ok(())
-        })
+        }
+        Ok(())
     })?;
-    if count > 0 {
-        crate::config::atomic_write_new(std::path::Path::new(to), &written)?;
+    if count == 0 {
+        return Ok(0);
     }
+    if signed {
+        return Err(SIGNED_COPY.into());
+    }
+    let written = match rights {
+        true => {
+            let work = crate::objects::Work {
+                unrights: true,
+                ..Default::default()
+            };
+            crate::objects::rework(bytes, &work)
+                .map_or_else(|refused| refused.bytes, |(written, _)| written)
+        }
+        false => bytes,
+    };
+    crate::config::atomic_write_new(std::path::Path::new(to), &written)?;
     Ok(count)
 }
+
+/// Said when a clean copy of a signed document is asked for.
+const SIGNED_COPY: &str = "This document is signed, and the signed part of the file \
+     holds the highlights and notes, so a copy without them cannot be made \
+     without breaking the signature.";
 
 /// The annotations on `page` that a copy without `leaving` leaves out, in
 /// order, each with whether it counts: a popup goes with its annotation and
@@ -1324,6 +1350,25 @@ pub(crate) fn rewrite(
     write_over(std::path::Path::new(path), &written)
 }
 
+/// The document at `path`, read only if it is whole.
+///
+/// The check on the stamp that `write` makes comes a moment before this
+/// read, and a compiler starting in that moment would hand pdfium half a
+/// draft, which it repairs, and which would then be renamed over the draft
+/// still being written. A file that is still the draft that was opened is
+/// not being written, even if it does not read as whole: pdfium opened it as
+/// it is, with its end marker missing or out of place.
+fn whole_document(path: &str) -> Result<Vec<u8>, String> {
+    let unchanged = || {
+        let draft = DRAFT.with(std::cell::Cell::get);
+        draft.is_some() && crate::render::stamp_of(path) == draft
+    };
+    if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
+        return Err(BEING_WRITTEN.into());
+    }
+    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+}
+
 /// The document at `path` as [`rewrite`] would write it, without writing
 /// it: changed by `change`, and appended to its signed bytes where it is
 /// signed.
@@ -1332,21 +1377,7 @@ fn changed(
     update: crate::objects::Update,
     change: impl FnOnce(Vec<u8>) -> Result<Saved, String>,
 ) -> Result<Vec<u8>, String> {
-    // **A whole document or none.** The check on the stamp that `write`
-    // makes comes a moment before this read, and a compiler starting in that
-    // moment would hand pdfium half a draft — which it repairs, and which
-    // would then be renamed over the draft still being written.
-    // A file that is still the draft that was opened is not being written,
-    // even if it does not read as whole: pdfium opened it as it is, with its
-    // end marker missing or out of place.
-    let unchanged = || {
-        let draft = DRAFT.with(std::cell::Cell::get);
-        draft.is_some() && crate::render::stamp_of(path) == draft
-    };
-    if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
-        return Err(BEING_WRITTEN.into());
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = whole_document(path)?;
     // What was read, as a hash, since pdfium takes the bytes themselves.
     let digest = |bytes: &[u8]| {
         use std::hash::{Hash, Hasher};

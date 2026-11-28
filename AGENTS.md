@@ -464,9 +464,10 @@ square is a review comment, not one of the reader's marks.
   a copy for sharing without the reader's marks and other programs' sticky
   notes and text boxes, with their popups and replies. Links, form fields,
   drawn and typed signatures and every other annotation stay. It is
-  written through the same path as a mark, into a new file, so a signed
-  document's copy is appended to its signed bytes. `Leaving` chooses
-  highlights, notes or both; the menu offers both.
+  always written whole, into a new file, since an appended copy keeps the
+  earlier version and what was left out with it: a signed document is
+  refused, and usage rights are taken out. `Leaving` chooses highlights,
+  notes or both; the menu offers both.
 
 ## Forms (`forms.rs`, `app/forms.rs`)
 

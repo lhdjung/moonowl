@@ -3361,6 +3361,31 @@ fn a_copy_leaves_out_highlights_and_notes() {
     );
     assert_eq!(subtypes(&at("all.pdf")), ["Square", "Link"]);
     assert_eq!(subtypes(&notes), before, "the document is as it was");
+    // What was left out is not in the file at all, not even in an earlier
+    // version of it.
+    let said = |path: &str| {
+        let document = lopdf::Document::load(path).expect("lopdf reads it");
+        let mut strings = Vec::new();
+        let mut waiting: Vec<&lopdf::Object> = document.objects.values().collect();
+        while let Some(object) = waiting.pop() {
+            match object {
+                lopdf::Object::String(bytes, _) => {
+                    strings.push(String::from_utf8_lossy(bytes).into_owned())
+                }
+                lopdf::Object::Array(items) => waiting.extend(items),
+                lopdf::Object::Dictionary(entries) => {
+                    waiting.extend(entries.iter().map(|(_, v)| v))
+                }
+                lopdf::Object::Stream(stream) => waiting.extend(stream.dict.iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        strings
+    };
+    let comment = "Check this against the second edition.";
+    assert!(said(&notes).iter().any(|s| s == comment));
+    assert!(!said(&at("all.pdf")).iter().any(|s| s == comment));
+    assert!(!said(&at("all.pdf")).iter().any(|s| s == "A Reader"));
 
     // Nothing is written over, and nothing is written when there is nothing
     // to leave out.
@@ -3374,27 +3399,23 @@ fn a_copy_leaves_out_highlights_and_notes() {
     assert!(!dir.join("plain-copy.pdf").exists());
 }
 
-/// **A signed document's copy keeps its signed bytes**, with the removal
-/// appended to them.
+/// **A signed document has no clean copy**, since the signed part of the
+/// file would still hold what the copy leaves out.
 #[test]
-fn a_copy_of_a_signed_document_is_appended_to_it() {
+fn a_signed_document_has_no_clean_copy() {
     let dir = std::env::temp_dir().join(format!("moonowl-without-{}-signed", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory to write in");
     let path = dir.join("signed.pdf");
     std::fs::copy(moonowl::fixture::signed_pdf(), &path).expect("a copy of the fixture");
     let path = path.to_string_lossy().into_owned();
-    let signed = std::fs::read(&path).expect("read");
     let document = render::open(&path).expect("opens");
     let (quads, _) = first_line(&document, 1);
     drop(document);
     markup::add(&path, &[(1, quads)], "#ffd60a", "Moonowl").expect("the mark is appended");
 
     let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
-    assert_eq!(
-        markup::copy_without(&path, &copy, markup::Leaving::ALL),
-        Ok(1)
-    );
-    assert!(std::fs::read(&copy).expect("read").starts_with(&signed));
-    assert!(render::open(&copy).expect("opens").markup().is_empty());
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL).unwrap_err();
+    assert!(refused.contains("signed"), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
 }
