@@ -1013,12 +1013,35 @@ fn openable(url: &str) -> Option<String> {
     }
 }
 
+/// Where "Look up" sends a word: the system's dictionary on macOS, and a
+/// web search for its meaning elsewhere.
+fn look_up_address(word: &str) -> String {
+    let encoded: String = (word.bytes())
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    if cfg!(target_os = "macos") {
+        format!("dict://{encoded}")
+    } else {
+        format!("https://duckduckgo.com/?q=define+{encoded}")
+    }
+}
+
 impl Away {
     /// The default: hand the address to the system, if it is one this app
-    /// opens at all. See [`crate::nav::opens`].
+    /// opens at all. See [`crate::nav::opens`]. A dictionary address is
+    /// the app's own, from "Look up", and goes to Dictionary.
     pub fn to_the_system() -> Self {
         Away::new(|url| {
-            if crate::nav::opens(url) {
+            if cfg!(target_os = "macos") && url.starts_with("dict://") {
+                if let Err(err) = std::process::Command::new("open").arg(url).spawn() {
+                    eprintln!("could not look up {url}: {err}");
+                }
+            } else if crate::nav::opens(url) {
                 if let Err(err) = webbrowser::open(url) {
                     eprintln!("could not open {url}: {err}");
                 }
@@ -5854,6 +5877,15 @@ impl Viewer {
             .collect()
     }
 
+    /// The selection, when it is short enough to look up: three words at
+    /// most, on one line.
+    pub fn word_to_look_up(&self) -> Option<String> {
+        let text = self.selected_as(true);
+        let text = text.trim();
+        let short = !text.is_empty() && text.split_whitespace().count() <= 3 && text.len() <= 60;
+        short.then(|| text.to_string())
+    }
+
     /// The selected words, in reading order, over as many pages as the sweep
     /// covers.
     pub fn selected_text(&self) -> String {
@@ -7871,6 +7903,7 @@ pub fn Reader(
     // at all.
     let markup_colours = held.markup_colors();
     let commentable = held.standing.into_file;
+    let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
     let styles_open = held.markup_styles;
     let offering = held.store.flag("offer_highlight_on_select");
@@ -8621,6 +8654,7 @@ pub fn Reader(
                             drawn: placed.drawn,
                             colours: markup_colours.clone(),
                             commentable,
+                            lookup: lookup.clone(),
                             style,
                             styles_open,
                             offering,
@@ -9524,6 +9558,9 @@ fn Page(
     /// Whether a comment can be written into the document, so whether the
     /// popover offers one. See [`Viewer::begin_comment`].
     commentable: bool,
+    /// The word or short phrase under the selection, which the popover
+    /// offers to look up. See [`Viewer::word_to_look_up`].
+    lookup: Option<String>,
     /// What the swatches make. See [`Viewer::markup_style`].
     style: crate::markup::Style,
     /// Whether the popover shows its row of styles. See
@@ -9835,6 +9872,23 @@ fn Page(
                                 },
                                 {style_name(style)}
                                 Icon { name: "down", stroke: muted.clone() }
+                            }
+                            // After the swatches, so that they stay where they
+                            // are whether a selection is short enough or not.
+                            if let Some(word) = lookup.clone() {
+                                button {
+                                    class: "markup-action markup-look-up",
+                                    onclick: {
+                                        let away = away.clone();
+                                        move |_| {
+                                            viewer.write().markup_at = None;
+                                            away.open(&look_up_address(&word));
+                                        }
+                                    },
+                                    Icon { name: "search", stroke: muted.clone(), class: "rest" }
+                                    Icon { name: "search", stroke: ink.clone(), class: "hot" }
+                                    "Look up"
+                                }
                             }
                         }
                         span { class: "markup-divider" }

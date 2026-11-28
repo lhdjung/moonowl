@@ -51,8 +51,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   over the text, leaves the text in the file, which is how most redactions
   fail. The safe way turns the affected page into a picture with the area
   blacked out, and then recognising the text gives it back its other words.
-- **Look up a word** from the selection popover: the system dictionary on
-  macOS, a web search elsewhere.
 
 ## Additions to what is built
 

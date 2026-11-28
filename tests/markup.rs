@@ -267,6 +267,25 @@ fn the_swatches_offer_to_copy_the_passage() {
     assert_eq!(reader.state().notice, "Copied.");
 }
 
+/// **A word or two can be looked up**, and a whole sentence is not
+/// offered.
+#[test]
+fn the_swatches_offer_to_look_up_a_word() {
+    let mut reader = open(&readable("looked-up"));
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    assert!(reader.harness.query(".markup-look-up").is_none());
+    reader.sweep_page(1, (0.10, LINE), (0.20, LINE));
+    reader.click(".markup-look-up");
+    let address = reader.opened().pop().expect("an address");
+    let looked_up = if cfg!(target_os = "macos") {
+        "dict://A%20needle"
+    } else {
+        "https://duckduckgo.com/?q=define+A%20needle"
+    };
+    assert_eq!(address, looked_up);
+    assert!(reader.harness.query(".markup-popover").is_none());
+}
+
 #[test]
 fn the_swatches_wait_to_be_asked_for_when_the_setting_says_so() {
     let options = Options {
