@@ -1739,7 +1739,19 @@ pub struct Chapter {
 /// chapter also takes the page where the next one begins is decided by
 /// [`cuts`].
 pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapter> {
-    let top = match headings.iter().filter(|h| h.depth == 0).count() {
+    // A heading at the top level counts if it leads into the document or
+    // has headings under it: a web link or a heading past the last page
+    // beside the title does not make the title one chapter of two.
+    let counts = |at: usize, heading: &crate::render::Heading| {
+        heading.page.is_some_and(|page| (1..=pages).contains(&page))
+            || headings
+                .get(at + 1)
+                .is_some_and(|next| next.depth > heading.depth)
+    };
+    let top = match (headings.iter().enumerate())
+        .filter(|(at, heading)| heading.depth == 0 && counts(*at, heading))
+        .count()
+    {
         1 => 1,
         _ => 0,
     };
@@ -2045,6 +2057,22 @@ mod tests {
         );
         let pages: Vec<_> = found.iter().map(|chapter| chapter.pages.clone()).collect();
         assert_eq!(pages, [(1..5).collect::<Vec<_>>(), (5..11).collect()]);
+        // Nor does it make the title beside it a chapter of its own.
+        let under = |title: &str, page| crate::render::Heading {
+            depth: 1,
+            ..heading(title, page)
+        };
+        let found = super::chapters(
+            &[
+                heading("Title", 1),
+                under("One", 2),
+                under("Two", 6),
+                heading("Lost", 501),
+            ],
+            10,
+        );
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
     }
 
     use super::*;
