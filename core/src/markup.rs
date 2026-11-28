@@ -1257,7 +1257,19 @@ pub(crate) fn without_at(
     if count == 0 {
         return Ok(None);
     }
-    Ok(Some((crate::export::without_rights(bytes, lopdf), count)))
+    // A tagged document names each annotation in its structure tree, which
+    // would keep what was left out in the file. Adobe's usage rights no
+    // longer hold in a copy written whole. If lopdf cannot read the copy,
+    // both stay as pdfium wrote them.
+    let work = crate::objects::Work {
+        untag: true,
+        unrights: usage_rights(&bytes),
+        ..Default::default()
+    };
+    let bytes = lopdf
+        .rework(bytes, &work)
+        .map_or_else(|refused| refused.bytes, |(written, _)| written);
+    Ok(Some((bytes, count)))
 }
 
 /// Said when a clean copy of a signed document is asked for.

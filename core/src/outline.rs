@@ -370,7 +370,7 @@ fn forget_pages(document: &mut Document, places: &Places) {
     if removed.is_empty() {
         return;
     }
-    forget_structure(document, &removed);
+    forget_structure(document, &removed, &HashSet::new());
     forget_fields(document, &removed);
     // A destination is an array of its page and then how it is shown, such
     // as `/XYZ` or `/Fit`. Other arrays that begin with a page are left
@@ -506,14 +506,48 @@ fn forget_fields(document: &mut Document, removed: &HashSet<ObjectId>) {
     }
 }
 
+/// The structure tree without what it says about annotations that no page
+/// has any more, so that nothing in it keeps one in the file: a tagged
+/// document's annotations are each named in it. Answers whether anything
+/// was taken out.
+pub(crate) fn forget_annotations(document: &mut Document) -> bool {
+    let mut on_pages = HashSet::new();
+    for page in document.get_pages().into_values() {
+        let annotations = (document.get_dictionary(page).ok())
+            .and_then(|page| page.get(b"Annots").ok())
+            .and_then(|annotations| document.dereference(annotations).ok())
+            .and_then(|(_, annotations)| annotations.as_array().ok());
+        let ids = annotations.into_iter().flatten();
+        on_pages.extend(ids.filter_map(|annotation| annotation.as_reference().ok()));
+    }
+    let gone: HashSet<ObjectId> = (document.objects.iter())
+        .filter(|(id, object)| {
+            !on_pages.contains(id)
+                && object
+                    .as_dict()
+                    .is_ok_and(|entries| entries.has(b"Subtype") && entries.has(b"Rect"))
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    if gone.is_empty() {
+        return false;
+    }
+    forget_structure(document, &HashSet::new(), &gone);
+    true
+}
+
 /// The structure tree, which screen readers read, without what it says
-/// about the `removed` pages, so that nothing in it keeps such a page in
-/// the file. A part of the tree whose content was all on removed pages is
-/// taken out. A part with content on a kept page too stays, without the
-/// content on removed pages.
+/// about the `removed` pages and the annotations `gone`, so that nothing in
+/// it keeps either in the file. A part of the tree whose content was all on
+/// removed pages, or in annotations gone, is taken out. A part with other
+/// content stays, without that.
 // ponytail: `/IDTree` still names the parts taken out; they are emptied, so
 // they keep nothing else in the file.
-fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
+fn forget_structure(
+    document: &mut Document,
+    removed: &HashSet<ObjectId>,
+    gone: &HashSet<ObjectId>,
+) {
     let Some(root) = (document.catalog().ok()).and_then(|catalog| {
         catalog
             .get(b"StructTreeRoot")
@@ -526,6 +560,12 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
     // its `/StructParents` or `/StructParent` number. Those of removed
     // pages go.
     let mut numbers = HashSet::new();
+    for annotation in gone {
+        let number = (document.get_dictionary(*annotation).ok())
+            .and_then(|annotation| annotation.get(b"StructParent").ok())
+            .and_then(|number| number.as_i64().ok());
+        numbers.extend(number);
+    }
     for page in removed {
         let Ok(page) = document.get_dictionary(*page) else {
             continue;
@@ -580,13 +620,14 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         kids: Object,
         page: Option<ObjectId>,
         removed: &HashSet<ObjectId>,
+        gone: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
     ) -> Option<Object> {
         let Object::Array(items) = kids else {
-            return kept_one(document, kids, page, removed, seen);
+            return kept_one(document, kids, page, removed, gone, seen);
         };
         let items: Vec<Object> = (items.into_iter())
-            .filter_map(|item| kept_one(document, item, page, removed, seen))
+            .filter_map(|item| kept_one(document, item, page, removed, gone, seen))
             .collect();
         (!items.is_empty()).then_some(Object::Array(items))
     }
@@ -597,15 +638,23 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         kid: Object,
         page: Option<ObjectId>,
         removed: &HashSet<ObjectId>,
+        gone_objects: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
     ) -> Option<Object> {
         let on = |entries: &Dictionary| {
             (entries.get(b"Pg").and_then(Object::as_reference).ok()).or(page)
         };
         let gone = |page: Option<ObjectId>| page.is_some_and(|page| removed.contains(&page));
+        // An object reference to an annotation that went.
+        let names_gone = |entries: &Dictionary| {
+            (entries.get(b"Obj").and_then(Object::as_reference))
+                .is_ok_and(|object| gone_objects.contains(&object))
+        };
         let id = match &kid {
             Object::Integer(_) => return (!gone(page)).then_some(kid),
-            Object::Dictionary(entries) => return (!gone(on(entries))).then_some(kid),
+            Object::Dictionary(entries) => {
+                return (!gone(on(entries)) && !names_gone(entries)).then_some(kid)
+            }
             Object::Reference(id) => *id,
             _ => return Some(kid),
         };
@@ -621,10 +670,11 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         let content = (element.get(b"Type").and_then(Object::as_name).ok())
             .is_some_and(|kind| kind == b"MCR" || kind == b"OBJR");
         if content {
-            return (!gone(at)).then_some(kid);
+            return (!gone(at) && !names_gone(&element)).then_some(kid);
         }
         let kids = element.get(b"K").ok().cloned();
-        let left = (kids.clone()).and_then(|kids| kept(document, kids, at, removed, seen));
+        let left =
+            (kids.clone()).and_then(|kids| kept(document, kids, at, removed, gone_objects, seen));
         // What is left of the element names its own pages, so it no longer
         // needs the removed one.
         if gone(element.get(b"Pg").and_then(Object::as_reference).ok()) {
@@ -651,7 +701,7 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
     else {
         return;
     };
-    let left = kept(document, kids, None, removed, &mut HashSet::new());
+    let left = kept(document, kids, None, removed, gone, &mut HashSet::new());
     if let Ok(root) = document.get_dictionary_mut(root) {
         match left {
             Some(left) => root.set("K", left),

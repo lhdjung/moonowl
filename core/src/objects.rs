@@ -95,6 +95,9 @@ pub struct Work {
     pub unrights: bool,
     /// Objects that are the same are written once (`merge_twins`).
     pub merge: bool,
+    /// Annotations that no page has any more leave the structure tree
+    /// (`outline::forget_annotations`), for a copy that leaves them out.
+    pub untag: bool,
     /// Pictures larger than a page this long, in points, at
     /// [`SMALLER_DPI`] are scaled down and written as JPEG
     /// ([`shrink_pictures`]).
@@ -173,6 +176,9 @@ impl Work {
         }
         if self.merge {
             changed |= merge_twins(document);
+        }
+        if self.untag {
+            changed |= crate::outline::forget_annotations(document);
         }
         if let Some(longest) = self.shrink {
             changed |= shrink_pictures(document, longest);

@@ -3373,6 +3373,55 @@ fn a_clean_copy_keeps_no_appearance_of_what_it_left_out() {
             .any(|window| window == b"Secret words")));
 }
 
+/// **A clean copy of a tagged document keeps nothing it left out**: the
+/// structure tree names each annotation, and would otherwise keep a note's
+/// words in the file.
+#[test]
+fn a_clean_copy_of_a_tagged_document_keeps_nothing_it_left_out() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-tagged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tagged.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let sticky = (file.get_dictionary(page).unwrap())
+        .get(b"Annots")
+        .and_then(|annots| file.dereference(annots))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let root = file.new_object_id();
+    let element = file.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "Annot", "P" => root, "Pg" => page,
+        "K" => dictionary! { "Type" => "OBJR", "Obj" => sticky, "Pg" => page },
+    });
+    let parents = file.add_object(dictionary! { "Nums" => vec![0.into(), element.into()] });
+    file.objects.insert(
+        root,
+        Object::Dictionary(dictionary! {
+            "Type" => "StructTreeRoot", "K" => vec![element.into()], "ParentTree" => parents,
+        }),
+    );
+    (file.get_object_mut(sticky).unwrap().as_dict_mut().unwrap()).set("StructParent", 0);
+    file.catalog_mut().unwrap().set("StructTreeRoot", root);
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap();
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let kept = (copy.objects.values()).any(|object| {
+        object.as_dict().is_ok_and(|entries| {
+            entries.get(b"Contents").and_then(|said| said.as_str()).ok()
+                == Some(b"Check this against the second edition.")
+        })
+    });
+    assert!(!kept, "the note is still in the file");
+}
+
 /// **A `/Popup` that names a link takes nothing with it.** Only a popup
 /// is taken out with its highlight; a link named there by a careless
 /// program stays.

@@ -470,6 +470,8 @@ square is a review comment, not one of the reader's marks.
   always written whole, into a new file, since an appended copy keeps the
   earlier version and what was left out with it: a signed document is
   refused, and usage rights are taken out where lopdf can read the copy.
+  So is what the structure tree says of the annotations left out, since a
+  tagged document names each one there and would keep it in the file.
   `Leaving` chooses highlights,
   notes or both; the menu offers both.
 
