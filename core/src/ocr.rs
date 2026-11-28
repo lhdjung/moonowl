@@ -63,17 +63,6 @@ pub struct Found {
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 
-/// The words on the pages of `document` that are not text already. A page is recognised if it has no text, or if
-/// pictures cover some of it: a scan with a line stamped on it, a scan
-/// recognised only in part, or a page of type with a scanned table in it.
-/// Only the words where the page has no text of its own are kept. A page
-/// of text is read only where its pictures are, and a page without text
-/// whole. A page that was read and where nothing new was found is listed
-/// with no words. A page the engine fails on, for example by taking too
-/// long, or that cannot be drawn, is counted and left out, so that one page
-/// does not cost the rest.
-/// The pages are drawn one at a time, between the pages drawn for the
-/// window. Recognising ends early when `stop` is set.
 /// Why no copy of `document` with recognised text can be made, if one
 /// cannot: an encrypted document, or a signed one, whose signature would not
 /// hold in a copy with text written into its pages.
@@ -92,6 +81,17 @@ pub fn refused(document: &dyn PageSource) -> Option<&'static str> {
     None
 }
 
+/// The words on the pages of `document` that are not text already. A page
+/// is recognised if it has no text, or if pictures cover some of it: a scan
+/// with a line stamped on it, a scan recognised only in part, or a page of
+/// type with a scanned table in it. Only the words where the page has no
+/// text of its own are kept. A page of text is read only where its pictures
+/// are, and a page without text whole. A page that was read and where
+/// nothing new was found is listed with no words. A page the engine fails
+/// on, for example by taking too long, or that cannot be drawn, is counted
+/// and left out, so that one page does not cost the rest. The pages are
+/// drawn one at a time, between the pages drawn for the window.
+/// Recognising ends early when `stop` is set.
 pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
     recognise_with(document, stop, words_in)
 }
