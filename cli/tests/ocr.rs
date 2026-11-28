@@ -69,7 +69,9 @@ fn a_folder_and_the_names_of_the_copies() {
     let (scans, copies) = (dir.join("scans"), dir.join("copies"));
     std::fs::create_dir_all(&scans).unwrap();
     let scan = moonowl_core::fixture::scanned_pdf();
-    for name in ["a.pdf", "b.PDF", "old-searchable.pdf"] {
+    // `a-searchable.pdf` is a copy an earlier run made of `a.pdf`, and
+    // `x-searchable.pdf`, with no `x.pdf` beside it, is a file of its own.
+    for name in ["a.pdf", "a-searchable.pdf", "b.PDF", "x-searchable.pdf"] {
         std::fs::copy(&scan, scans.join(name)).unwrap();
     }
     std::fs::write(scans.join("notes.txt"), "not a PDF").unwrap();
@@ -91,7 +93,14 @@ fn a_folder_and_the_names_of_the_copies() {
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
         .collect();
     made.sort();
-    assert_eq!(made, ["a-searchable.pdf", "b-searchable.pdf"]);
+    assert_eq!(
+        made,
+        [
+            "a-searchable.pdf",
+            "b-searchable.pdf",
+            "x-searchable-searchable.pdf"
+        ]
+    );
 
     let named = dir.join("named.pdf");
     let a = scans.join("a.pdf");
@@ -118,7 +127,7 @@ fn a_folder_and_the_names_of_the_copies() {
     );
     let said = String::from_utf8_lossy(&skipping.stdout);
     assert!(said.contains("c-searchable.pdf"), "{said}");
-    assert!(said.contains("Skipped 2 files"), "{said}");
+    assert!(said.contains("Skipped 3 files"), "{said}");
     let again = run(&[scans.to_str().unwrap(), "--into", copies.to_str().unwrap()]);
     assert!(
         !again.status.success(),

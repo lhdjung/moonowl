@@ -451,13 +451,17 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
             file.extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
         })
-        .filter(|file| {
-            !file
-                .file_stem()
-                .is_some_and(|stem| stem.to_string_lossy().ends_with("-searchable"))
-        })
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
+    // A copy an earlier run made sits beside its file.
+    let stem = |file: &String| {
+        let stem = std::path::Path::new(file).file_stem().unwrap_or_default();
+        stem.to_string_lossy().into_owned()
+    };
+    let stems: std::collections::HashSet<String> = found.iter().map(stem).collect();
+    found.retain(|file| {
+        !(stem(file).strip_suffix("-searchable")).is_some_and(|original| stems.contains(original))
+    });
     found.sort();
     if found.is_empty() {
         return Err(format!("{path} has no PDFs in it."));
