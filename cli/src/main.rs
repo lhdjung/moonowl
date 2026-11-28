@@ -59,6 +59,26 @@ fn main() -> ExitCode {
         objects::work_apart(executable);
     }
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    if matches!(args.as_slice(), ["--help" | "-h" | "help"]) {
+        println!("{USAGE}");
+        return ExitCode::SUCCESS;
+    }
+    // A word that looks like an option is never taken as a file's name,
+    // so that `--to out.pdf` given to the wrong command writes no file
+    // called `--to`. `ocr` reads its own options.
+    let options: &[&str] = match args.first() {
+        Some(&"split") => &["--chapters"],
+        Some(&"annotations") => &["--highlights", "--notes"],
+        _ => &[],
+    };
+    let stray = (args.iter().skip(1)).find(|arg| arg.starts_with("--") && !options.contains(arg));
+    if let (Some(stray), false) = (stray, args.first() == Some(&"ocr")) {
+        eprintln!(
+            "moonowl: {stray} is not an option of {}.\n\n{USAGE}",
+            args[0]
+        );
+        return ExitCode::from(2);
+    }
     let done = match args.as_slice() {
         ["combine", out, inputs @ ..] if !inputs.is_empty() => combine(out, inputs),
         ["pages", input, pages, out] => pages_of(input, pages, out),
@@ -66,24 +86,21 @@ fn main() -> ExitCode {
         ["compare", a, b, out] => compare_into(a, b, out),
         ["ocr", rest @ ..] => ocr_command(rest),
         ["annotations", "list", input] => list_annotations(input),
-        ["annotations", "remove", input, out]
-            if !input.starts_with("--") && !out.starts_with("--") =>
-        {
-            remove_annotations(input, out, markup::Leaving::ALL)
-        }
-        ["annotations", "remove", "--highlights", input, out] if !out.starts_with("--") => {
-            let leaving = markup::Leaving {
-                highlights: true,
-                notes: false,
+        ["annotations", "remove", rest @ ..] => {
+            // The options go anywhere among the names.
+            let (options, names): (Vec<&str>, Vec<&str>) =
+                rest.iter().partition(|arg| arg.starts_with("--"));
+            let leaving = match options.is_empty() {
+                true => markup::Leaving::ALL,
+                false => markup::Leaving {
+                    highlights: options.contains(&"--highlights"),
+                    notes: options.contains(&"--notes"),
+                },
             };
-            remove_annotations(input, out, leaving)
-        }
-        ["annotations", "remove", "--notes", input, out] if !out.starts_with("--") => {
-            let leaving = markup::Leaving {
-                highlights: false,
-                notes: true,
-            };
-            remove_annotations(input, out, leaving)
+            match names.as_slice() {
+                [input, out] => remove_annotations(input, out, leaving),
+                _ => Err("annotations remove needs the document and the name of the copy.".into()),
+            }
         }
         ["synctex", pdf, tex, line] => synctex_forward(pdf, tex, line),
         ["synctex", pdf, page, x, y] => synctex_inverse(pdf, page, x, y),

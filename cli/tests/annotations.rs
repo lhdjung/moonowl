@@ -42,8 +42,32 @@ fn notes_are_listed_and_taken_out() {
     assert!(!run(&["annotations", "remove", &notes, &out])
         .status
         .success());
-    // An option given after the file is not taken for the copy's name.
+    // An option given after the file is not taken for the copy's name, and
+    // may come after both names.
     let late = run(&["annotations", "remove", &notes, "--notes"]);
-    assert_eq!(late.status.code(), Some(2), "{late:?}");
+    assert!(!late.status.success(), "{late:?}");
     assert!(!std::path::Path::new("--notes").exists());
+    let after = dir.join("after.pdf").to_string_lossy().into_owned();
+    let after = run(&["annotations", "remove", &notes, &after, "--notes"]);
+    assert!(after.status.success(), "{after:?}");
+}
+
+/// **No command takes an option for a file's name**, and `--help` is an
+/// answer, not a mistake.
+#[test]
+fn options_are_never_names_and_help_is_an_answer() {
+    let notes = moonowl_core::fixture::notes_pdf();
+    for args in [
+        &["combine", "--to", &notes][..],
+        &["compare", &notes, &notes, "--into"],
+        &["pages", &notes, "1", "--out"],
+    ] {
+        let ran = run(args);
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&ran.stderr).contains("is not an option"));
+    }
+    assert!(!std::path::Path::new("--to").exists() && !std::path::Path::new("--into").exists());
+    let help = run(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
 }
