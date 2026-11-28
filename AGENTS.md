@@ -601,8 +601,9 @@ since the text changes its pages.
   - The chapters are the headings at the top level of the contents. Where
     the top level has only one heading, usually the document's title, the
     headings under it are the chapters. A heading that leads nowhere in
-    the document and has none under it, such as a web link, is not
-    counted. Two chapters that begin on the
+    the document, such as a web link or a folder of them, is not counted;
+    one that only groups others leads where the first of them does.
+    Two chapters that begin on the
     same page are one, under the first one's name. The pages before the
     first chapter are "Front matter".
   - A chapter runs to the page before the next one begins. It also takes

@@ -1739,17 +1739,16 @@ pub struct Chapter {
 /// chapter also takes the page where the next one begins is decided by
 /// [`cuts`].
 pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapter> {
-    // A heading at the top level counts if it leads into the document or
-    // has headings under it: a web link or a heading past the last page
-    // beside the title does not make the title one chapter of two.
-    let counts = |at: usize, heading: &crate::render::Heading| {
+    // A heading at the top level counts only if it leads into the
+    // document: a web link, a folder of them, or a heading past the last
+    // page beside the title does not make the title one chapter of two. A
+    // heading that only groups others leads where the first of them does
+    // (`read_outline`), so a part that holds chapters counts.
+    let counts = |heading: &crate::render::Heading| {
         heading.page.is_some_and(|page| (1..=pages).contains(&page))
-            || headings
-                .get(at + 1)
-                .is_some_and(|next| next.depth > heading.depth)
     };
-    let top = match (headings.iter().enumerate())
-        .filter(|(at, heading)| heading.depth == 0 && counts(*at, heading))
+    let top = match (headings.iter())
+        .filter(|heading| heading.depth == 0 && counts(heading))
         .count()
     {
         1 => 1,
@@ -2068,6 +2067,25 @@ mod tests {
                 under("One", 2),
                 under("Two", 6),
                 heading("Lost", 501),
+            ],
+            10,
+        );
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
+        // Nor does a folder of web links, which leads nowhere either.
+        let found = super::chapters(
+            &[
+                heading("Title", 1),
+                under("One", 2),
+                under("Two", 6),
+                crate::render::Heading {
+                    page: None,
+                    ..heading("Links", 1)
+                },
+                crate::render::Heading {
+                    page: None,
+                    ..under("Website", 1)
+                },
             ],
             10,
         );
