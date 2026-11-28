@@ -122,24 +122,25 @@ jobs:
             exit 0
           fi
 
-          # The version lived in five files under Tauri and lives in two now:
-          # `Cargo.toml`, which the bundler reads, and `Cargo.lock`, which
-          # cargo rewrites from it whether or not the change was committed.
-          # Both are written here so the commit this tags is coherent.
+          # The version is in each crate's `Cargo.toml`, which the bundler
+          # and `env!("CARGO_PKG_VERSION")` read (the core puts it on a
+          # comparison report), and in `Cargo.lock`, which cargo rewrites
+          # from them whether or not the change was committed. All are
+          # written here so the commit this tags is coherent.
           python3 - "$VERSION" <<'PY'
           import re, sys
           version = sys.argv[1]
-          toml = open("Cargo.toml").read()
-          open("Cargo.toml", "w").write(
-              re.sub(r'^version = ".*"$', f'version = "{version}"', toml, count=1, flags=re.M)
-          )
+          for path in ["Cargo.toml", "core/Cargo.toml", "cli/Cargo.toml"]:
+              toml = open(path).read()
+              open(path, "w").write(
+                  re.sub(r'^version = ".*"$', f'version = "{version}"', toml, count=1, flags=re.M)
+              )
           lock = open("Cargo.lock").read()
           open("Cargo.lock", "w").write(
               re.sub(
-                  r'(\[\[package\]\]\nname = "moonowl"\nversion = )".*"',
+                  r'(\[\[package\]\]\nname = "moonowl(?:-core|-cli)?"\nversion = )".*"',
                   lambda m: m.group(1) + f'"{version}"',
                   lock,
-                  count=1,
               )
           )
           PY
