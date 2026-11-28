@@ -1102,6 +1102,53 @@ fn a_grey_picture_read_at_its_own_pixels_is_saved() {
     moonowl::export::save_figure(&*document, 0, 0, &to).unwrap();
 }
 
+/// **A picture in indexed colour read at its own pixels is saved in its
+/// colours**, not as the numbers of its colours. A picture whose pixels
+/// cannot be decoded is refused, not saved.
+#[test]
+fn an_indexed_or_broken_picture_read_at_its_own_pixels() {
+    use lopdf::Object;
+    let (dir, _) = draft_in("indexed-picture");
+    let tiny = b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q";
+    let rewrite = |name: &str, change: &dyn Fn(&mut lopdf::Stream)| {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, tiny, (10, 10));
+        let mut file = lopdf::Document::load(&from).unwrap();
+        for object in file.objects.values_mut() {
+            if let Ok(picture) = object.as_stream_mut() {
+                if picture.dict.has(b"Width") {
+                    change(picture);
+                }
+            }
+        }
+        file.save(&from).unwrap();
+        render::open(from.to_str().unwrap()).unwrap()
+    };
+    // Two colours: 0 is red and 1 is blue.
+    let document = rewrite("indexed.pdf", &|picture| {
+        picture.dict.set(
+            "ColorSpace",
+            vec![
+                Object::Name(b"Indexed".to_vec()),
+                Object::Name(b"DeviceRGB".to_vec()),
+                1.into(),
+                Object::string_literal(vec![255u8, 0, 0, 0, 0, 255]),
+            ],
+        );
+        picture.dict.remove(b"Filter");
+        picture.set_content((0..100).map(|at| (at % 2) as u8).collect());
+    });
+    let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+    assert_eq!((width, height), (10, 10));
+    assert_eq!(&rgba[..8], [255, 0, 0, 255, 0, 0, 255, 255]);
+
+    let document = rewrite("broken.pdf", &|picture| {
+        picture.dict.set("Filter", "DCTDecode");
+        picture.set_content(b"not a JPEG".to_vec());
+    });
+    assert!(document.picture_aside(0, 0).is_err());
+}
+
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
 /// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
 fn large_picture_pdf(path: &std::path::Path) {

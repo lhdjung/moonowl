@@ -1252,8 +1252,15 @@ impl PageSource for Document {
                         // turns a half is then mirrored back here.
                         let (across, down) =
                             (whole && !turned && a < 0.0, whole && !turned && d < 0.0);
-                        processed.map(|bitmap| {
+                        processed.and_then(|bitmap| {
                             let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+                            // pdfium hands back no bitmap at all for a
+                            // picture whose pixels it cannot decode.
+                            if width == 0 || height == 0 {
+                                return Err(PdfiumError::PdfiumLibraryInternalError(
+                                    PdfiumInternalError::Unknown,
+                                ));
+                            }
                             // A grey picture read at its own pixels is one
                             // byte a pixel, which pdfium-render hands back
                             // as it is.
@@ -1263,7 +1270,7 @@ impl PageSource for Document {
                                 }
                                 _ => bitmap.as_rgba_bytes(),
                             };
-                            Some((mirrored(rgba, width, across, down), width, height))
+                            Ok(Some((mirrored(rgba, width, across, down), width, height)))
                         })
                     });
                 }
