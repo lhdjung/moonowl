@@ -1230,6 +1230,26 @@ fn a_smaller_copy_leaves_a_picture_under_a_predictor_it_cannot_read() {
     }
 }
 
+/// **A smaller copy made in the app's own process decodes no picture past
+/// `objects::LIMIT`**, since that process keeps the memory it has used.
+/// The other process has no such limit.
+#[test]
+fn a_smaller_copy_made_here_leaves_a_picture_past_the_limit() {
+    let (dir, _) = draft_in("smaller-limit");
+    let from = dir.join("large.pdf");
+    let side = 2000;
+    picture_pdf_sized(&from, b"q 200 0 0 200 0 0 cm /Im0 Do Q", (side, side));
+    assert!((side * side * 3) as usize > moonowl::objects::LIMIT);
+    let work = moonowl::objects::Work {
+        shrink: Some(200.0),
+        ..Default::default()
+    };
+    let bytes = std::fs::read(&from).unwrap();
+    assert!(bytes.len() < moonowl::objects::LIMIT);
+    let left = moonowl::objects::rework(bytes, &work).is_err();
+    assert!(left, "nothing was made smaller");
+}
+
 /// **A picture's soft mask is not made smaller**, though the picture is:
 /// JPEG would blur the edge it draws.
 #[test]

@@ -123,7 +123,9 @@ pub struct Done {
 
 impl Work {
     /// Do the work on `document`. Answers whether anything was changed.
-    fn apply(&self, document: &mut Document, done: &mut Done) -> bool {
+    /// `limit` is the most bytes a picture may take decoded, as it is for
+    /// the document in [`rework_here`].
+    fn apply(&self, document: &mut Document, done: &mut Done, limit: usize) -> bool {
         done.signed = signed(document);
         let mut changed = false;
         // First, since everything after it counts pages in their new order.
@@ -186,7 +188,7 @@ impl Work {
             changed = true;
         }
         if let Some(longest) = self.shrink {
-            changed |= shrink_pictures(document, longest);
+            changed |= shrink_pictures(document, longest, limit);
         }
         changed
     }
@@ -229,7 +231,7 @@ pub const SMALLER_DPI: f64 = 150.0;
 // ponytail: the cap is the longest page, not the size each picture is
 // drawn at, so a large figure drawn small keeps its pixels. Read the
 // content streams' matrices if that leaves files too large.
-fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
+fn shrink_pictures(document: &mut Document, longest: f64, limit: usize) -> bool {
     use image::{DynamicImage, GrayImage, RgbImage};
     let most = (longest * SMALLER_DPI / 72.0).round().max(1.0) as u32;
     // The colour spaces each picture is in, read before the pictures are
@@ -297,8 +299,14 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
         let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
             continue;
         };
-        // Decoded whole, a picture past this would take gigabytes.
-        if masked || width.max(height) <= most || u64::from(width) * u64::from(height) > 100_000_000
+        // Decoded whole, a picture past this would take gigabytes. In the
+        // app's own process, which keeps the memory it has used, a picture
+        // is decoded only up to `limit` bytes.
+        let bytes = u64::from(width) * u64::from(height) * u64::from(channels);
+        if masked
+            || width.max(height) <= most
+            || u64::from(width) * u64::from(height) > 100_000_000
+            || bytes > limit as u64
         {
             continue;
         }
@@ -1568,7 +1576,7 @@ fn rework_here(bytes: Vec<u8>, work: &Work, limit: usize) -> Result<(Vec<u8>, Do
         Ok(mut document) if !document.was_encrypted() && read_whole(&document) => {
             let was = Shape::of(&document);
             let mut done = Done::default();
-            let changed = work.apply(&mut document, &mut done);
+            let changed = work.apply(&mut document, &mut done, limit);
             if !work.order.is_empty() && !done.ordered {
                 return Err(bytes);
             }
