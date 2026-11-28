@@ -1747,12 +1747,20 @@ pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapte
     let counts = |heading: &crate::render::Heading| {
         heading.page.is_some_and(|page| (1..=pages).contains(&page))
     };
+    // The top level is the shallowest that counts. An outline whose one
+    // entry at the top has no title has none at depth 0, since its title
+    // is left out and its headings are kept a level down.
+    let shallowest = (headings.iter())
+        .filter(|heading| counts(heading))
+        .map(|heading| heading.depth)
+        .min()
+        .unwrap_or(0);
     let top = match (headings.iter())
-        .filter(|heading| heading.depth == 0 && counts(heading))
+        .filter(|heading| heading.depth == shallowest && counts(heading))
         .count()
     {
-        1 => 1,
-        _ => 0,
+        1 => shallowest + 1,
+        _ => shallowest,
     };
     let mut starts: Vec<(usize, &str, Option<Pin>)> = (headings.iter())
         .filter(|heading| heading.depth == top)
@@ -2038,6 +2046,22 @@ mod tests {
             name.len()
         );
         assert_eq!(super::file_safe("A/B: c"), "A-B-c");
+    }
+
+    /// An outline whose one entry at the top has no title still has
+    /// chapters: the headings a level down.
+    #[test]
+    fn chapters_under_an_untitled_top_are_found() {
+        let heading = |title: &str, page| crate::render::Heading {
+            title: title.into(),
+            depth: 1,
+            page: Some(page),
+            offset: 0.0,
+            spot: None,
+        };
+        let found = super::chapters(&[heading("One", 1), heading("Two", 5)], 10);
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["One", "Two"]);
     }
 
     /// A heading that leads past the last page begins no chapter.
