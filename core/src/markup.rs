@@ -469,6 +469,7 @@ pub fn set_pinned(
         let mut note = annotations.get(index).map_err(|_| gone())?;
         note.set_contents(text)
             .map_err(|e| format!("the note was refused: {e}"))?;
+        set_rich_text(&page, index, text);
         if !author.is_empty() && note.creator().is_none_or(|by| by.trim().is_empty()) {
             let _ = note.set_creator(author);
         }
@@ -772,6 +773,36 @@ fn string_value(page: &PdfPage, index: usize, key: &str) -> Option<String> {
     }
 }
 
+/// The rich text (`/RC`) of annotation `index` on `page` made to say `text`,
+/// where it has one. Acrobat writes it beside `/Contents` and shows it in
+/// its place, so words changed only in `/Contents` would not change there.
+fn set_rich_text(page: &PdfPage, index: usize, text: &str) {
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    let lines: String = (text.lines())
+        .map(|line| {
+            let line = (line.replace('&', "&amp;"))
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!("<p>{line}</p>")
+        })
+        .collect();
+    let rich = format!(
+        "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\">{lines}</body>"
+    );
+    // SAFETY: the annotation is closed again before this returns.
+    unsafe {
+        let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+        if annotation.is_null() {
+            return;
+        }
+        if bindings.is_true(bindings.FPDFAnnot_HasKey(annotation, "RC")) {
+            bindings.FPDFAnnot_SetStringValue_str(annotation, "RC", &rich);
+        }
+        bindings.FPDFPage_CloseAnnot(annotation);
+    }
+}
+
 /// Each `(key, value)` written as a text value of the last annotation on
 /// `page`, which is the one just made.
 fn set_string_values(page: &PdfPage, values: &[(&str, String)]) {
@@ -927,6 +958,7 @@ pub fn set_note(
         }
         mark.set_contents(note)
             .map_err(|e| format!("the comment was refused: {e}"))?;
+        set_rich_text(&page, index, note);
         // A mark that names nobody is signed by whoever writes on it; one
         // that names somebody keeps them.
         if !author.is_empty() && mark.creator().is_none_or(|by| by.trim().is_empty()) {

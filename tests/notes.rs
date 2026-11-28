@@ -541,3 +541,47 @@ fn a_note_refused_for_good_lets_the_window_close() {
     );
     assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
 }
+
+/// **A note's rich text is changed with its words**, so that Acrobat,
+/// which shows `/RC` where there is one, shows the new words too.
+#[test]
+fn a_note_edited_changes_its_rich_text() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-rich", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (100.0, 100.0), "Old words", "").unwrap();
+    let rich = |set: Option<&str>| {
+        let mut document = lopdf::Document::load(&path).unwrap();
+        let mut found = None;
+        for object in document.objects.values_mut() {
+            let Ok(dict) = object.as_dict_mut() else {
+                continue;
+            };
+            if dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Text") {
+                if let Some(set) = set {
+                    dict.set("RC", lopdf::Object::string_literal(set));
+                }
+                found = dict
+                    .get(b"RC")
+                    .and_then(|rc| rc.as_str())
+                    .ok()
+                    .map(<[u8]>::to_vec);
+            }
+        }
+        if set.is_some() {
+            document.save(&path).unwrap();
+        }
+        String::from_utf8_lossy(&found.unwrap_or_default()).into_owned()
+    };
+    rich(Some("<body><p>Old words</p></body>"));
+    let note = moonowl::render::open(&path).unwrap().notes_of(0).remove(0);
+    moonowl::markup::set_pinned(&path, 1, &note, "New & better", "").unwrap();
+    let now = rich(None);
+    assert!(
+        now.contains("New &amp; better") && !now.contains("Old"),
+        "{now}"
+    );
+}
