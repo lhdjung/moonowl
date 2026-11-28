@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// What a mark in the file looked like: its lines, its style and its
+/// colour. See [`Viewer::mark_seen`].
+pub(super) type MarkSeen = (Vec<Rect>, crate::markup::Style, String);
+
 /// The smallest box, in points on each side, that is an area rather than a
 /// click.
 const AREA_LEAST: f64 = 6.0;
@@ -780,6 +784,10 @@ impl Viewer {
         self.mark_open = None;
         let words = note.clone();
         let author = self.author();
+        // The file may be read again before the refusal arrives, which can
+        // move the mark in the page's list, so it is found again by what it
+        // looked like.
+        let seen = self.mark_seen(page, index);
         self.write_step(
             self.store.journal().to_vec(),
             move |path| crate::markup::set_note(path, page, index, &note, &author),
@@ -788,6 +796,7 @@ impl Viewer {
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
                 if viewer.mark_open.is_none() && viewer.commenting.is_none() {
+                    let typed = typed.and_then(|open| viewer.mark_again(open, seen));
                     if let Some(open) = typed {
                         viewer.mark_open = Some(open);
                         viewer.refused_comment = (!for_now).then(|| words.clone());
@@ -799,6 +808,48 @@ impl Viewer {
                 }
             },
         );
+    }
+
+    /// The lines, style and colour of the mark at `index` on `page`, by
+    /// which [`Viewer::mark_again`] finds it after the file is read again.
+    pub(super) fn mark_seen(&self, page: usize, index: usize) -> Option<MarkSeen> {
+        (self.markup.iter())
+            .find(|mark| mark.page == page && mark.index == index)
+            .map(|mark| (mark.quads.clone(), mark.style, mark.color.clone()))
+    }
+
+    /// `open` with the index of its mark as it is now. A mark made again or
+    /// taken out moves every mark after it in the page's list, so the mark
+    /// is found by its lines and its style (`seen`). Of two marks over the
+    /// same lines, the one in the same colour is taken, and then the one
+    /// nearer its old place in the list. `None` when the mark is gone.
+    pub(super) fn mark_again(
+        &self,
+        mut open: (usize, Rect, MarkKey, String),
+        seen: Option<MarkSeen>,
+    ) -> Option<(usize, Rect, MarkKey, String)> {
+        if let MarkKey::InFile(page, index) = &mut open.2 {
+            let (quads, style, color) = seen?;
+            let same = |mark: &crate::markup::Mark| {
+                mark.style == style
+                    && mark.quads.len() == quads.len()
+                    && (mark.quads.iter().zip(&quads)).all(|(a, b)| {
+                        [
+                            a.left - b.left,
+                            a.top - b.top,
+                            a.width - b.width,
+                            a.height - b.height,
+                        ]
+                        .iter()
+                        .all(|d| d.abs() < 0.01)
+                    })
+            };
+            *index = (self.markup.iter())
+                .filter(|mark| mark.page == *page && same(mark))
+                .min_by_key(|mark| (mark.color != color, mark.index.abs_diff(*index)))?
+                .index;
+        }
+        Some(open)
     }
 
     /// Take it down again. `false` when it was not up, which is what lets

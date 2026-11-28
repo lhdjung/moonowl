@@ -591,12 +591,75 @@ fn a_comment_that_is_refused_stays_in_its_field() {
     );
 }
 
-/// **A comment goes onto the mark it was typed on**, while a mark before it
-/// on the page is being made again in another colour. The recoloured mark
-/// goes to the end of the page's list, so the mark the comment was opened on
-/// is no longer at the place it was.
+/// **A comment refused while the file is read again goes back to its own
+/// mark.** Another program put a highlight before it in the page's list,
+/// so the mark the comment was typed on has moved, and the card is opened
+/// on it again where it now is.
 #[test]
-fn a_comment_stays_with_its_mark_while_another_is_recoloured() {
+fn a_refused_comment_returns_to_its_mark_where_it_moved() {
+    use lopdf::{dictionary, Object};
+    let path = readable("comment-refused-moved");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("Worth a second look");
+
+    // Somebody else's highlight, first in the page's list, written before
+    // the watch has said so.
+    let mut file = lopdf::Document::load(&path).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let theirs = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 100.into(), 200.into(), 112.into()],
+        "QuadPoints" => vec![72.into(), 112.into(), 200.into(), 112.into(), 72.into(), 100.into(), 200.into(), 100.into()],
+        "C" => vec![0.5.into(), 0.75.into(), 1.into()],
+    });
+    let listed = file
+        .get_dictionary(page)
+        .unwrap()
+        .get(b"Annots")
+        .unwrap()
+        .clone();
+    let mut annots = file
+        .dereference(&listed)
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .clone();
+    annots.insert(0, Object::Reference(theirs));
+    match listed {
+        Object::Reference(list) => {
+            file.objects.insert(list, Object::Array(annots));
+        }
+        _ => file.get_dictionary_mut(page).unwrap().set("Annots", annots),
+    }
+    file.save(&path).unwrap();
+
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+enter");
+        reader.document_changed(&path);
+    });
+    assert_eq!(reader.field(".note-card-field"), "Worth a second look");
+    // Done again writes the words, onto the mark they were typed on.
+    reader.press_chord("mod+enter");
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    let noted: Vec<_> = (marks.iter())
+        .map(|mark| (mark.index, mark.note.as_str()))
+        .collect();
+    // Theirs is first in the list, and ours after it.
+    assert_eq!(noted, [(0, ""), (1, "Worth a second look")]);
+}
+
+/// **A comment goes onto the mark it was typed on**, while a mark before it
+/// on the page is being made again as another kind of mark. The restyled
+/// mark goes to the end of the page's list, so the mark the comment was
+/// opened on is no longer at the place it was.
+#[test]
+fn a_comment_stays_with_its_mark_while_another_is_restyled() {
     let path = readable("comment-moved");
     let marks = || render::open(&path).expect("reopens").markup();
     let mut reader = open(&path);
@@ -607,7 +670,7 @@ fn a_comment_stays_with_its_mark_while_another_is_recoloured() {
     assert_eq!(marks().len(), 2);
     reader.while_writing(|reader| {
         reader.click_on_page(1, (0.20, LINE));
-        reader.click_nth(".mark-swatch", 2);
+        reader.click(".mark-style[data-style='underline']");
         reader.click_on_page(1, (0.42, LINE));
         reader.click(".mark-comment");
         reader.type_text("On the second");

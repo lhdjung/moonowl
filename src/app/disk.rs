@@ -629,9 +629,7 @@ impl Viewer {
         let typing = (own || self.reloading) && self.commenting.is_some();
         let kept_mark = (self.mark_open.clone()).filter(|_| typing).map(|open| {
             let old = match open.2 {
-                MarkKey::InFile(page, index) => (self.markup.iter())
-                    .find(|mark| mark.page == page && mark.index == index)
-                    .map(|mark| (mark.quads.clone(), mark.style, mark.color.clone())),
+                MarkKey::InFile(page, index) => self.mark_seen(page, index),
                 MarkKey::Beside(_) => None,
             };
             (old, open)
@@ -649,32 +647,7 @@ impl Viewer {
         // An annotation's index is its place in a list that was just
         // rewritten: a popover or a Sign window still holding one would take
         // the wrong annotation out of the file.
-        self.mark_open = kept_mark.and_then(|(old, mut open)| {
-            if let MarkKey::InFile(page, index) = &mut open.2 {
-                let (quads, style, color) = old?;
-                let same = |mark: &crate::markup::Mark| {
-                    mark.style == style
-                        && mark.quads.len() == quads.len()
-                        && (mark.quads.iter().zip(&quads)).all(|(a, b)| {
-                            [
-                                a.left - b.left,
-                                a.top - b.top,
-                                a.width - b.width,
-                                a.height - b.height,
-                            ]
-                            .iter()
-                            .all(|d| d.abs() < 0.01)
-                        })
-                };
-                // Of two marks over the same lines, the one in the same
-                // colour, and then the one nearer its old place in the list.
-                *index = (self.markup.iter())
-                    .filter(|mark| mark.page == *page && same(mark))
-                    .min_by_key(|mark| (mark.color != color, mark.index.abs_diff(*index)))?
-                    .index;
-            }
-            Some(open)
-        });
+        self.mark_open = kept_mark.and_then(|(old, open)| self.mark_again(open, old));
         self.markup_at = None;
         self.close_asking_of_document();
         // And a Remove waiting for its second press: the row it was armed on
