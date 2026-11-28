@@ -343,3 +343,33 @@ fn a_note_is_pinned_from_a_right_click() {
     reader.settle();
     assert_eq!(notes_in(&path).len(), 1, "undo puts it back");
 }
+
+/// **A card open over a note changes that note**, even when the notes
+/// before it have gone and its place among the page's annotations has
+/// moved.
+#[test]
+fn a_note_that_has_moved_is_still_the_one_changed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-moved", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    for (at, words) in [
+        ((100.0, 100.0), "A"),
+        ((200.0, 200.0), "B"),
+        ((300.0, 300.0), "C"),
+    ] {
+        moonowl::markup::add_pinned(&path, 1, at, words, "").unwrap();
+    }
+    let notes = moonowl::render::open(&path).unwrap().notes_of(0);
+    let (a, b) = (&notes[0], &notes[1]);
+    moonowl::markup::set_pinned(&path, 1, a, "", "").unwrap();
+    // B's place is now C's, and B is the one taken out.
+    moonowl::markup::set_pinned(&path, 1, b, "", "").unwrap();
+    assert_eq!(notes_in(&path), [("C".to_string(), true)]);
+    assert_eq!(
+        moonowl::markup::set_pinned(&path, 1, b, "", ""),
+        Err("That note is no longer there.".to_string())
+    );
+}

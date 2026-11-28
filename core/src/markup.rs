@@ -408,12 +408,17 @@ pub fn add_pinned(
     })
 }
 
-/// The words of the sticky note at `index` on page `page` made `text`, or
-/// the note taken out, with its popup, when `text` is empty.
+/// The words of sticky note `note` on page `page` made `text`, or the note
+/// taken out, with its popup, when `text` is empty.
+///
+/// The note is found by its place among the page's annotations and by its
+/// rectangle, since the place moves when an annotation before it comes or
+/// goes, and a card can be open over a note while that happens. A note that
+/// has moved is looked for by its rectangle alone.
 pub fn set_pinned(
     path: &str,
     page: usize,
-    index: usize,
+    note: &crate::render::Note,
     text: &str,
     author: &str,
 ) -> Result<(), String> {
@@ -423,13 +428,31 @@ pub fn set_pinned(
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
         let gone = || "That note is no longer there.".to_string();
+        let space = Space::of(&page);
+        let annotations = page.annotations();
+        let same = |at: usize| {
+            matches!(annotations.get(at), Ok(PdfPageAnnotation::Text(ref found))
+            if found.bounds().is_ok_and(|bounds| {
+                let rect = space.down(&bounds);
+                [
+                    rect.left - note.rect.left,
+                    rect.top - note.rect.top,
+                    rect.width - note.rect.width,
+                    rect.height - note.rect.height,
+                ]
+                .iter()
+                .all(|d| d.abs() < 0.5)
+            }))
+        };
+        let index = match same(note.index) {
+            true => note.index,
+            false => (0..annotations.len())
+                .find(|&at| same(at))
+                .ok_or_else(gone)?,
+        };
         let popup = popup_of(&page, index);
         let annotations = page.annotations_mut();
-        // By index, so only a sticky note: see [`remove`].
-        let mut note = match annotations.get(index) {
-            Ok(note @ PdfPageAnnotation::Text(_)) => note,
-            _ => return Err(gone()),
-        };
+        let mut note = annotations.get(index).map_err(|_| gone())?;
         if text.is_empty() {
             annotations
                 .delete_annotation(note)

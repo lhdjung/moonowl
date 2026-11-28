@@ -628,7 +628,7 @@ impl Viewer {
                     crate::markup::add_pinned(path, page, at, &text, &author)
                 }
                 Pinning::Kept { page, note } => {
-                    crate::markup::set_pinned(path, page, note.index, &text, &author)
+                    crate::markup::set_pinned(path, page, &note, &text, &author)
                 }
             },
             move |viewer, written| {
