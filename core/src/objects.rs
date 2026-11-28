@@ -527,8 +527,6 @@ enum Ask {
     /// [`report`], which the other process reads both files for and writes
     /// itself.
     Report(Box<crate::report::Asked>),
-    /// [`encrypt`] under this password, followed by the document.
-    Encrypt(String),
     /// [`copy`] of the document at `from`, which the other process reads
     /// from the disk itself, and writes to `to`, over nothing with `new`.
     Copy {
@@ -563,7 +561,7 @@ impl Ask {
             Ask::Report(asked) => Some(&asked.to),
             Ask::Copy { to, .. } => Some(to),
             Ask::Figure(asked) => Some(&asked.to),
-            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) | Ask::Encrypt(_) => None,
+            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) => None,
         }
     }
 }
@@ -738,12 +736,9 @@ fn apart_with(
     let deadline = patience + std::time::Duration::from_secs((size >> 20) as u64);
     // The work makes a document smaller, or appends a little to one, so
     // a document twice what was sent is nonsense. A picture's page holds
-    // at most its pixels, three bytes each. An encrypted copy cannot keep
-    // the compressed object streams, so its objects are written out one
-    // by one, which a book of tagged text can make several times larger.
+    // at most its pixels, three bytes each.
     let most = match ask {
         Ask::Picture(pixels) => (*pixels as usize).saturating_mul(3),
-        Ask::Encrypt(_) => 8 * size,
         _ => 2 * size,
     } + (16 << 20);
     let (answered, heard) = std::sync::mpsc::channel();
@@ -860,12 +855,6 @@ pub fn serve() -> std::io::Result<()> {
             Some(bytes) => (Answer::Made, bytes),
             None => (Answer::Declined, Vec::new()),
         },
-        Ask::Encrypt(password) => {
-            match encrypt_here(&receive(&mut input, usize::MAX)?, &password) {
-                Some(bytes) => (Answer::Made, bytes),
-                None => (Answer::Declined, Vec::new()),
-            }
-        }
         Ask::Attachment(asked) => (attachment_here(&asked), Vec::new()),
         Ask::Flatten { from, to } => {
             let made = crate::export::flatten_at(&from, |bytes, work| {
@@ -935,20 +924,8 @@ pub fn picture(png: &[u8], pixels: u64) -> Result<Vec<u8>, Why> {
 }
 
 /// The document in `bytes` encrypted under `password` with AES-256, as
-/// the standard security handler's revision 6 does it, in the other
-/// process. The password opens it and allows everything. Done in this
-/// process, a document over [`LIMIT`] is refused as too large.
-pub fn encrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, Why> {
-    match apart(&Ask::Encrypt(password.into()), &[bytes]) {
-        Some(Some((Answer::Made, bytes))) => Ok(bytes),
-        Some(Some(_)) => Err(Why::Unreadable),
-        Some(None) => Err(Why::Stopped),
-        None if bytes.len() > LIMIT => Err(Why::TooLarge),
-        None => encrypt_here(bytes, password).ok_or(Why::Unreadable),
-    }
-}
-
-/// [`encrypt`], done here.
+/// the standard security handler's revision 6 does it. The password opens
+/// it and allows everything.
 fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
     use lopdf::{EncryptionState, EncryptionVersion, Permissions};
@@ -1117,8 +1094,9 @@ pub fn copy(
 pub(crate) enum Lopdf {
     /// In this process, with no limit, since this is the other process.
     Here,
-    /// In the other process where there is one, through [`rework`] and
-    /// [`encrypt`].
+    /// In the other process where there is one, through [`rework`]. A
+    /// copy with a password is encrypted here, up to [`LIMIT`], since a
+    /// copy goes to the other process whole where there is one.
     Apart,
 }
 
@@ -1136,7 +1114,10 @@ impl Lopdf {
     pub(crate) fn encrypt(self, bytes: &[u8], password: &str) -> Result<Vec<u8>, Why> {
         match self {
             Lopdf::Here => encrypt_here(bytes, password).ok_or(Why::Unreadable),
-            Lopdf::Apart => encrypt(bytes, password),
+            // The copy itself is made in the other process where there is
+            // one (`copy`), so this is the app's own process.
+            Lopdf::Apart if bytes.len() > LIMIT => Err(Why::TooLarge),
+            Lopdf::Apart => encrypt_here(bytes, password).ok_or(Why::Unreadable),
         }
     }
 }
