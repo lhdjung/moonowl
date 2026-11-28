@@ -552,7 +552,7 @@ fn reorder(bytes: Vec<u8>, order: &[usize]) -> Result<Vec<u8>, String> {
         now.insert(to, page);
     }
     let saved = match moved {
-        true => save_raw(bindings, document),
+        true => save_raw(bindings, document, 0),
         false => Err("The pages could not be put in order.".into()),
     };
     unsafe { bindings.FPDF_CloseDocument(document) };
@@ -828,10 +828,12 @@ fn load_source(
     made().map_err(|e| format!("{name} could not be made into a page: {e}"))
 }
 
-/// `FPDF_SaveAsCopy` into memory, with no flags: what `save_to_bytes` does.
+/// `FPDF_SaveAsCopy` into memory. With `flags` 0 this is what
+/// `save_to_bytes` does.
 pub(crate) fn save_raw(
     bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
     document: pdfium_render::prelude::FPDF_DOCUMENT,
+    flags: u32,
 ) -> Result<Vec<u8>, String> {
     #[repr(C)]
     struct Sink {
@@ -857,7 +859,7 @@ pub(crate) fn save_raw(
         },
         bytes: Vec::new(),
     };
-    let saved = unsafe { bindings.FPDF_SaveAsCopy(document, &mut sink.write, 0) };
+    let saved = unsafe { bindings.FPDF_SaveAsCopy(document, &mut sink.write, flags as _) };
     if bindings.is_true(saved) {
         Ok(sink.bytes)
     } else {

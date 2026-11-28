@@ -318,3 +318,23 @@ fn a_file_that_is_not_a_pdf_is_said_plainly() {
     assert_eq!(said, format!("{name} is not a PDF, or it is damaged."));
     let _ = std::fs::remove_file(&path);
 }
+
+/// **An unlocked copy opens with no password**, and is not encrypted at
+/// all: a document under an owner password alone loses its restrictions
+/// too.
+#[test]
+fn an_unlocked_copy_opens_without_a_password() {
+    let dir = std::env::temp_dir().join(format!("moonowl-unlocked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (from, password) in [
+        (fixture::locked_pdf(), Some(LOCKED_PASSWORD)),
+        (fixture::restricted_pdf(), None),
+    ] {
+        let document = moonowl::render::open_with(&from, password).unwrap();
+        let to = dir.join("unlocked.pdf").to_string_lossy().into_owned();
+        moonowl::export::unlocked(&*document, &to).expect("an unlocked copy");
+        let copy = moonowl::render::open(&to).expect("the copy opens with no password");
+        assert_eq!(copy.pages(), 3);
+        assert!(!copy.encrypted(), "{from}: the copy is not encrypted");
+    }
+}

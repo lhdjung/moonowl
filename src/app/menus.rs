@@ -23,6 +23,9 @@ pub(super) struct DocumentFacts {
     bookmark: String,
     /// Whether the document has any highlights to export.
     highlighted: bool,
+    /// Whether the document is encrypted, so that an unlocked copy is
+    /// offered.
+    encrypted: bool,
     /// The job running that the menu offers to stop, if there is one.
     stopping: Option<Stoppable>,
 }
@@ -39,6 +42,7 @@ impl DocumentFacts {
                 None => "Bookmark this page".to_string(),
             },
             highlighted: held.has_highlights(),
+            encrypted: held.document.encrypted(),
             stopping: held.stoppable.as_ref().map(|(job, _)| *job),
         }
     }
@@ -63,6 +67,7 @@ pub(super) fn document_items(
         marked,
         bookmark,
         highlighted,
+        encrypted,
         stopping,
     } = facts.clone();
     let recognising = stopping == Some(Stoppable::Recognising);
@@ -251,6 +256,15 @@ pub(super) fn document_items(
                             title: "A copy without highlights, notes or comments. Links, form fields and signatures stay.",
                             onclick: move |_| viewer.write().save_clean(),
                             "Clean copy"
+                        }
+                        if encrypted {
+                            button {
+                                class: "chip action menu-export-format",
+                                "data-item": "save-unlocked",
+                                title: "A copy that opens without a password and has no restrictions",
+                                onclick: move |_| viewer.write().save_unlocked(),
+                                "Unlocked copy"
+                            }
                         }
                         if highlighted {
                             button {

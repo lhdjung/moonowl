@@ -472,6 +472,8 @@ pub enum Choosing {
     SaveFlattened,
     /// Where a copy without highlights, notes and comments is saved.
     SaveClean,
+    /// Where a copy of an encrypted document without its password is saved.
+    SaveUnlocked,
     /// Where a copy with the text of its scanned pages recognised is saved.
     SaveRecognised,
     /// Where the file the document carries in this place, with this name,

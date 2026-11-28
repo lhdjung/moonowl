@@ -47,6 +47,7 @@ impl Viewer {
             Choosing::SaveText => self.write_text(first),
             Choosing::SaveFlattened => self.write_flattened(first),
             Choosing::SaveClean => self.write_clean(first),
+            Choosing::SaveUnlocked => self.write_unlocked(first),
             Choosing::SaveRecognised => self.write_recognised(first),
             Choosing::SaveAttachment(carried, name) => self.write_attachment(carried, &name, first),
             Choosing::AddFiles => self.take_files(paths),
@@ -166,6 +167,39 @@ impl Viewer {
         }
         let suggested = crate::arrange::beside(self.document.path(), "clean");
         self.choose.ask(Choosing::SaveClean, Some(suggested));
+    }
+
+    /// The Document menu's "Unlocked copy", offered for an encrypted
+    /// document: where to save a copy with no password.
+    pub fn save_unlocked(&mut self) {
+        self.close_menu();
+        if self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        let suggested = crate::arrange::beside(self.document.path(), "unlocked");
+        self.choose.ask(Choosing::SaveUnlocked, Some(suggested));
+    }
+
+    /// The unlocked copy written to `to`, on a thread. See
+    /// [`crate::export::unlocked`].
+    fn write_unlocked(&mut self, to: String) {
+        let document = self.document.clone();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::export::unlocked(&*document, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.offer_open(
+                        format!("Saved a copy without a password as {name}."),
+                        to.clone(),
+                    );
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
     }
 
     /// The clean copy written to `to`, on a thread. See

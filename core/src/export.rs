@@ -146,6 +146,35 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
     })
 }
 
+/// A copy of an encrypted document with no password and none of its
+/// restrictions, written to `to`. pdfium saves it with
+/// `FPDF_REMOVE_SECURITY`, which writes the streams and strings decrypted
+/// and leaves out the encryption dictionary.
+///
+/// The copy is read from the file, with the password the document was
+/// opened with. pdfium's lock is held while it loads and saves.
+pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+    // ponytail: the save holds pdfium's lock, a second on a large book; move
+    // it into the helper process as `flattened` is if that is felt.
+    const FPDF_REMOVE_SECURITY: u32 = 3;
+    let name = crate::store::file_name(document.path());
+    let bytes = std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?;
+    let saved = {
+        let _library = crate::pdfium::library();
+        let bindings = crate::pdfium::pdfium()?.bindings();
+        let copy = unsafe { bindings.FPDF_LoadMemDocument64(&bytes, document.password()) };
+        if copy.is_null() {
+            return Err(format!("{name} could not be read."));
+        }
+        let saved = crate::arrange::save_raw(bindings, copy, FPDF_REMOVE_SECURITY);
+        unsafe { bindings.FPDF_CloseDocument(copy) };
+        saved
+    };
+    let saved = saved.map_err(|_| "The unlocked copy could not be made.".to_string())?;
+    crate::atomic_write(std::path::Path::new(to), &saved)
+}
+
 /// The bytes of [`flattened`]'s copy of the document at `path`, made in
 /// this process with `rework` for lopdf's part. pdfium's lock is taken for one page at a
 /// time, so the pages being drawn for the window go between them. Loading
