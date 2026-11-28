@@ -5967,6 +5967,14 @@ impl Viewer {
     /// The selection, when it is short enough to look up: three words at
     /// most, on one line.
     pub fn word_to_look_up(&self) -> Option<String> {
+        // This is asked on every frame the popover is up. Three words span
+        // two pages at most, and only text already read is used, so a long
+        // selection is never read again here, and nothing waits for the
+        // renderer.
+        let mut pages = self.selection?.pages();
+        if pages.clone().count() > 2 || pages.any(|page| self.text_reading(page, false).is_none()) {
+            return None;
+        }
         let text = self.selected_as(true);
         let text = text.trim();
         let short = !text.is_empty() && text.split_whitespace().count() <= 3 && text.len() <= 60;
