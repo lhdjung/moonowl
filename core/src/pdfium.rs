@@ -811,6 +811,12 @@ impl PageSource for Document {
                     .or_else(|| annotation.creation_date())
                     .map(|date| crate::markup::when(&date))
                     .unwrap_or_default(),
+                // As a mark's: the modification date where the creation date
+                // is missing or cannot be read.
+                made: [annotation.creation_date(), annotation.modification_date()]
+                    .into_iter()
+                    .flatten()
+                    .find_map(|raw| crate::markup::shown_date(&raw)),
                 colour: crate::markup::style_of(&annotation)
                     .and_then(|_| crate::markup::colour_of(&page, at)),
                 marked: crate::markup::style_of(&annotation).is_some(),

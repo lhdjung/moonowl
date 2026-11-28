@@ -244,6 +244,39 @@ fn the_export_takes_the_notes_too() {
     assert!(!std::path::Path::new(&to).exists());
 }
 
+/// **A note's date is written as a highlight's is**, for a program to
+/// read: RFC 3339, not words.
+#[test]
+fn the_json_export_dates_a_note_as_a_highlight() {
+    let made = chrono::DateTime::parse_from_rfc3339("2026-09-28T21:09:00+02:00").unwrap();
+    let note = moonowl::render::Note {
+        rect: moonowl::render::Rect {
+            left: 0.0,
+            top: 0.0,
+            width: 10.0,
+            height: 10.0,
+        },
+        icon: true,
+        by: "A Reader".into(),
+        when: "28 Sep 2026, 21:09".into(),
+        made: Some(made),
+        colour: None,
+        marked: false,
+        text: "Check this.".into(),
+        index: 0,
+        pinned: true,
+    };
+    let written = highlights_as(
+        HighlightFormat::Json,
+        "Title",
+        "a.pdf",
+        &[],
+        &[(note, 1, "1".into())],
+    );
+    let read: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(read["notes"][0]["created"], "2026-09-28T21:09:00+02:00");
+}
+
 /// A page saved as a picture is the page at 300 dpi, in its own colours.
 #[test]
 fn a_page_is_saved_as_a_picture_from_the_document_menu() {

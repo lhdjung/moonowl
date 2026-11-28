@@ -8153,6 +8153,7 @@ pub fn Reader(
                     icon: false,
                     by: held.author(),
                     when: String::new(),
+                    made: None,
                     colour: None,
                     marked: true,
                     text: draft.clone(),

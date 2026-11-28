@@ -1990,7 +1990,7 @@ pub fn highlights_as(
                     "page": page,
                     "label": label,
                     "author": note.by,
-                    "when": note.when,
+                    "created": note.made.map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
                     "text": note.text,
                 })
             })
