@@ -395,6 +395,41 @@ fn a_copy_with_a_password_opens_only_with_it() {
     }
 }
 
+/// **A copy with a password keeps the document's other extensions**, and
+/// a higher level of Adobe's, wherever the catalog keeps them.
+#[test]
+fn a_copy_with_a_password_keeps_other_extensions() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-extensions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = dir.join("extended.pdf");
+    let mut file = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let extensions = file.add_object(dictionary! {
+        "ADBE" => dictionary! { "BaseVersion" => Object::Name(b"1.7".to_vec()), "ExtensionLevel" => 11 },
+        "ISO_" => dictionary! { "BaseVersion" => Object::Name(b"2.0".to_vec()), "ExtensionLevel" => 32001 },
+    });
+    file.catalog_mut().unwrap().set("Extensions", extensions);
+    file.save(&from).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    let document = moonowl::render::open(&from).unwrap();
+    let to = dir
+        .join("extended-protected.pdf")
+        .to_string_lossy()
+        .into_owned();
+    moonowl::export::protected(&*document, "sesame", &to).unwrap();
+    let file = lopdf::Document::load_with_password(&to, "sesame").unwrap();
+    let extensions = file
+        .catalog()
+        .unwrap()
+        .get_deref(b"Extensions", &file)
+        .unwrap();
+    let extensions = extensions.as_dict().unwrap();
+    assert!(extensions.has(b"ISO_"));
+    let level = (extensions.get_deref(b"ADBE", &file))
+        .and_then(|adbe| adbe.as_dict()?.get(b"ExtensionLevel")?.as_i64());
+    assert_eq!(level.ok(), Some(11));
+}
+
 /// **The password is typed twice** in the window, and a copy is saved
 /// only when the two are the same.
 #[test]
