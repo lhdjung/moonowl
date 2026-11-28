@@ -633,9 +633,11 @@ impl Viewer {
             },
             move |viewer, written| {
                 let Err(refused) = written else { return };
+                let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
                 if !words.is_empty() && viewer.commenting.is_none() {
                     viewer.pinning = Some(pinning);
+                    viewer.refused_comment = (!for_now).then(|| words.clone());
                     viewer.commenting = Some(words);
                     viewer
                         .notice

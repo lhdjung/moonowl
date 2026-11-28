@@ -510,3 +510,34 @@ fn highlights_removed_together_take_their_replies() {
     let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
     assert_eq!(said, ["Check this against the second edition."]);
 }
+
+/// **A note refused for good does not keep the window from closing.** Its
+/// words stay in the card, and written again they would be refused again.
+#[cfg(unix)]
+#[test]
+fn a_note_refused_for_good_lets_the_window_close() {
+    use moonowl::app::Ask;
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-refused", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("locked");
+    reader.click(".note-card-done");
+    reader.settle();
+    let notice = reader.state().notice;
+    reader.press_chord("mod+w");
+    reader.settle();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("unlocked");
+    assert!(
+        notice.ends_with("Your words are still in the field."),
+        "{notice}"
+    );
+    assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
+}
