@@ -1187,10 +1187,25 @@ impl PageSource for Document {
                 }
                 if seen == at {
                     taken = object.as_image_object().map(|picture| {
-                        picture.get_processed_bitmap(document).map(|bitmap| {
-                            let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
-                            (bitmap.as_rgba_bytes(), width, height)
-                        })
+                        // pdfium draws the picture turned as it is on the
+                        // page, and pdfium-render scales what it drew to
+                        // the size asked for along the page's axes. A
+                        // picture turned a quarter is asked for turned, or
+                        // it would come out stretched.
+                        let (width, height) = (picture.width()?, picture.height()?);
+                        let turned = (picture.matrix())
+                            .is_ok_and(|m| m.b().abs() + m.c().abs() > m.a().abs() + m.d().abs());
+                        let (width, height) = match turned {
+                            true => (height, width),
+                            false => (width, height),
+                        };
+                        (picture.get_processed_bitmap_with_size(document, width, height)).map(
+                            |bitmap| {
+                                let (width, height) =
+                                    (bitmap.width() as u32, bitmap.height() as u32);
+                                (bitmap.as_rgba_bytes(), width, height)
+                            },
+                        )
                     });
                 }
                 seen += 1;

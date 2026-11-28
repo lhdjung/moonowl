@@ -916,7 +916,7 @@ fn a_right_click_on_a_picture_saves_it() {
     assert!(reader.harness.query("[data-item=save-figure]").is_none());
 }
 
-/// **A picture turned a quarter turn is saved too**, as it is stored.
+/// **A picture turned a quarter turn is saved too**, as it is seen.
 #[test]
 fn a_turned_picture_is_saved() {
     let (dir, _) = draft_in("turned");
@@ -927,6 +927,14 @@ fn a_turned_picture_is_saved() {
     let (pixels, width, height) = document.picture_aside(0, 0).expect("the picture is read");
     assert_eq!((width, height), (1000, 1000));
     assert_eq!(pixels.len(), 1000 * 1000 * 4);
+    // A picture twice as wide as it is high, turned a quarter, is saved
+    // twice as high as it is wide, as it is seen, and not stretched.
+    let from = dir.join("turned-wide.pdf");
+    let content = b"q 0 200 -100 0 100 0 cm /Im0 Do Q";
+    picture_pdf_sized(&from, content, (1000, 500));
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    let (_, width, height) = document.picture_aside(0, 0).expect("the picture is read");
+    assert_eq!((width, height), (500, 1000));
 }
 
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
@@ -937,13 +945,18 @@ fn large_picture_pdf(path: &std::path::Path) {
 
 /// [`large_picture_pdf`], with the picture drawn by `content`.
 fn picture_pdf(path: &std::path::Path, content: &[u8]) {
+    picture_pdf_sized(path, content, (1000, 1000));
+}
+
+/// [`picture_pdf`], with a picture of `size` pixels.
+fn picture_pdf_sized(path: &std::path::Path, content: &[u8], size: (u32, u32)) {
     use lopdf::{dictionary, Object, Stream};
     let mut state = 1u64;
-    let pixels: Vec<u8> = (0..1000 * 1000)
+    let pixels: Vec<u8> = (0..size.0 * size.1)
         .flat_map(|at| {
             state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
             let grain = (state >> 60) as u8;
-            let (x, y) = ((at % 1000) as u32, (at / 1000) as u32);
+            let (x, y) = (at % size.0, at / size.0);
             [
                 (x / 4) as u8 / 2 + grain,
                 (y / 4) as u8 / 2 + grain,
@@ -954,7 +967,7 @@ fn picture_pdf(path: &std::path::Path, content: &[u8]) {
     let mut document = lopdf::Document::with_version("1.7");
     let mut picture = Stream::new(
         dictionary! {
-            "Type" => "XObject", "Subtype" => "Image", "Width" => 1000, "Height" => 1000,
+            "Type" => "XObject", "Subtype" => "Image", "Width" => size.0, "Height" => size.1,
             "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
         },
         pixels,
