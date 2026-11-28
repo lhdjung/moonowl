@@ -22,6 +22,9 @@ if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
 New-Item -ItemType Directory -Force licenses | Out-Null
 Checked cargo about generate --locked about.hbs -o licenses/rust-crates.txt
 Checked cargo build --release -p moonowl
+# An installer an earlier version left would be run instead of the one
+# built now, since each carries its version in its name.
+Remove-Item target\release\*-setup.exe -ErrorAction SilentlyContinue
 Checked cargo packager --release --formats nsis
 
 # SmartScreen will warn, since the installer is not signed: choose "More info", then "Run anyway".
