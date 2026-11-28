@@ -296,7 +296,7 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
     if std::path::Path::new(out).exists() {
         return Err(format!("{out} already exists."));
     }
-    match markup::copy_without(input, out, leaving)? {
+    match markup::copy_without(input, out, leaving, true)? {
         0 => Err(format!(
             "{input} has nothing of that kind to take out, so no copy was saved."
         )),

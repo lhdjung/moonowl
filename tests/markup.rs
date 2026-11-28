@@ -3347,7 +3347,7 @@ fn a_copy_leaves_out_highlights_and_notes() {
         notes: true,
     };
     assert_eq!(
-        markup::copy_without(&notes, &at("notes.pdf"), only_notes),
+        markup::copy_without(&notes, &at("notes.pdf"), only_notes, true),
         Ok(1)
     );
     assert_eq!(
@@ -3356,7 +3356,7 @@ fn a_copy_leaves_out_highlights_and_notes() {
     );
 
     assert_eq!(
-        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL),
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true),
         Ok(2)
     );
     assert_eq!(subtypes(&at("all.pdf")), ["Square", "Link"]);
@@ -3387,13 +3387,18 @@ fn a_copy_leaves_out_highlights_and_notes() {
     assert!(!said(&at("all.pdf")).iter().any(|s| s == comment));
     assert!(!said(&at("all.pdf")).iter().any(|s| s == "A Reader"));
 
-    // Nothing is written over, and nothing is written when there is nothing
-    // to leave out.
-    assert!(markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL).is_err());
+    // Nothing is written over when that is asked, and nothing is written
+    // when there is nothing to leave out.
+    assert!(markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true).is_err());
+    // Unless it is asked to, as after the save dialog asked about it.
+    assert_eq!(
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, false),
+        Ok(2)
+    );
     let plain = at("plain.pdf");
     moonowl::fixture::draft(std::path::Path::new(&plain), 2);
     assert_eq!(
-        markup::copy_without(&plain, &at("plain-copy.pdf"), markup::Leaving::ALL),
+        markup::copy_without(&plain, &at("plain-copy.pdf"), markup::Leaving::ALL, true),
         Ok(0)
     );
     assert!(!dir.join("plain-copy.pdf").exists());
@@ -3415,7 +3420,7 @@ fn a_signed_document_has_no_clean_copy() {
     markup::add(&path, &[(1, quads)], "#ffd60a", "Moonowl").expect("the mark is appended");
 
     let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
-    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL).unwrap_err();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap_err();
     assert!(refused.contains("signed"), "{refused}");
     assert!(!std::path::Path::new(&copy).exists());
 }

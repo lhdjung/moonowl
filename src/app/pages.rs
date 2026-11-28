@@ -369,7 +369,7 @@ impl Viewer {
         self.on_thread_without_document(
             {
                 let to = to.clone();
-                move || crate::markup::copy_without(&from, &to, crate::markup::Leaving::ALL)
+                move || crate::markup::copy_without(&from, &to, crate::markup::Leaving::ALL, false)
             },
             move |viewer, saved| {
                 viewer.notice = match saved {

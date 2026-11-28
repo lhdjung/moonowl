@@ -1154,7 +1154,7 @@ impl Leaving {
 /// them. Links, form fields, drawn and typed signatures and every other kind
 /// of annotation stay, and the document itself is not changed. Answers how
 /// many annotations were left out, not counting popups. When there are none,
-/// nothing is written.
+/// nothing is written. With `new`, a file at `to` is never written over.
 ///
 /// The copy is for sharing, so nothing that was left out may remain in the
 /// file. A document is usually changed by appending to it, which would keep
@@ -1162,7 +1162,7 @@ impl Leaving {
 /// written whole: a signed document is refused, since only appending keeps
 /// its signature, and Adobe's usage rights are taken out, since their
 /// signature no longer holds.
-pub fn copy_without(from: &str, to: &str, leaving: Leaving) -> Result<usize, String> {
+pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result<usize, String> {
     let bytes = whole_document(from)?;
     let rights = usage_rights(&bytes);
     let mut count = 0;
@@ -1199,7 +1199,10 @@ pub fn copy_without(from: &str, to: &str, leaving: Leaving) -> Result<usize, Str
         }
         false => bytes,
     };
-    crate::config::atomic_write_new(std::path::Path::new(to), &written)?;
+    match new {
+        true => crate::config::atomic_write_new(std::path::Path::new(to), &written)?,
+        false => crate::atomic_write(std::path::Path::new(to), &written)?,
+    }
     Ok(count)
 }
 
