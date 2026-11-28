@@ -663,10 +663,18 @@ impl Viewer {
     /// then, so that a press elsewhere does not go on to put the mark away
     /// under it. The comment is saved when that write lands. Words whose
     /// write is refused are put back into the field ([`Viewer::note_markup`]).
+    /// Words refused for good are not written again: the reader was told,
+    /// and had the field open to copy them, so the field is put away.
     pub fn save_comment(&mut self) -> bool {
         let Some(typed) = &self.commenting else {
             return true;
         };
+        if self.refused_comment.take().as_ref() == Some(typed) {
+            self.commenting = None;
+            self.pinning = None;
+            self.mark_open = None;
+            return true;
+        }
         let note = typed.trim().to_string();
         // A sticky note's words go into the note.
         if let Some(pinning) = self.pinning.clone() {

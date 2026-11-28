@@ -1155,6 +1155,7 @@ impl Viewer {
         self.markup_at = None;
         self.mark_open = None;
         self.commenting = None;
+        self.refused_comment = None;
         self.comment_menu = false;
         self.arming = None;
         self.signing = None;

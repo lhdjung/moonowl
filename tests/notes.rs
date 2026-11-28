@@ -603,3 +603,35 @@ fn a_note_edited_changes_its_rich_text() {
         "{now}"
     );
 }
+
+/// **A note refused for good can be put away.** Done shows its words again
+/// with the reason; Escape then puts the card away rather than writing
+/// the same words again, to be refused again.
+#[cfg(unix)]
+#[test]
+fn a_note_refused_for_good_can_be_put_away() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-put-away", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("locked");
+    reader.click(".note-card-done");
+    reader.settle();
+    let shown = reader.harness.query(".note-card").is_some();
+    reader.press("Escape");
+    reader.settle();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("unlocked");
+    assert!(shown, "the words are shown again");
+    assert!(
+        reader.harness.query(".note-card").is_none(),
+        "{}",
+        reader.state().notice
+    );
+}
