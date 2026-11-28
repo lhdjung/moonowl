@@ -12,7 +12,7 @@ command -v cargo-about >/dev/null 2>&1 || cargo install cargo-about --version 0.
 # The crates' licence notices, which the bundle ships.
 mkdir -p licenses
 cargo about generate --locked about.hbs -o licenses/rust-crates.txt
-cargo build --release
+cargo build --release -p moonowl
 
 case "$(uname -s)" in
 Darwin)

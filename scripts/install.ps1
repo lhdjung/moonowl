@@ -21,7 +21,7 @@ if (-not (Get-Command cargo-about -ErrorAction SilentlyContinue)) {
 # The crates' licence notices, which the bundle ships.
 New-Item -ItemType Directory -Force licenses | Out-Null
 Checked cargo about generate --locked about.hbs -o licenses/rust-crates.txt
-Checked cargo build --release
+Checked cargo build --release -p moonowl
 Checked cargo packager --release --formats nsis
 
 # SmartScreen will warn, since the installer is not signed: choose "More info", then "Run anyway".
