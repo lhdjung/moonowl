@@ -46,7 +46,14 @@ Usage:
 No command writes over an existing file.";
 
 fn main() -> ExitCode {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let Ok(args) = std::env::args_os()
+        .skip(1)
+        .map(|arg| arg.into_string())
+        .collect::<Result<Vec<String>, _>>()
+    else {
+        eprintln!("moonowl: a file name is not valid Unicode, which this tool cannot read.");
+        return ExitCode::from(2);
+    };
     // The reader runs lopdf's work in a second copy of its own executable,
     // and so does this tool.
     if args.first().map(String::as_str) == Some(objects::APART) {
@@ -468,7 +475,8 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
 }
 
 /// The PDFs `path` names: the file itself, or every PDF directly in a
-/// folder, in order of name.
+/// folder, in order of name. A file whose name is not valid Unicode is
+/// passed over, and said.
 fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
     let folder = std::path::Path::new(path);
     if !folder.is_dir() {
@@ -486,7 +494,16 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
         .filter(|file| {
             !(file.file_name()).is_some_and(|name| name.to_string_lossy().starts_with('.'))
         })
-        .map(|file| file.to_string_lossy().into_owned())
+        .filter_map(|file| match file.to_str() {
+            Some(name) => Some(name.to_string()),
+            None => {
+                eprintln!(
+                    "moonowl: passing over {}, whose name is not valid Unicode.",
+                    file.display()
+                );
+                None
+            }
+        })
         .collect();
     found.sort();
     if found.is_empty() {
