@@ -34,10 +34,11 @@ clean split, though, and it is worth holding on to:
 | **Platform glue** | the bits that are AppKit / Win32 | `dock.rs`, `openfiles.rs`, `tabs.rs`, `print.rs` |
 | **Test rig** | the whole UI driven headlessly | `harness.rs`, `fixture.rs`, `stats.rs`, `tests/` |
 
-The layers also decide which crate a file is in. The document engine,
-document writing, persistence, `emit.rs`, `fixture.rs` and `stats.rs` are
-`moonowl-core`, in `core/src/`, which has no interface crate in it. Everything
-else is the app, in `src/`. The app re-exports each core module under its own
+The layers mostly decide which crate a file is in. The document engine
+except `page.rs` and `gpu.rs`, which draw through the interface's GPU,
+document writing, persistence, `watch.rs`, `emit.rs`, `fixture.rs` and
+`stats.rs` are `moonowl-core`, in `core/src/`, which has no interface crate
+in it. Everything else is the app, in `src/`. The app re-exports each core module under its own
 name, so `crate::layout` reads the same in both, and `cargo test -p
 moonowl-core` runs the core's unit tests in seconds without building the
 interface.
