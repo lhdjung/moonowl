@@ -150,19 +150,32 @@ fn recognise_on(
     let mut pages: Vec<(usize, Vec<crate::render::Cell>, crate::layout::Size)> = Vec::new();
     let mut failures: std::collections::BTreeMap<usize, String> = Default::default();
     let missing = AtomicBool::new(false);
+    // The pages a part has failed on, whose other parts are then not read.
+    let failed = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let gave_up = |page: usize| {
+        let failed = failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.contains(&page)
+    };
     let (give, take) = std::sync::mpsc::sync_channel::<Job>(0);
     let take = std::sync::Mutex::new(take);
     std::thread::scope(|scope| -> Result<(), String> {
         let (answer, answers) = std::sync::mpsc::channel::<Read>();
         for _ in 0..threads.max(1) {
-            let (take, answer, engine, halted, missing) =
-                (&take, answer.clone(), &engine, &halted, &missing);
+            let (take, answer, engine, halted, missing, failed, gave_up) = (
+                &take,
+                answer.clone(),
+                &engine,
+                &halted,
+                &missing,
+                &failed,
+                &gave_up,
+            );
             scope.spawn(move || loop {
                 let job = take.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok(job) = job else {
                     break;
                 };
-                if halted().is_err() || missing.load(Ordering::Relaxed) {
+                if halted().is_err() || missing.load(Ordering::Relaxed) || gave_up(job.page) {
                     continue;
                 }
                 // A thread that ended here would leave the pages still to
@@ -171,8 +184,12 @@ fn recognise_on(
                     engine(&job.grey, job.width, job.height, job.dpi, stop)
                 }))
                 .unwrap_or_else(|_| Err("The text on the page could not be recognised.".into()));
-                if words.as_ref().is_err_and(|said| engine_missing(said)) {
-                    missing.store(true, Ordering::Relaxed);
+                if let Err(said) = &words {
+                    missing.fetch_or(engine_missing(said), Ordering::Relaxed);
+                    failed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(job.page);
                 }
                 let _ = answer.send(Read {
                     page: job.page,
@@ -230,6 +247,9 @@ fn recognise_on(
                 pages.push((index, letters, size));
                 for (order, part) in parts.into_iter().enumerate() {
                     halted()?;
+                    if gave_up(index) {
+                        continue 'pages;
+                    }
                     let (across, down) = (part.width * size.width, part.height * size.height);
                     let scale = (DPI / 72.0).min((MOST_PIXELS / (across * down)).sqrt());
                     let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
