@@ -1163,7 +1163,11 @@ impl PageSource for Document {
             .document
             .as_ref()
             .ok_or("That document has been closed.")?;
-        let page = (document.pages().get(index as i32)).map_err(|e| e.to_string())?;
+        let mut page = (document.pages().get(index as i32)).map_err(|e| e.to_string())?;
+        // pdfium-render reads a picture by changing where it sits on the page
+        // and putting it back. Left automatic, each change would rewrite the
+        // page's content in the document being read.
+        page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
         let objects = page.objects();
         let mut seen = 0;
         let mut taken = None;
