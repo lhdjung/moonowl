@@ -460,6 +460,8 @@ enum Ask {
     /// [`report`], which the other process reads both files for and writes
     /// itself.
     Report(Box<crate::report::Asked>),
+    /// [`encrypt`] under this password, followed by the document.
+    Encrypt(String),
 }
 
 impl Ask {
@@ -469,7 +471,7 @@ impl Ask {
             Ask::Attachment(asked) => Some(&asked.to),
             Ask::Flatten { to, .. } => Some(to),
             Ask::Report(asked) => Some(&asked.to),
-            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) => None,
+            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) | Ask::Encrypt(_) => None,
         }
     }
 }
@@ -757,6 +759,12 @@ pub fn serve() -> std::io::Result<()> {
             Some(bytes) => (Answer::Made, bytes),
             None => (Answer::Declined, Vec::new()),
         },
+        Ask::Encrypt(password) => {
+            match encrypt_here(&receive(&mut input, usize::MAX)?, &password) {
+                Some(bytes) => (Answer::Made, bytes),
+                None => (Answer::Declined, Vec::new()),
+            }
+        }
         Ask::Attachment(asked) => (attachment_here(&asked), Vec::new()),
         Ask::Flatten { from, to } => {
             let made = crate::export::flatten_at(&from, |bytes, work| {
@@ -798,6 +806,58 @@ pub fn picture(png: &[u8], pixels: u64) -> Result<Vec<u8>, Why> {
         None if pixels.saturating_mul(4) > LIMIT as u64 => Err(Why::TooLarge),
         None => crate::arrange::picture_pdf(png).ok_or(Why::Unreadable),
     }
+}
+
+/// The document in `bytes` encrypted under `password` with AES-256, as
+/// the standard security handler's revision 6 does it, in the other
+/// process. The password opens it and allows everything. Done in this
+/// process, a document over [`LIMIT`] is refused as too large.
+pub fn encrypt(bytes: &[u8], password: &str) -> Result<Vec<u8>, Why> {
+    match apart(&Ask::Encrypt(password.into()), &[bytes]) {
+        Some(Some((Answer::Made, bytes))) => Ok(bytes),
+        Some(Some(_)) => Err(Why::Unreadable),
+        Some(None) => Err(Why::Stopped),
+        None if bytes.len() > LIMIT => Err(Why::TooLarge),
+        None => encrypt_here(bytes, password).ok_or(Why::Unreadable),
+    }
+}
+
+/// [`encrypt`], done here.
+fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
+    use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+    use lopdf::{EncryptionState, EncryptionVersion, Permissions};
+    let mut document = Document::load_mem(bytes).ok()?;
+    if document.is_encrypted() {
+        return None;
+    }
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).ok()?;
+    // A file has an identifier of its own, which a reader may ask for once
+    // it is encrypted.
+    if !document.trailer.has(b"ID") {
+        let mut id = [0; 16];
+        getrandom::fill(&mut id).ok()?;
+        let id = Object::String(id.to_vec(), lopdf::StringFormat::Hexadecimal);
+        document.trailer.set("ID", vec![id.clone(), id]);
+    }
+    let filter: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes256CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V5 {
+        encrypt_metadata: true,
+        crypt_filters: [(b"StdCF".to_vec(), filter)].into(),
+        file_encryption_key: &key,
+        stream_filter: b"StdCF".to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: password,
+        user_password: password,
+        permissions: Permissions::all(),
+    })
+    .ok()?;
+    document.encrypt(&state).ok()?;
+    // Without object streams, whose objects are encrypted once each before
+    // they are packed.
+    let mut written = Vec::new();
+    document.save_to(&mut written).ok()?;
+    Some(written)
 }
 
 /// Write the file the document at `from` carries at `index`, named `name`,

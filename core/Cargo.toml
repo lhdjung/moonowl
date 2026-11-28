@@ -34,6 +34,9 @@ ttf-parser = { version = "0.25.1", default-features = false, features = ["std"] 
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 # A SyncTeX file is gzipped. Already in the tree under `lopdf` and `png`.
 flate2 = "1"
+# The key a copy with a password is encrypted with. Already in the tree
+# under `lopdf`.
+getrandom = "0.4"
 # A page saved as a picture is written a strip at a time, which `image`'s
 # encoder cannot do. Already in the tree under `image`.
 png = "0.18"

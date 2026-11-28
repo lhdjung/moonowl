@@ -270,6 +270,13 @@ pub(super) fn document_items(
                             onclick: move |_| viewer.write().save_smaller(),
                             "Smaller copy"
                         }
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "save-protected",
+                            title: "A copy that opens only with a password you choose",
+                            onclick: move |_| viewer.write().begin_protecting(),
+                            "With a password"
+                        }
                         if encrypted {
                             button {
                                 class: "chip action menu-export-format",

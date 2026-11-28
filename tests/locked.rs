@@ -338,3 +338,67 @@ fn an_unlocked_copy_opens_without_a_password() {
         assert!(!copy.encrypted(), "{from}: the copy is not encrypted");
     }
 }
+
+/// **A copy with a password opens only with it**, and an encrypted
+/// document's copy takes the new password instead of the old one.
+#[test]
+fn a_copy_with_a_password_opens_only_with_it() {
+    let dir = std::env::temp_dir().join(format!("moonowl-protected-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (from, password) in [
+        (fixture::prose_pdf(), None),
+        (fixture::locked_pdf(), Some(LOCKED_PASSWORD)),
+    ] {
+        let document = moonowl::render::open_with(&from, password).unwrap();
+        let to = dir.join("protected.pdf").to_string_lossy().into_owned();
+        moonowl::export::protected(&*document, "sesame", &to).expect("a copy with a password");
+        assert_eq!(
+            moonowl::render::open(&to).err(),
+            Some(moonowl::render::Refusal::Locked)
+        );
+        let copy = moonowl::render::open_with(&to, Some("sesame")).expect("the password opens it");
+        assert_eq!(copy.pages(), document.pages());
+        assert_eq!(copy.text_of(0).chars, document.text_of(0).chars, "{from}");
+    }
+}
+
+/// **The password is typed twice** in the window, and a copy is saved
+/// only when the two are the same.
+#[test]
+fn the_window_asks_for_the_password_twice() {
+    use moonowl::app::Choosing;
+    use moonowl::harness::Options;
+    let dir = std::env::temp_dir().join(format!("moonowl-protect-window-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("with password.pdf").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.title");
+    reader.click("[data-item=save-protected]");
+    reader.type_text("sesame");
+    reader.click_nth(".ask-field", 1);
+    reader.type_text("sesam");
+    reader.click("[data-item=protect]");
+    assert!(reader.dialogs().is_empty(), "no copy yet");
+    assert!(reader
+        .harness
+        .text_content(".ask-window")
+        .contains("The two passwords are not the same."));
+    reader.click_nth(".ask-field", 1);
+    reader.type_text("sesame");
+    reader.press("Enter");
+    reader.settle();
+    let (asked, _) = reader.dialogs().pop().expect("a save dialog");
+    assert_eq!(asked, Choosing::SaveProtected);
+    assert!(reader.harness.query(".ask-window").is_none());
+    assert_eq!(
+        reader.state().notice,
+        "Saved a copy that opens with the password as with password.pdf."
+    );
+    assert!(moonowl::render::open_with(&to, Some("sesame")).is_ok());
+}

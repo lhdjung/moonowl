@@ -50,6 +50,7 @@ impl Viewer {
             Choosing::SaveClean => self.write_clean(first),
             Choosing::SaveUnlocked => self.write_unlocked(first),
             Choosing::SaveSmaller => self.write_smaller(first),
+            Choosing::SaveProtected => self.write_protected(first),
             Choosing::SaveRecognised => self.write_recognised(first),
             Choosing::SaveAttachment(carried, name) => self.write_attachment(carried, &name, first),
             Choosing::AddFiles => self.take_files(paths),
@@ -247,6 +248,73 @@ impl Viewer {
                 Ok(None) => {
                     viewer.notice =
                         "This document cannot be made smaller, so no copy was saved.".into()
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
+    /// The Document menu's "With a password": the window that asks for the
+    /// password.
+    pub fn begin_protecting(&mut self) {
+        self.close_menu();
+        if self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        self.protecting = Some(Protecting::default());
+    }
+
+    pub fn stop_protecting(&mut self) -> bool {
+        self.protecting.take().is_some()
+    }
+
+    /// What has been typed into the window's first field, or into its
+    /// second when `again`.
+    pub fn type_protecting(&mut self, typed: &str, again: bool) {
+        if let Some(protecting) = &mut self.protecting {
+            match again {
+                true => protecting.again = typed.to_string(),
+                false => protecting.typed = typed.to_string(),
+            }
+        }
+    }
+
+    /// Save in the window: where the copy goes, once the password has been
+    /// typed the same way twice.
+    pub fn protect(&mut self) {
+        let Some(protecting) = &mut self.protecting else {
+            return;
+        };
+        if protecting.typed.is_empty() {
+            return;
+        }
+        // The second field is emptied, to be typed again.
+        protecting.differ = protecting.typed != protecting.again;
+        if protecting.differ {
+            protecting.again.clear();
+            return;
+        }
+        self.protect_with = self.protecting.take().map(|protecting| protecting.typed);
+        let suggested = crate::arrange::beside(self.document.path(), "with password");
+        self.choose.ask(Choosing::SaveProtected, Some(suggested));
+    }
+
+    /// The copy with a password written to `to`, on a thread. See
+    /// [`crate::export::protected`].
+    fn write_protected(&mut self, to: String) {
+        let Some(password) = self.protect_with.take() else {
+            return;
+        };
+        let document = self.document.clone();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::export::protected(&*document, &password, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.notice = format!("Saved a copy that opens with the password as {name}.");
                 }
                 Err(said) => viewer.notice = said,
             },

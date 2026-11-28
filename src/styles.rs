@@ -455,7 +455,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .menu-item.two-lines { align-items: flex-start; }
 .menu-item.two-lines > .icon { margin-top: 2px; }
 /* Under the label, past the symbol: 16px and the row's gap of 10. */
-.menu-export-formats { display: flex; gap: 6px; margin-top: 5px; margin-left: 26px; }
+.menu-export-formats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; margin-left: 26px; }
 /* `--note` and the row's own size: the note differs from the label by weight
    rather than size, and fading or shrinking it makes it unreadable. */
 .menu-row-note { color: var(--note); white-space: nowrap; }

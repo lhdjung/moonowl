@@ -1578,6 +1578,16 @@ pub struct Locked {
     pub wrong: bool,
 }
 
+/// The window that asks for the password a copy is given: the password,
+/// typed twice, and whether the two were not the same when Save was
+/// pressed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Protecting {
+    pub typed: String,
+    pub again: String,
+    pub differ: bool,
+}
+
 /// The Sign window: what is drawn on the pad, and what it will be called.
 ///
 /// **The pad is the one place in this reader where the pointer draws**, so the
@@ -2083,6 +2093,12 @@ pub struct Viewer {
     /// The Sign window, when it is up. See [`Signing`], and [`crate::sign`]
     /// for what the word does and does not mean here.
     pub signing: Option<Signing>,
+    /// The window asking for a copy's password, while it is up. See
+    /// [`Viewer::begin_protecting`].
+    pub protecting: Option<Protecting>,
+    /// The password the copy being saved is given, from the window until
+    /// the file dialog answers.
+    protect_with: Option<String>,
     /// A signature chosen and waiting for somewhere to go. See [`Placing`].
     pub placing: Option<Placing>,
     /// The text of the pages the pointer has touched, and where every
@@ -2632,6 +2648,8 @@ impl Viewer {
             editing_from: None,
             refused_on_close: None,
             signing: None,
+            protecting: None,
+            protect_with: None,
             placing: None,
             turned_at: None,
             pill_up: false,
@@ -7626,6 +7644,7 @@ pub fn Reader(
                         let held = viewer.read();
                         held.pane.is_some()
                             || held.signing.is_some()
+                            || held.protecting.is_some()
                             || held.colours_open
                             || held.details_open
                             || held.report_options.is_some()
@@ -7972,6 +7991,7 @@ pub fn Reader(
     let details_open = held.details_open;
     let report_open = held.report_options.is_some();
     let signing = held.signing.is_some();
+    let protecting = held.protecting.is_some();
     // Whether a signature is looking for somewhere to go, which changes what
     // a click on a page means and what the pointer looks like over one.
     let placing = held.placing.is_some();
@@ -8965,6 +8985,9 @@ pub fn Reader(
             // at all.
             if locked {
                 PasswordWindow { viewer, frame: frame.clone() }
+            }
+            if protecting {
+                ProtectWindow { viewer }
             }
             // And Settings, over all of it. Last in the root so that it is
             // last in paint order too — Blitz paints by the rules, and a
@@ -10397,7 +10420,7 @@ mod synctex;
 mod toolbar;
 
 use actions::perform;
-use dialogs::{DetailsWindow, PasswordWindow, ReportWindow, SignWindow};
+use dialogs::{DetailsWindow, PasswordWindow, ProtectWindow, ReportWindow, SignWindow};
 use disk::{Reads, Stoppable};
 pub use markup::{highlights_as, HighlightFormat};
 pub use menus::note_selection;

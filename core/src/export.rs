@@ -176,6 +176,12 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
 /// The copy is read from the file, with the password the document was
 /// opened with. pdfium's lock is held while it loads and saves.
 pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
+    let saved = unlocked_bytes(document)?;
+    crate::atomic_write(std::path::Path::new(to), &saved)
+}
+
+/// The bytes [`unlocked`] writes.
+fn unlocked_bytes(document: &dyn PageSource) -> Result<Vec<u8>, String> {
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     // ponytail: the save holds pdfium's lock, a second on a large book; move
     // it into the helper process as `flattened` is if that is felt.
@@ -193,8 +199,40 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
         unsafe { bindings.FPDF_CloseDocument(copy) };
         saved
     };
-    let saved = saved.map_err(|_| "The unlocked copy could not be made.".to_string())?;
-    crate::atomic_write(std::path::Path::new(to), &saved)
+    saved.map_err(|_| "The unlocked copy could not be made.".to_string())
+}
+
+/// A copy of the document that opens only with `password`, written to
+/// `to`. An encrypted document is unlocked first, so its copy has the new
+/// password instead of the old one. The copy is opened with the password
+/// before it is written, to make sure it can be.
+pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<(), String> {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+    let name = crate::store::file_name(document.path());
+    let bytes = match document.encrypted() {
+        true => unlocked_bytes(document)?,
+        false => std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?,
+    };
+    let made = crate::objects::encrypt(&bytes, password).map_err(|why| match why {
+        crate::objects::Why::TooLarge => {
+            format!("{name} is too large to be given a password here.")
+        }
+        _ => "The copy with a password could not be made.".to_string(),
+    })?;
+    let opens = {
+        let _library = crate::pdfium::library();
+        let bindings = crate::pdfium::pdfium()?.bindings();
+        let copy = unsafe { bindings.FPDF_LoadMemDocument64(&made, Some(password)) };
+        let pages = unsafe { bindings.FPDF_GetPageCount(copy) };
+        if !copy.is_null() {
+            unsafe { bindings.FPDF_CloseDocument(copy) };
+        }
+        !copy.is_null() && pages as usize == document.pages()
+    };
+    if !opens {
+        return Err("The copy with a password could not be made.".into());
+    }
+    crate::atomic_write(std::path::Path::new(to), &made)
 }
 
 /// A copy of the document with its large pictures scaled down to

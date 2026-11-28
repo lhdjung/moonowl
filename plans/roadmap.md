@@ -42,8 +42,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   being read painted by the selection shader. It helps with accessibility
   and with proofreading. Reading order in a paper with two columns is the
   hard part.
-- **Adding a password**, since lopdf 0.46 can encrypt. An unlocked copy
-  is built ("Unlocked copy" under Export).
 - **Redaction, done the safe way.** The common approach, a black box drawn
   over the text, leaves the text in the file, which is how most redactions
   fail. The safe way turns the affected page into a picture with the area
