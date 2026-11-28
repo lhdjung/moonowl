@@ -198,6 +198,26 @@ pub const PASSWORD_MOST: usize = 127;
 pub const PASSWORD_TOO_LONG: &str = "The password is too long. A PDF password can be at \
      most 127 bytes, which is 127 plain letters, or fewer accented ones.";
 
+/// Why `password` cannot be given to a copy, if it cannot.
+pub fn password_refused(password: &str) -> Option<&'static str> {
+    // Other readers use only the first 127 bytes of a password, so a longer
+    // one would not open the copy there.
+    if password.len() > PASSWORD_MOST {
+        return Some(PASSWORD_TOO_LONG);
+    }
+    // The password is written normalised, as the specification asks, and
+    // readers that do not normalise what is typed would not open the copy
+    // with a password that normalising changes.
+    if stringprep::saslprep(password).ok().as_deref() != Some(password) {
+        return Some(PASSWORD_UNUSABLE);
+    }
+    None
+}
+
+/// Said of a password that normalising changes or refuses.
+pub const PASSWORD_UNUSABLE: &str = "Not every PDF reader would read this password the \
+     same way. Choose one without unusual characters, such as full-width letters.";
+
 /// Refused, saying so, when `document` is signed or certified: a `copy`
 /// such as "a smaller copy" is written whole, and the signature would not
 /// hold in it.
@@ -239,10 +259,8 @@ fn unlocked_bytes(document: &dyn PageSource) -> Result<Vec<u8>, String> {
 pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<(), String> {
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     keeps_no_signature(document, "a copy with a password")?;
-    // Other readers use only the first 127 bytes of a password, so a longer
-    // one would not open the copy there.
-    if password.len() > PASSWORD_MOST {
-        return Err(PASSWORD_TOO_LONG.into());
+    if let Some(refused) = password_refused(password) {
+        return Err(refused.into());
     }
     let name = crate::store::file_name(document.path());
     let bytes = match document.encrypted() {

@@ -37,6 +37,8 @@ flate2 = "1"
 # The key a copy with a password is encrypted with. Already in the tree
 # under `lopdf`.
 getrandom = "0.4"
+# Already in the build through lopdf, which normalises a password with it.
+stringprep = "0.1.5"
 # A page saved as a picture is written a strip at a time, which `image`'s
 # encoder cannot do. Already in the tree under `image`.
 png = "0.18"

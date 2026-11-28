@@ -1097,6 +1097,10 @@ fn a_password_too_long_is_refused() {
         Err(moonowl::export::PASSWORD_TOO_LONG.to_string())
     );
     moonowl::export::protected(&*document, &"é".repeat(63), &to).expect("127 bytes is enough");
+    assert_eq!(
+        moonowl::export::protected(&*document, "ｓｅｓａｍｅ", &to),
+        Err(moonowl::export::PASSWORD_UNUSABLE.into())
+    );
 }
 
 /// **An unlocked copy drops Adobe's usage rights**, since it is written
