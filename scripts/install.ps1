@@ -10,7 +10,7 @@ function Checked {
 }
 Set-Location (Join-Path $PSScriptRoot "..")
 
-& (Join-Path $PSScriptRoot "pdfium.ps1")
+Checked (Join-Path $PSScriptRoot "pdfium.ps1")
 # The versions bundle.yml builds with.
 if (-not (Get-Command cargo-packager -ErrorAction SilentlyContinue)) {
     Checked cargo install cargo-packager --version 0.11.8 --locked
