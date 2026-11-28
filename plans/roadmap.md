@@ -5,6 +5,8 @@ have too?* The first look was at Readest, an ebook reader, and JOPDF, a free
 editor for Windows. A second look, at the end of October, was at readers
 built for papers and books: Skim, Sioyek, Zotero, Okular, Preview, Acrobat,
 Stirling-PDF and KOReader.
+A third look, in November 2026, was at Firefox's built-in viewer, which had
+become an editor during the year.
 
 Only their lists of features were used, never their code. Readest is AGPL;
 Okular, Sioyek, Xournal++ and PDF Arranger are GPL; JOPDF and the commercial
@@ -24,7 +26,17 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 - **Notes and drawing.** A note pinned to a point on the page (`/Text`),
   for figures and scans that have no text to highlight. Moonowl already
   shows such notes but cannot make them. Freehand drawing (`/Ink`) is the
-  signature canvas in `sign.rs`, used more widely.
+  signature canvas in `sign.rs`, used more widely. A highlighter pen
+  belongs with it: the same `/Ink` stroke, wide and translucent, for
+  marking scans and figures by hand rather than with a box. Firefox offers
+  it as a tool of its own.
+- **A picture on the page, and a signature from a picture.** Placing a
+  picture uses the code that places a signature in `sign.rs`, and the
+  organiser already turns a PNG or JPEG into a page. A scanned signature
+  is then one more choice in the Sign window. Placing a picture asks for a
+  short description for screen readers, typed by the reader. Firefox
+  writes that description with a language model, which would cost far
+  more than the rest of the binary.
 - **Read aloud**, with the system's own voices (AVSpeechSynthesizer on
   macOS, WinRT on Windows, speech-dispatcher on Linux), and the sentence
   being read painted by the selection shader. It helps with accessibility
@@ -59,8 +71,11 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   ⌘-click follows "[12]" or "Figure 3" (`Viewer::follow_reference`);
   resting on such a phrase could show where it leads in the same card a
   link shows.
-- **"Copy page as image".** It needs the clipboard to take pictures, which
-  the `Clip` door does not yet do.
+- **"Save picture…" on a figure**, from the page's right-click menu,
+  which saves a picture the document carries as a PNG. pdfium already
+  reads a page's image objects. Firefox can do this too.
+- **"Copy page as image", and copying a figure.** Both need the clipboard
+  to take pictures, which the `Clip` door does not yet do.
 - **Forms: lists, combo boxes and a form's own scripts**, later, if at all.
   Text fields, check boxes and radio buttons are filled in now.
 - **Recognising text on Windows with `Windows.Media.Ocr`**, the engine the
@@ -104,6 +119,14 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   Readest's own ground. They would make Moonowl a different program, and
   everything in it is built on fixed pages.
 - **Watermarks, Bates numbers and headers**, which are office work.
+- **XFA forms**, a format Adobe has abandoned, which would need a much
+  larger build of pdfium.
+- **Scrolling sideways, or pages wrapped into a grid**, as Firefox offers.
+  Both work against continuous scrolling, and the organiser already shows
+  pages in a grid.
+- **Showing and hiding a document's layers** (optional content). Few
+  documents have them, and pdfium-render does not offer a way to switch
+  them.
 - **Printing several pages to a sheet**, because the print dialog does it.
   The organiser's Layout writes two pages to a sheet, or a booklet, into a
   new file.
