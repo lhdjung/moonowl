@@ -98,7 +98,7 @@ impl File {
 }
 
 /// A number of bytes as people say it: "312 KB", "4.2 MB".
-fn size_in_words(bytes: u64) -> String {
+pub fn size_in_words(bytes: u64) -> String {
     match bytes {
         0..1_000 => format!("{bytes} bytes"),
         1_000..1_000_000 => format!("{} KB", bytes / 1_000),

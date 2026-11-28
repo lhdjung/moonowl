@@ -49,6 +49,7 @@ impl Viewer {
             Choosing::SaveFlattened => self.write_flattened(first),
             Choosing::SaveClean => self.write_clean(first),
             Choosing::SaveUnlocked => self.write_unlocked(first),
+            Choosing::SaveSmaller => self.write_smaller(first),
             Choosing::SaveRecognised => self.write_recognised(first),
             Choosing::SaveAttachment(carried, name) => self.write_attachment(carried, &name, first),
             Choosing::AddFiles => self.take_files(paths),
@@ -203,6 +204,53 @@ impl Viewer {
         }
         let suggested = crate::arrange::beside(self.document.path(), "clean");
         self.choose.ask(Choosing::SaveClean, Some(suggested));
+    }
+
+    /// The Document menu's "Smaller copy": where to save a copy with its
+    /// large pictures scaled down.
+    pub fn save_smaller(&mut self) {
+        self.close_menu();
+        if self.document.encrypted() {
+            self.notice =
+                "This document is encrypted, so a smaller copy of it cannot be made.".into();
+            return;
+        }
+        if self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        let suggested = crate::arrange::beside(self.document.path(), "smaller");
+        self.choose.ask(Choosing::SaveSmaller, Some(suggested));
+    }
+
+    /// The smaller copy written to `to`, on a thread. See
+    /// [`crate::export::smaller`].
+    fn write_smaller(&mut self, to: String) {
+        let document = self.document.clone();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::export::smaller(&*document, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(Some((was, now))) => {
+                    let name = crate::store::file_name(&to);
+                    let words = crate::report::size_in_words;
+                    viewer.offer_open(
+                        format!(
+                            "Saved a copy of {}, down from {}, as {name}.",
+                            words(now),
+                            words(was)
+                        ),
+                        to.clone(),
+                    );
+                }
+                Ok(None) => {
+                    viewer.notice =
+                        "This document cannot be made smaller, so no copy was saved.".into()
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
     }
 
     /// The Document menu's "Unlocked copy", offered for an encrypted

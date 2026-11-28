@@ -834,3 +834,93 @@ fn a_right_click_on_a_picture_saves_it() {
     assert!(reader.harness.query("[data-item=save-picture]").is_some());
     assert!(reader.harness.query("[data-item=save-figure]").is_none());
 }
+
+/// One page 200 points square, covered by a colour picture of 1,000 pixels
+/// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
+fn large_picture_pdf(path: &std::path::Path) {
+    use lopdf::{dictionary, Object, Stream};
+    let mut state = 1u64;
+    let pixels: Vec<u8> = (0..1000 * 1000)
+        .flat_map(|at| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let grain = (state >> 60) as u8;
+            let (x, y) = ((at % 1000) as u32, (at / 1000) as u32);
+            [
+                (x / 4) as u8 / 2 + grain,
+                (y / 4) as u8 / 2 + grain,
+                128 + grain,
+            ]
+        })
+        .collect();
+    let mut document = lopdf::Document::with_version("1.7");
+    let mut picture = Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1000, "Height" => 1000,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        pixels,
+    );
+    picture.compress().unwrap();
+    let picture = document.add_object(picture);
+    let content = document.add_object(Stream::new(
+        dictionary! {},
+        b"q 200 0 0 200 0 0 cm /Im0 Do Q".to_vec(),
+    ));
+    let tree = document.new_object_id();
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => tree, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+        "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => picture } },
+    });
+    let pages = dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 };
+    document.objects.insert(tree, Object::Dictionary(pages));
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    document.trailer.set("Root", catalog);
+    document.save(path).unwrap();
+}
+
+/// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
+/// and looks the same.
+#[test]
+fn a_smaller_copy_scales_its_pictures_down() {
+    let (dir, _) = draft_in("smaller");
+    let from = dir.join("scan.pdf");
+    large_picture_pdf(&from);
+    let from = from.to_string_lossy().into_owned();
+    let to = dir.join("scan-smaller.pdf").to_string_lossy().into_owned();
+    let document = render::open(&from).unwrap();
+    let (was, now) = moonowl::export::smaller(&*document, &to)
+        .expect("a smaller copy")
+        .expect("one that is smaller");
+    assert!(now * 2 < was, "{now} bytes from {was}");
+    let read = lopdf::Document::load(&to).unwrap();
+    let picture = (read.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .find(|stream| stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Image"))
+        .expect("the picture");
+    assert_eq!(picture.dict.get(b"Width").unwrap().as_i64().unwrap(), 417);
+    assert_eq!(
+        picture.dict.get(b"Filter").unwrap().as_name().unwrap(),
+        b"DCTDecode"
+    );
+    let view = moonowl::layout::View {
+        rotation: 0,
+        crop: None,
+    };
+    let middle = |path: &str| {
+        let drawn = render::open(path)
+            .unwrap()
+            .render_owned(0, 100, 100, view)
+            .unwrap();
+        drawn.bgra[(50 * 100 + 50) * 4..][..3].to_vec()
+    };
+    let (before, after) = (middle(&from), middle(&to));
+    for (a, b) in before.iter().zip(&after) {
+        assert!(a.abs_diff(*b) < 12, "{before:?} became {after:?}");
+    }
+    // Nothing is written where it would not be smaller.
+    let again = dir.join("again.pdf").to_string_lossy().into_owned();
+    let copy = render::open(&to).unwrap();
+    assert_eq!(moonowl::export::smaller(&*copy, &again), Ok(None));
+    assert!(!std::path::Path::new(&again).exists());
+}

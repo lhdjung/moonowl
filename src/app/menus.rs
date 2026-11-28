@@ -263,6 +263,13 @@ pub(super) fn document_items(
                             onclick: move |_| viewer.write().save_clean(),
                             "Clean copy"
                         }
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "save-smaller",
+                            title: "A copy with its large pictures scaled down, for sending",
+                            onclick: move |_| viewer.write().save_smaller(),
+                            "Smaller copy"
+                        }
                         if encrypted {
                             button {
                                 class: "chip action menu-export-format",

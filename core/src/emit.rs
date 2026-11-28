@@ -477,6 +477,8 @@ pub enum Choosing {
     SaveClean,
     /// Where a copy of an encrypted document without its password is saved.
     SaveUnlocked,
+    /// Where a copy with its large pictures scaled down is saved.
+    SaveSmaller,
     /// Where a copy with the text of its scanned pages recognised is saved.
     SaveRecognised,
     /// Where the file the document carries in this place, with this name,

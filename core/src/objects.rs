@@ -95,6 +95,10 @@ pub struct Work {
     pub unrights: bool,
     /// Objects that are the same are written once (`merge_twins`).
     pub merge: bool,
+    /// Pictures larger than a page this long, in points, at
+    /// [`SMALLER_DPI`] are scaled down and written as JPEG
+    /// ([`shrink_pictures`]).
+    pub shrink: Option<f64>,
 }
 
 /// What the work found, beside the document it wrote.
@@ -170,8 +174,136 @@ impl Work {
         if self.merge {
             changed |= merge_twins(document);
         }
+        if let Some(longest) = self.shrink {
+            changed |= shrink_pictures(document, longest);
+        }
         changed
     }
+}
+
+/// The resolution "Save a smaller copy…" brings a picture down to, which
+/// is enough to read a scan on screen and to print it plainly.
+pub const SMALLER_DPI: f64 = 150.0;
+
+/// Every picture in `document` whose longer side has more pixels than a
+/// page `longest` points long at [`SMALLER_DPI`], scaled down to that and
+/// written as a JPEG, where that makes it smaller. Answers whether any
+/// picture was changed.
+///
+/// Only 8-bit grey and colour pictures without a mask are changed, stored
+/// as JPEG or with Flate. Anything else, such as a black-and-white scan, a
+/// picture with transparency or one in CMYK, is left as it is.
+// ponytail: the cap is the longest page, not the size each picture is
+// drawn at, so a large figure drawn small keeps its pixels. Read the
+// content streams' matrices if that leaves files too large.
+fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
+    use image::{DynamicImage, GrayImage, RgbImage};
+    let most = (longest * SMALLER_DPI / 72.0).round().max(1.0) as u32;
+    // The colour spaces each picture is in, read before the pictures are
+    // borrowed for writing.
+    let channels: std::collections::HashMap<ObjectId, u8> = (document.objects.iter())
+        .filter_map(|(id, object)| {
+            let dict = &object.as_stream().ok()?.dict;
+            (dict.get(b"Subtype").and_then(Object::as_name).ok()? == b"Image").then_some(())?;
+            let space = match dict.get(b"ColorSpace").ok()? {
+                Object::Reference(id) => document.get_object(*id).ok()?,
+                space => space,
+            };
+            let channels = match space {
+                Object::Name(name) if name == b"DeviceGray" => 1,
+                Object::Name(name) if name == b"DeviceRGB" => 3,
+                Object::Array(items) if items.first()?.as_name().ok()? == b"ICCBased" => {
+                    let profile = document.dereference(items.get(1)?).ok()?.1;
+                    match profile
+                        .as_stream()
+                        .ok()?
+                        .dict
+                        .get(b"N")
+                        .ok()?
+                        .as_i64()
+                        .ok()?
+                    {
+                        1 => 1,
+                        3 => 3,
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            Some((*id, channels))
+        })
+        .collect();
+    let mut changed = false;
+    for (id, channels) in channels {
+        let Some(Object::Stream(stream)) = document.objects.get_mut(&id) else {
+            continue;
+        };
+        let number = |key: &[u8]| stream.dict.get(key).and_then(Object::as_i64).ok();
+        let masked = [b"SMask".as_slice(), b"Mask", b"Decode"]
+            .iter()
+            .any(|key| stream.dict.has(key))
+            || stream.dict.get(b"ImageMask").and_then(Object::as_bool).ok() == Some(true);
+        let (Some(width), Some(height), Some(8)) = (
+            number(b"Width"),
+            number(b"Height"),
+            number(b"BitsPerComponent"),
+        ) else {
+            continue;
+        };
+        let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+            continue;
+        };
+        if masked || width.max(height) <= most {
+            continue;
+        }
+        let filters: Vec<Vec<u8>> = match stream.dict.get(b"Filter") {
+            Ok(Object::Name(name)) => vec![name.clone()],
+            Ok(Object::Array(names)) => (names.iter())
+                .filter_map(|name| name.as_name().ok().map(<[u8]>::to_vec))
+                .collect(),
+            _ => Vec::new(),
+        };
+        let picture = if filters == [b"DCTDecode".to_vec()] {
+            image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()
+        } else if filters.iter().all(|filter| filter == b"FlateDecode") {
+            let raw = match filters.is_empty() {
+                true => Some(stream.content.clone()),
+                false => stream.decompressed_content().ok(),
+            };
+            raw.and_then(|raw| match channels {
+                1 => GrayImage::from_raw(width, height, raw).map(DynamicImage::ImageLuma8),
+                _ => RgbImage::from_raw(width, height, raw).map(DynamicImage::ImageRgb8),
+            })
+        } else {
+            None
+        };
+        // A JPEG in CMYK, or one whose channels do not match its colour
+        // space, is left alone.
+        let picture = match picture {
+            Some(picture @ DynamicImage::ImageLuma8(_)) if channels == 1 => picture,
+            Some(picture @ DynamicImage::ImageRgb8(_)) if channels == 3 => picture,
+            _ => continue,
+        };
+        let scale = f64::from(most) / f64::from(width.max(height));
+        let across = (f64::from(width) * scale).round().max(1.0) as u32;
+        let down = (f64::from(height) * scale).round().max(1.0) as u32;
+        let picture = picture.resize_exact(across, down, image::imageops::FilterType::Triangle);
+        let mut jpeg = Vec::new();
+        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75);
+        if picture.write_with_encoder(encoder).is_err() || jpeg.len() >= stream.content.len() {
+            continue;
+        }
+        stream
+            .dict
+            .set("Filter", Object::Name(b"DCTDecode".to_vec()));
+        stream.dict.remove(b"DecodeParms");
+        stream.dict.set("Width", i64::from(across));
+        stream.dict.set("Height", i64::from(down));
+        stream.set_content(jpeg);
+        stream.allows_compression = false;
+        changed = true;
+    }
+    changed
 }
 
 /// Every object that is the same as another, such as a font or a picture,

@@ -197,6 +197,49 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     crate::atomic_write(std::path::Path::new(to), &saved)
 }
 
+/// A copy of the document with its large pictures scaled down to
+/// [`crate::objects::SMALLER_DPI`] and written as JPEG, and everything
+/// else compacted, written to `to`. Answers the sizes of the document and
+/// of the copy, in bytes, or `None` when the copy would be no smaller, and
+/// then nothing is written.
+pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>, String> {
+    if document.encrypted() {
+        return Err("This document is encrypted, so a smaller copy of it cannot be made.".into());
+    }
+    let name = crate::store::file_name(document.path());
+    let bytes = std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?;
+    let longest = (0..document.pages())
+        .map(|index| {
+            let size = document.size_of(index);
+            size.width.max(size.height)
+        })
+        .fold(0.0, f64::max);
+    let work = crate::objects::Work {
+        shrink: Some(longest),
+        ..Default::default()
+    };
+    let was = bytes.len() as u64;
+    let made = match crate::objects::rework(bytes, &work) {
+        Ok((made, _)) => made,
+        // lopdf refuses a document it cannot read and one it could make no
+        // smaller in the same way, and neither can be made smaller.
+        Err(refused) => {
+            return match refused.why {
+                crate::objects::Why::Unreadable => Ok(None),
+                crate::objects::Why::TooLarge => {
+                    Err(format!("{name} is too large to be made smaller here."))
+                }
+                crate::objects::Why::Stopped => Err(format!("{name} could not be made smaller.")),
+            }
+        }
+    };
+    if made.len() as u64 >= was {
+        return Ok(None);
+    }
+    crate::atomic_write(std::path::Path::new(to), &made)?;
+    Ok(Some((was, made.len() as u64)))
+}
+
 /// The bytes of [`flattened`]'s copy of the document at `path`, made in
 /// this process with `rework` for lopdf's part. pdfium's lock is taken for one page at a
 /// time, so the pages being drawn for the window go between them. Loading

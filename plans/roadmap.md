@@ -44,9 +44,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   hard part.
 - **Adding a password**, since lopdf 0.46 can encrypt. An unlocked copy
   is built ("Unlocked copy" under Export).
-- **"Save a smaller copy…"**, which shrinks the pictures in a file
-  (downsampled and encoded as JPEG again). Page edits already compact
-  everything else. This matters for scans that are too large to email.
 - **Redaction, done the safe way.** The common approach, a black box drawn
   over the text, leaves the text in the file, which is how most redactions
   fail. The safe way turns the affected page into a picture with the area
