@@ -140,6 +140,15 @@ pub(super) fn document_items(
                 Icon { name: "text", stroke: ink.clone() }
                 span { class: "menu-label", "Add text here…" }
             }
+            // A sticky note pinned where the click was. See
+            // [`Viewer::add_note_at`].
+            button {
+                class: "menu-item",
+                "data-item": "add-note",
+                onclick: move |_| viewer.write().add_note_at(page, on),
+                Icon { name: "comment", stroke: ink.clone() }
+                span { class: "menu-label", "Add a note here…" }
+            }
         }
         // Printing prints nothing: the document goes to a program that does.
         // See [`Printer`].
@@ -957,11 +966,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            10.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            11.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            8.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            9.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             2.0,
         ),
     };

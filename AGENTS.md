@@ -430,6 +430,11 @@ square is a review comment, not one of the reader's marks.
   ends past a byte (`recolor::End`), so it is the real mark's colour.
 - **A comment is the highlight's own `/Contents`** — what Preview and
   Acrobat write — so it exists only in the file, never beside it.
+- **A note pinned to a point** ("Add a note here…" on a page's
+  right-click) is a sticky note (`/Text`), written by
+  `markup::add_pinned` and edited or removed from its card by
+  `markup::set_pinned`, which also takes other programs' sticky notes.
+  Its words are typed in the comment card (`Viewer::pinning`).
 - **Undo puts the whole file back** from a copy taken before the change
   (`markup::Before`, in the config dir), with the journal as it was. Every
   write of the reader's own — highlights, signatures, passages put back —

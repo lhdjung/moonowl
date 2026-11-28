@@ -802,10 +802,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .note-card-field:focus { outline: none; }
 .form-field:focus { outline: none; }
 /* Never squeezed out of a long card: the words give way instead. */
-.note-card-actions { display: flex; justify-content: flex-end; margin-top: 6px; flex-shrink: 0; }
+.note-card-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; flex-shrink: 0; }
 /* Edit, small: the card is the comment, not a form. And Done the same size,
    in the same place, so nothing but the box moves when it is edited. */
-.chip.action.note-card-edit, .chip.action.note-card-done { height: 24px; line-height: 22px; padding: 0 10px; font-size: 12.5px; }
+.chip.action.note-card-edit, .chip.action.note-card-remove, .chip.action.note-card-done { height: 24px; line-height: 22px; padding: 0 10px; font-size: 12.5px; }
 
 /* Words can be swept, so the pointer says so over a page — and says the other
    thing over a link, which is the rule above winning by coming after it. */

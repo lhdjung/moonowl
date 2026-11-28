@@ -814,6 +814,8 @@ impl PageSource for Document {
                 colour: crate::markup::style_of(&annotation)
                     .and_then(|_| crate::markup::colour_of(&page, at)),
                 text,
+                index: at,
+                pinned: matches!(annotation, PdfPageAnnotation::Text(_)),
             });
         }
         notes

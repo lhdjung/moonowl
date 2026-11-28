@@ -281,3 +281,65 @@ fn the_left_page_of_a_spread_has_its_comments_at_the_left() {
         "{left:?} {page:?}"
     );
 }
+
+/// The notes of the first page of the document at `path`, as a fresh read
+/// of the file finds them: their words, and whether each is a sticky note.
+fn notes_in(path: &str) -> Vec<(String, bool)> {
+    let document = moonowl::render::open(path).expect("the document opens");
+    (document.notes_of(0).into_iter())
+        .map(|note| (note.text, note.pinned))
+        .collect()
+}
+
+/// **A note is pinned where the right-click was**, written into the file
+/// as a sticky note, edited and removed from its card, and ⌘Z puts it back.
+#[test]
+fn a_note_is_pinned_from_a_right_click() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+
+    // Done on an empty card writes nothing.
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.click(".note-card-done");
+    reader.settle();
+    assert!(notes_in(&path).is_empty());
+
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    reader.click(".note-card-done");
+    reader.settle();
+    assert_eq!(notes_in(&path), [("Look at the figure.".to_string(), true)]);
+    let spot = reader.harness.layout_rect(".note-spot");
+    let (x, y) = reader.point_on(1, (0.5, 0.5));
+    assert!(
+        (spot.x - x).abs() < 2.0 && (spot.y - y).abs() < 2.0,
+        "where the click was"
+    );
+
+    reader.click(".note-spot");
+    reader.click(".note-card-edit");
+    reader.type_text(" Then the table.");
+    reader.click(".note-card-done");
+    reader.settle();
+    assert_eq!(
+        notes_in(&path),
+        [("Look at the figure. Then the table.".to_string(), true)]
+    );
+
+    reader.click(".note-spot");
+    reader.click(".note-card-remove");
+    reader.settle();
+    assert!(notes_in(&path).is_empty());
+    assert!(reader.harness.query(".note-spot").is_none());
+
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(notes_in(&path).len(), 1, "undo puts it back");
+}

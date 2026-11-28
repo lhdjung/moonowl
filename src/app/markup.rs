@@ -535,7 +535,114 @@ impl Viewer {
             }
             None => String::new(),
         };
+        self.pinning = None;
         self.commenting = Some(had);
+    }
+
+    /* -------------------------------------------------------- sticky notes */
+
+    /// "Add a note here…" on a page's right-click: the comment card comes up
+    /// where the click was, and Done pins a sticky note there. `on` is in
+    /// the page's box, as the right-click gives it.
+    pub fn add_note_at(&mut self, page: usize, on: (f64, f64)) {
+        self.close_menu();
+        if !self.may_pin() || !self.save_comment() {
+            return;
+        }
+        let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        self.note_open = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.pinning = Some(Pinning::New { page, at });
+        self.commenting = Some(String::new());
+    }
+
+    /// Edit on a sticky note's card: its words, in the same card.
+    pub fn edit_pinned(&mut self, page: usize, note: crate::render::Note) {
+        if !self.may_pin() || !self.save_comment() {
+            return;
+        }
+        self.note_open = None;
+        self.commenting = Some(note.text.clone());
+        self.pinning = Some(Pinning::Kept { page, note });
+    }
+
+    /// Remove on a sticky note's card. ⌘Z puts it back.
+    pub fn remove_pinned(&mut self, page: usize, note: &crate::render::Note) {
+        self.note_open = None;
+        let kept = Pinning::Kept {
+            page,
+            note: note.clone(),
+        };
+        self.write_pinned(kept, String::new());
+    }
+
+    /// Whether a sticky note can be written into this document, said when
+    /// it cannot.
+    fn may_pin(&mut self) -> bool {
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return false;
+        }
+        if !self.standing.into_file {
+            self.notice = format!(
+                "{}, so a note cannot be written into it.",
+                self.standing.refused
+            );
+            return false;
+        }
+        true
+    }
+
+    /// The sticky note being written on page `page`, if there is one: where
+    /// its icon is in the page's box, and its words.
+    pub fn pinning_on(&self, page: usize) -> Option<(Rect, String)> {
+        let draft = self.commenting.clone()?;
+        let rect = match self.pinning.as_ref()? {
+            Pinning::New { page: on, at } if *on == page => Rect {
+                left: at.0,
+                top: at.1,
+                width: crate::markup::NOTE_SIDE,
+                height: crate::markup::NOTE_SIDE,
+            },
+            Pinning::Kept { page: on, note } if *on == page => note.rect,
+            _ => return None,
+        };
+        Some((self.layout.place_on(page - 1, rect), draft))
+    }
+
+    /// A sticky note written into the document: a new one with `text`, or a
+    /// kept one changed to say it, or taken out when `text` is empty. Words
+    /// whose write is refused are put back into the card.
+    fn write_pinned(&mut self, pinning: Pinning, text: String) {
+        if self.busy() {
+            self.notice = "Still writing to this document. Try again in a moment.".into();
+            return;
+        }
+        let author = self.author();
+        let (writing, words) = (pinning.clone(), text.clone());
+        self.write_step(
+            self.store.journal().to_vec(),
+            move |path| match writing {
+                Pinning::New { page, at } => {
+                    crate::markup::add_pinned(path, page, at, &text, &author)
+                }
+                Pinning::Kept { page, note } => {
+                    crate::markup::set_pinned(path, page, note.index, &text, &author)
+                }
+            },
+            move |viewer, written| {
+                let Err(refused) = written else { return };
+                viewer.notice = refused;
+                if !words.is_empty() && viewer.commenting.is_none() {
+                    viewer.pinning = Some(pinning);
+                    viewer.commenting = Some(words);
+                    viewer
+                        .notice
+                        .push_str(" Your words are still in the field.");
+                }
+            },
+        );
     }
 
     pub fn type_comment(&mut self, typed: &str) {
@@ -559,6 +666,23 @@ impl Viewer {
             return true;
         };
         let note = typed.trim().to_string();
+        // A sticky note's words go into the note.
+        if let Some(pinning) = self.pinning.clone() {
+            let writes = match &pinning {
+                Pinning::New { .. } => !note.is_empty(),
+                Pinning::Kept { note: was, .. } => was.text != note,
+            };
+            self.comment_owed = writes && self.busy();
+            if self.comment_owed {
+                return false;
+            }
+            self.commenting = None;
+            self.pinning = None;
+            if writes {
+                self.write_pinned(pinning, note);
+            }
+            return true;
+        }
         let writes = match &self.mark_open {
             Some((_, _, MarkKey::InFile(page, index), _)) => self.note_of(*page, *index) != note,
             _ => self.markup_at.is_some() && !note.is_empty(),

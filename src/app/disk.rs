@@ -692,7 +692,15 @@ impl Viewer {
         }
         // If the comment's mark or passage did not survive, the field has
         // nowhere to stand, so the draft goes and the reader is told.
-        if self.commenting.is_some() && self.mark_open.is_none() && self.markup_at.is_none() {
+        // A new sticky note has its place still; one already in the
+        // document may have moved in its page's list.
+        let pinned_new = matches!(self.pinning, Some(Pinning::New { .. }));
+        if self.commenting.is_some()
+            && self.mark_open.is_none()
+            && self.markup_at.is_none()
+            && !pinned_new
+        {
+            self.pinning = None;
             self.commenting = None;
             self.comment_menu = false;
             self.notice = "The document changed while a comment was being written, so the comment was not saved.".into();
@@ -1143,6 +1151,7 @@ impl Viewer {
         // click in this one, with nothing on screen saying it was armed.
         self.placing = None;
         self.note_open = None;
+        self.pinning = None;
         self.selection = None;
         self.sweep_from = None;
         self.reading = None;

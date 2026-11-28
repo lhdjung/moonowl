@@ -23,9 +23,7 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Next
 
-- **Notes and drawing.** A note pinned to a point on the page (`/Text`),
-  for figures and scans that have no text to highlight. Moonowl already
-  shows such notes but cannot make them. Freehand drawing (`/Ink`) is the
+- **Drawing.** Freehand drawing (`/Ink`) is the
   signature canvas in `sign.rs`, used more widely. A highlighter pen
   belongs with it: the same `/Ink` stroke, wide and translucent, for
   marking scans and figures by hand rather than with a box. Firefox offers

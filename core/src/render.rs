@@ -163,6 +163,11 @@ pub struct Note {
     /// other kind of note.
     pub colour: Option<[u8; 3]>,
     pub text: String,
+    /// Where its annotation sits among the annotations of its page.
+    pub index: usize,
+    /// Whether it is a sticky note (`/Text`), which the reader can edit and
+    /// remove. See [`crate::markup::set_pinned`].
+    pub pinned: bool,
 }
 
 /// A field of a form, which the reader can fill in.

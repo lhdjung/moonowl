@@ -1578,6 +1578,21 @@ pub struct Locked {
     pub wrong: bool,
 }
 
+/// A sticky note being written: a new one where a right-click asked for
+/// it, or one already in the document. Its words are
+/// [`Viewer::commenting`]. See [`Viewer::add_note_at`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pinning {
+    /// On page `page` (one-based), with its icon's top left at `at`, in
+    /// the page's own points.
+    New { page: usize, at: (f64, f64) },
+    /// The note on page `page`, as it was read.
+    Kept {
+        page: usize,
+        note: crate::render::Note,
+    },
+}
+
 /// The window that asks for the password a copy is given: the password,
 /// typed twice, and whether the two were not the same when Save was
 /// pressed.
@@ -2058,6 +2073,8 @@ pub struct Viewer {
     /// The note the reader has opened, if any. See the note window in
     /// [`Reader`].
     pub note_open: Option<(usize, crate::render::Note)>,
+    /// The sticky note being written, if one is. See [`Pinning`].
+    pub pinning: Option<Pinning>,
     /// Whether the window that edits the six highlight colours is up. See
     /// [`crate::prefs::MarkupColours`].
     pub colours_open: bool,
@@ -2637,6 +2654,7 @@ impl Viewer {
             tab_before_results: None,
             offered_results: false,
             note_open: None,
+            pinning: None,
             colours_open: false,
             palette_draft: None,
             palette_from: None,
@@ -7337,6 +7355,9 @@ struct Placed {
     /// The note opened on this page, under its own area. See
     /// [`Viewer::open_note`].
     opened: Option<(Rect, crate::render::Note)>,
+    /// The sticky note being written on this page: where its icon is, and
+    /// its words. See [`Pinning`].
+    pinning: Option<(Rect, String)>,
     /// What the reader has swept over, on this page, in the same space as the
     /// other two. See [`crate::select`].
     selected: Vec<Rect>,
@@ -8061,6 +8082,7 @@ pub fn Reader(
                     .as_ref()
                     .filter(|(page, _)| *page == index + 1)
                     .map(|(_, note)| (held.layout.place_on(index, note.rect), note.clone())),
+                pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),
                 marking: held.marking_areas(index + 1),
                 band: held.reading_band(index + 1, reading),
@@ -8111,6 +8133,8 @@ pub fn Reader(
                     when: String::new(),
                     colour: None,
                     text: draft.clone(),
+                    index: 0,
+                    pinned: false,
                 },
             ));
         }
@@ -8690,6 +8714,7 @@ pub fn Reader(
                             notes: placed.notes,
                             underlined: placed.underlined,
                             opened: placed.opened,
+                            pinning: placed.pinning,
                             selected: placed.selected,
                             swatches: placed.swatches,
                             area: placed.area,
@@ -9571,6 +9596,8 @@ fn Page(
     underlined: Vec<(Rect, String, crate::render::Note)>,
     /// The note opened on it. See [`Placed::opened`].
     opened: Option<(Rect, crate::render::Note)>,
+    /// The sticky note being written on this page. See [`Placed::pinning`].
+    pinning: Option<(Rect, String)>,
     /// The document's own links on this page, in the same space as `hits`.
     ///
     /// A node each, for the reason the highlights are nodes: there is no text
@@ -10069,6 +10096,37 @@ fn Page(
                     onmousedown: move |event| event.stop_propagation(),
                     div { class: "note-card-by", "{byline(&note)}" }
                     div { class: "note-card-text", "{note.text}" }
+                    // A sticky note can be changed, where the document
+                    // takes changes. See [`Viewer::edit_pinned`].
+                    if note.pinned && commentable {
+                        div { class: "note-card-actions",
+                            button {
+                                class: "chip action note-card-remove",
+                                onclick: {
+                                    let note = note.clone();
+                                    move |_| viewer.write().remove_pinned(index + 1, &note)
+                                },
+                                "Remove"
+                            }
+                            button {
+                                class: "chip action note-card-edit",
+                                onclick: {
+                                    let note = note.clone();
+                                    move |_| viewer.write().edit_pinned(index + 1, note.clone())
+                                },
+                                "Edit"
+                            }
+                        }
+                    }
+                }
+            }
+            // A sticky note being written, under where its icon goes.
+            if let Some((area, draft)) = pinning {
+                div {
+                    class: "note-card editing",
+                    style: "position: absolute; top: {area.top + area.height + 8.0}px; left: {area.left.min(width - NOTE_FLOATS).max(0.0)}px; width: {NOTE_FLOATS}px;",
+                    onmousedown: move |event| event.stop_propagation(),
+                    NoteField { viewer, draft, width: NOTE_FLOATS }
                 }
             }
             // **A form's fields, to fill in.** pdfium draws them; these are

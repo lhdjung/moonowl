@@ -364,6 +364,88 @@ fn mark_one(
     }
 }
 
+/// The side of a pinned note's icon, in points, about the size Acrobat and
+/// Preview draw one.
+pub const NOTE_SIDE: f64 = 20.0;
+
+/// A note pinned to a point on page `page` (one-based): a sticky note
+/// (`/Text`) saying `text`, whose icon has its top left at `at`, in the
+/// page's own points from the top left. For a figure or a scan, which has
+/// no words to highlight.
+pub fn add_pinned(
+    path: &str,
+    page: usize,
+    at: (f64, f64),
+    text: &str,
+    author: &str,
+) -> Result<(), String> {
+    edit(path, |document| {
+        let mut page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let space = Space::of(&page);
+        let mut note = (page.annotations_mut().create_text_annotation(text))
+            .map_err(|e| format!("the note could not be made: {e}"))?;
+        if !author.is_empty() {
+            let _ = note.set_creator(author);
+        }
+        let _ = note.set_creation_date(Utc::now());
+        let _ = note.set_modification_date(Utc::now());
+        let _ = note.set_is_printed(true);
+        // The icon's colour. pdfium draws a note with none as an outline
+        // with nothing in it.
+        let _ = note.set_stroke_color(PdfColor::new(255, 214, 10, 255));
+        let icon = Rect {
+            left: at.0,
+            top: at.1,
+            width: NOTE_SIDE,
+            height: NOTE_SIDE,
+        };
+        note.set_bounds(space.up(&icon))
+            .map_err(|e| format!("the note could not be placed: {e}"))?;
+        appear(&page)
+    })
+}
+
+/// The words of the sticky note at `index` on page `page` made `text`, or
+/// the note taken out, with its popup, when `text` is empty.
+pub fn set_pinned(
+    path: &str,
+    page: usize,
+    index: usize,
+    text: &str,
+    author: &str,
+) -> Result<(), String> {
+    edit(path, |document| {
+        let mut page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let gone = || "That note is no longer there.".to_string();
+        let popup = popup_of(&page, index);
+        let annotations = page.annotations_mut();
+        // By index, so only a sticky note: see [`remove`].
+        let mut note = match annotations.get(index) {
+            Ok(note @ PdfPageAnnotation::Text(_)) => note,
+            _ => return Err(gone()),
+        };
+        if text.is_empty() {
+            annotations
+                .delete_annotation(note)
+                .map_err(|e| format!("the note could not be taken out: {e}"))?;
+            return drop_popup(annotations, popup, index);
+        }
+        note.set_contents(text)
+            .map_err(|e| format!("the note was refused: {e}"))?;
+        if !author.is_empty() && note.creator().is_none_or(|by| by.trim().is_empty()) {
+            let _ = note.set_creator(author);
+        }
+        let _ = note.set_modification_date(Utc::now());
+        Ok(())
+    })
+}
+
 /// The style of mark `annotation` is, if it is one of the marks this reader
 /// makes and takes out again.
 ///
