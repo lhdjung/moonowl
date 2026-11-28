@@ -3373,6 +3373,48 @@ fn a_clean_copy_keeps_no_appearance_of_what_it_left_out() {
             .any(|window| window == b"Secret words")));
 }
 
+/// **A `/Popup` that names a link takes nothing with it.** Only a popup
+/// is taken out with its highlight; a link named there by a careless
+/// program stays.
+#[test]
+fn a_popup_that_names_a_link_leaves_the_link() {
+    let dir = std::env::temp_dir().join(format!("moonowl-bad-popup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let annots: Vec<lopdf::ObjectId> = (file.get_dictionary(page).unwrap())
+        .get(b"Annots")
+        .and_then(|annots| file.dereference(annots))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|annot| annot.as_reference().unwrap())
+        .collect();
+    // Text, Highlight, Popup, Square, Link.
+    let (highlight, link) = (annots[1], annots[4]);
+    (file
+        .get_object_mut(highlight)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap())
+    .set("Popup", lopdf::Object::Reference(link));
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let highlights = markup::Leaving {
+        highlights: true,
+        notes: false,
+    };
+    assert_eq!(markup::copy_without(&path, &copy, highlights, true), Ok(1));
+    assert_eq!(subtypes(&copy), ["Text", "Popup", "Square", "Link"]);
+    markup::remove_all(&path, &[1]).unwrap();
+    assert_eq!(subtypes(&path), ["Text", "Popup", "Square", "Link"]);
+}
+
 /// **A copy without annotations leaves out what it is asked to**, with
 /// each one's popup, and keeps the link and a square another program drew.
 /// The document itself is not changed.
