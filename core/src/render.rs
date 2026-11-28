@@ -160,8 +160,11 @@ pub struct Note {
     /// When, in words — see [`crate::markup::when`] — or empty.
     pub when: String,
     /// The colour of the highlight it is on, as written; `None` for any
-    /// other kind of note.
+    /// other kind of note, and for a highlight whose colour cannot be read.
     pub colour: Option<[u8; 3]>,
+    /// Whether it is the comment of one of the reader's marks, which a list
+    /// of the marks shows with its mark.
+    pub marked: bool,
     pub text: String,
     /// Where its annotation sits among the annotations of its page.
     pub index: usize,

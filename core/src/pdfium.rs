@@ -813,6 +813,7 @@ impl PageSource for Document {
                     .unwrap_or_default(),
                 colour: crate::markup::style_of(&annotation)
                     .and_then(|_| crate::markup::colour_of(&page, at)),
+                marked: crate::markup::style_of(&annotation).is_some(),
                 text,
                 index: at,
                 pinned: matches!(annotation, PdfPageAnnotation::Text(_)),

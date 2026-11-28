@@ -274,7 +274,9 @@ fn list_annotations(input: &str) -> Result<String, String> {
         for note in document
             .notes_of(index)
             .into_iter()
-            .filter(|note| note.colour.is_none())
+            // Only sticky notes, which are what `remove --notes` takes out
+            // with text boxes. A highlight's comment is listed with it.
+            .filter(|note| note.pinned)
         {
             let cite = [format!("p. {}", page(index + 1)), note.by, note.when];
             let cite: Vec<&str> = (cite.iter().map(String::as_str))

@@ -443,7 +443,7 @@ impl Viewer {
                         .flat_map(|index| {
                             let label = labels.get(index).cloned().unwrap_or_default();
                             (document.notes_of(index).into_iter())
-                                .filter(|note| note.colour.is_none())
+                                .filter(|note| !note.marked)
                                 .map(move |note| (note, index + 1, label.clone()))
                         })
                         .collect();

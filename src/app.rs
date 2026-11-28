@@ -8154,6 +8154,7 @@ pub fn Reader(
                     by: held.author(),
                     when: String::new(),
                     colour: None,
+                    marked: true,
                     text: draft.clone(),
                     index: 0,
                     pinned: false,
