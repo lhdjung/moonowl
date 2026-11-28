@@ -498,15 +498,20 @@ pub trait PageSource: Send + Sync {
         Some(self.text_of(index))
     }
 
-    /// The pictures on page `index`, read as [`PageSource::text_aside`]
-    /// reads the text: where each is on the page as drawn, and how many
-    /// square points of that the picture covers. A scanned page is one
-    /// picture over the whole of it.
-    fn pictures_aside(&self, _index: usize) -> Vec<(Rect, f64)> {
+    /// The pictures on page `index`: where each is on the page as drawn,
+    /// and how many square points of that the picture covers. A scanned
+    /// page is one picture over the whole of it.
+    fn pictures_of(&self, _index: usize) -> Vec<(Rect, f64)> {
         Vec::new()
     }
 
-    /// Picture `at` of [`PageSource::pictures_aside`] on page `index`, at
+    /// [`PageSource::pictures_of`], read as [`PageSource::text_aside`]
+    /// reads the text.
+    fn pictures_aside(&self, index: usize) -> Vec<(Rect, f64)> {
+        self.pictures_of(index)
+    }
+
+    /// Picture `at` of [`PageSource::pictures_of`] on page `index`, at
     /// its own resolution, with its mask and its turn: RGBA, its width and
     /// its height.
     fn picture_aside(&self, _index: usize, _at: usize) -> Result<(Vec<u8>, u32, u32), String> {

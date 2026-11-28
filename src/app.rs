@@ -1548,7 +1548,7 @@ pub struct Context {
     /// Where on that page, in its box's space, when it was on one.
     pub on: Option<(f64, f64)>,
     pub over: Over,
-    /// The picture under it, as [`crate::render::PageSource::pictures_aside`]
+    /// The picture under it, as [`crate::render::PageSource::pictures_of`]
     /// lists that page's: the smallest one, where they overlap.
     pub figure: Option<usize>,
 }
@@ -3915,7 +3915,7 @@ impl Viewer {
                 && (rect.top..=rect.top + rect.height).contains(&y)
         };
         let kept = self.pictures.borrow().get(&index).cloned();
-        let pictures = kept.unwrap_or_else(|| Rc::new(self.document.pictures_aside(index)));
+        let pictures = kept.unwrap_or_else(|| Rc::new(self.document.pictures_of(index)));
         (pictures.iter().enumerate())
             .filter(|(_, (rect, _))| inside(rect))
             .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
@@ -4507,7 +4507,7 @@ impl Viewer {
                         document.notes_of(index),
                         document.text_of(index),
                         document.fields_of(index),
-                        document.pictures_aside(index),
+                        document.pictures_of(index),
                     )
                 }))
                 .unwrap_or_default();
@@ -7320,11 +7320,11 @@ const ANNOTATIONS_QUEUED: usize = 32;
 /// [`Viewer::trim_annotations`].
 const ANNOTATED_KEPT: usize = 512;
 
-/// What is read of a page beside its pixels: its links, notes, text and
-/// form fields.
 /// A page's pictures, each with its area on the page.
 type Pictures = Vec<(Rect, f64)>;
 
+/// What is read of a page beside its pixels: its links, notes, text, form
+/// fields and pictures.
 type Read = (
     Vec<Link>,
     Vec<crate::render::Note>,

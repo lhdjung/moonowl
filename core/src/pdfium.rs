@@ -358,6 +358,29 @@ impl Document {
     }
 
     /// A page's links, behind pdfium's lock. See [`PageSource::links_of`].
+    /// [`PageSource::pictures_of`], with pdfium's lock already held.
+    fn pictures_held(&self, index: usize) -> Vec<(Rect, f64)> {
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(page) = (held.document.as_ref()).and_then(|d| d.pages().get(index as i32).ok())
+        else {
+            return Vec::new();
+        };
+        let space = crate::markup::Space::of(&page);
+        let objects = page.objects();
+        let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
+        let mut found = Vec::new();
+        for object in objects {
+            pictures_of(&object, None, 0, &mut |_, rect| found.push(rect));
+        }
+        (found.into_iter())
+            .map(|rect| {
+                let area = (rect.width().value * rect.height().value) as f64;
+                (space.down(&rect), area)
+            })
+            .filter(|(_, area)| *area > 0.0)
+            .collect()
+    }
+
     fn links_held(&self, index: usize) -> Vec<Link> {
         let _library = library();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1140,27 +1163,14 @@ impl PageSource for Document {
         self.text_held(index)
     }
 
+    fn pictures_of(&self, index: usize) -> Vec<(Rect, f64)> {
+        let _library = library();
+        self.pictures_held(index)
+    }
+
     fn pictures_aside(&self, index: usize) -> Vec<(Rect, f64)> {
         let _library = library_when_free();
-        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(page) = (held.document.as_ref()).and_then(|d| d.pages().get(index as i32).ok())
-        else {
-            return Vec::new();
-        };
-        let space = crate::markup::Space::of(&page);
-        let objects = page.objects();
-        let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
-        let mut found = Vec::new();
-        for object in objects {
-            pictures_of(&object, None, 0, &mut |_, rect| found.push(rect));
-        }
-        (found.into_iter())
-            .map(|rect| {
-                let area = (rect.width().value * rect.height().value) as f64;
-                (space.down(&rect), area)
-            })
-            .filter(|(_, area)| *area > 0.0)
-            .collect()
+        self.pictures_held(index)
     }
 
     fn picture_aside(&self, index: usize, at: usize) -> Result<(Vec<u8>, u32, u32), String> {
@@ -1180,7 +1190,7 @@ impl PageSource for Document {
         let mut taken = None;
         for object in (0..objects.len()).filter_map(|n| objects.get(n).ok()) {
             pictures_of(&object, None, 0, &mut |object, rect| {
-                // Counted as `pictures_aside` counts them, which leaves out
+                // Counted as `pictures_held` counts them, which leaves out
                 // a picture with no area.
                 if rect.width().value * rect.height().value <= 0.0 {
                     return;

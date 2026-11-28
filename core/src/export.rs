@@ -79,7 +79,7 @@ pub fn save_picture(document: &dyn PageSource, index: usize, to: &str) -> Result
     })
 }
 
-/// Picture `at` on page `index`, as [`PageSource::pictures_aside`] lists
+/// Picture `at` on page `index`, as [`PageSource::pictures_of`] lists
 /// them, written to `to` as a PNG at its own resolution.
 pub fn save_figure(
     document: &dyn PageSource,

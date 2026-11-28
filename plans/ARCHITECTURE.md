@@ -425,7 +425,7 @@ page's scale.
 
 `trait PageSource` is everything the rest of the app may ask of a document:
 `pages`, `size_of`, `render`, `render_owned`, `render_aside`/`grey_aside`,
-`text_of`/`try_text_of`/`text_aside`, `pictures_aside`, `links_of`,
+`text_of`/`try_text_of`/`text_aside`, `pictures_of`/`pictures_aside`, `picture_aside`, `links_of`,
 `notes_of`, `fields_of`, `outline`, `place`, `spaces`/`learn_spaces`,
 `labels`, `title`, `details`, `markup`/`markup_on`/`walk`, `attachments`,
 `signatures`, `seals`, `stamp`, `release`/`retake`/`released`, `encrypted`,

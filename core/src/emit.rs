@@ -479,7 +479,7 @@ pub enum Choosing {
     SavePicture(usize),
     /// Where picture `at` on this page (one-based) is saved, from the file
     /// as it was when the dialog was opened. See
-    /// `PageSource::pictures_aside`.
+    /// `PageSource::pictures_of`.
     SaveFigure(usize, usize, Option<crate::render::Stamp>),
     /// Where the text of every page is saved.
     SaveText,
