@@ -690,19 +690,29 @@ impl Viewer {
             self.markup_at = at;
             self.selection = selection;
         }
-        // A sticky note's words follow its page when the pages moved, and
-        // stay otherwise: a new note has its place still, and one already
-        // in the document is found again by its rectangle (see
-        // `markup::set_pinned`), which says so if the note has gone. If its
-        // page went, the note has nowhere to stand.
+        // A sticky note's words, and the card of a note being read, follow
+        // its page when the pages moved, and stay otherwise: a new note has
+        // its place still, and one already in the document is found again
+        // by its rectangle (see `markup::set_pinned`), which says so if the
+        // note has gone. If its page went, the note has nowhere to stand.
+        let pages = self.document.pages();
+        let follow = |page: usize| {
+            match paged.moved() {
+                Some(moved) => moved.page(page),
+                None => Some(page),
+            }
+            .filter(|&now| now <= pages)
+        };
         if let Some(Pinning::New { page, .. } | Pinning::Kept { page, .. }) = &mut self.pinning {
-            let now = match paged.moved() {
-                Some(moved) => moved.page(*page),
-                None => Some(*page),
-            };
-            match now.filter(|&now| now <= self.document.pages()) {
+            match follow(*page) {
                 Some(now) => *page = now,
                 None => self.pinning = None,
+            }
+        }
+        if let Some((page, _)) = &mut self.note_open {
+            match follow(*page) {
+                Some(now) => *page = now,
+                None => self.note_open = None,
             }
         }
         // If the comment's mark or passage did not survive, the field has

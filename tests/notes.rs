@@ -635,3 +635,45 @@ fn a_note_refused_for_good_can_be_put_away() {
         reader.state().notice
     );
 }
+
+/// **The card of a note being read follows its page** when undo moves the
+/// pages, rather than staying over whichever page took the number.
+#[test]
+fn a_note_card_follows_its_page() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-follows", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("draft.pdf");
+    fixture::draft(&path, 3);
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 3, (100.0, 100.0), "On the third page.", "").unwrap();
+    let options = Options {
+        settings: vec![
+            ("fit_mode".into(), serde_json::json!("page")),
+            ("spread_mode".into(), serde_json::json!("two")),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    // The first page out, so that the note is on the second.
+    reader.click(".chip.title");
+    reader.click("[data-item=arrange]");
+    reader.settle();
+    reader.click("[data-item=remove-pages]");
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    reader.click(".page[data-page='2'] .note-spot");
+    assert!(reader
+        .harness
+        .query(".page[data-page='2'] .note-card.read")
+        .is_some());
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert!(
+        reader
+            .harness
+            .query(".page[data-page='2'] .note-card")
+            .is_none(),
+        "the card is not over the page that took the number"
+    );
+}
