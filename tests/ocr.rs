@@ -589,31 +589,44 @@ fn a_stop_during_the_last_page_saves_no_copy() {
 }
 
 /// A Tesseract that is a script ends with the program it started when it
-/// is given up on.
+/// is given up on. It is stopped once the script has written down its
+/// child, rather than after a time that a busy machine might overrun.
 #[cfg(unix)]
 #[test]
 fn a_tesseract_given_up_on_ends_what_it_started() {
     let dir = std::env::temp_dir().join(format!("moonowl-tesseract-group-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let started = dir.join("started");
+    let _ = std::fs::remove_file(&started);
     let program = dir.join("tesseract");
+    // Written under another name and moved into place, so that the file is
+    // never read half written.
     let script = format!(
-        "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+        "#!/bin/sh\nsleep 30 &\necho $! > '{0}.new'\nmv '{0}.new' '{0}'\nwait\n",
         started.display()
     );
     write_script(&program, &script);
-    // The limit has to leave the script time to start and write down its
-    // child, even on a machine busy with other tests.
-    let answer = ocr::tesseract_at(
-        program.to_str().unwrap(),
-        std::time::Duration::from_secs(3),
-        &[0; 64],
-        8,
-        8,
-        72.0,
-        &Default::default(),
-    );
-    assert_eq!(answer, Err("Tesseract did not answer in time.".into()));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let answer = std::thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            ocr::tesseract_at(
+                program.to_str().unwrap(),
+                std::time::Duration::from_secs(60),
+                &[0; 64],
+                8,
+                8,
+                72.0,
+                &stop,
+            )
+        });
+        let began = std::time::Instant::now();
+        while !started.exists() && began.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::SeqCst);
+        asking.join().unwrap()
+    });
+    assert_eq!(answer, Err(ocr::STOPPED.into()));
     let pid = std::fs::read_to_string(&started).unwrap();
     let alive = || {
         std::process::Command::new("kill")
