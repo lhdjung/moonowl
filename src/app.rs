@@ -2121,9 +2121,6 @@ pub struct Viewer {
     /// The window asking for a copy's password, while it is up. See
     /// [`Viewer::begin_protecting`].
     pub protecting: Option<Protecting>,
-    /// The password the copy being saved is given, from the window until
-    /// the file dialog answers.
-    protect_with: Option<String>,
     /// A signature chosen and waiting for somewhere to go. See [`Placing`].
     pub placing: Option<Placing>,
     /// The text of the pages the pointer has touched, and where every
@@ -2675,7 +2672,6 @@ impl Viewer {
             refused_on_close: None,
             signing: None,
             protecting: None,
-            protect_with: None,
             placing: None,
             turned_at: None,
             pill_up: false,

@@ -457,6 +457,17 @@ pub fn after(delay: std::time::Duration, post: Post, event: Event) {
     clock.ring.notify_one();
 }
 
+/// A password carried through a save dialog. It is never printed, so a
+/// failed test or a log does not show it.
+#[derive(Clone, PartialEq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
+
 /// What a file is chosen for, carried through the dialog so the answer knows
 /// what to do with it.
 #[derive(Clone, Debug, PartialEq)]
@@ -479,8 +490,10 @@ pub enum Choosing {
     SaveUnlocked,
     /// Where a copy with its large pictures scaled down is saved.
     SaveSmaller,
-    /// Where a copy that opens only with a password is saved.
-    SaveProtected,
+    /// Where a copy that opens only with this password is saved. The
+    /// password goes with the dialog, so a dialog the reader cancels takes
+    /// it away with it.
+    SaveProtected(Password),
     /// Where a copy with the text of its scanned pages recognised is saved.
     SaveRecognised,
     /// Where the file the document carries in this place, with this name,

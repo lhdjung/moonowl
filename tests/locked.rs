@@ -367,6 +367,7 @@ fn a_copy_with_a_password_opens_only_with_it() {
 #[test]
 fn the_window_asks_for_the_password_twice() {
     use moonowl::app::Choosing;
+    use moonowl::emit::Password;
     use moonowl::harness::Options;
     let dir = std::env::temp_dir().join(format!("moonowl-protect-window-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
@@ -394,7 +395,7 @@ fn the_window_asks_for_the_password_twice() {
     reader.press("Enter");
     reader.settle();
     let (asked, _) = reader.dialogs().pop().expect("a save dialog");
-    assert_eq!(asked, Choosing::SaveProtected);
+    assert_eq!(asked, Choosing::SaveProtected(Password("sesame".into())));
     assert!(reader.harness.query(".ask-window").is_none());
     assert_eq!(
         reader.state().notice,
