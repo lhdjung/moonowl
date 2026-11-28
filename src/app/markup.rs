@@ -398,10 +398,6 @@ impl Viewer {
         if self.busy() {
             return;
         }
-        if self.markup_rows().is_empty() {
-            self.notice = "This document has no highlights to export.".into();
-            return;
-        }
         if self.refuses_job(Reads::Nothing) {
             return;
         }
@@ -413,7 +409,9 @@ impl Viewer {
         );
     }
 
-    /// The highlights written to `to`. See [`highlights_as`].
+    /// The highlights written to `to`, and the notes other programs left,
+    /// which are read from every page on the thread that writes them. See
+    /// [`highlights_as`].
     pub(super) fn write_highlights(&mut self, to: String) {
         // The document may have been reloaded while the reader chose where
         // the list goes.
@@ -431,22 +429,49 @@ impl Viewer {
         let title = Some(self.store.title())
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| file.clone());
-        let written = highlights_as(format, &title, &file, &rows);
-        let count = rows.len();
-        self.on_thread_without_document(
+        let labels: Vec<String> = (1..=self.document.pages())
+            .map(|page| self.label(page))
+            .collect();
+        let document = self.document.clone();
+        self.on_thread(
             {
                 let to = to.clone();
-                move || crate::atomic_write(std::path::Path::new(&to), written.as_bytes())
+                move || {
+                    // Only notes of their own: a highlight's comment is in
+                    // its row.
+                    let notes: Vec<(crate::render::Note, usize, String)> = (0..document.pages())
+                        .flat_map(|index| {
+                            let label = labels.get(index).cloned().unwrap_or_default();
+                            (document.notes_of(index).into_iter())
+                                .filter(|note| note.colour.is_none())
+                                .map(move |note| (note, index + 1, label.clone()))
+                        })
+                        .collect();
+                    if rows.is_empty() && notes.is_empty() {
+                        return Err("This document has no highlights or notes to export.".into());
+                    }
+                    let written = highlights_as(format, &title, &file, &rows, &notes);
+                    crate::atomic_write(std::path::Path::new(&to), written.as_bytes())
+                        .map(|()| (rows.len(), notes.len()))
+                }
             },
             move |viewer, wrote| match wrote {
-                Ok(()) => {
+                Ok((highlights, notes)) => {
                     let name = crate::store::file_name(&to);
-                    let what = if count == 1 {
-                        "highlight"
-                    } else {
-                        "highlights"
+                    let count = |n: usize, one: &str, many: &str| match n {
+                        1 => format!("1 {one}"),
+                        n => format!("{n} {many}"),
                     };
-                    viewer.notice = format!("Exported {count} {what} to {name}.");
+                    let what = match (highlights, notes) {
+                        (_, 0) => count(highlights, "highlight", "highlights"),
+                        (0, _) => count(notes, "note", "notes"),
+                        _ => format!(
+                            "{} and {}",
+                            count(highlights, "highlight", "highlights"),
+                            count(notes, "note", "notes")
+                        ),
+                    };
+                    viewer.notice = format!("Exported {what} to {name}.");
                 }
                 Err(said) => viewer.notice = said,
             },
@@ -1832,8 +1857,20 @@ pub fn highlights_as(
     title: &str,
     file: &str,
     rows: &[(MarkRow, String)],
+    notes: &[(crate::render::Note, usize, String)],
 ) -> String {
     if format == HighlightFormat::Json {
+        let notes: Vec<serde_json::Value> = (notes.iter())
+            .map(|(note, page, label)| {
+                serde_json::json!({
+                    "page": page,
+                    "label": label,
+                    "author": note.by,
+                    "when": note.when,
+                    "text": note.text,
+                })
+            })
+            .collect();
         let highlights: Vec<serde_json::Value> = (rows.iter())
             .map(|(row, label)| {
                 // Through the parser: a row held beside the document is
@@ -1855,7 +1892,12 @@ pub fn highlights_as(
                 })
             })
             .collect();
-        let whole = serde_json::json!({ "title": title, "file": file, "highlights": highlights });
+        let whole = serde_json::json!({
+            "title": title,
+            "file": file,
+            "highlights": highlights,
+            "notes": notes,
+        });
         return serde_json::to_string_pretty(&whole).unwrap_or_default() + "\n";
     }
     let markdown = format == HighlightFormat::Markdown;
@@ -1904,6 +1946,26 @@ pub fn highlights_as(
             }
             out += &format!("{}\n", words(&row.note));
         }
+    }
+    // The notes other programs left, after the highlights, with who left
+    // each and when.
+    if !notes.is_empty() {
+        out += if markdown {
+            "\n## Notes\n"
+        } else {
+            "\nNotes\n"
+        };
+    }
+    for (note, _, label) in notes {
+        let cite = [format!("p. {label}"), note.by.clone(), note.when.clone()];
+        let cite: Vec<&str> = (cite.iter().map(String::as_str))
+            .filter(|part| !part.is_empty())
+            .collect();
+        out += &format!("\n{}\n", words(&cite.join(" · ")));
+        if markdown {
+            out.push('\n');
+        }
+        out += &format!("{}\n", words(&note.text));
     }
     out
 }

@@ -49,8 +49,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Additions to what is built
 
-- **Notes in the highlights export**: sticky notes and text boxes from
-  other programs, with their page and author. See `pdfmt-assessment.md`.
 - **Choosing what a clean copy leaves out.** `markup::Leaving` can take
   out highlights or notes alone; the menu takes out both.
 - **More in `moonowl-cli`**, from `pdfmt-assessment.md`:

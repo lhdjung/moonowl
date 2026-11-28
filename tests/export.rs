@@ -63,14 +63,14 @@ fn highlights_are_written_as_markdown_text_or_json() {
         .format("%-d %b %Y")
         .to_string();
     assert_eq!(
-        highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows),
+        highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "# Paper\n\n> A needle\n>\n> — p. iii · {day}\n\nLook this up.\n\n\
              > in a haystack\n>\n> — p. 5 · only in Moonowl\n"
         )
     );
     assert_eq!(
-        highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows),
+        highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "Paper\n\n“A needle” — p. iii · {day}\nLook this up.\n\n\
              “in a haystack” — p. 5 · only in Moonowl\n"
@@ -81,6 +81,7 @@ fn highlights_are_written_as_markdown_text_or_json() {
         "Paper",
         "paper.pdf",
         &rows,
+        &[],
     ))
     .unwrap();
     assert_eq!(json["title"], "Paper");
@@ -109,12 +110,18 @@ fn markdown_shows_the_readers_words_as_they_are() {
         "1".to_string(),
     )];
     assert_eq!(
-        highlights_as(HighlightFormat::Markdown, "*Paper*", "paper.pdf", &rows),
+        highlights_as(
+            HighlightFormat::Markdown,
+            "*Paper*",
+            "paper.pdf",
+            &rows,
+            &[]
+        ),
         "# \\*Paper\\*\n\n> x\\_y \\[a\\] \\<b> c\\|d \\~e\n>\n> — p. 1\n\n\
          \\# Not a heading\\\n\\- not a list\\\n2\\. nor this\n"
     );
     assert!(
-        highlights_as(HighlightFormat::Text, "*Paper*", "paper.pdf", &rows)
+        highlights_as(HighlightFormat::Text, "*Paper*", "paper.pdf", &rows, &[])
             .contains("“x_y [a] <b> c|d ~e” — p. 1\n# Not a heading\n"),
         "plain text is left as it is"
     );
@@ -123,7 +130,7 @@ fn markdown_shows_the_readers_words_as_they_are() {
         row(1, "", "ok\r# x\r\n- y", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows);
+    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]);
     assert!(
         markdown.ends_with("\nok\\\n\\# x\\\n\\- y\n"),
         "{markdown:?}"
@@ -133,16 +140,22 @@ fn markdown_shows_the_readers_words_as_they_are() {
         row(1, "", "first\n\n    x_y", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows);
+    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]);
     assert!(markdown.ends_with("\nfirst\n\nx\\_y\n"), "{markdown:?}");
-    let text = highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows);
+    let text = highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows, &[]);
     assert!(!text.contains('\r'), "{text:?}");
     // An entity is shown as typed, and a title is one heading.
     let rows = vec![(
         row(1, "", "&lt;b&gt; &amp;", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Foo\nBar #", "paper.pdf", &rows);
+    let markdown = highlights_as(
+        HighlightFormat::Markdown,
+        "Foo\nBar #",
+        "paper.pdf",
+        &rows,
+        &[],
+    );
     assert!(markdown.starts_with("# Foo Bar \\#\n"), "{markdown:?}");
     assert!(
         markdown.ends_with("\n\\&lt;b\\&gt; \\&amp;\n"),
@@ -185,15 +198,50 @@ fn the_document_menu_exports_the_highlights_in_the_format_typed() {
     assert!(ago.num_minutes().abs() < 10, "made {ago} ago");
 }
 
+/// **Notes other programs left are exported too**, after the highlights,
+/// and a document with neither says so and writes nothing.
 #[test]
-fn a_document_without_highlights_offers_no_export() {
-    let (_dir, path) = draft_in("none");
-    let mut reader = Reader::open(&path);
+fn the_export_takes_the_notes_too() {
+    let to = draft_in("notes")
+        .0
+        .join("notes.md")
+        .to_string_lossy()
+        .into_owned();
+    let mut reader = Reader::open_with(
+        &moonowl::fixture::notes_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
     reader.click(".chip.title");
-    assert!(reader
-        .harness
-        .query_all("[data-item=export-highlights]")
-        .is_empty());
+    reader.click("[data-item=export-highlights]");
+    reader.settle();
+    let notice = reader.state().notice;
+    assert!(
+        notice.starts_with("Exported ") && notice.contains(" note"),
+        "{notice}"
+    );
+    let written = std::fs::read_to_string(&to).unwrap();
+    assert!(written.contains("\n## Notes\n"), "{written}");
+
+    let (dir, path) = draft_in("none");
+    let to = dir.join("nothing.md").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.title");
+    reader.click("[data-item=export-highlights]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "This document has no highlights or notes to export."
+    );
+    assert!(!std::path::Path::new(&to).exists());
 }
 
 /// A page saved as a picture is the page at 300 dpi, in its own colours.

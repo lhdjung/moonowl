@@ -286,13 +286,13 @@ pub(super) fn document_items(
                                 "Unlocked copy"
                             }
                         }
-                        if highlighted {
-                            button {
-                                class: "chip action menu-export-format",
-                                "data-item": "export-highlights",
-                                onclick: move |_| viewer.write().export_highlights(),
-                                "Highlights"
-                            }
+                        // Always offered, since whether there are notes is
+                        // known only once every page has been read.
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "export-highlights",
+                            onclick: move |_| viewer.write().export_highlights(),
+                            "Highlights and notes"
                         }
                     }
                 }
