@@ -3909,7 +3909,7 @@ impl Viewer {
     /// The picture at `on` in page `page`'s box, if there is one. See
     /// [`Context::figure`]. The pictures are read with the page's links and
     /// notes, off the thread that draws; only a page whose read has not
-    /// landed yet is read here.
+    /// landed yet is read here, and only if pdfium is free.
     fn figure_at(&self, page: usize, on: (f64, f64)) -> Option<usize> {
         let index = page.checked_sub(1)?;
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
@@ -3918,7 +3918,7 @@ impl Viewer {
                 && (rect.top..=rect.top + rect.height).contains(&y)
         };
         let kept = self.pictures.borrow().get(&index).cloned();
-        let pictures = kept.unwrap_or_else(|| Rc::new(self.document.pictures_of(index)));
+        let pictures = kept.or_else(|| Some(Rc::new(self.document.try_pictures_of(index)?)))?;
         (pictures.iter().enumerate())
             .filter(|(_, (rect, _))| inside(rect))
             .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))

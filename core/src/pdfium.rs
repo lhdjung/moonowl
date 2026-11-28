@@ -55,6 +55,16 @@ impl Drop for Held {
 static FREEING: Mutex<()> = Mutex::new(());
 static FREED: std::sync::Condvar = std::sync::Condvar::new();
 
+/// [`library`] if nobody holds it, or nothing: for the thread that draws
+/// the window, which must not wait behind a page being drawn or a save.
+fn try_library() -> Option<Held> {
+    match LIBRARY.try_lock() {
+        Ok(held) => Some(Held(Some(held))),
+        Err(std::sync::TryLockError::Poisoned(held)) => Some(Held(Some(held.into_inner()))),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
+
 /// [`library`] for work nobody is looking at yet: taken only while nobody
 /// else is waiting for it. Work done a page at a time on a thread, such as
 /// writing a copy, takes it this way for each page.
@@ -1234,12 +1244,13 @@ impl PageSource for Document {
     }
 
     fn try_text_of(&self, index: usize) -> Option<PageText> {
-        let _library = match LIBRARY.try_lock() {
-            Ok(held) => Held(Some(held)),
-            Err(std::sync::TryLockError::Poisoned(held)) => Held(Some(held.into_inner())),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
+        let _library = try_library()?;
         Some(self.text_held(index).unwrap_or_default())
+    }
+
+    fn try_pictures_of(&self, index: usize) -> Option<Vec<(Rect, f64)>> {
+        let _library = try_library()?;
+        Some(self.pictures_held(index))
     }
 
     fn render(

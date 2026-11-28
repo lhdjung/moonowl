@@ -505,6 +505,12 @@ pub trait PageSource: Send + Sync {
         Vec::new()
     }
 
+    /// The same, or nothing when reading it now would mean waiting for the
+    /// renderer, as [`PageSource::try_text_of`].
+    fn try_pictures_of(&self, index: usize) -> Option<Vec<(Rect, f64)>> {
+        Some(self.pictures_of(index))
+    }
+
     /// [`PageSource::pictures_of`], read as [`PageSource::text_aside`]
     /// reads the text.
     fn pictures_aside(&self, index: usize) -> Vec<(Rect, f64)> {
