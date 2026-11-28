@@ -393,6 +393,10 @@ pub fn add_pinned(
         let _ = note.set_creation_date(Utc::now());
         let _ = note.set_modification_date(Utc::now());
         let _ = note.set_is_printed(true);
+        // An icon stays upright on a turned page, and the same size at any
+        // zoom, as the specification asks of a sticky note.
+        let _ = note.set_is_rotatable(false);
+        let _ = note.set_is_zoomable(false);
         // The icon's colour. pdfium draws a note with none as an outline
         // with nothing in it.
         let _ = note.set_stroke_color(PdfColor::new(255, 214, 10, 255));
