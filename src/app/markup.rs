@@ -1496,20 +1496,34 @@ impl Viewer {
                         Some((page, painted, Some(rgb), None))
                     })
                     .collect();
+                // Replies to it go too, and only the file knows of them.
+                let replies = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let counted = replies.clone();
                 self.write_step(
                     journal,
-                    move |path| crate::markup::remove(path, page, index),
-                    move |viewer, taken| match taken {
-                        Err(refused) => viewer.notice = refused,
-                        Ok(()) if noted => {
-                            let undo = viewer.chord_for(Action::Undo);
-                            viewer.notice = if undo.is_empty() {
-                                "Comment also removed.".into()
-                            } else {
-                                format!("Comment also removed.\nPress {undo} to undo.")
-                            };
+                    move |path| {
+                        let taken = crate::markup::remove(path, page, index)?;
+                        counted.store(taken, std::sync::atomic::Ordering::Relaxed);
+                        Ok(())
+                    },
+                    move |viewer, taken| {
+                        if let Err(refused) = taken {
+                            viewer.notice = refused;
+                            return;
                         }
-                        Ok(()) => {}
+                        let replied = replies.load(std::sync::atomic::Ordering::Relaxed) > 0;
+                        let said = match (noted, replied) {
+                            (false, false) => return,
+                            (true, false) => "Comment also removed.",
+                            (false, true) => "Replies also removed.",
+                            (true, true) => "Comment and replies also removed.",
+                        };
+                        let undo = viewer.chord_for(Action::Undo);
+                        viewer.notice = if undo.is_empty() {
+                            said.into()
+                        } else {
+                            format!("{said}\nPress {undo} to undo.")
+                        };
                     },
                 );
             }

@@ -463,7 +463,7 @@ pub fn set_pinned(
             .min_by_key(|&at| (!words(at), at.abs_diff(note.index)))
             .ok_or_else(gone)?;
         if text.is_empty() {
-            return take_out(&mut page, index, "the note");
+            return take_out(&mut page, index, "the note").map(drop);
         }
         let annotations = page.annotations_mut();
         let mut note = annotations.get(index).map_err(|_| gone())?;
@@ -697,7 +697,10 @@ fn carried(raw: &str) -> Option<DateTime<FixedOffset>> {
 ///
 /// **The whole of what the app needed a backup file, a detached document, a
 /// replay and a refusal path for.** See this module's own note.
-pub fn remove(path: &str, page: usize, index: usize) -> Result<(), String> {
+///
+/// Answers how many replies to it were taken out with it.
+pub fn remove(path: &str, page: usize, index: usize) -> Result<usize, String> {
+    let mut replies = 0;
     edit(path, |document| {
         let mut page = document
             .pages()
@@ -716,14 +719,21 @@ pub fn remove(path: &str, page: usize, index: usize) -> Result<(), String> {
         if !ours {
             return Err("That highlight is no longer there.".to_string());
         }
-        take_out(&mut page, index, "the highlight")
-    })
+        replies = take_out(&mut page, index, "the highlight")?;
+        Ok(())
+    })?;
+    Ok(replies)
 }
 
 /// Annotation `index` taken out of `page`, with its popup and the replies
-/// to it. `what` names it in the error, as "the note".
-fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<(), String> {
+/// to it. `what` names it in the error, as "the note". Answers how many
+/// replies were taken out.
+fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<usize, String> {
     let doomed = with_replies(page, [(index, true)].into());
+    let replies = doomed
+        .iter()
+        .filter(|(at, counted)| *counted && *at != index)
+        .count();
     let annotations = page.annotations_mut();
     // From the end, so that taking one out moves none still to come.
     for &(at, _) in doomed.iter().rev() {
@@ -733,7 +743,7 @@ fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<(), String> 
                 .map_err(|e| format!("{what} could not be taken out: {e}"))?;
         }
     }
-    Ok(())
+    Ok(replies)
 }
 
 /// Whether a mark's subject is only the name of its kind, as other readers

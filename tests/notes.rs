@@ -677,3 +677,11 @@ fn a_note_card_follows_its_page() {
         "the card is not over the page that took the number"
     );
 }
+
+/// **A highlight taken out says how many replies went with it**, so that
+/// the reader can be told.
+#[test]
+fn a_highlight_removed_counts_its_replies() {
+    let path = highlight_with_reply("count");
+    assert_eq!(moonowl::markup::remove(&path, 1, 1), Ok(1));
+}

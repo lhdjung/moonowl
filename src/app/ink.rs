@@ -310,7 +310,7 @@ impl Viewer {
         let called = self.label(page);
         self.write_step(
             self.store.journal().to_vec(),
-            move |path| crate::markup::remove(path, page, index),
+            move |path| crate::markup::remove(path, page, index).map(drop),
             move |viewer, taken| match taken {
                 Ok(()) => {
                     viewer.notice = match kind {
