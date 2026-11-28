@@ -181,6 +181,13 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     crate::atomic_write(std::path::Path::new(to), &saved)
 }
 
+/// The most bytes of a password that readers use.
+pub const PASSWORD_MOST: usize = 127;
+
+/// Said of a password longer than [`PASSWORD_MOST`].
+pub const PASSWORD_TOO_LONG: &str = "The password is too long. A PDF password can be at \
+     most 127 bytes, which is 127 plain letters, or fewer accented ones.";
+
 /// Refused, saying so, when `document` is signed or certified: a `copy`
 /// such as "a smaller copy" is written whole, and the signature would not
 /// hold in it.
@@ -222,6 +229,11 @@ fn unlocked_bytes(document: &dyn PageSource) -> Result<Vec<u8>, String> {
 pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<(), String> {
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     keeps_no_signature(document, "a copy with a password")?;
+    // Other readers use only the first 127 bytes of a password, so a longer
+    // one would not open the copy there.
+    if password.len() > PASSWORD_MOST {
+        return Err(PASSWORD_TOO_LONG.into());
+    }
     let name = crate::store::file_name(document.path());
     let bytes = match document.encrypted() {
         true => unlocked_bytes(document)?,

@@ -956,6 +956,20 @@ fn a_signed_document_gets_no_copy_written_whole() {
     assert!(!std::path::Path::new(&to).exists());
 }
 
+/// **A password longer than other readers read is refused**, since the
+/// copy would not open with it there.
+#[test]
+fn a_password_too_long_is_refused() {
+    let (dir, path) = draft_in("long-password");
+    let document = render::open(&path).unwrap();
+    let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+    assert_eq!(
+        moonowl::export::protected(&*document, &"é".repeat(64), &to),
+        Err(moonowl::export::PASSWORD_TOO_LONG.to_string())
+    );
+    moonowl::export::protected(&*document, &"é".repeat(63), &to).expect("127 bytes is enough");
+}
+
 /// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
 /// and looks the same.
 #[test]

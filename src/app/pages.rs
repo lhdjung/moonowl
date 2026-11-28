@@ -288,6 +288,10 @@ impl Viewer {
         if protecting.typed.is_empty() {
             return;
         }
+        if protecting.typed.len() > crate::export::PASSWORD_MOST {
+            self.notice = crate::export::PASSWORD_TOO_LONG.into();
+            return;
+        }
         // The second field is emptied, to be typed again.
         protecting.differ = protecting.typed != protecting.again;
         if protecting.differ {
