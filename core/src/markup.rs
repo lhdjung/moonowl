@@ -1343,7 +1343,7 @@ pub(crate) fn without_at(
         ..Default::default()
     };
     match lopdf.rework(bytes, &work) {
-        Ok((bytes, _)) => Ok(Some((bytes, count))),
+        Ok((bytes, done)) => Ok(Some((bytes, count + done.replies))),
         Err(refused) => Err(match refused.why {
             crate::objects::Why::TooLarge => CLEAN_TOO_LARGE.into(),
             _ => CLEAN_NOT_MADE.into(),

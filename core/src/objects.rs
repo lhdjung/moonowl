@@ -119,6 +119,9 @@ pub struct Done {
     pub ordered: bool,
     /// Why the pages could not be numbered as asked, if they could not.
     pub refused: Option<String>,
+    /// How many replies to annotations taken out before were taken out
+    /// too, where pdfium could not follow them ([`Work::untag`]).
+    pub replies: usize,
 }
 
 impl Work {
@@ -184,7 +187,7 @@ impl Work {
         // that nothing refers to. Only this write drops them, so the
         // document counts as changed and is always written.
         if self.untag {
-            crate::outline::forget_annotations(document);
+            done.replies = crate::outline::forget_annotations(document);
             changed = true;
         }
         if let Some(longest) = self.shrink {

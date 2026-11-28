@@ -510,14 +510,14 @@ fn forget_fields(document: &mut Document, removed: &HashSet<ObjectId>) {
 /// has any more, so that nothing in it keeps one in the file: a tagged
 /// document's annotations are each named in it. Replies and popups whose
 /// annotation no page has any more are taken off their pages first (see
-/// [`forget_replies`]). Answers whether anything was taken out.
-pub(crate) fn forget_annotations(document: &mut Document) -> bool {
+/// [`forget_replies`]). Answers how many replies were taken off.
+pub(crate) fn forget_annotations(document: &mut Document) -> usize {
     let replies = forget_replies(document);
     let gone = annotations_gone(document);
     if !gone.is_empty() {
         forget_structure(document, &HashSet::new(), &gone);
     }
-    replies || !gone.is_empty()
+    replies
 }
 
 /// The annotations in `document` that no page has in its `/Annots`. pdfium
@@ -553,10 +553,10 @@ fn annotations_of(document: &Document, page: ObjectId) -> Vec<ObjectId> {
 /// annotation no page has any more, and the replies to those in turn.
 /// pdfium takes them out with their annotation only where that annotation
 /// says `/Type /Annot`, which the specification leaves optional, since
-/// pdfium follows no link to a dictionary without it. Answers whether
-/// anything was taken off.
-fn forget_replies(document: &mut Document) -> bool {
-    let mut taken = false;
+/// pdfium follows no link to a dictionary without it. Answers how many
+/// replies were taken off, leaving out the popups.
+fn forget_replies(document: &mut Document) -> usize {
+    let mut taken = 0;
     loop {
         let gone = annotations_gone(document);
         let orphan = |id: &ObjectId| {
@@ -580,6 +580,15 @@ fn forget_replies(document: &mut Document) -> bool {
                 continue;
             };
             let orphaned = |entry: &Object| entry.as_reference().is_ok_and(|id| orphan(&id));
+            let popup = |entry: &Object| {
+                (entry.as_reference().ok())
+                    .and_then(|id| document.get_dictionary(id).ok())
+                    .and_then(|entries| entries.get(b"Subtype").and_then(Object::as_name).ok())
+                    == Some(b"Popup".as_slice())
+            };
+            taken += (listed.iter())
+                .filter(|entry| orphaned(entry) && !popup(entry))
+                .count();
             if listed.iter().any(orphaned) {
                 let kept: Vec<Object> = (listed.iter())
                     .filter(|entry| !orphaned(entry))
@@ -591,7 +600,6 @@ fn forget_replies(document: &mut Document) -> bool {
         if left.is_empty() {
             return taken;
         }
-        taken = true;
         for (page, kept) in left {
             // The list may be an object of its own, which is changed in
             // place, or written into the page.

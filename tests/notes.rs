@@ -888,7 +888,11 @@ fn a_clean_copy_leaves_out_a_reply_without_a_type() {
         highlights: true,
         notes: false,
     };
-    moonowl::markup::copy_without(&path, &copy, highlights, true).unwrap();
+    assert_eq!(
+        moonowl::markup::copy_without(&path, &copy, highlights, true),
+        Ok(2),
+        "the highlight and the reply to it"
+    );
     let said: Vec<String> = notes_in(&copy).into_iter().map(|(text, _)| text).collect();
     assert_eq!(said, ["Check this against the second edition."]);
     let copy = lopdf::Document::load(&copy).unwrap();
