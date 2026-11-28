@@ -1746,6 +1746,9 @@ pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapte
     let mut starts: Vec<(usize, &str, Option<Pin>)> = (headings.iter())
         .filter(|heading| heading.depth == top)
         .filter_map(|heading| Some((heading.page?, heading.title.as_str(), heading.spot)))
+        // pdfium answers a destination written as a page number without
+        // checking it, so a heading can lead past the last page.
+        .filter(|(page, _, _)| (1..=pages).contains(page))
         .collect();
     // In page order, and one chapter to a page: two headings on one
     // page are one chapter, under the first one's name.
@@ -2024,6 +2027,24 @@ mod tests {
             name.len()
         );
         assert_eq!(super::file_safe("A/B: c"), "A-B-c");
+    }
+
+    /// A heading that leads past the last page begins no chapter.
+    #[test]
+    fn a_heading_past_the_last_page_begins_no_chapter() {
+        let heading = |title: &str, page| crate::render::Heading {
+            title: title.into(),
+            depth: 0,
+            page: Some(page),
+            offset: 0.0,
+            spot: None,
+        };
+        let found = super::chapters(
+            &[heading("One", 1), heading("Two", 5), heading("Lost", 501)],
+            10,
+        );
+        let pages: Vec<_> = found.iter().map(|chapter| chapter.pages.clone()).collect();
+        assert_eq!(pages, [(1..5).collect::<Vec<_>>(), (5..11).collect()]);
     }
 
     use super::*;
