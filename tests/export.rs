@@ -224,6 +224,16 @@ fn the_export_takes_the_notes_too() {
     );
     let written = std::fs::read_to_string(&to).unwrap();
     assert!(written.contains("\n## Notes\n"), "{written}");
+    // A highlight's comment is written with its highlight, and only there.
+    let comment = "This is the sentence the whole argument turns on.";
+    assert_eq!(written.matches(comment).count(), 1, "{written}");
+    assert_eq!(
+        written
+            .matches("Check this against the second edition.")
+            .count(),
+        1,
+        "{written}"
+    );
 
     let (dir, path) = draft_in("none");
     let to = dir.join("nothing.md").to_string_lossy().into_owned();
@@ -1156,7 +1166,8 @@ fn a_password_too_long_is_refused() {
         moonowl::export::protected(&*document, &"é".repeat(64), &to),
         Err(moonowl::export::PASSWORD_TOO_LONG.to_string())
     );
-    moonowl::export::protected(&*document, &"é".repeat(63), &to).expect("127 bytes is enough");
+    moonowl::export::protected(&*document, &format!("a{}", "é".repeat(63)), &to)
+        .expect("127 bytes is enough");
     assert_eq!(
         moonowl::export::protected(&*document, "ｓｅｓａｍｅ", &to),
         Err(moonowl::export::PASSWORD_UNUSABLE.into())
