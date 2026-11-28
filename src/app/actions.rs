@@ -184,6 +184,11 @@ pub(super) fn perform(
             if viewer.write().close_report_options() {
                 return;
             }
+            // The window for a copy with a password, which is the same kind
+            // of window. Its fields answer Escape themselves.
+            if viewer.write().stop_protecting() {
+                return;
+            }
             // The Sign window, then a signature looking for somewhere to go.
             // Two states and the reader is in one of them: the window is over
             // the page, so Escape means the window; and a signature waiting to

@@ -1161,3 +1161,16 @@ fn a_smaller_copy_scales_its_pictures_down() {
     assert_eq!(moonowl::export::smaller(&*copy, &again), Ok(None));
     assert!(!std::path::Path::new(&again).exists());
 }
+
+/// **Escape closes the window for a copy with a password**, also when the
+/// keyboard is no longer in one of its fields.
+#[test]
+fn escape_closes_the_password_window() {
+    let mut reader = Reader::open(&moonowl::fixture::prose_pdf());
+    reader.click(".chip.title");
+    reader.click("[data-item=save-protected]");
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.click(".ask-window .window-title");
+    reader.press("Escape");
+    assert!(reader.harness.query(".ask-window").is_none());
+}
