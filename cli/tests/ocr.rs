@@ -75,6 +75,8 @@ fn a_folder_and_the_names_of_the_copies() {
         std::fs::copy(&scan, scans.join(name)).unwrap();
     }
     std::fs::write(scans.join("notes.txt"), "not a PDF").unwrap();
+    // What macOS leaves beside a file on a disk of another kind.
+    std::fs::write(scans.join("._a.pdf"), "not a PDF").unwrap();
     let run = |args: &[&str]| {
         std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
             .arg("ocr")

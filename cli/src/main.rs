@@ -453,6 +453,10 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
             file.extension()
                 .is_some_and(|extension| extension.eq_ignore_ascii_case("pdf"))
         })
+        // Hidden files, such as the `._` files macOS leaves on other disks.
+        .filter(|file| {
+            !(file.file_name()).is_some_and(|name| name.to_string_lossy().starts_with('.'))
+        })
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
     // A copy an earlier run made sits beside its file.
