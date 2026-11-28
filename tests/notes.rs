@@ -439,7 +439,11 @@ fn a_note_removed_takes_its_replies() {
     file.save(&path).unwrap();
     assert_eq!(notes_in(&path).len(), 3);
     let notes = moonowl::render::open(&path).unwrap().notes_of(0);
-    moonowl::markup::set_pinned(&path, 1, &notes[0], "", "").unwrap();
+    assert_eq!(
+        moonowl::markup::set_pinned(&path, 1, &notes[0], "", ""),
+        Ok(1),
+        "and says how many replies went"
+    );
     assert_eq!(notes_in(&path), [("Another.".to_string(), true)]);
 }
 
@@ -492,7 +496,11 @@ fn highlights_removed_together_take_their_replies() {
 #[test]
 fn a_comment_removed_takes_its_replies() {
     let path = highlight_with_reply("uncomment");
-    moonowl::markup::set_note(&path, 1, 1, "", "").unwrap();
+    assert_eq!(
+        moonowl::markup::set_note(&path, 1, 1, "", ""),
+        Ok(1),
+        "and says how many replies went"
+    );
     let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
     assert_eq!(said, ["Check this against the second edition."]);
     assert_eq!(moonowl::render::open(&path).unwrap().markup().len(), 1);

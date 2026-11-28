@@ -2,6 +2,11 @@
 //! and undoing a write to the document.
 
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many replies a write on its thread took out, for the notice when it
+/// lands.
+type Replies = std::sync::Arc<AtomicUsize>;
 
 /// What a mark in the file looked like: its lines, its style and its
 /// colour. See [`Viewer::mark_seen`].
@@ -582,6 +587,17 @@ impl Viewer {
         self.write_pinned(kept, String::new());
     }
 
+    /// Says what was taken out along with a mark or a note, and the chord
+    /// that puts it back.
+    pub(super) fn say_also_removed(&mut self, said: &str) {
+        let undo = self.chord_for(Action::Undo);
+        self.notice = if undo.is_empty() {
+            said.into()
+        } else {
+            format!("{said}\nPress {undo} to undo.")
+        };
+    }
+
     /// Whether a sticky note can be written into this document, said when
     /// it cannot.
     fn may_pin(&mut self) -> bool {
@@ -626,6 +642,8 @@ impl Viewer {
         }
         let author = self.author();
         let (writing, words) = (pinning.clone(), text.clone());
+        let replies = Replies::default();
+        let counted = replies.clone();
         self.write_step(
             self.store.journal().to_vec(),
             move |path| match writing {
@@ -633,11 +651,18 @@ impl Viewer {
                     crate::markup::add_pinned(path, page, at, &text, &author)
                 }
                 Pinning::Kept { page, note } => {
-                    crate::markup::set_pinned(path, page, &note, &text, &author)
+                    let taken = crate::markup::set_pinned(path, page, &note, &text, &author)?;
+                    counted.store(taken, Ordering::Relaxed);
+                    Ok(())
                 }
             },
             move |viewer, written| {
-                let Err(refused) = written else { return };
+                let Err(refused) = written else {
+                    if replies.load(Ordering::Relaxed) > 0 {
+                        viewer.say_also_removed("Replies also removed.");
+                    }
+                    return;
+                };
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
                 if !words.is_empty() && viewer.commenting.is_none() {
@@ -788,11 +813,22 @@ impl Viewer {
         // move the mark in the page's list, so it is found again by what it
         // looked like.
         let seen = self.mark_seen(page, index);
+        let replies = Replies::default();
+        let counted = replies.clone();
         self.write_step(
             self.store.journal().to_vec(),
-            move |path| crate::markup::set_note(path, page, index, &note, &author),
+            move |path| {
+                let taken = crate::markup::set_note(path, page, index, &note, &author)?;
+                counted.store(taken, Ordering::Relaxed);
+                Ok(())
+            },
             move |viewer, written| {
-                let Err(refused) = written else { return };
+                let Err(refused) = written else {
+                    if replies.load(Ordering::Relaxed) > 0 {
+                        viewer.say_also_removed("Replies also removed.");
+                    }
+                    return;
+                };
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
                 if viewer.mark_open.is_none() && viewer.commenting.is_none() {
@@ -1549,13 +1585,13 @@ impl Viewer {
                     })
                     .collect();
                 // Replies to it go too, and only the file knows of them.
-                let replies = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+                let replies = Replies::default();
                 let counted = replies.clone();
                 self.write_step(
                     journal,
                     move |path| {
                         let taken = crate::markup::remove(path, page, index)?;
-                        counted.store(taken, std::sync::atomic::Ordering::Relaxed);
+                        counted.store(taken, Ordering::Relaxed);
                         Ok(())
                     },
                     move |viewer, taken| {
@@ -1563,19 +1599,14 @@ impl Viewer {
                             viewer.notice = refused;
                             return;
                         }
-                        let replied = replies.load(std::sync::atomic::Ordering::Relaxed) > 0;
+                        let replied = replies.load(Ordering::Relaxed) > 0;
                         let said = match (noted, replied) {
                             (false, false) => return,
                             (true, false) => "Comment also removed.",
                             (false, true) => "Replies also removed.",
                             (true, true) => "Comment and replies also removed.",
                         };
-                        let undo = viewer.chord_for(Action::Undo);
-                        viewer.notice = if undo.is_empty() {
-                            said.into()
-                        } else {
-                            format!("{said}\nPress {undo} to undo.")
-                        };
+                        viewer.say_also_removed(said);
                     },
                 );
             }
@@ -1778,7 +1809,7 @@ impl Viewer {
                 .to_string()
         } else {
             format!(
-                "This removes all {count} highlights in this document, and any comments on them."
+                "This removes all {count} highlights in this document, and any comments and replies on them."
             )
         };
         let undo = self.chord_for(Action::Undo);

@@ -1458,7 +1458,7 @@ fn every_highlight_comes_out_at_once_after_asking() {
     assert_eq!(
         reader.harness.text_content(".ask-body .pane-lede"),
         format!(
-            "This removes all 2 highlights in this document, and any comments on them. Press {undo} to undo."
+            "This removes all 2 highlights in this document, and any comments and replies on them. Press {undo} to undo."
         ),
     );
     reader.press("Escape");

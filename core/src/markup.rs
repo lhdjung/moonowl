@@ -420,13 +420,16 @@ pub fn add_pinned(
 /// rectangle, since the place moves when an annotation before it comes or
 /// goes, and a card can be open over a note while that happens. A note that
 /// has moved is looked for by its rectangle and its words.
+///
+/// Answers how many replies were taken out with a note taken out.
 pub fn set_pinned(
     path: &str,
     page: usize,
     note: &crate::render::Note,
     text: &str,
     author: &str,
-) -> Result<(), String> {
+) -> Result<usize, String> {
+    let mut replies = 0;
     edit(path, |document| {
         let mut page = document
             .pages()
@@ -463,7 +466,8 @@ pub fn set_pinned(
             .min_by_key(|&at| (!words(at), at.abs_diff(note.index)))
             .ok_or_else(gone)?;
         if text.is_empty() {
-            return take_out(&mut page, index, "the note").map(drop);
+            replies = take_out(&mut page, index, "the note")?;
+            return Ok(());
         }
         let annotations = page.annotations_mut();
         let mut note = annotations.get(index).map_err(|_| gone())?;
@@ -475,7 +479,8 @@ pub fn set_pinned(
         }
         let _ = note.set_modification_date(Utc::now());
         Ok(())
-    })
+    })?;
+    Ok(replies)
 }
 
 /// The style of mark `annotation` is, if it is one of the marks this reader
@@ -939,13 +944,15 @@ pub(crate) fn colour_of(page: &PdfPage, index: usize) -> Option<[u8; 3]> {
 /// the comment off — the mark made again without one, as [`recolour`] makes
 /// it, because pdfium has no call that takes a key out, and `/Contents ()`
 /// is a mark Preview and Acrobat show with an empty note.
+///
+/// Answers how many replies were taken out with a comment taken off.
 pub fn set_note(
     path: &str,
     page: usize,
     index: usize,
     note: &str,
     author: &str,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     if note.is_empty() {
         return remake(path, page, index, true, None);
     }
@@ -970,7 +977,8 @@ pub fn set_note(
         }
         let _ = mark.set_modification_date(Utc::now());
         Ok(())
-    })
+    })?;
+    Ok(0)
 }
 
 /// Give one highlight another colour, by where it sits.
@@ -1040,7 +1048,7 @@ pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<()
 /// not a mark on a passage, so it cannot become one, and no mark can become
 /// a box.
 pub fn restyle(path: &str, page: usize, index: usize, style: Style) -> Result<(), String> {
-    remake(path, page, index, false, Some(style))
+    remake(path, page, index, false, Some(style)).map(drop)
 }
 
 /// One highlight made again over the same runs, with or without its
@@ -1058,7 +1066,8 @@ fn remake(
     index: usize,
     unnoted: bool,
     style: Option<Style>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
+    let mut replies = 0;
     edit(path, |document| {
         let mut page = document
             .pages()
@@ -1067,9 +1076,13 @@ fn remake(
         // A comment taken off takes the replies to it too, as a removal
         // does. Otherwise only the mark's popup goes with it.
         let doomed: std::collections::BTreeSet<usize> = match unnoted {
-            true => (with_replies(&page, [(index, true)].into()).into_iter())
-                .map(|(at, _)| at)
-                .collect(),
+            true => {
+                let doomed = with_replies(&page, [(index, true)].into());
+                replies = (doomed.iter())
+                    .filter(|(at, counted)| *counted && *at != index)
+                    .count();
+                doomed.into_iter().map(|(at, _)| at).collect()
+            }
             false => std::iter::once(index)
                 .chain(popup_of(&page, index))
                 .collect(),
@@ -1157,7 +1170,8 @@ fn remake(
         }
         set_string_values(&page, &kept);
         appear(&page, page.annotations().len().saturating_sub(1))
-    })
+    })?;
+    Ok(replies)
 }
 
 /// **pdfium makes no appearance stream for a highlight it creates.** It
