@@ -163,7 +163,12 @@ fn recognise_on(
                 if halted().is_err() || missing.load(Ordering::Relaxed) {
                     continue;
                 }
-                let words = engine(&job.grey, job.width, job.height, job.dpi, stop);
+                // A thread that ended here would leave the pages still to
+                // be given waiting for it for ever.
+                let words = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    engine(&job.grey, job.width, job.height, job.dpi, stop)
+                }))
+                .unwrap_or_else(|_| Err("The text on the page could not be recognised.".into()));
                 if words.as_ref().is_err_and(|said| engine_missing(said)) {
                     missing.store(true, Ordering::Relaxed);
                 }

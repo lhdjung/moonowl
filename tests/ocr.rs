@@ -682,3 +682,20 @@ fn write_script(path: &std::path::Path, body: &str) {
     sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
     assert!(sh.wait().unwrap().success());
 }
+
+/// **An engine that fails badly fails only its page**: the others are still
+/// read, and the document is not left waiting.
+#[test]
+fn an_engine_that_panics_fails_only_its_page() {
+    let document = render::open(&fixture::scanned_pdf()).unwrap();
+    let calls = AtomicUsize::new(0);
+    let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| match calls
+        .fetch_add(1, Ordering::SeqCst)
+    {
+        0 => panic!("the engine broke"),
+        _ => Ok(Vec::new()),
+    })
+    .unwrap();
+    assert_eq!(found.failed, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+}
