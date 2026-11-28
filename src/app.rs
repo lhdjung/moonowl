@@ -8119,6 +8119,12 @@ pub fn Reader(
                     .note_open
                     .as_ref()
                     .filter(|(page, _)| *page == index + 1)
+                    // Only while the note is still on the page as it was,
+                    // since the file may have been read again since.
+                    .filter(|(_, note)| {
+                        (held.notes_on(index).iter())
+                            .any(|now| now.rect == note.rect && now.text == note.text)
+                    })
                     .map(|(_, note)| (held.layout.place_on(index, note.rect), note.clone())),
                 pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),

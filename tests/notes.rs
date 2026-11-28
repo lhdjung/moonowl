@@ -689,6 +689,30 @@ fn a_note_card_follows_its_page() {
     );
 }
 
+/// **The card of a note goes with the note.** Undo takes a note just
+/// pinned out of the file, and its card does not stay open over nothing.
+#[test]
+fn a_note_card_goes_with_its_note() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-gone-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Soon gone.");
+    reader.click(".note-card-done");
+    reader.settle();
+    reader.click(".note-spot");
+    assert!(reader.harness.query(".note-card.read").is_some());
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert!(notes_in(&path).is_empty());
+    assert!(reader.harness.query(".note-card").is_none());
+}
+
 /// **A highlight taken out says how many replies went with it**, so that
 /// the reader can be told.
 #[test]
