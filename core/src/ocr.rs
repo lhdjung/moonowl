@@ -74,6 +74,24 @@ pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 /// does not cost the rest.
 /// The pages are drawn one at a time, between the pages drawn for the
 /// window. Recognising ends early when `stop` is set.
+/// Why no copy of `document` with recognised text can be made, if one
+/// cannot: an encrypted document, or a signed one, whose signature would not
+/// hold in a copy with text written into its pages.
+pub fn refused(document: &dyn PageSource) -> Option<&'static str> {
+    if document.encrypted() {
+        return Some(
+            "This document is encrypted, so a copy of it with recognised text cannot be made.",
+        );
+    }
+    if document.sealed() || document.certified().is_some() {
+        return Some(
+            "This document is signed, and the signature would not hold in a copy \
+             with text written into its pages.",
+        );
+    }
+    None
+}
+
 pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
     recognise_with(document, stop, words_in)
 }
@@ -100,6 +118,15 @@ fn recognise_on(
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
+    // The copy is written as a mark is, with the whole file in memory
+    // several times over, so it is held to the same limit.
+    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
+    if size > crate::markup::IN_FILE_LIMIT {
+        return Err(
+            "This document is very large, so a copy of it with recognised text cannot be made."
+                .into(),
+        );
+    }
     // Whether the reader stopped, or the app is ending. This is asked
     // before every part of a page and once more at the end, so that a stop
     // during the last page saves no copy either.
@@ -781,12 +808,15 @@ fn vision(grey: &[u8], width: u32, height: u32, dpi: f64) -> Result<Vec<Word>, S
 
 /// The document at `from` written to `to` with the recognised words in it,
 /// each as a text object that is not drawn, stretched over the word in the
-/// picture. `read` is the stamp of the draft the words were found on.
+/// picture. `read` is the stamp of the draft the words were found on. With
+/// `new`, a file at `to` is never written over, even one that appears there
+/// while the copy is made.
 pub fn write(
     from: &str,
     read: Option<crate::render::Stamp>,
     found: &[(usize, Vec<Word>)],
     to: &str,
+    new: bool,
 ) -> Result<(), String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     // The words are placed on the pages they were found on, and a compiler
@@ -861,7 +891,10 @@ pub fn write(
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
-    crate::atomic_write(std::path::Path::new(to), &bytes)
+    match new {
+        true => crate::config::atomic_write_new(std::path::Path::new(to), &bytes),
+        false => crate::atomic_write(std::path::Path::new(to), &bytes),
+    }
 }
 
 /// The font of each recognised word, chosen before pdfium's lock is taken,
@@ -1151,7 +1184,7 @@ mod tests {
             },
         };
         let found = vec![(0, vec![word("Moonowl", 0.1), word(a, 0.4), word(b, 0.7)])];
-        write(&path, crate::render::stamp_of(&path), &found, &path).expect("written");
+        write(&path, crate::render::stamp_of(&path), &found, &path, false).expect("written");
         let document = crate::render::open(&path).unwrap();
         let text = document.text_of(0);
         let text: String = text.chars.iter().collect();

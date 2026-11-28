@@ -321,6 +321,7 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, String> {
         changes: changes.clone(),
         colours: report::COLOURS,
         to: out.to_string(),
+        new: true,
     })?;
     let count = changes.len();
     Ok(format!(
@@ -397,10 +398,14 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
         n => format!("Skipped {n} files that have a copy already."),
     };
     let said = match jobs.as_slice() {
-        [] => String::new(),
-        [(input, out)] => recognise(input, out, false)?,
-        _ => recognise_all(&jobs)?,
+        [] => Ok(String::new()),
+        [(input, out)] => recognise(input, out, false),
+        _ => recognise_all(&jobs),
     };
+    let said = said.map_err(|why| match skipped.is_empty() {
+        true => why,
+        false => format!("{why}\n{skipped}"),
+    })?;
     Ok([said, skipped]
         .into_iter()
         .filter(|line| !line.is_empty())
@@ -445,6 +450,9 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, String> {
         return Err(format!("{out} already exists."));
     }
     let document = open(input)?;
+    if let Some(refused) = ocr::refused(&*document) {
+        return Err(format!("{input}: {refused}"));
+    }
     let read = document.stamp();
     let found = match alone {
         true => ocr::recognise_alone(&*document, &Default::default()),
@@ -455,16 +463,21 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, String> {
     let pages = (found.pages.iter())
         .filter(|(_, words)| !words.is_empty())
         .count();
-    let failed = match found.failed {
-        0 => String::new(),
-        n => format!(" {n} page{} could not be read.", plural(n)),
-    };
-    if pages == 0 {
-        return Ok(format!("{input} has no text to recognise.{failed}"));
+    // A copy with pages missing is not saved, so that running the command
+    // again, with --skip-existing too, tries those pages again.
+    if found.failed > 0 {
+        let n = found.failed;
+        return Err(format!(
+            "{input}: {n} page{} could not be read, so no copy was saved.",
+            plural(n)
+        ));
     }
-    ocr::write(input, read, &found.pages, out).map_err(|why| format!("{input}: {why}"))?;
+    if pages == 0 {
+        return Ok(format!("{input} has no text to recognise."));
+    }
+    ocr::write(input, read, &found.pages, out, true).map_err(|why| format!("{input}: {why}"))?;
     Ok(format!(
-        "Recognised text on {pages} page{}, saved as {out}.{failed}",
+        "Recognised text on {pages} page{}, saved as {out}.",
         plural(pages)
     ))
 }

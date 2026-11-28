@@ -33,7 +33,7 @@ fn quitting_recognises_nothing_more_and_writes_no_copy() {
     let again = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| {
         panic!("no page is read once the app is ending")
     });
-    let written = ocr::write(&from, read, &found.pages, &to);
+    let written = ocr::write(&from, read, &found.pages, &to, false);
     GIVE_UP.store(false, Ordering::Relaxed);
     let given_up = Err("The app was ending, so no text was recognised.".to_string());
     assert_eq!(again.map(|found| found.pages.len()), given_up);

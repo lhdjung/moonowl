@@ -937,18 +937,10 @@ impl Viewer {
         if self.refuses_job(Reads::Edition) {
             return;
         }
-        if self.document.encrypted() {
-            self.notice = "This document is encrypted, so a copy of it with \
-                           recognised text cannot be made."
-                .into();
-            return;
-        }
         // Asked of the document, not of `standing`, which says "signed"
         // only of a document it would write into.
-        if self.document.sealed() || self.document.certified().is_some() {
-            self.notice = "This document is signed, and the signature would not \
-                           hold in a copy with text written into its pages."
-                .into();
+        if let Some(refused) = crate::ocr::refused(&*self.document) {
+            self.notice = refused.into();
             return;
         }
         let path = self.document.path();
@@ -966,17 +958,7 @@ impl Viewer {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let taken = self.on_thread_reading(
-            move || {
-                // The copy is written as a mark is, with the whole file in
-                // memory several times over, so it is held to the same limit.
-                let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
-                if size > crate::markup::IN_FILE_LIMIT {
-                    return Err("This document is very large, so a copy of it with \
-                                recognised text cannot be made."
-                        .to_string());
-                }
-                crate::ocr::recognise(&*document, &stopping)
-            },
+            move || crate::ocr::recognise(&*document, &stopping),
             move |viewer, found| match found {
                 Err(said) => viewer.notice = said,
                 Ok(found) if found.pages.iter().all(|(_, words)| words.is_empty()) => {
@@ -1007,7 +989,7 @@ impl Viewer {
         self.on_thread(
             {
                 let to = to.clone();
-                move || crate::ocr::write(&from, read, &found, &to)
+                move || crate::ocr::write(&from, read, &found, &to, false)
             },
             move |viewer, saved| match saved {
                 Ok(()) => {

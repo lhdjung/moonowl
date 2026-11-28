@@ -130,3 +130,22 @@ fn a_folder_and_the_names_of_the_copies() {
     assert!(String::from_utf8_lossy(&two.stderr).contains("--into"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A signed document gets no copy**, since its signature would not hold
+/// in one, and the command says so and fails.
+#[test]
+fn a_signed_document_is_not_recognised() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-ocr-{}-signed", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let signed = dir.join("signed.pdf");
+    std::fs::copy(moonowl_core::fixture::signed_pdf(), &signed).unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .arg("ocr")
+        .arg(&signed)
+        .output()
+        .unwrap();
+    assert!(!ran.status.success());
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("signed"));
+    assert!(!dir.join("signed-searchable.pdf").exists());
+}

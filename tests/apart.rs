@@ -311,6 +311,7 @@ fn a_report_is_made_by_the_other_process() {
         changes,
         colours: moonowl::report::COLOURS,
         to: to.clone(),
+        new: true,
     };
     let Ok(lacking) = objects::report(asked) else {
         panic!("the other process did not run");

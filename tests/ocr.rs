@@ -201,7 +201,7 @@ fn recognised_words_are_written_into_the_page_unseen() {
     let looked = pixels(&*before);
     before.release();
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
-    ocr::write(&path, render::stamp_of(&path), &found, &copy).expect("written");
+    ocr::write(&path, render::stamp_of(&path), &found, &copy, false).expect("written");
     let after = render::open(&copy).unwrap();
     let read = text(&*after, 0);
     for line in fixture::SCANNED {
@@ -357,7 +357,7 @@ fn a_letter_no_font_has_leaves_out_only_its_word() {
     };
     // U+E000 is in the private use area, which no shipped font draws.
     let found = vec![(0, vec![word("Moonowl", 0.1), word("\u{e000}", 0.4)])];
-    ocr::write(&path, render::stamp_of(&path), &found, &path).expect("written");
+    ocr::write(&path, render::stamp_of(&path), &found, &path, false).expect("written");
     assert_eq!(text(&*render::open(&path).unwrap(), 0).trim(), "Moonowl");
     // The copy is compacted like any new file, into object streams.
     let bytes = std::fs::read(&path).unwrap();
@@ -432,7 +432,7 @@ fn recognised_words_land_on_a_turned_page_where_they_were_found() {
                 at,
             }],
         )];
-        ocr::write(&path, render::stamp_of(&path), &found, &path).expect("written");
+        ocr::write(&path, render::stamp_of(&path), &found, &path, false).expect("written");
         let document = render::open(&path).unwrap();
         let size = document.size_of(0);
         assert_eq!(
@@ -482,7 +482,7 @@ fn no_copy_is_written_from_a_document_half_written() {
         },
     };
     assert_eq!(
-        ocr::write(&path, read, &[(0, vec![word])], &copy),
+        ocr::write(&path, read, &[(0, vec![word])], &copy, false),
         Err(
             "The document changed on disk while its text was being recognised, \
              so no copy was saved. Try again."

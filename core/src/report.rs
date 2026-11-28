@@ -1039,6 +1039,9 @@ pub struct Asked {
     pub changes: Vec<Change>,
     pub colours: Colours,
     pub to: String,
+    /// Whether a file at `to` is left as it is and the report refused,
+    /// rather than written over.
+    pub new: bool,
 }
 
 /// The report written to `asked.to`, and what it came out without. It is
@@ -1069,9 +1072,13 @@ pub(crate) fn save_with(
         changes,
         colours,
         to,
+        new,
     } = asked;
     let (bytes, lacking) = write_with(there, here, changes, colours, rework)?;
-    crate::atomic_write(std::path::Path::new(to), &bytes)?;
+    match new {
+        true => crate::config::atomic_write_new(std::path::Path::new(to), &bytes)?,
+        false => crate::atomic_write(std::path::Path::new(to), &bytes)?,
+    }
     Ok(lacking)
 }
 
