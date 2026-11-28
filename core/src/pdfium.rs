@@ -125,9 +125,12 @@ fn library_dir() -> String {
     let name = Pdfium::pdfium_platform_library_name();
     // The executable itself, not a link to it, which on macOS is what
     // `current_exe` names when the program was started through one: the
-    // library is beside the program, not beside the link.
+    // library is beside the program, not beside the link. Where the path
+    // cannot be resolved, the path as `current_exe` gives it is used, so
+    // that the library is still looked for beside the program before the
+    // environment is asked.
     let exe = std::env::current_exe()
-        .and_then(|exe| exe.canonicalize())
+        .map(|exe| exe.canonicalize().unwrap_or(exe))
         .ok();
     let exe = exe.and_then(|exe| exe.parent().map(Path::to_path_buf));
     if let Some(dir) = &exe {
