@@ -692,6 +692,10 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
     };
     let mut on_enter = move || match which {
         Password::Unlock => viewer.write().unlock(),
+        // Enter in the first field before the second is typed is not yet
+        // an answer, and would only say the two differ.
+        Password::Chosen
+            if (viewer.read().protecting.as_ref()).is_some_and(|p| p.again.is_empty()) => {}
         _ => viewer.write().protect(),
     };
     let mut on_escape = move || match which {

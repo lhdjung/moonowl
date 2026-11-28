@@ -11,6 +11,9 @@ impl Viewer {
 
     /// A file dialog has answered: one the organiser or an export opened.
     pub fn chosen(&mut self, choosing: Choosing, paths: Vec<String>) {
+        // The password for a copy is kept only until this dialog answers,
+        // whatever the answer.
+        let password = self.protect_with.take();
         let Some(first) = paths.first().cloned() else {
             return;
         };
@@ -50,7 +53,11 @@ impl Viewer {
             Choosing::SaveClean => self.write_clean(first),
             Choosing::SaveUnlocked => self.write_unlocked(first),
             Choosing::SaveSmaller => self.write_smaller(first),
-            Choosing::SaveProtected => self.write_protected(first),
+            Choosing::SaveProtected => {
+                if let Some(password) = password {
+                    self.write_protected(first, password)
+                }
+            }
             Choosing::SaveRecognised => self.write_recognised(first),
             Choosing::SaveAttachment(carried, name) => self.write_attachment(carried, &name, first),
             Choosing::AddFiles => self.take_files(paths),
@@ -305,10 +312,7 @@ impl Viewer {
 
     /// The copy with a password written to `to`, on a thread. See
     /// [`crate::export::protected`].
-    fn write_protected(&mut self, to: String) {
-        let Some(password) = self.protect_with.take() else {
-            return;
-        };
+    fn write_protected(&mut self, to: String, password: String) {
         let document = self.document.clone();
         self.on_thread_without_document(
             {
