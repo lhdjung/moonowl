@@ -38,4 +38,4 @@ if ($parts -notcontains $folder) {
     [Environment]::SetEnvironmentVariable("MoonowlInstalling", $null, "User")
     Write-Host "Added $folder to your PATH. Open a new terminal to use it."
 }
-Write-Host "Installed $folder\moonowl.exe — run 'moonowl' in a new terminal."
+Write-Host "Installed $folder\moonowl.exe. Run 'moonowl' in a new terminal."

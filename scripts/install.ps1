@@ -24,7 +24,7 @@ Checked cargo about generate --locked about.hbs -o licenses/rust-crates.txt
 Checked cargo build --release
 Checked cargo packager --release --formats nsis
 
-# SmartScreen will warn — the installer is not signed. "More info" → "Run anyway".
+# SmartScreen will warn, since the installer is not signed: choose "More info", then "Run anyway".
 $setup = Get-ChildItem target\release\*-setup.exe | Select-Object -First 1
 Start-Process -FilePath $setup.FullName -Wait
-Write-Host "Installed Moonowl — it is in the Start menu."
+Write-Host "Installed Moonowl. It is in the Start menu."
