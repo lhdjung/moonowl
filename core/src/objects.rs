@@ -827,7 +827,9 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
     use lopdf::{EncryptionState, EncryptionVersion, Permissions};
     let mut document = Document::load_mem(bytes).ok()?;
-    if document.is_encrypted() {
+    // lopdf leaves out an object it cannot read, and the copy would be
+    // written without it.
+    if document.is_encrypted() || !read_whole(&document) {
         return None;
     }
     // The copy is written whole, so Adobe's usage rights no longer hold in
