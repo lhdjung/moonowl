@@ -685,3 +685,46 @@ fn a_highlight_removed_counts_its_replies() {
     let path = highlight_with_reply("count");
     assert_eq!(moonowl::markup::remove(&path, 1, 1), Ok(1));
 }
+
+/// **A note pinned to a turned page is drawn where it was asked for**,
+/// upright, and is found there: a note that does not turn with its page is
+/// drawn from its top left corner.
+#[test]
+fn a_note_on_a_turned_page_is_where_it_was_pinned() {
+    for turn in [90, 180, 270] {
+        let dir = std::env::temp_dir().join(format!(
+            "moonowl-pinned-{}-turned-{turn}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("turned.pdf");
+        std::fs::copy(fixture::turned_pdf(turn), &path).unwrap();
+        let path = path.to_string_lossy().into_owned();
+        moonowl::markup::add_pinned(&path, 1, (100.0, 100.0), "Here.", "").unwrap();
+        let document = moonowl::render::open(&path).unwrap();
+        let rect = document.notes_of(0)[0].rect;
+        assert_eq!((rect.left, rect.top), (100.0, 100.0), "{turn}");
+        let size = document.size_of(0);
+        let (width, height) = (size.width.round() as u32, size.height.round() as u32);
+        let view = moonowl::layout::View {
+            rotation: 0,
+            crop: None,
+        };
+        let drawn = document.render_owned(0, width, height, view).unwrap();
+        // The icon is yellow; where it is drawn, as a box of pixels.
+        let yellow: Vec<(u32, u32)> = (0..width * height)
+            .map(|at| (at % width, at / width))
+            .filter(|&(x, y)| {
+                let pixel = &drawn.bgra[((y * width + x) * 4) as usize..][..3];
+                pixel[2] > 200 && pixel[1] > 150 && pixel[0] < 100
+            })
+            .collect();
+        let left = yellow.iter().map(|(x, _)| *x).min().unwrap();
+        let top = yellow.iter().map(|(_, y)| *y).min().unwrap();
+        assert!(
+            left.abs_diff(100) <= 2 && top.abs_diff(100) <= 2,
+            "{turn}: {left}, {top}"
+        );
+    }
+}

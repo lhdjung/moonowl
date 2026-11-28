@@ -823,10 +823,9 @@ impl PageSource for Document {
             if text.is_empty() {
                 continue;
             }
-            let Ok(bounds) = annotation.bounds() else {
+            let Some(rect) = space.drawn(&annotation) else {
                 continue;
             };
-            let rect = space.down(&bounds);
             if rect.width <= 0.0 || rect.height <= 0.0 {
                 continue;
             }

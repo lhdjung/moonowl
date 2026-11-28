@@ -394,7 +394,8 @@ pub fn add_pinned(
         let _ = note.set_modification_date(Utc::now());
         let _ = note.set_is_printed(true);
         // An icon stays upright on a turned page, and the same size at any
-        // zoom, as the specification asks of a sticky note.
+        // zoom, as the specification asks of a sticky note. Its top left
+        // corner is then where the reader asked for it.
         let _ = note.set_is_rotatable(false);
         let _ = note.set_is_zoomable(false);
         // The icon's colour. pdfium draws a note with none as an outline
@@ -406,7 +407,7 @@ pub fn add_pinned(
             width: NOTE_SIDE,
             height: NOTE_SIDE,
         };
-        note.set_bounds(space.up(&icon))
+        note.set_bounds(space.upright_up(&icon))
             .map_err(|e| format!("the note could not be placed: {e}"))?;
         appear(&page)
     })
@@ -435,9 +436,8 @@ pub fn set_pinned(
         let space = Space::of(&page);
         let annotations = page.annotations();
         let same = |at: usize| {
-            matches!(annotations.get(at), Ok(PdfPageAnnotation::Text(ref found))
-            if found.bounds().is_ok_and(|bounds| {
-                let rect = space.down(&bounds);
+            matches!(annotations.get(at), Ok(ref found @ PdfPageAnnotation::Text(_))
+            if space.drawn(found).is_some_and(|rect| {
                 [
                     rect.left - note.rect.left,
                     rect.top - note.rect.top,
@@ -2247,6 +2247,42 @@ impl Space {
             width: (one.0 - other.0).abs(),
             height: (one.1 - other.1).abs(),
         }
+    }
+
+    /// Where an annotation is on the page as drawn, whether it turns with
+    /// the page or not.
+    pub(crate) fn drawn(&self, annotation: &PdfPageAnnotation) -> Option<Rect> {
+        let bounds = annotation.bounds().ok()?;
+        Some(match annotation.is_rotatable() {
+            true => self.down(&bounds),
+            false => self.upright_down(&bounds),
+        })
+    }
+
+    /// An annotation that does not turn with its page (`NoRotate`), on the
+    /// page as drawn: the specification keeps its top left corner where it
+    /// is and draws it upright from there.
+    fn upright_down(&self, rect: &PdfRect) -> Rect {
+        let (left, top) = self.point_down(rect.left().value as f64, rect.top().value as f64);
+        Rect {
+            left,
+            top,
+            width: rect.width().value as f64,
+            height: rect.height().value as f64,
+        }
+    }
+
+    /// [`Space::upright_down`] the other way: the rectangle of an upright
+    /// annotation whose top left corner is at `left`, `top` on the page as
+    /// drawn.
+    pub(crate) fn upright_up(&self, upright: &Rect) -> PdfRect {
+        let (left, top) = self.point_up(upright.left, upright.top);
+        PdfRect::new_from_values(
+            (top - upright.height) as f32,
+            left as f32,
+            top as f32,
+            (left + upright.width) as f32,
+        )
     }
 
     /// A rectangle counted from the top of the page, said in pdfium's terms.
