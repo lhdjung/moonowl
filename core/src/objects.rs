@@ -290,15 +290,22 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
                 ))
                 .ok(),
             };
-            raw.and_then(|raw| match channels {
-                1 => GrayImage::from_raw(width, height, raw).map(DynamicImage::ImageLuma8),
-                _ => RgbImage::from_raw(width, height, raw).map(DynamicImage::ImageRgb8),
-            })
+            // Rows still under a predictor, which lopdf does not undo where
+            // `/DecodeParms` is not written in place, are longer than the
+            // picture; such a picture is left alone.
+            let size = height as usize * width as usize * channels as usize;
+            raw.filter(|raw| raw.len() == size)
+                .and_then(|raw| match channels {
+                    1 => GrayImage::from_raw(width, height, raw).map(DynamicImage::ImageLuma8),
+                    _ => RgbImage::from_raw(width, height, raw).map(DynamicImage::ImageRgb8),
+                })
         } else {
             None
         };
-        // A JPEG in CMYK, or one whose channels do not match its colour
-        // space, is left alone.
+        // A JPEG in CMYK, one whose channels do not match its colour space,
+        // or one of another size than the picture says, is left alone.
+        let picture =
+            picture.filter(|picture| (picture.width(), picture.height()) == (width, height));
         let picture = match picture {
             Some(picture @ DynamicImage::ImageLuma8(_)) if channels == 1 => picture,
             Some(picture @ DynamicImage::ImageRgb8(_)) if channels == 3 => picture,

@@ -1233,6 +1233,62 @@ fn a_smaller_copy_scales_its_pictures_down() {
     assert!(!std::path::Path::new(&again).exists());
 }
 
+/// **A smaller copy leaves alone a picture it cannot read whole**: here
+/// rows under a predictor named in a `/DecodeParms` of its own, which
+/// lopdf does not undo. Written as read, it would come out garbled.
+#[test]
+fn a_smaller_copy_leaves_a_picture_it_cannot_read_alone() {
+    use lopdf::{dictionary, Object};
+    let (dir, _) = draft_in("smaller-predicted");
+    let from = dir.join("scan.pdf");
+    large_picture_pdf(&from);
+    let mut file = lopdf::Document::load(&from).unwrap();
+    let parms =
+        file.add_object(dictionary! { "Predictor" => 15, "Colors" => 3, "Columns" => 1000 });
+    let picture = (file.objects.iter_mut())
+        .find_map(|(_, object)| {
+            let stream = object.as_stream_mut().ok()?;
+            (stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Image"))
+                .then_some(stream)
+        })
+        .unwrap();
+    let pixels = picture.decompressed_content().unwrap();
+    // Each row behind a byte that names no prediction.
+    let rows: Vec<u8> = (pixels.chunks(3000))
+        .flat_map(|row| std::iter::once(0).chain(row.iter().copied()))
+        .collect();
+    picture.dict.remove(b"Filter");
+    picture.set_plain_content(rows);
+    picture.compress().unwrap();
+    picture.dict.set("DecodeParms", Object::Reference(parms));
+    file.save(&from).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    let to = dir.join("scan-smaller.pdf").to_string_lossy().into_owned();
+    let document = render::open(&from).unwrap();
+    if moonowl::export::smaller(&*document, &to).unwrap().is_none() {
+        return;
+    }
+    let view = moonowl::layout::View {
+        rotation: 0,
+        crop: None,
+    };
+    let drawn = |path: &str| {
+        render::open(path)
+            .unwrap()
+            .render_owned(0, 100, 100, view)
+            .unwrap()
+            .bgra
+    };
+    let (before, after) = (drawn(&from), drawn(&to));
+    for at in [10 * 100 + 90, 50 * 100 + 50, 90 * 100 + 10] {
+        let (a, b) = (&before[at * 4..][..3], &after[at * 4..][..3]);
+        assert!(
+            a.iter().zip(b).all(|(a, b)| a.abs_diff(*b) < 12),
+            "{a:?} became {b:?}"
+        );
+    }
+}
+
 /// **A signed document refuses a copy written whole at once**, before a
 /// password or a file has been asked for.
 #[test]
