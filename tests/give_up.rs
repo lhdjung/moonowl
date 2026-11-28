@@ -3,7 +3,7 @@
 
 use moonowl::export::GIVE_UP;
 use moonowl::{fixture, ocr, render};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[test]
 fn quitting_recognises_nothing_more_and_writes_no_copy() {
@@ -30,13 +30,22 @@ fn quitting_recognises_nothing_more_and_writes_no_copy() {
     })
     .unwrap();
     GIVE_UP.store(true, Ordering::Relaxed);
+    // Counted rather than a panic, since a panicking engine only fails
+    // its page.
+    let calls = AtomicUsize::new(0);
     let again = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| {
-        panic!("no page is read once the app is ending")
+        calls.fetch_add(1, Ordering::Relaxed);
+        Ok(Vec::new())
     });
     let written = ocr::write(&from, read, &found.pages, &to, false);
     GIVE_UP.store(false, Ordering::Relaxed);
     let given_up = Err("The app was ending, so no text was recognised.".to_string());
     assert_eq!(again.map(|found| found.pages.len()), given_up);
+    assert_eq!(
+        calls.load(Ordering::Relaxed),
+        0,
+        "no page is read once the app is ending"
+    );
     assert_eq!(written, given_up.map(|_| ()));
     assert!(!std::path::Path::new(&to).exists());
 }
