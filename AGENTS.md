@@ -636,7 +636,12 @@ change any object in the file, and does so after pdfium has saved:
   comparing pdfium's save with the file. Marking a large file is no
   faster, since pdfium still loads and saves all of it; an annotation
   written by lopdf alone would be.
-- *Smaller files*: page edits and new files.
+- *Smaller files*: page edits and new files, and "Smaller copy" under
+  Export, which scales pictures down to 150 dpi of the longest page and
+  writes them as JPEG (`Work::shrink`).
+- *A copy with a password* (`objects::encrypt`): AES-256, with the
+  password typed twice. An unlocked copy is pdfium's
+  (`FPDF_REMOVE_SECURITY`).
 - *The document's details*: Title, Author and Subject in the Information
   window write `/Info` (`objects::write_details`). XMP is left alone.
 - *A PNG made into a page* for the organiser's "Add files…" (`arrange::picture_pdf`),
