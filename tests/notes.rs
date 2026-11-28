@@ -732,6 +732,25 @@ fn a_note_on_a_turned_page_is_where_it_was_pinned() {
     }
 }
 
+/// **A sticky note on a small page is an icon**, so its card opens over it
+/// and can edit and remove it. A slide is small enough that the note's 20
+/// points are more than 6% of its height.
+#[test]
+fn a_note_on_a_small_page_is_an_icon() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-small-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("small.pdf");
+    // Its third page is 400 by 300 points.
+    std::fs::copy(fixture::inherited_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 3, (50.0, 50.0), "Here.", "").unwrap();
+    let document = moonowl::render::open(&path).unwrap();
+    let notes = document.notes_of(2);
+    assert_eq!(notes.len(), 1);
+    assert!(notes[0].icon);
+}
+
 /// **A recoloured highlight keeps its replies**: it is changed in place,
 /// so the replies still answer it, and taking it out takes them too.
 #[test]
