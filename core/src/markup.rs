@@ -789,6 +789,10 @@ fn string_value(page: &PdfPage, index: usize, key: &str) -> Option<String> {
 fn set_rich_text(page: &PdfPage, index: usize, text: &str) {
     let bindings = page.bindings();
     let handle = bindings.get_handle_from_page(page);
+    // Without the characters XML does not allow, such as a form feed
+    // pasted from a PDF, which would leave the whole of it unreadable.
+    let allowed = |c: &char| !matches!(c, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}');
+    let text: String = text.chars().filter(allowed).collect();
     let lines: String = (text.lines())
         .map(|line| {
             let line = (line.replace('&', "&amp;"))

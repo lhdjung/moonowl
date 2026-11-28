@@ -596,12 +596,15 @@ fn a_note_edited_changes_its_rich_text() {
     };
     rich(Some("<body><p>Old words</p></body>"));
     let note = moonowl::render::open(&path).unwrap().notes_of(0).remove(0);
-    moonowl::markup::set_pinned(&path, 1, &note, "New & better", "").unwrap();
+    // A form feed, as text copied out of a PDF can carry, is not allowed
+    // in XML.
+    moonowl::markup::set_pinned(&path, 1, &note, "New &\u{c} better", "").unwrap();
     let now = rich(None);
     assert!(
         now.contains("New &amp; better") && !now.contains("Old"),
         "{now}"
     );
+    assert!(!now.contains('\u{c}'), "{now:?}");
 }
 
 /// **A note refused for good can be put away.** Done shows its words again
