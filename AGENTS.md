@@ -686,10 +686,12 @@ change any object in the file, and does so after pdfium has saved:
   own process, and only up to `objects::LIMIT` (10MB), except for the
   incremental update of a signed document, which has no other way to be
   written. The same process makes a flattened copy
-  (`objects::flatten`) and a comparison report (`objects::report`) with a
-  pdfium of its own, since pdfium holds its lock for the whole save, and a
-  large book takes it a second. It writes each to the disk itself, so the
-  app never holds it.
+  (`objects::flatten`), a comparison report (`objects::report`) and the
+  copies Export writes whole (clean, unlocked, smaller and with a
+  password: `objects::copy`) with a pdfium of its own, since pdfium holds
+  its lock for the whole save, and a large book takes it a second. It
+  reads the document and writes each copy to the disk itself, so the app
+  never holds either.
   `tests/apart.rs` drives the real binary.
 
 ## The keyboard (`keymap.rs`, `keys.rs`)

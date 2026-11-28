@@ -320,3 +320,44 @@ fn a_report_is_made_by_the_other_process() {
     let report = render::open(&to).unwrap();
     assert!(!report.outline().is_empty());
 }
+
+/// **A copy written whole is made by the other process**, which reads the
+/// document and writes the copy, so the app holds neither: a clean copy, an
+/// unlocked one and one with a password.
+#[test]
+fn copies_are_made_by_the_other_process() {
+    use moonowl::export::Copy;
+    let dir = apart("copies");
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let notes = fixture::notes_pdf();
+    let clean = Copy::Clean(moonowl::markup::Leaving::ALL);
+    let copied = objects::copy(&notes, &at("clean.pdf"), &clean, true);
+    assert_eq!(copied.unwrap().unwrap().unwrap().left_out, 2);
+    assert!(render::open(&at("clean.pdf"))
+        .unwrap()
+        .notes_of(0)
+        .is_empty());
+
+    let locked = fixture::locked_pdf();
+    let unlock = Copy::Unlocked(Some(fixture::LOCKED_PASSWORD.into()));
+    assert!(matches!(
+        objects::copy(&locked, &at("open.pdf"), &unlock, true),
+        Some(Ok(Some(_)))
+    ));
+    assert!(!render::open(&at("open.pdf")).unwrap().encrypted());
+
+    let protect = Copy::Protected {
+        encrypted: false,
+        opened: None,
+        password: "owl".into(),
+        pages: render::open(&notes).unwrap().pages(),
+    };
+    assert!(matches!(
+        objects::copy(&notes, &at("shut.pdf"), &protect, true),
+        Some(Ok(Some(_)))
+    ));
+    assert!(
+        render::open(&at("shut.pdf")).is_err(),
+        "it needs the password"
+    );
+}

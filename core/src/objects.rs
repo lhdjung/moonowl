@@ -489,6 +489,14 @@ enum Ask {
     Report(Box<crate::report::Asked>),
     /// [`encrypt`] under this password, followed by the document.
     Encrypt(String),
+    /// [`copy`] of the document at `from`, which the other process reads
+    /// from the disk itself, and writes to `to`, over nothing with `new`.
+    Copy {
+        from: String,
+        to: String,
+        copy: crate::export::Copy,
+        new: bool,
+    },
 }
 
 impl Ask {
@@ -498,6 +506,7 @@ impl Ask {
             Ask::Attachment(asked) => Some(&asked.to),
             Ask::Flatten { to, .. } => Some(to),
             Ask::Report(asked) => Some(&asked.to),
+            Ask::Copy { to, .. } => Some(to),
             Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) | Ask::Encrypt(_) => None,
         }
     }
@@ -548,6 +557,9 @@ enum Answer {
     /// A comparison report, written where it was asked to go, and what it
     /// came out without.
     Reported(crate::report::Lacking),
+    /// A copy, written where it was asked to go, or `None` when there was
+    /// nothing to write.
+    Copied(Option<crate::export::Copied>),
 }
 
 /// Write `bytes` with their length before them.
@@ -600,7 +612,9 @@ fn apart_until(ask: &Ask, documents: &[&[u8]], quits: bool) -> Option<Option<(An
     let size = |path: &str| std::fs::metadata(path).map_or(0, |file| file.len());
     let (read, more) = match ask {
         Ask::Attachment(asked) => (size(&asked.from), UNPACKING),
-        Ask::Flatten { from, .. } => (size(from), std::time::Duration::ZERO),
+        Ask::Flatten { from, .. } | Ask::Copy { from, .. } => {
+            (size(from), std::time::Duration::ZERO)
+        }
         Ask::Report(asked) => {
             let pages: std::collections::HashSet<(bool, usize)> = (asked.changes.iter())
                 .flat_map(|change| {
@@ -696,6 +710,7 @@ fn apart_with(
                     }
                     Answer::Flattened(_)
                     | Answer::Reported(_)
+                    | Answer::Copied(_)
                     | Answer::Saved
                     | Answer::Declined
                     | Answer::Certified
@@ -758,7 +773,7 @@ fn apart_with(
     let wrote = |answer: &(Answer, Vec<u8>)| {
         matches!(
             answer.0,
-            Answer::Flattened(_) | Answer::Reported(_) | Answer::Saved
+            Answer::Flattened(_) | Answer::Reported(_) | Answer::Copied(Some(_)) | Answer::Saved
         )
     };
     Some(answer.filter(|answer| ended || wrote(answer)))
@@ -807,6 +822,15 @@ pub fn serve() -> std::io::Result<()> {
                 Err(why) => (Answer::Unwritten(why), Vec::new()),
             }
         }
+        Ask::Copy {
+            from,
+            to,
+            copy,
+            new,
+        } => match crate::export::copy_here(&from, &to, &copy, new, Lopdf::Here) {
+            Ok(copied) => (Answer::Copied(copied), Vec::new()),
+            Err(why) => (Answer::Unwritten(why), Vec::new()),
+        },
         Ask::Report(asked) => {
             match crate::report::save_with(&asked, |bytes, work| {
                 rework_here(bytes, work, usize::MAX)
@@ -954,6 +978,58 @@ pub fn flatten(from: &str, to: &str) -> Option<Result<crate::export::Flat, Strin
         Some((Answer::Unwritten(why), _)) => Err(why),
         _ => Err("The flattened copy could not be made.".into()),
     })
+}
+
+/// [`crate::export::write_copy`] in the other process, which reads the
+/// document from the disk and writes the copy. Answers `None` when there
+/// is no other process, so that the copy is made here instead. A process
+/// that failed or took too long is not tried again here.
+pub fn copy(
+    from: &str,
+    to: &str,
+    copy: &crate::export::Copy,
+    new: bool,
+) -> Option<Result<Option<crate::export::Copied>, String>> {
+    let asked = Ask::Copy {
+        from: from.into(),
+        to: to.into(),
+        copy: copy.clone(),
+        new,
+    };
+    Some(match apart_until(&asked, &[], true)? {
+        Some((Answer::Copied(copied), _)) => Ok(copied),
+        Some((Answer::Unwritten(why), _)) => Err(why),
+        _ => Err("The copy could not be made.".into()),
+    })
+}
+
+/// Where lopdf works on a copy that [`crate::export::copy_here`] makes.
+#[derive(Clone, Copy)]
+pub(crate) enum Lopdf {
+    /// In this process, with no limit, since this is the other process.
+    Here,
+    /// In the other process where there is one, through [`rework`] and
+    /// [`encrypt`].
+    Apart,
+}
+
+impl Lopdf {
+    pub(crate) fn rework(self, bytes: Vec<u8>, work: &Work) -> Result<(Vec<u8>, Done), Refused> {
+        match self {
+            Lopdf::Here => rework_here(bytes, work, usize::MAX).map_err(|bytes| Refused {
+                bytes,
+                why: Why::Unreadable,
+            }),
+            Lopdf::Apart => rework(bytes, work),
+        }
+    }
+
+    pub(crate) fn encrypt(self, bytes: &[u8], password: &str) -> Result<Vec<u8>, Why> {
+        match self {
+            Lopdf::Here => encrypt_here(bytes, password).ok_or(Why::Unreadable),
+            Lopdf::Apart => encrypt(bytes, password),
+        }
+    }
 }
 
 /// [`crate::report::save`] in the other process, which reads both files

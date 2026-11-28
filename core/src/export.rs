@@ -177,25 +177,196 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
 /// A copy of an encrypted document with no password and none of its
 /// restrictions, written to `to`. pdfium saves it with
 /// `FPDF_REMOVE_SECURITY`, which writes the streams and strings decrypted
-/// and leaves out the encryption dictionary.
-///
-/// The copy is read from the file, with the password the document was
-/// opened with. pdfium's lock is held while it loads and saves.
+/// and leaves out the encryption dictionary. The copy is read from the
+/// file, with the password the document was opened with. See
+/// [`write_copy`] for where it is made.
 pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     keeps_no_signature(document, "an unlocked copy")?;
-    let mut saved = unlocked_bytes(document)?;
-    // The copy is written whole, so Adobe's usage rights no longer hold in
-    // it, and Adobe Reader would say it was changed. If lopdf cannot read
-    // the copy, they stay in, as they do when a highlight is written.
-    if crate::markup::usage_rights(&saved) {
-        let work = crate::objects::Work {
-            unrights: true,
-            ..Default::default()
-        };
-        saved = crate::objects::rework(saved, &work)
-            .map_or_else(|refused| refused.bytes, |(written, _)| written);
+    let copy = Copy::Unlocked(document.password().map(str::to_string));
+    write_copy(document.path(), to, &copy, false).map(drop)
+}
+
+/// The document's bytes with Adobe's usage rights taken out. The copy is
+/// written whole, so the rights no longer hold in it, and Adobe Reader
+/// would say it was changed. If lopdf cannot read the copy, they stay in,
+/// as they do when a highlight is written.
+pub(crate) fn without_rights(bytes: Vec<u8>, lopdf: crate::objects::Lopdf) -> Vec<u8> {
+    if !crate::markup::usage_rights(&bytes) {
+        return bytes;
     }
-    crate::atomic_write(std::path::Path::new(to), &saved)
+    let work = crate::objects::Work {
+        unrights: true,
+        ..Default::default()
+    };
+    lopdf
+        .rework(bytes, &work)
+        .map_or_else(|refused| refused.bytes, |(written, _)| written)
+}
+
+/// A copy written whole from a file. See [`write_copy`].
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
+pub enum Copy {
+    /// [`unlocked`], opened with this password.
+    Unlocked(Option<String>),
+    /// [`protected`]: unlocked first if `encrypted`, opened with `opened`,
+    /// given `password`, and checked to have `pages` pages.
+    Protected {
+        encrypted: bool,
+        opened: Option<String>,
+        password: String,
+        pages: usize,
+    },
+    /// [`smaller`], for a document whose longest page is this many points.
+    Smaller(f64),
+    /// [`crate::markup::copy_without`].
+    Clean(crate::markup::Leaving),
+}
+
+/// What [`write_copy`] wrote: the sizes of the document and of the copy, in
+/// bytes, and how many annotations a clean copy left out.
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Copied {
+    pub was: u64,
+    pub now: u64,
+    pub left_out: usize,
+}
+
+/// `copy` of the document at `from`, written to `to`, and with `new` never
+/// over a file already there. `None` when there was nothing to write.
+///
+/// **The other process makes it**, reading the document from the disk and
+/// writing the copy itself, as it makes a flattened copy: the app then holds
+/// neither file, and pdfium's lock is not held while a whole book loads and
+/// saves. Where there is no other process, the copy is made here.
+pub fn write_copy(from: &str, to: &str, copy: &Copy, new: bool) -> Result<Option<Copied>, String> {
+    crate::objects::copy(from, to, copy, new)
+        .unwrap_or_else(|| copy_here(from, to, copy, new, crate::objects::Lopdf::Apart))
+}
+
+/// [`write_copy`], made in this process, with `lopdf` for lopdf's part.
+pub(crate) fn copy_here(
+    from: &str,
+    to: &str,
+    copy: &Copy,
+    new: bool,
+    lopdf: crate::objects::Lopdf,
+) -> Result<Option<Copied>, String> {
+    let Some((bytes, left_out)) = copy_bytes(from, copy, lopdf)? else {
+        return Ok(None);
+    };
+    let to = std::path::Path::new(to);
+    match new {
+        true => crate::config::atomic_write_new(to, &bytes)?,
+        false => crate::atomic_write(to, &bytes)?,
+    }
+    Ok(Some(Copied {
+        was: std::fs::metadata(from).map_or(0, |file| file.len()),
+        now: bytes.len() as u64,
+        left_out,
+    }))
+}
+
+/// The bytes of [`copy_here`]'s copy, and how many annotations it left
+/// out, or `None` when there is nothing to write.
+fn copy_bytes(
+    from: &str,
+    copy: &Copy,
+    lopdf: crate::objects::Lopdf,
+) -> Result<Option<(Vec<u8>, usize)>, String> {
+    let name = crate::store::file_name(from);
+    let read = || std::fs::read(from).map_err(|e| format!("{name}: {e}"));
+    match copy {
+        Copy::Unlocked(opened) => {
+            let saved = unlocked_bytes(from, opened.as_deref())?;
+            Ok(Some((without_rights(saved, lopdf), 0)))
+        }
+        Copy::Protected {
+            encrypted,
+            opened,
+            password,
+            pages,
+        } => {
+            use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+            // An encrypted document is unlocked first, so its copy has the
+            // new password instead of the old one.
+            let bytes = match encrypted {
+                true => unlocked_bytes(from, opened.as_deref())?,
+                false => read()?,
+            };
+            let made = lopdf.encrypt(&bytes, password).map_err(|why| match why {
+                crate::objects::Why::TooLarge => {
+                    format!("{name} is too large to be given a password here.")
+                }
+                _ => "The copy with a password could not be made.".to_string(),
+            })?;
+            drop(bytes);
+            // Opened with the password before it is written, to make sure
+            // it can be.
+            let opens = {
+                let _library = crate::pdfium::library();
+                let bindings = crate::pdfium::pdfium()?.bindings();
+                let copy = unsafe { bindings.FPDF_LoadMemDocument64(&made, Some(password)) };
+                let count = unsafe { bindings.FPDF_GetPageCount(copy) };
+                if !copy.is_null() {
+                    unsafe { bindings.FPDF_CloseDocument(copy) };
+                }
+                !copy.is_null() && count as usize == *pages
+            };
+            match opens {
+                true => Ok(Some((made, 0))),
+                false => Err("The copy with a password could not be made.".into()),
+            }
+        }
+        Copy::Smaller(longest) => {
+            let bytes = read()?;
+            let was = bytes.len();
+            // The copy is written whole, so Adobe's usage rights no longer
+            // hold in it, and Adobe Reader would say it was changed.
+            let work = crate::objects::Work {
+                shrink: Some(*longest),
+                unrights: true,
+                ..Default::default()
+            };
+            match lopdf.rework(bytes, &work) {
+                Ok((made, _)) if made.len() < was => Ok(Some((made, 0))),
+                Ok(_) => Ok(None),
+                // lopdf refuses a document it cannot read and one it could
+                // make no smaller in the same way, and neither can be made
+                // smaller.
+                Err(refused) => match refused.why {
+                    crate::objects::Why::Unreadable => Ok(None),
+                    crate::objects::Why::TooLarge => {
+                        Err(format!("{name} is too large to be made smaller here."))
+                    }
+                    crate::objects::Why::Stopped => {
+                        Err(format!("{name} could not be made smaller."))
+                    }
+                },
+            }
+        }
+        Copy::Clean(leaving) => crate::markup::without_at(from, *leaving, lopdf),
+    }
+}
+
+/// The bytes [`unlocked`] writes, of the document at `path` opened with
+/// `password`. pdfium's lock is held while it loads and saves.
+fn unlocked_bytes(path: &str, password: Option<&str>) -> Result<Vec<u8>, String> {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+    const FPDF_REMOVE_SECURITY: u32 = 3;
+    let name = crate::store::file_name(path);
+    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let saved = {
+        let _library = crate::pdfium::library();
+        let bindings = crate::pdfium::pdfium()?.bindings();
+        let copy = unsafe { bindings.FPDF_LoadMemDocument64(&bytes, password) };
+        if copy.is_null() {
+            return Err(format!("{name} could not be read."));
+        }
+        let saved = crate::arrange::save_raw(bindings, copy, FPDF_REMOVE_SECURITY);
+        unsafe { bindings.FPDF_CloseDocument(copy) };
+        saved
+    };
+    saved.map_err(|_| "The unlocked copy could not be made.".to_string())
 }
 
 /// The most bytes of a password that readers use.
@@ -237,110 +408,43 @@ pub fn keeps_no_signature(document: &dyn PageSource, copy: &str) -> Result<(), S
     }
 }
 
-/// The bytes [`unlocked`] writes.
-fn unlocked_bytes(document: &dyn PageSource) -> Result<Vec<u8>, String> {
-    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
-    // ponytail: the save holds pdfium's lock, a second on a large book; move
-    // it into the helper process as `flattened` is if that is felt.
-    const FPDF_REMOVE_SECURITY: u32 = 3;
-    let name = crate::store::file_name(document.path());
-    let bytes = std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?;
-    let saved = {
-        let _library = crate::pdfium::library();
-        let bindings = crate::pdfium::pdfium()?.bindings();
-        let copy = unsafe { bindings.FPDF_LoadMemDocument64(&bytes, document.password()) };
-        if copy.is_null() {
-            return Err(format!("{name} could not be read."));
-        }
-        let saved = crate::arrange::save_raw(bindings, copy, FPDF_REMOVE_SECURITY);
-        unsafe { bindings.FPDF_CloseDocument(copy) };
-        saved
-    };
-    saved.map_err(|_| "The unlocked copy could not be made.".to_string())
-}
-
 /// A copy of the document that opens only with `password`, written to
 /// `to`. An encrypted document is unlocked first, so its copy has the new
 /// password instead of the old one. The copy is opened with the password
-/// before it is written, to make sure it can be.
+/// before it is written, to make sure it can be. See [`write_copy`] for
+/// where it is made.
 pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<(), String> {
-    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     keeps_no_signature(document, "a copy with a password")?;
     if let Some(refused) = password_refused(password) {
         return Err(refused.into());
     }
-    let name = crate::store::file_name(document.path());
-    let bytes = match document.encrypted() {
-        true => unlocked_bytes(document)?,
-        false => std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?,
+    let copy = Copy::Protected {
+        encrypted: document.encrypted(),
+        opened: document.password().map(str::to_string),
+        password: password.into(),
+        pages: document.pages(),
     };
-    let made = crate::objects::encrypt(&bytes, password).map_err(|why| match why {
-        crate::objects::Why::TooLarge => {
-            format!("{name} is too large to be given a password here.")
-        }
-        _ => "The copy with a password could not be made.".to_string(),
-    })?;
-    let opens = {
-        let _library = crate::pdfium::library();
-        let bindings = crate::pdfium::pdfium()?.bindings();
-        let copy = unsafe { bindings.FPDF_LoadMemDocument64(&made, Some(password)) };
-        let pages = unsafe { bindings.FPDF_GetPageCount(copy) };
-        if !copy.is_null() {
-            unsafe { bindings.FPDF_CloseDocument(copy) };
-        }
-        !copy.is_null() && pages as usize == document.pages()
-    };
-    if !opens {
-        return Err("The copy with a password could not be made.".into());
-    }
-    crate::atomic_write(std::path::Path::new(to), &made)
+    write_copy(document.path(), to, &copy, false).map(drop)
 }
 
 /// A copy of the document with its large pictures scaled down to
 /// [`crate::objects::SMALLER_DPI`] and written as JPEG, and everything
 /// else compacted, written to `to`. Answers the sizes of the document and
 /// of the copy, in bytes, or `None` when the copy would be no smaller, and
-/// then nothing is written.
+/// then nothing is written. See [`write_copy`] for where it is made.
 pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>, String> {
     if document.encrypted() {
         return Err("This document is encrypted, so a smaller copy of it cannot be made.".into());
     }
     keeps_no_signature(document, "a smaller copy")?;
-    let name = crate::store::file_name(document.path());
-    let bytes = std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?;
     let longest = (0..document.pages())
         .map(|index| {
             let size = document.size_of(index);
             size.width.max(size.height)
         })
         .fold(0.0, f64::max);
-    // The copy is written whole, so Adobe's usage rights no longer hold in
-    // it, and Adobe Reader would say it was changed.
-    let work = crate::objects::Work {
-        shrink: Some(longest),
-        unrights: true,
-        ..Default::default()
-    };
-    let was = bytes.len() as u64;
-    let made = match crate::objects::rework(bytes, &work) {
-        Ok((made, _)) => made,
-        // lopdf refuses a document it cannot read and one it could make no
-        // smaller in the same way, and neither can be made smaller.
-        Err(refused) => {
-            return match refused.why {
-                crate::objects::Why::Unreadable => Ok(None),
-                crate::objects::Why::TooLarge => {
-                    Err(format!("{name} is too large to be made smaller here."))
-                }
-                crate::objects::Why::Stopped => Err(format!("{name} could not be made smaller.")),
-            }
-        }
-    };
-    if made.len() as u64 >= was {
-        return Ok(None);
-    }
-    crate::atomic_write(std::path::Path::new(to), &made)?;
-    Ok(Some((was, made.len() as u64)))
+    let copied = write_copy(document.path(), to, &Copy::Smaller(longest), false)?;
+    Ok(copied.map(|copied| (copied.was, copied.now)))
 }
 
 /// The bytes of [`flattened`]'s copy of the document at `path`, made in

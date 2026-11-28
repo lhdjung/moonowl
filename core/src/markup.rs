@@ -1188,7 +1188,7 @@ pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
 }
 
 /// What a copy without annotations leaves out.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Leaving {
     /// The reader's marks: the four text markups and the areas this app
     /// boxes in.
@@ -1218,9 +1218,22 @@ impl Leaving {
 /// written whole: a signed document is refused, since only appending keeps
 /// its signature, and Adobe's usage rights are taken out, since their
 /// signature no longer holds. If lopdf cannot read the copy, they stay in.
+/// See [`crate::export::write_copy`] for where it is made.
 pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result<usize, String> {
+    let copy = crate::export::Copy::Clean(leaving);
+    let copied = crate::export::write_copy(from, to, &copy, new)?;
+    Ok(copied.map_or(0, |copied| copied.left_out))
+}
+
+/// The bytes of [`copy_without`]'s copy, and how many annotations it left
+/// out, made in this process with `lopdf` for lopdf's part. `None` when
+/// there are none to leave out.
+pub(crate) fn without_at(
+    from: &str,
+    leaving: Leaving,
+    lopdf: crate::objects::Lopdf,
+) -> Result<Option<(Vec<u8>, usize)>, String> {
     let bytes = whole_document(from)?;
-    let rights = usage_rights(&bytes);
     let mut count = 0;
     let Saved { bytes, signed } = saved_by_pdfium(from, bytes, |document| {
         for mut page in document.pages().iter() {
@@ -1242,24 +1255,9 @@ pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result
         return Err(SIGNED_COPY.into());
     }
     if count == 0 {
-        return Ok(0);
+        return Ok(None);
     }
-    let written = match rights {
-        true => {
-            let work = crate::objects::Work {
-                unrights: true,
-                ..Default::default()
-            };
-            crate::objects::rework(bytes, &work)
-                .map_or_else(|refused| refused.bytes, |(written, _)| written)
-        }
-        false => bytes,
-    };
-    match new {
-        true => crate::config::atomic_write_new(std::path::Path::new(to), &written)?,
-        false => crate::atomic_write(std::path::Path::new(to), &written)?,
-    }
-    Ok(count)
+    Ok(Some((crate::export::without_rights(bytes, lopdf), count)))
 }
 
 /// Said when a clean copy of a signed document is asked for.
