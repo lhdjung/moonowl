@@ -228,7 +228,7 @@ pub const PASSWORD_UNUSABLE: &str = "Not every PDF reader would read this passwo
 /// Refused, saying so, when `document` is signed or certified: a `copy`
 /// such as "a smaller copy" is written whole, and the signature would not
 /// hold in it.
-fn keeps_no_signature(document: &dyn PageSource, copy: &str) -> Result<(), String> {
+pub fn keeps_no_signature(document: &dyn PageSource, copy: &str) -> Result<(), String> {
     match document.sealed() || document.certified().is_some() {
         true => Err(format!(
             "This document is signed, and the signature would not hold in {copy}."

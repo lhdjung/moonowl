@@ -1222,6 +1222,24 @@ fn a_smaller_copy_scales_its_pictures_down() {
     assert!(!std::path::Path::new(&again).exists());
 }
 
+/// **A signed document refuses a copy written whole at once**, before a
+/// password or a file has been asked for.
+#[test]
+fn a_signed_document_refuses_a_copy_before_asking() {
+    let mut reader = Reader::open(&moonowl::fixture::signed_pdf());
+    for item in ["save-smaller", "save-protected"] {
+        reader.click(".chip.title");
+        reader.click(&format!("[data-item={item}]"));
+        assert!(
+            reader.state().notice.starts_with("This document is signed"),
+            "{item}: {}",
+            reader.state().notice
+        );
+    }
+    assert!(reader.harness.query(".ask-window").is_none());
+    assert!(reader.dialogs().is_empty());
+}
+
 /// **Escape closes the window for a copy with a password**, also when the
 /// keyboard is no longer in one of its fields.
 #[test]

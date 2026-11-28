@@ -226,7 +226,7 @@ impl Viewer {
                 "This document is encrypted, so a smaller copy of it cannot be made.".into();
             return;
         }
-        if self.refuses_job(Reads::Nothing) {
+        if self.refuses_signed("a smaller copy") || self.refuses_job(Reads::Nothing) {
             return;
         }
         let suggested = crate::arrange::beside(self.document.path(), "smaller");
@@ -264,11 +264,24 @@ impl Viewer {
         );
     }
 
+    /// Whether a signed document refuses `copy`, which is written whole,
+    /// and says so before anything is asked. See
+    /// [`crate::export::keeps_no_signature`].
+    fn refuses_signed(&mut self, copy: &str) -> bool {
+        match crate::export::keeps_no_signature(&*self.document, copy) {
+            Ok(()) => false,
+            Err(said) => {
+                self.notice = said;
+                true
+            }
+        }
+    }
+
     /// The Document menu's "With a password": the window that asks for the
     /// password.
     pub fn begin_protecting(&mut self) {
         self.close_menu();
-        if self.refuses_job(Reads::Nothing) {
+        if self.refuses_signed("a copy with a password") || self.refuses_job(Reads::Nothing) {
             return;
         }
         self.protecting = Some(Protecting::default());
@@ -338,7 +351,7 @@ impl Viewer {
     /// document: where to save a copy with no password.
     pub fn save_unlocked(&mut self) {
         self.close_menu();
-        if self.refuses_job(Reads::Nothing) {
+        if self.refuses_signed("an unlocked copy") || self.refuses_job(Reads::Nothing) {
             return;
         }
         let suggested = crate::arrange::beside(self.document.path(), "unlocked");
