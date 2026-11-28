@@ -406,3 +406,39 @@ fn a_note_edited_during_another_write_is_saved() {
         reader.state().notice
     );
 }
+
+/// **A note taken out takes its replies with it**, which would otherwise
+/// answer nothing.
+#[test]
+fn a_note_removed_takes_its_replies() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-replies", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (100.0, 100.0), "A question.", "").unwrap();
+    moonowl::markup::add_pinned(&path, 1, (300.0, 300.0), "Another.", "").unwrap();
+    let mut file = lopdf::Document::load(&path).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let annots = |file: &lopdf::Document| -> Vec<Object> {
+        let page = file.get_dictionary(page).unwrap();
+        let list = file.dereference(page.get(b"Annots").unwrap()).unwrap().1;
+        list.as_array().unwrap().clone()
+    };
+    let question = annots(&file)[0].as_reference().unwrap();
+    let reply = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "Rect" => vec![120.into(), 650.into(), 140.into(), 670.into()],
+        "Contents" => Object::string_literal("An answer."), "IRT" => question,
+    });
+    let mut list = annots(&file);
+    list.push(reply.into());
+    let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+    page.set("Annots", list);
+    file.save(&path).unwrap();
+    assert_eq!(notes_in(&path).len(), 3);
+    let notes = moonowl::render::open(&path).unwrap().notes_of(0);
+    moonowl::markup::set_pinned(&path, 1, &notes[0], "", "").unwrap();
+    assert_eq!(notes_in(&path), [("Another.".to_string(), true)]);
+}

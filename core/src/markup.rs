@@ -450,15 +450,11 @@ pub fn set_pinned(
                 .find(|&at| same(at))
                 .ok_or_else(gone)?,
         };
-        let popup = popup_of(&page, index);
+        if text.is_empty() {
+            return take_out(&mut page, index, "the note");
+        }
         let annotations = page.annotations_mut();
         let mut note = annotations.get(index).map_err(|_| gone())?;
-        if text.is_empty() {
-            annotations
-                .delete_annotation(note)
-                .map_err(|e| format!("the note could not be taken out: {e}"))?;
-            return drop_popup(annotations, popup, index);
-        }
         note.set_contents(text)
             .map_err(|e| format!("the note was refused: {e}"))?;
         if !author.is_empty() && note.creator().is_none_or(|by| by.trim().is_empty()) {
@@ -694,27 +690,37 @@ pub fn remove(path: &str, page: usize, index: usize) -> Result<(), String> {
             .pages()
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
-        let popup = popup_of(&page, index);
-        let annotations = page.annotations_mut();
-        let annotation = annotations
-            .get(index)
-            .map_err(|_| "That highlight is no longer there.".to_string())?;
         // An index is a place in a list, and a list can have moved under
         // whoever is holding one. Only what this reader writes comes out by
         // it: never somebody's link or comment that slid into the place.
-        if style_of(&annotation).is_none()
-            && !matches!(
-                annotation,
-                PdfPageAnnotation::Ink(_) | PdfPageAnnotation::Stamp(_)
-            )
-        {
+        let ours = page.annotations().get(index).is_ok_and(|annotation| {
+            style_of(&annotation).is_some()
+                || matches!(
+                    annotation,
+                    PdfPageAnnotation::Ink(_) | PdfPageAnnotation::Stamp(_)
+                )
+        });
+        if !ours {
             return Err("That highlight is no longer there.".to_string());
         }
-        annotations
-            .delete_annotation(annotation)
-            .map_err(|e| format!("the highlight could not be taken out: {e}"))?;
-        drop_popup(annotations, popup, index)
+        take_out(&mut page, index, "the highlight")
     })
+}
+
+/// Annotation `index` taken out of `page`, with its popup and the replies
+/// to it. `what` names it in the error, as "the note".
+fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<(), String> {
+    let doomed = with_replies(page, [(index, true)].into());
+    let annotations = page.annotations_mut();
+    // From the end, so that taking one out moves none still to come.
+    for &(at, _) in doomed.iter().rev() {
+        if let Ok(annotation) = annotations.get(at) {
+            annotations
+                .delete_annotation(annotation)
+                .map_err(|e| format!("{what} could not be taken out: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a mark's subject is only the name of its kind, as other readers
@@ -1220,6 +1226,17 @@ fn leaving_out(page: &PdfPage, leaving: Leaving) -> Vec<(usize, bool)> {
             doomed.insert(index, true);
         }
     }
+    with_replies(page, doomed)
+}
+
+/// The annotations in `doomed`, by their places on `page`, with the replies
+/// to them and their popups, in order. Each says whether it counts: a popup
+/// does not, and what was in `doomed` says for itself.
+fn with_replies(
+    page: &PdfPage,
+    mut doomed: std::collections::BTreeMap<usize, bool>,
+) -> Vec<(usize, bool)> {
+    let annotations = page.annotations();
     // Replies to what goes, and replies to those, until there are no more.
     loop {
         let replies: Vec<usize> = (0..annotations.len())
