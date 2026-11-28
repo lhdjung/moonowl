@@ -156,7 +156,7 @@ dioxus = { version = "0.7", default-features = false, features = ["macro", "sign
 # `FPDF_RenderPage` that takes an `HDC`, which `pdfium-render` compiles only
 # behind this feature — and the print dialog is comdlg32's. See `print.rs`.
 [target.'cfg(target_os = "windows")'.dependencies]
-pdfium-render = { version = "0.9.3", features = ["pdfium_use_win32"] }
+pdfium-render = { version = "0.9.3", default-features = false, features = ["pdfium_use_win32"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs"] }
 # For the `HWND` the dialog is owned by; see the macOS block below.
 raw-window-handle = "0.6"
