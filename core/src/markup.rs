@@ -1554,15 +1554,18 @@ pub(crate) fn rewrite(
 /// still being written. A file that is still the draft that was opened is
 /// not being written, even if it does not read as whole: pdfium opened it as
 /// it is, with its end marker missing or out of place.
-fn whole_document(path: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn whole_document(path: &str) -> Result<Vec<u8>, String> {
     let unchanged = || {
         let draft = DRAFT.with(std::cell::Cell::get);
         draft.is_some() && crate::render::stamp_of(path) == draft
     };
+    let unread = |e: std::io::Error| format!("{}: {e}", crate::store::file_name(path));
+    // A file that is not there is said to be gone, not to be being written.
+    std::fs::metadata(path).map_err(unread)?;
     if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
         return Err(BEING_WRITTEN.into());
     }
-    std::fs::read(path).map_err(|e| format!("{path}: {e}"))
+    std::fs::read(path).map_err(unread)
 }
 
 /// The document at `path` as [`rewrite`] would write it, without writing

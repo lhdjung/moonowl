@@ -1153,6 +1153,24 @@ fn picture_pdf_sized(path: &std::path::Path, content: &[u8], size: (u32, u32)) {
     document.save(path).unwrap();
 }
 
+/// **A copy is not made from a document still being written**, as a
+/// compiler leaves it halfway through: it would be a copy of half of it.
+#[test]
+fn a_copy_is_not_made_from_half_a_document() {
+    use moonowl::export::{write_copy, Copy};
+    let (dir, _) = draft_in("half-written");
+    let from = dir.join("half.pdf");
+    large_picture_pdf(&from);
+    let bytes = std::fs::read(&from).unwrap();
+    std::fs::write(&from, &bytes[..bytes.len() / 2]).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    for copy in [Copy::Smaller(200.0), Copy::Unlocked(None)] {
+        let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+        let refused = write_copy(&from, &to, &copy, true).map(drop).unwrap_err();
+        assert!(refused.contains("being written"), "{copy:?}: {refused}");
+    }
+}
+
 /// **A picture whose predictor lopdf would not undo is not made smaller.**
 /// With its `/DecodeParms`, or one of the values in them, in an object of
 /// its own, lopdf hands back rows still under a TIFF predictor, which are

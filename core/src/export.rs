@@ -274,7 +274,7 @@ fn copy_bytes(
     lopdf: crate::objects::Lopdf,
 ) -> Result<Option<(Vec<u8>, usize)>, String> {
     let name = crate::store::file_name(from);
-    let read = || std::fs::read(from).map_err(|e| format!("{name}: {e}"));
+    let read = || crate::markup::whole_document(from);
     match copy {
         Copy::Unlocked(opened) => {
             let saved = unlocked_bytes(from, opened.as_deref())?;
@@ -354,7 +354,7 @@ fn unlocked_bytes(path: &str, password: Option<&str>) -> Result<Vec<u8>, String>
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     const FPDF_REMOVE_SECURITY: u32 = 3;
     let name = crate::store::file_name(path);
-    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let bytes = crate::markup::whole_document(path)?;
     let saved = {
         let _library = crate::pdfium::library();
         let bindings = crate::pdfium::pdfium()?.bindings();
@@ -459,7 +459,7 @@ pub(crate) fn flatten_at(
     ) -> Result<(Vec<u8>, crate::objects::Done), Vec<u8>>,
 ) -> Result<(Vec<u8>, Flat), String> {
     let name = crate::store::file_name(path);
-    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let bytes = crate::markup::whole_document(path)?;
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
     let copy = pdfium
