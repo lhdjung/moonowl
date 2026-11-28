@@ -1193,6 +1193,11 @@ impl PageSource for Document {
                         // picture turned a quarter is asked for turned, or
                         // it would come out stretched.
                         let (width, height) = (picture.width()?, picture.height()?);
+                        // As many pixels as a page saved as a picture, at
+                        // most, so that a huge scan cannot exhaust memory.
+                        if width as f64 * height as f64 > crate::export::PICTURE_PIXELS {
+                            return Ok(None);
+                        }
                         let turned = (picture.matrix())
                             .is_ok_and(|m| m.b().abs() + m.c().abs() > m.a().abs() + m.d().abs());
                         let (width, height) = match turned {
@@ -1203,7 +1208,7 @@ impl PageSource for Document {
                             |bitmap| {
                                 let (width, height) =
                                     (bitmap.width() as u32, bitmap.height() as u32);
-                                (bitmap.as_rgba_bytes(), width, height)
+                                Some((bitmap.as_rgba_bytes(), width, height))
                             },
                         )
                     });
@@ -1212,7 +1217,8 @@ impl PageSource for Document {
             });
         }
         match taken {
-            Some(Ok(picture)) => Ok(picture),
+            Some(Ok(Some(picture))) => Ok(picture),
+            Some(Ok(None)) => Err("That picture is too large to be saved.".into()),
             Some(Err(e)) => Err(format!("The picture could not be read: {e}")),
             None => Err("That picture is no longer on the page.".into()),
         }
