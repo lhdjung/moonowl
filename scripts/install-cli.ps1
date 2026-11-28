@@ -15,7 +15,7 @@ function Checked {
 }
 Set-Location (Join-Path $PSScriptRoot "..")
 
-& (Join-Path $PSScriptRoot "pdfium.ps1")
+Checked (Join-Path $PSScriptRoot "pdfium.ps1")
 # Built as moonowl-cli, because it shares the target folder with the app's
 # Moonowl.exe.
 Checked cargo build --release -p moonowl-cli
@@ -25,10 +25,17 @@ New-Item -ItemType Directory -Force $folder | Out-Null
 Copy-Item target\release\moonowl-cli.exe (Join-Path $folder "moonowl.exe") -Force
 Copy-Item pdfium\bin\pdfium.dll $folder -Force
 
-$path = [Environment]::GetEnvironmentVariable("Path", "User")
+# The PATH is read from the registry as it is written there, with names
+# such as %USERPROFILE% left in. GetEnvironmentVariable would hand them back
+# filled in, and writing that back would fix them for good.
+$environment = Get-Item HKCU:\Environment
+$path = $environment.GetValue("Path", "", "DoNotExpandEnvironmentNames")
 $parts = @($path -split ";" | Where-Object { $_ })
 if ($parts -notcontains $folder) {
-    [Environment]::SetEnvironmentVariable("Path", (($parts + $folder) -join ";"), "User")
+    Set-ItemProperty HKCU:\Environment Path (($parts + $folder) -join ";") -Type ExpandString
+    # Setting a variable through .NET tells the running programs, such as
+    # Explorer, that the environment changed, so a new terminal sees it.
+    [Environment]::SetEnvironmentVariable("MoonowlInstalling", $null, "User")
     Write-Host "Added $folder to your PATH. Open a new terminal to use it."
 }
 Write-Host "Installed $folder\moonowl.exe — run 'moonowl' in a new terminal."

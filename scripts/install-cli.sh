@@ -16,7 +16,14 @@ Linux) library=libpdfium.so ;;
 *) echo "Unknown system $(uname -s): this script is for macOS and Linux." >&2; exit 1 ;;
 esac
 
+# Each file is copied beside its place and then moved into it. macOS kills a
+# program whose signed file was written over in place, and a library in use
+# would change under the program using it.
+put() {
+    cp "$1" "$2.new"
+    mv -f "$2.new" "$2"
+}
 mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/Moonowl"
-cp target/release/moonowl-cli "$HOME/.local/bin/moonowl"
-cp "pdfium/lib/$library" "$HOME/.local/lib/Moonowl/"
+put target/release/moonowl-cli "$HOME/.local/bin/moonowl"
+put "pdfium/lib/$library" "$HOME/.local/lib/Moonowl/$library"
 echo "Installed ~/.local/bin/moonowl — run 'moonowl' if ~/.local/bin is on your PATH."
