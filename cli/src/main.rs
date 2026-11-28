@@ -562,7 +562,13 @@ const ALONE: &str = "--one-of-several";
 /// process. What each copy says is passed on as it finishes.
 fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-    let program = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
+    // On Linux the copies are started through /proc/self/exe, which still
+    // names this program after an install replaces its file during a long
+    // run. The name the file had would then be "moonowl (deleted)".
+    let program = match std::path::Path::new("/proc/self/exe") {
+        linux if cfg!(target_os = "linux") && linux.exists() => linux.to_path_buf(),
+        _ => std::env::current_exe().map_err(|e| format!("this program: {e}"))?,
+    };
     let at_once = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get())
         .clamp(1, 4);
