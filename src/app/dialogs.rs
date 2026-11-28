@@ -737,6 +737,12 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
                         event.stop_propagation();
                         on_escape();
                     }
+                    // A password is not copied out of its field, as a
+                    // browser's password field refuses to.
+                    key if crate::keymap::copies(&key, event.code(), event.modifiers()) => {
+                        event.stop_propagation();
+                        event.prevent_default();
+                    }
                     _ => field_keeps(&event),
                 },
             }

@@ -1830,11 +1830,15 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ask-body { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 12px; }
 .ask-body .pane-lede { margin: 0; }
 /* The field holds the password and does not show it: the ink is taken away,
-   the caret is given a colour of its own so that it is still there, and the
-   bullets are a span over the top. See the field in `app.rs` for why it is
+   from selected text too, which is otherwise painted again in the selection's
+   ink, the caret is given a colour of its own so that it is still there, and
+   the bullets are a span over the top. See the field in `app.rs` for why it is
    this way round and not the obvious one. */
 .ask-field-wrap { position: relative; display: block; }
-.ask-field { width: 100%; height: 32px; color: transparent; caret-color: var(--text); }
+.ask-field {
+  width: 100%; height: 32px; color: transparent; caret-color: var(--text);
+  --selection-color: transparent;
+}
 /* 9px is the field's 8px of padding and its 1px of border, so a bullet stands
    where the character it stands for would have. */
 .ask-bullets {

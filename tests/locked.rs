@@ -148,6 +148,32 @@ fn the_field_shows_bullets_and_not_the_password() {
     );
 }
 
+/// **A password selected in its field is not shown either**: selected text
+/// is painted again in the selection's ink, which the field takes away too.
+/// Two passwords of digits, which are all as wide as each other, are then
+/// painted alike. A copy is refused, and ⌘C does not reach the reader's own
+/// Copy.
+#[test]
+fn a_selected_password_is_not_shown() {
+    let field = |typed: &str| {
+        let mut reader = Reader::locked(&fixture::locked_pdf());
+        reader.type_text(typed);
+        reader.press_chord("mod+a");
+        reader.press_chord("mod+c");
+        assert!(reader.copied().is_empty(), "the password was copied");
+        let rect = reader.harness.layout_rect(".ask-field");
+        let shot = reader.screenshot();
+        let mut pixels = Vec::new();
+        for y in rect.y as u32..(rect.y + rect.height) as u32 {
+            for x in rect.x as u32..(rect.x + rect.width) as u32 {
+                pixels.push(shot.at(x, y));
+            }
+        }
+        pixels
+    };
+    assert!(field("111111") == field("888888"), "the digits are painted");
+}
+
 /// "Not now" withdraws the question and leaves the reader with what they had.
 ///
 /// **Declining is not answering with an empty password**: a reader on their

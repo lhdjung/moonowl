@@ -723,21 +723,36 @@ pub fn plain(modifiers: Modifiers) -> bool {
 /// letter there, as [`chords_of`] reads it: on a Cyrillic layout ⌘Z types
 /// ⌘я, and it still undoes the typing rather than putting the file back.
 pub fn edits_a_field(key: &Key, code: Code, modifiers: Modifiers) -> bool {
-    let letter = match key {
+    let history = (command(modifiers) || modifiers.ctrl())
+        && matches!(
+            letter(key, code).as_str(),
+            "z" | "y" | "a" | "c" | "x" | "v"
+        );
+    history
+        || matches!(
+            key,
+            Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End | Key::Backspace | Key::Delete
+        )
+}
+
+/// Whether a key copies or cuts what is selected in a field, which a
+/// password field refuses.
+pub fn copies(key: &Key, code: Code, modifiers: Modifiers) -> bool {
+    (command(modifiers) || modifiers.ctrl()) && matches!(letter(key, code).as_str(), "c" | "x")
+}
+
+/// The letter or digit a key stands for, in lower case, read off the
+/// physical key where the layout types no Latin letter. Empty for any other
+/// key.
+fn letter(key: &Key, code: Code) -> String {
+    match key {
         Key::Character(c) if c.chars().all(|c| c.is_ascii_alphanumeric()) => c.to_lowercase(),
         _ => code
             .to_string()
             .strip_prefix("Key")
             .map(str::to_lowercase)
             .unwrap_or_default(),
-    };
-    let history = (command(modifiers) || modifiers.ctrl())
-        && matches!(letter.as_str(), "z" | "y" | "a" | "c" | "x" | "v");
-    history
-        || matches!(
-            key,
-            Key::ArrowLeft | Key::ArrowRight | Key::Home | Key::End | Key::Backspace | Key::Delete
-        )
+    }
 }
 
 /// `event.code` for the keys whose `event.key` a modifier can take away.
