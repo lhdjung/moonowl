@@ -3,7 +3,8 @@
 What the Moonowl reader does to documents, from the command line: combining
 files, saving some pages as a new file, splitting a book at its chapters,
 comparing two versions with a PDF report, recognising text on scanned
-pages, and SyncTeX lookups. Every command is a thin layer over
+pages, listing annotations or saving a copy without them, and SyncTeX
+lookups. Every command is a thin layer over
 `moonowl-core` (`../core`), the same code the reader runs.
 
 ```sh
@@ -15,6 +16,8 @@ moonowl ocr scans/                          # every PDF in it, each as NAME-sear
 moonowl ocr scans/ --skip-existing          # only the files without a copy yet
 moonowl ocr a.pdf b.pdf --into searchable/  # the copies in another folder
 moonowl ocr scan.pdf --to scan-text.pdf     # one copy, named
+moonowl annotations list paper.pdf         # every highlight and note
+moonowl annotations remove paper.pdf clean.pdf  # a copy without them
 moonowl synctex paper.pdf 3 120 400         # the source line of a place
 moonowl synctex paper.pdf paper.tex 57      # the place of a source line
 ```

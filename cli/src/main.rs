@@ -333,8 +333,6 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, String> {
     ))
 }
 
-/// A copy of `input` with the words on its scanned pages written in, as
-/// `out`.
 /// `moonowl ocr`: the files and folders named, and where each copy goes.
 /// A copy is called `IN-searchable.pdf`, the name the reader suggests,
 /// beside its file or in the folder `--into` names, unless `--to` names
