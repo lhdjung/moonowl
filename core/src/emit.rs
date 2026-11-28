@@ -477,9 +477,10 @@ pub enum Choosing {
     ExportHighlights,
     /// Where this page (one-based) is saved as a picture.
     SavePicture(usize),
-    /// Where picture `at` on this page (one-based) is saved. See
+    /// Where picture `at` on this page (one-based) is saved, from the file
+    /// as it was when the dialog was opened. See
     /// `PageSource::pictures_aside`.
-    SaveFigure(usize, usize),
+    SaveFigure(usize, usize, Option<crate::render::Stamp>),
     /// Where the text of every page is saved.
     SaveText,
     /// Where a copy with the annotations drawn into the pages is saved.

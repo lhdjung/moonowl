@@ -905,7 +905,10 @@ fn a_right_click_on_a_picture_saves_it() {
     reader.click("[data-item=save-figure]");
     reader.settle();
     let (asked, _) = reader.dialogs().pop().expect("a save dialog");
-    assert_eq!(asked, Choosing::SaveFigure(1, 0));
+    assert!(
+        matches!(asked, Choosing::SaveFigure(1, 0, Some(_))),
+        "{asked:?}"
+    );
     assert_eq!(reader.state().notice, "Saved the picture as scan.png.");
     let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&to).unwrap()));
     let info = decoder.read_info().expect("a PNG");

@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::arrange::Edit;
+use crate::render::Stamp;
 
 impl Viewer {
     /* ------------------------------------------- new files from old ones */
@@ -44,7 +45,7 @@ impl Viewer {
         match choosing {
             Choosing::ExportHighlights => self.write_highlights(first),
             Choosing::SavePicture(page) => self.write_picture(page, first),
-            Choosing::SaveFigure(page, at) => self.write_figure(page, at, first),
+            Choosing::SaveFigure(page, at, stamp) => self.write_figure(page, at, stamp, first),
             Choosing::SaveText => self.write_text(first),
             Choosing::SaveFlattened => self.write_flattened(first),
             Choosing::SaveClean => self.write_clean(first),
@@ -96,12 +97,20 @@ impl Viewer {
         );
         let suggested = std::path::Path::new(&suggested).with_extension("png");
         self.choose.ask(
-            Choosing::SaveFigure(page, at),
+            Choosing::SaveFigure(page, at, self.document.stamp()),
             Some(suggested.to_string_lossy().into_owned()),
         );
     }
 
-    fn write_figure(&mut self, page: usize, at: usize, to: String) {
+    fn write_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>, to: String) {
+        // A picture is known by its place among the page's pictures, which
+        // is another picture once the file has changed.
+        if self.document.stamp() != stamp {
+            self.notice =
+                "The document changed while the picture's name was chosen, so it was not saved."
+                    .into();
+            return;
+        }
         let document = self.document.clone();
         self.on_thread(
             {
