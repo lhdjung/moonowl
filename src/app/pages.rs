@@ -107,9 +107,7 @@ impl Viewer {
         // A picture is known by its place among the page's pictures, which
         // is another picture once the file has changed.
         if self.document.stamp() != stamp {
-            self.notice =
-                "The document changed while the picture's name was chosen, so it was not saved."
-                    .into();
+            self.notice = crate::export::FIGURE_CHANGED.into();
             return;
         }
         let document = self.document.clone();

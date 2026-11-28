@@ -23,8 +23,9 @@ pub const PICTURE_DPI: f64 = 300.0;
 pub const PICTURE_PIXELS: f64 = 100_000_000.0;
 
 /// The most pixels a picture saved from a page has. Unlike a page, it is
-/// held whole while it is converted, in up to three copies of four bytes a
-/// pixel, so this cap keeps it near 300MB at worst. A larger picture is
+/// held whole while it is converted, in up to five copies of four bytes a
+/// pixel, so this cap keeps it near 500MB at worst. That is why the picture
+/// is saved by the other process where there is one. A larger picture is
 /// refused.
 pub const FIGURE_PIXELS: f64 = 25_000_000.0;
 
@@ -85,9 +86,26 @@ pub fn save_picture(document: &dyn PageSource, index: usize, to: &str) -> Result
     })
 }
 
+/// Said when the document changed before its picture was saved, since a
+/// picture is known by its place among the page's pictures.
+pub const FIGURE_CHANGED: &str =
+    "The document changed while the picture's name was chosen, so it was not saved.";
+
 /// Picture `at` on page `index`, as [`PageSource::pictures_of`] lists
-/// them, written to `to` as a PNG at its own resolution.
+/// them, written to `to` as a PNG at its own resolution. It is made in the
+/// other process where there is one (see [`crate::objects::figure`]).
 pub fn save_figure(
+    document: &dyn PageSource,
+    index: usize,
+    at: usize,
+    to: &str,
+) -> Result<(), String> {
+    crate::objects::figure(document, index, at, to)
+        .unwrap_or_else(|| save_figure_here(document, index, at, to))
+}
+
+/// [`save_figure`], made in this process.
+pub(crate) fn save_figure_here(
     document: &dyn PageSource,
     index: usize,
     at: usize,

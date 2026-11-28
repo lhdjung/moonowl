@@ -695,7 +695,9 @@ change any object in the file, and does so after pdfium has saved:
   password: `objects::copy`) with a pdfium of its own, since pdfium holds
   its lock for the whole save, and a large book takes it a second. It
   reads the document and writes each copy to the disk itself, so the app
-  never holds either.
+  never holds either. It also saves a picture from a page
+  (`objects::figure`), which can take hundreds of megabytes while it is
+  converted.
   `tests/apart.rs` drives the real binary.
 
 ## The keyboard (`keymap.rs`, `keys.rs`)

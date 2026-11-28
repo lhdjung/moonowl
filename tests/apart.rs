@@ -361,3 +361,33 @@ fn copies_are_made_by_the_other_process() {
         "it needs the password"
     );
 }
+
+/// A picture on a page is saved by the other process, which keeps the
+/// memory a large picture takes, and not after the file has changed.
+#[test]
+fn a_picture_on_a_page_is_saved_by_the_other_process() {
+    let dir = apart("figure");
+    let path = dir.join("shared.pdf");
+    std::fs::copy(fixture::shared_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let document = render::open(&path).unwrap();
+    // The picture is on the second page.
+    assert!(!document.pictures_aside(1).is_empty());
+    let to = dir.join("picture.png").to_string_lossy().into_owned();
+    assert_eq!(objects::figure(&*document, 1, 0, &to), Some(Ok(())));
+    let saved = image::open(&to).unwrap();
+    assert_eq!((saved.width(), saved.height()), (128, 128));
+
+    let file = std::fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap();
+    file.set_len(std::fs::metadata(&path).unwrap().len() + 1)
+        .unwrap();
+    let again = dir.join("again.png").to_string_lossy().into_owned();
+    assert_eq!(
+        objects::figure(&*document, 1, 0, &again),
+        Some(Err(moonowl::export::FIGURE_CHANGED.to_string()))
+    );
+    assert!(!std::path::Path::new(&again).exists());
+}

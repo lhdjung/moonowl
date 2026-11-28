@@ -529,6 +529,21 @@ enum Ask {
         copy: crate::export::Copy,
         new: bool,
     },
+    /// [`figure`]: picture `at` on page `index` of the document at `from`,
+    /// which the other process reads from the disk itself if it is still
+    /// the draft `stamp` names, and writes to `to` as a PNG.
+    Figure(Figure),
+}
+
+/// A picture on a page, to be saved as a PNG. See [`figure`].
+#[derive(Serialize, Deserialize)]
+struct Figure {
+    from: String,
+    password: Option<String>,
+    stamp: Option<crate::render::Stamp>,
+    index: usize,
+    at: usize,
+    to: String,
 }
 
 impl Ask {
@@ -539,6 +554,7 @@ impl Ask {
             Ask::Flatten { to, .. } => Some(to),
             Ask::Report(asked) => Some(&asked.to),
             Ask::Copy { to, .. } => Some(to),
+            Ask::Figure(asked) => Some(&asked.to),
             Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) | Ask::Encrypt(_) => None,
         }
     }
@@ -863,6 +879,22 @@ pub fn serve() -> std::io::Result<()> {
             Ok(copied) => (Answer::Copied(copied), Vec::new()),
             Err(why) => (Answer::Unwritten(why), Vec::new()),
         },
+        Ask::Figure(asked) => {
+            let document = crate::render::open_with(&asked.from, asked.password.as_deref());
+            let saved = match document {
+                Err(_) => Err("The picture could not be read.".to_string()),
+                Ok(_) if crate::render::stamp_of(&asked.from) != asked.stamp => {
+                    Err(crate::export::FIGURE_CHANGED.to_string())
+                }
+                Ok(document) => {
+                    crate::export::save_figure_here(&*document, asked.index, asked.at, &asked.to)
+                }
+            };
+            match saved {
+                Ok(()) => (Answer::Saved, Vec::new()),
+                Err(why) => (Answer::Unwritten(why), Vec::new()),
+            }
+        }
         Ask::Report(asked) => {
             match crate::report::save_with(&asked, |bytes, work| {
                 rework_here(bytes, work, usize::MAX)
@@ -1021,6 +1053,31 @@ pub fn flatten(from: &str, to: &str) -> Option<Result<crate::export::Flat, Strin
         Some((Answer::Flattened(flat), _)) => Ok(flat),
         Some((Answer::Unwritten(why), _)) => Err(why),
         _ => Err("The flattened copy could not be made.".into()),
+    })
+}
+
+/// [`crate::export::save_figure`] in the other process, which reads the
+/// document from the disk and writes the PNG, so that the memory a large
+/// picture takes is not kept by this one. Answers `None` when there is no
+/// other process, so that the picture is saved here instead.
+pub fn figure(
+    document: &dyn crate::render::PageSource,
+    index: usize,
+    at: usize,
+    to: &str,
+) -> Option<Result<(), String>> {
+    let asked = Ask::Figure(Figure {
+        from: document.path().into(),
+        password: document.password().map(str::to_string),
+        stamp: document.stamp(),
+        index,
+        at,
+        to: to.into(),
+    });
+    Some(match apart_until(&asked, &[], true)? {
+        Some((Answer::Saved, _)) => Ok(()),
+        Some((Answer::Unwritten(why), _)) => Err(why),
+        _ => Err("The picture could not be saved.".into()),
     })
 }
 
