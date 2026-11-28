@@ -983,6 +983,48 @@ fn a_turned_picture_is_saved() {
     assert_eq!((width, height), (500, 1000));
 }
 
+/// **A picture the page mirrors or turns a half is saved as it is seen.**
+/// Red grows to the right in the picture, and green downwards.
+#[test]
+fn a_mirrored_picture_is_saved_as_it_is_seen() {
+    let (dir, _) = draft_in("mirrored");
+    for (name, content, right, down) in [
+        (
+            "upright.pdf",
+            &b"q 200 0 0 200 0 0 cm /Im0 Do Q"[..],
+            true,
+            true,
+        ),
+        (
+            "across.pdf",
+            &b"q -200 0 0 200 200 0 cm /Im0 Do Q"[..],
+            false,
+            true,
+        ),
+        (
+            "down.pdf",
+            &b"q 200 0 0 -200 0 200 cm /Im0 Do Q"[..],
+            true,
+            false,
+        ),
+        (
+            "half.pdf",
+            &b"q -200 0 0 -200 200 200 cm /Im0 Do Q"[..],
+            false,
+            false,
+        ),
+    ] {
+        let from = dir.join(name);
+        picture_pdf(&from, content);
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+        let at = |x: u32, y: u32| &rgba[((y * width + x) * 4) as usize..][..3];
+        let (near, far) = (at(10, 10), at(width - 10, height - 10));
+        assert_eq!(far[0] > near[0], right, "{name}: red");
+        assert_eq!(far[1] > near[1], down, "{name}: green");
+    }
+}
+
 /// **A picture too large to hold is refused**, and nothing is drawn.
 #[test]
 fn a_picture_too_large_is_refused() {

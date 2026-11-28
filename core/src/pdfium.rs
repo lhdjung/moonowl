@@ -1241,11 +1241,17 @@ impl PageSource for Document {
                         // and one smaller than a point none at all. Either is
                         // read at its own pixels, without its mask or turn.
                         let drawn = f64::from((a.abs() + c.abs()) * (b.abs() + d.abs()));
-                        let processed = match (1.0..=crate::export::FIGURE_PIXELS).contains(&drawn)
-                        {
+                        let whole = (1.0..=crate::export::FIGURE_PIXELS).contains(&drawn);
+                        let processed = match whole {
                             true => picture.get_processed_bitmap_with_size(document, width, height),
                             false => picture.get_raw_bitmap(),
                         };
+                        // pdfium-render makes `a` and `d` positive before
+                        // pdfium draws the picture, since pdfium draws
+                        // nothing otherwise. A picture the page mirrors or
+                        // turns a half is then mirrored back here.
+                        let (across, down) =
+                            (whole && !turned && a < 0.0, whole && !turned && d < 0.0);
                         processed.map(|bitmap| {
                             let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
                             // A grey picture read at its own pixels is one
@@ -1257,7 +1263,7 @@ impl PageSource for Document {
                                 }
                                 _ => bitmap.as_rgba_bytes(),
                             };
-                            Some((rgba, width, height))
+                            Some((mirrored(rgba, width, across, down), width, height))
                         })
                     });
                 }
@@ -1391,6 +1397,30 @@ fn grey_to_rgba(grey: &[u8], width: u32, height: u32) -> Vec<u8> {
         .flat_map(|row| row.iter().take(width as usize))
         .flat_map(|&value| [value, value, value, 255])
         .collect()
+}
+
+/// `rgba`, `width` pixels a row, mirrored left to right when `across` and
+/// top to bottom when `down`.
+fn mirrored(mut rgba: Vec<u8>, width: u32, across: bool, down: bool) -> Vec<u8> {
+    let row = width as usize * 4;
+    if across {
+        for line in rgba.chunks_exact_mut(row.max(4)) {
+            line.reverse();
+            line.as_chunks_mut::<4>()
+                .0
+                .iter_mut()
+                .for_each(|pixel| pixel.reverse());
+        }
+    }
+    if down {
+        rgba = rgba
+            .chunks_exact(row.max(4))
+            .rev()
+            .flatten()
+            .copied()
+            .collect();
+    }
+    rgba
 }
 
 /// The pictures `object` draws, each as its box in the page's space: a
