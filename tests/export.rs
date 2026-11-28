@@ -883,9 +883,27 @@ fn a_right_click_on_a_picture_saves_it() {
     assert!(reader.harness.query("[data-item=save-figure]").is_none());
 }
 
+/// **A picture turned a quarter turn is saved too**, as it is stored.
+#[test]
+fn a_turned_picture_is_saved() {
+    let (dir, _) = draft_in("turned");
+    let from = dir.join("turned.pdf");
+    picture_pdf(&from, b"q 0 200 -200 0 200 0 cm /Im0 Do Q");
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    assert_eq!(document.pictures_aside(0).len(), 1);
+    let (pixels, width, height) = document.picture_aside(0, 0).expect("the picture is read");
+    assert_eq!((width, height), (1000, 1000));
+    assert_eq!(pixels.len(), 1000 * 1000 * 4);
+}
+
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
 /// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
 fn large_picture_pdf(path: &std::path::Path) {
+    picture_pdf(path, b"q 200 0 0 200 0 0 cm /Im0 Do Q");
+}
+
+/// [`large_picture_pdf`], with the picture drawn by `content`.
+fn picture_pdf(path: &std::path::Path, content: &[u8]) {
     use lopdf::{dictionary, Object, Stream};
     let mut state = 1u64;
     let pixels: Vec<u8> = (0..1000 * 1000)
@@ -910,10 +928,7 @@ fn large_picture_pdf(path: &std::path::Path) {
     );
     picture.compress().unwrap();
     let picture = document.add_object(picture);
-    let content = document.add_object(Stream::new(
-        dictionary! {},
-        b"q 200 0 0 200 0 0 cm /Im0 Do Q".to_vec(),
-    ));
+    let content = document.add_object(Stream::new(dictionary! {}, content.to_vec()));
     let tree = document.new_object_id();
     let page = document.add_object(dictionary! {
         "Type" => "Page", "Parent" => tree, "Contents" => content,
