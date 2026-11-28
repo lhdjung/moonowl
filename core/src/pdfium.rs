@@ -1310,7 +1310,7 @@ impl PageSource for Document {
         height: u32,
         crop: Option<Crop>,
     ) -> Result<Vec<u8>, String> {
-        let _library = library_when_free();
+        let library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut grey = Vec::new();
         let view = View { rotation: 0, crop };
@@ -1327,6 +1327,7 @@ impl PageSource for Document {
             &mut grey,
         )?;
         drop(held);
+        drop(library);
         // pdfium pads each row to four bytes; the rows are closed up here.
         let (width, stride) = (width as usize, grey.len() / height.max(1) as usize);
         if stride != width {
