@@ -2,7 +2,7 @@
 //! line. Every command is a thin layer over `moonowl-core`, which is the
 //! same code the reader runs.
 
-use moonowl_core::{arrange, compare, objects, ocr, render, report, synctex};
+use moonowl_core::{arrange, compare, markup, objects, ocr, render, report, synctex};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
@@ -26,6 +26,15 @@ Usage:
       --skip-existing                      Pass over files that have a copy
                                            already, as after new scans are added
                                            to a folder.
+  moonowl annotations list IN.pdf          Every highlight with its words and
+                                           comment, and every note, by page.
+  moonowl annotations remove IN.pdf OUT.pdf
+                                           Save a copy without highlights, notes
+                                           and comments, as the reader's Clean
+                                           copy does. Links, form fields and
+                                           signatures stay.
+      --highlights                         Take out only the highlights.
+      --notes                              Take out only the notes.
   moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
                                            page (PAGE from 1, X and Y in points
                                            from the top left).
@@ -54,6 +63,24 @@ fn main() -> ExitCode {
         ["split", "--chapters", input, folder] => split_at_chapters(input, folder),
         ["compare", a, b, out] => compare_into(a, b, out),
         ["ocr", rest @ ..] => ocr_command(rest),
+        ["annotations", "list", input] => list_annotations(input),
+        ["annotations", "remove", input, out] => {
+            remove_annotations(input, out, markup::Leaving::ALL)
+        }
+        ["annotations", "remove", "--highlights", input, out] => {
+            let leaving = markup::Leaving {
+                highlights: true,
+                notes: false,
+            };
+            remove_annotations(input, out, leaving)
+        }
+        ["annotations", "remove", "--notes", input, out] => {
+            let leaving = markup::Leaving {
+                highlights: false,
+                notes: true,
+            };
+            remove_annotations(input, out, leaving)
+        }
         ["synctex", pdf, tex, line] => synctex_forward(pdf, tex, line),
         ["synctex", pdf, page, x, y] => synctex_inverse(pdf, page, x, y),
         _ => {
@@ -212,6 +239,70 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, String> {
         said += " Some links led to other chapters, and lead nowhere now.";
     }
     Ok(said)
+}
+
+/// Every highlight in `input`, with the words under it and its comment,
+/// and then every note another program left, each under its page.
+fn list_annotations(input: &str) -> Result<String, String> {
+    let document = open(input)?;
+    let labels = document.labels();
+    let page = |at: usize| {
+        labels
+            .get(at - 1)
+            .cloned()
+            .unwrap_or_else(|| at.to_string())
+    };
+    let mut marks = document.markup();
+    marks.sort_by(|a, b| {
+        let begins = a.begins().partial_cmp(&b.begins());
+        a.page
+            .cmp(&b.page)
+            .then(begins.unwrap_or(std::cmp::Ordering::Equal))
+    });
+    let mut out = Vec::new();
+    for mark in &marks {
+        let quote = markup::quote_under(&document.text_of(mark.page - 1), &mark.quads);
+        let mut cite = vec![format!("p. {}", page(mark.page)), mark.color.clone()];
+        cite.extend(mark.made.map(|made| made.format("%-d %b %Y").to_string()));
+        let mut block = format!("{}\n“{quote}”", cite.join(" · "));
+        if !mark.note.is_empty() {
+            block += &format!("\n{}", mark.note);
+        }
+        out.push(block);
+    }
+    for index in 0..document.pages() {
+        for note in document
+            .notes_of(index)
+            .into_iter()
+            .filter(|note| note.colour.is_none())
+        {
+            let cite = [format!("p. {}", page(index + 1)), note.by, note.when];
+            let cite: Vec<&str> = (cite.iter().map(String::as_str))
+                .filter(|part| !part.is_empty())
+                .collect();
+            out.push(format!("{}\n{}", cite.join(" · "), note.text));
+        }
+    }
+    if out.is_empty() {
+        return Ok(format!("{input} has no highlights or notes."));
+    }
+    Ok(out.join("\n\n"))
+}
+
+/// A copy of `input` without the annotations `leaving` names, as `out`.
+fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, String> {
+    if std::path::Path::new(out).exists() {
+        return Err(format!("{out} already exists."));
+    }
+    match markup::copy_without(input, out, leaving)? {
+        0 => Err(format!(
+            "{input} has nothing of that kind to take out, so no copy was saved."
+        )),
+        count => Ok(format!(
+            "Saved a copy without {count} annotation{} as {out}.",
+            plural(count)
+        )),
+    }
 }
 
 /// `a` and `b` compared word by word, and the report saved as `out`.
