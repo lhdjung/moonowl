@@ -192,6 +192,21 @@ impl Work {
     }
 }
 
+/// Whether lopdf reads the `/DecodeParms` of `stream`, if it has any. lopdf
+/// undoes a predictor only where the parameters are written in place, in
+/// the stream's dictionary or in an array there, and otherwise hands back
+/// rows still under the predictor. A TIFF predictor leaves them as long as
+/// the picture's, so they cannot be told from its pixels.
+fn params_read(stream: &lopdf::Stream) -> bool {
+    match stream.dict.get(b"DecodeParms") {
+        Err(_) | Ok(Object::Dictionary(_)) | Ok(Object::Null) => true,
+        Ok(Object::Array(params)) => {
+            (params.iter()).all(|params| matches!(params, Object::Dictionary(_) | Object::Null))
+        }
+        Ok(_) => false,
+    }
+}
+
 /// The resolution "Save a smaller copy…" brings a picture down to, which
 /// is enough to read a scan on screen and to print it plainly.
 pub const SMALLER_DPI: f64 = 150.0;
@@ -291,7 +306,7 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
         // converted as usual, which would be lost with them.
         let picture = if filters == [b"DCTDecode".to_vec()] && !stream.dict.has(b"DecodeParms") {
             image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()
-        } else if filters.iter().all(|filter| filter == b"FlateDecode") {
+        } else if filters.iter().all(|filter| filter == b"FlateDecode") && params_read(stream) {
             let raw = match filters.is_empty() {
                 true => Some(stream.content.clone()),
                 // A small stream can inflate to far more than the picture
@@ -301,9 +316,8 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
                 ))
                 .ok(),
             };
-            // Rows still under a predictor, which lopdf does not undo where
-            // `/DecodeParms` is not written in place, are longer than the
-            // picture; such a picture is left alone.
+            // Rows still under a PNG predictor are longer than the picture,
+            // and such a picture is left alone too.
             let size = height as usize * width as usize * channels as usize;
             raw.filter(|raw| raw.len() == size)
                 .and_then(|raw| match channels {
