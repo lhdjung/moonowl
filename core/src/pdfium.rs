@@ -1172,7 +1172,12 @@ impl PageSource for Document {
         let mut seen = 0;
         let mut taken = None;
         for object in (0..objects.len()).filter_map(|n| objects.get(n).ok()) {
-            pictures_of(&object, None, 0, &mut |object, _| {
+            pictures_of(&object, None, 0, &mut |object, rect| {
+                // Counted as `pictures_aside` counts them, which leaves out
+                // a picture with no area.
+                if rect.width().value * rect.height().value <= 0.0 {
+                    return;
+                }
                 if seen == at {
                     taken = object.as_image_object().map(|picture| {
                         picture.get_processed_bitmap(document).map(|bitmap| {
