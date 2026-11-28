@@ -647,6 +647,54 @@ fn a_note_refused_for_good_can_be_put_away() {
     );
 }
 
+/// **Words refused for good belong to their card alone.** When the card
+/// goes because its page did, the same words typed into a new note are
+/// written.
+#[cfg(unix)]
+#[test]
+fn words_refused_for_good_do_not_outlive_their_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-outlived", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("draft.pdf");
+    fixture::draft(&path, 3);
+    let path = path.to_string_lossy().into_owned();
+    // Two pages side by side, so that the second is on screen.
+    let options = Options {
+        settings: vec![
+            ("fit_mode".into(), serde_json::json!("page")),
+            ("spread_mode".into(), serde_json::json!("two")),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    reader.right_click_on_page(2, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("locked");
+    reader.click(".note-card-done");
+    reader.settle();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("unlocked");
+    assert!(reader.harness.query(".note-card").is_some(), "refused");
+    // A recompile leaves one page, so the card has nowhere to stand.
+    fixture::draft(std::path::Path::new(&path), 1);
+    reader.document_changed(&path);
+    reader.settle();
+    assert!(reader.harness.query(".note-card").is_none());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    reader.click(".note-card-done");
+    reader.settle();
+    assert_eq!(
+        notes_in(&path),
+        [("Look at the figure.".to_string(), true)],
+        "{}",
+        reader.state().notice
+    );
+}
+
 /// **The card of a note being read follows its page** when undo moves the
 /// pages, rather than staying over whichever page took the number.
 #[test]

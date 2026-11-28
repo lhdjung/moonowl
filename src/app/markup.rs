@@ -510,7 +510,7 @@ impl Viewer {
         };
         self.menu = None;
         self.mark_open = None;
-        self.commenting = None;
+        self.close_comment();
         self.area = None;
         self.markup_at = Some((page, area));
         self.markup_styles = false;
@@ -585,6 +585,14 @@ impl Viewer {
             note: note.clone(),
         };
         self.write_pinned(kept, String::new());
+    }
+
+    /// Puts the comment field away, and with it the words a write refused
+    /// for good, which belong to that field alone. Left behind, they would
+    /// keep the same words typed into another field from being written.
+    pub(super) fn close_comment(&mut self) {
+        self.commenting = None;
+        self.refused_comment = None;
     }
 
     /// Says what was taken out along with a mark or a note, and the chord
@@ -700,7 +708,7 @@ impl Viewer {
             return true;
         };
         if self.refused_comment.take().as_ref() == Some(typed) {
-            self.commenting = None;
+            self.close_comment();
             self.pinning = None;
             self.mark_open = None;
             return true;
@@ -716,7 +724,7 @@ impl Viewer {
             if self.comment_owed {
                 return false;
             }
-            self.commenting = None;
+            self.close_comment();
             self.pinning = None;
             if writes {
                 self.write_pinned(pinning, note);
@@ -731,7 +739,7 @@ impl Viewer {
         if self.comment_owed {
             return false;
         }
-        self.commenting = None;
+        self.close_comment();
         let open = self.mark_open.take();
         if let Some((_, _, MarkKey::InFile(page, index), _)) = open {
             self.note_markup(page, index, note, open);

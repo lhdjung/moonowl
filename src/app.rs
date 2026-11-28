@@ -4045,7 +4045,7 @@ impl Viewer {
     pub fn open_mark(&mut self, page: usize, area: Rect, key: MarkKey, colour: String) {
         self.close_menu();
         self.markup_at = None;
-        self.commenting = None;
+        self.close_comment();
         self.comment_menu = false;
         self.mark_open = Some((page, area, key, colour));
     }
@@ -5732,7 +5732,7 @@ impl Viewer {
         if self.selection.is_none() {
             if let Some((page, x, y)) = self.pressed_on {
                 self.mark_open = self.mark_under(page, x, y);
-                self.commenting = None;
+                self.close_comment();
                 self.comment_menu = false;
             }
         }
