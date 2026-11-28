@@ -669,6 +669,19 @@ fn apart_until(ask: &Ask, documents: &[&[u8]], quits: bool) -> Option<Option<(An
     let size = |path: &str| std::fs::metadata(path).map_or(0, |file| file.len());
     let (read, more) = match ask {
         Ask::Attachment(asked) => (size(&asked.from), UNPACKING),
+        // A smaller copy decodes, scales and writes again most of what is
+        // in the file, which is mostly pictures.
+        Ask::Copy {
+            from,
+            copy: crate::export::Copy::Smaller(_),
+            ..
+        } => {
+            let read = size(from);
+            (
+                read,
+                SHRINKING_MB * u32::try_from(read >> 20).unwrap_or(u32::MAX),
+            )
+        }
         Ask::Flatten { from, .. } | Ask::Copy { from, .. } => {
             (size(from), std::time::Duration::ZERO)
         }
@@ -705,6 +718,12 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 /// How long an attachment of [`ATTACHMENT_MOST`] takes to write to a disk
 /// that writes 20MB a second.
 const UNPACKING: std::time::Duration = std::time::Duration::from_secs(50);
+
+/// How long a smaller copy is given for each megabyte of the document,
+/// beside the second every megabyte gets. A scan's pictures of 100KB each
+/// take about 120ms apiece to decode, scale and write as JPEG on a laptop,
+/// so this leaves room for a machine three times slower.
+const SHRINKING_MB: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// How long a report is given for each page it draws. A page of plain
 /// text takes about 5ms in a release build, so this leaves room for pages
