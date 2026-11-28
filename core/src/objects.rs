@@ -654,9 +654,12 @@ fn apart_with(
     let deadline = patience + std::time::Duration::from_secs((size >> 20) as u64);
     // The work makes a document smaller, or appends a little to one, so
     // a document twice what was sent is nonsense. A picture's page holds
-    // at most its pixels, three bytes each.
+    // at most its pixels, three bytes each. An encrypted copy cannot keep
+    // the compressed object streams, so its objects are written out one
+    // by one, which a book of tagged text can make several times larger.
     let most = match ask {
         Ask::Picture(pixels) => (*pixels as usize).saturating_mul(3),
+        Ask::Encrypt(_) => 8 * size,
         _ => 2 * size,
     } + (16 << 20);
     let (answered, heard) = std::sync::mpsc::channel();
