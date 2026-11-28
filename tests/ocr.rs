@@ -652,10 +652,15 @@ fn pages_are_read_at_once() {
     }
     let document = render::open(&fixture::scanned_pdf()).unwrap();
     let (reading, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // Each page waits for a second to arrive, however slowly the pages are
+    // drawn, up to a limit shared by all of them.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| {
         let now = reading.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(now, Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        while most.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         reading.fetch_sub(1, Ordering::SeqCst);
         Ok(Vec::new())
     })
