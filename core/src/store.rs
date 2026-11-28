@@ -599,7 +599,7 @@ impl Store {
     ///
     /// The bindings are carried across as written. What an action *name*
     /// means, and whether a chord can be read at all, is
-    /// [`crate::keymap`]'s.
+    /// for the keymap in the app to say.
     pub fn keyboard(&self) -> keys::Keys {
         keys::load(&self.dir)
     }

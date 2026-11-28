@@ -50,7 +50,7 @@ pub enum Spread {
 ///
 /// **The brief calls continuous a strong default that can only ever change if
 /// the reader explicitly opts into it**, and that is why there is no action for
-/// this in [`crate::keymap`] and no chip in the toolbar: it is a line in
+/// this in the app's keymap and no chip in the toolbar: it is a line in
 /// `settings.toml` and nothing else. A key that turns continuous scrolling off
 /// by accident is the failure the brief names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
