@@ -919,6 +919,39 @@ fn a_right_click_on_a_picture_saves_it() {
     assert!(reader.harness.query("[data-item=save-figure]").is_none());
 }
 
+/// **A picture is not saved once the file has changed since the
+/// right-click**, even when the menu stays open through the reload: the
+/// same place among the page's pictures is another picture.
+#[test]
+fn a_picture_is_not_saved_from_a_changed_file() {
+    let (dir, _) = draft_in("figure-changed");
+    let path = dir.join("scan.pdf");
+    std::fs::copy(moonowl::fixture::scanned_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let to = dir.join("scan.png").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"\n% A comment, so that the file has changed.\n");
+    std::fs::write(&path, bytes).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    reader.click("[data-item=save-figure]");
+    reader.settle();
+    assert!(
+        reader.state().notice.starts_with("The document changed"),
+        "{}",
+        reader.state().notice
+    );
+    assert!(!std::path::Path::new(&to).exists());
+}
+
 /// **A picture turned a quarter turn is saved too**, as it is seen.
 #[test]
 fn a_turned_picture_is_saved() {

@@ -85,8 +85,9 @@ impl Viewer {
     }
 
     /// "Save this picture…" on a page's right-click: asks where picture
-    /// `at` on page `page` (one-based) goes.
-    pub fn save_figure(&mut self, page: usize, at: usize) {
+    /// `at` on page `page` (one-based) goes. `stamp` is the document's when
+    /// the right-click found the picture.
+    pub fn save_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>) {
         self.close_menu();
         if self.refuses_job(Reads::Document) {
             return;
@@ -97,7 +98,7 @@ impl Viewer {
         );
         let suggested = std::path::Path::new(&suggested).with_extension("png");
         self.choose.ask(
-            Choosing::SaveFigure(page, at, self.document.stamp()),
+            Choosing::SaveFigure(page, at, stamp),
             Some(suggested.to_string_lossy().into_owned()),
         );
     }

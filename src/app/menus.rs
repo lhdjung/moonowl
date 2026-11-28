@@ -29,7 +29,7 @@ pub(super) struct DocumentFacts {
     /// The job running that the menu offers to stop, if there is one.
     stopping: Option<Stoppable>,
     /// The picture a right-click was on. See [`Context::figure`].
-    figure: Option<usize>,
+    figure: Option<(usize, Option<crate::render::Stamp>)>,
 }
 
 impl DocumentFacts {
@@ -326,11 +326,11 @@ pub(super) fn document_items(
                 Icon { name: "picture", stroke: ink.clone() }
                 span { class: "menu-label", "Save the page as a picture…" }
             }
-            if let Some(at) = figure {
+            if let Some((at, stamp)) = figure {
                 button {
                     class: "menu-item",
                     "data-item": "save-figure",
-                    onclick: move |_| viewer.write().save_figure(page, at),
+                    onclick: move |_| viewer.write().save_figure(page, at, stamp),
                     Icon { name: "picture", stroke: ink.clone() }
                     span { class: "menu-label", "Save this picture…" }
                 }

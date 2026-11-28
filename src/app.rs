@@ -1549,8 +1549,10 @@ pub struct Context {
     pub on: Option<(f64, f64)>,
     pub over: Over,
     /// The picture under it, as [`crate::render::PageSource::pictures_of`]
-    /// lists that page's: the smallest one, where they overlap.
-    pub figure: Option<usize>,
+    /// lists that page's: the smallest one, where they overlap. It comes
+    /// with the stamp of the document it was found in, since the same place
+    /// in the list is another picture once the file has changed.
+    pub figure: Option<(usize, Option<crate::render::Stamp>)>,
 }
 
 /// What a right-click landed on, most particular first: a selection is
@@ -3893,7 +3895,8 @@ impl Viewer {
         // right-clicked to be copied is a search still going.
         self.markup_at = None;
         self.menu = Some(Menu::Context);
-        let figure = on.and_then(|on| self.figure_at(page, on));
+        let figure =
+            (on.and_then(|on| self.figure_at(page, on))).map(|at| (at, self.document.stamp()));
         self.context = Some(Context {
             at,
             page,
