@@ -18,12 +18,14 @@ esac
 
 # Each file is copied beside its place and then moved into it. macOS kills a
 # program whose signed file was written over in place, and a library in use
-# would change under the program using it.
-put() {
-    cp "$1" "$2.new"
-    mv -f "$2.new" "$2"
-}
+# would change under the program using it. Both are copied before either is
+# moved, so that a failed copy never leaves the tool beside a pdfium of
+# another version.
+tool="$HOME/.local/bin/moonowl"
+pdfium="$HOME/.local/lib/Moonowl/$library"
 mkdir -p "$HOME/.local/bin" "$HOME/.local/lib/Moonowl"
-put target/release/moonowl-cli "$HOME/.local/bin/moonowl"
-put "pdfium/lib/$library" "$HOME/.local/lib/Moonowl/$library"
+cp target/release/moonowl-cli "$tool.new"
+cp "pdfium/lib/$library" "$pdfium.new"
+mv -f "$pdfium.new" "$pdfium"
+mv -f "$tool.new" "$tool"
 echo "Installed ~/.local/bin/moonowl — run 'moonowl' if ~/.local/bin is on your PATH."
