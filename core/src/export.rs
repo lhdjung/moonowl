@@ -177,7 +177,17 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
 /// opened with. pdfium's lock is held while it loads and saves.
 pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     keeps_no_signature(document, "an unlocked copy")?;
-    let saved = unlocked_bytes(document)?;
+    let mut saved = unlocked_bytes(document)?;
+    // The copy is written whole, so Adobe's usage rights no longer hold in
+    // it, and Adobe Reader would say it was changed.
+    if crate::markup::usage_rights(&saved) {
+        let work = crate::objects::Work {
+            unrights: true,
+            ..Default::default()
+        };
+        saved = crate::objects::rework(saved, &work)
+            .map_or_else(|refused| refused.bytes, |(written, _)| written);
+    }
     crate::atomic_write(std::path::Path::new(to), &saved)
 }
 

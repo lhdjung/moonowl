@@ -1083,6 +1083,19 @@ fn a_password_too_long_is_refused() {
     moonowl::export::protected(&*document, &"é".repeat(63), &to).expect("127 bytes is enough");
 }
 
+/// **An unlocked copy drops Adobe's usage rights**, since it is written
+/// whole and their signature would not hold in it.
+#[test]
+fn an_unlocked_copy_drops_usage_rights() {
+    let (dir, _) = draft_in("unlocked-rights");
+    let document = render::open(&moonowl::fixture::usage_rights_pdf()).unwrap();
+    let to = dir.join("unlocked.pdf").to_string_lossy().into_owned();
+    moonowl::export::unlocked(&*document, &to).expect("an unlocked copy");
+    let bytes = std::fs::read(&to).unwrap();
+    assert!(!bytes.windows(4).any(|window| window == b"/UR3"));
+    assert!(render::open(&to).is_ok());
+}
+
 /// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
 /// and looks the same.
 #[test]

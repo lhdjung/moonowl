@@ -1330,7 +1330,7 @@ pub(crate) fn signed(
 /// in Reader. pdfium counts only the signatures in form fields, so this looks
 /// for the rights' signature in the bytes. That signature is never inside an
 /// object stream, since its `/ByteRange` counts bytes of the file around it.
-fn usage_rights(bytes: &[u8]) -> bool {
+pub(crate) fn usage_rights(bytes: &[u8]) -> bool {
     const METHOD: &[u8] = b"/TransformMethod";
     (bytes.windows(METHOD.len()).enumerate())
         .filter(|(_, window)| *window == METHOD)
