@@ -2067,6 +2067,9 @@ pub struct Viewer {
     notes: RefCell<HashMap<usize, Rc<Vec<crate::render::Note>>>>,
     /// Each page's form fields, read with its notes.
     fields: RefCell<HashMap<usize, Rc<Vec<crate::render::Field>>>>,
+    /// Each page's pictures and their areas, read with its notes, for a
+    /// right-click on one. See [`Viewer::figure_at`].
+    pictures: RefCell<HashMap<usize, Rc<Pictures>>>,
     /// Links and notes being read off the thread that draws. See
     /// [`Viewer::links_on`].
     annotations: Arc<Mutex<Annotations>>,
@@ -2709,6 +2712,7 @@ impl Viewer {
             links: RefCell::new(HashMap::new()),
             notes: RefCell::new(HashMap::new()),
             fields: RefCell::new(HashMap::new()),
+            pictures: RefCell::new(HashMap::new()),
             annotations: Default::default(),
             texts: RefCell::new(Vec::new()),
             reading_bands: RefCell::new(Vec::new()),
@@ -3899,7 +3903,9 @@ impl Viewer {
     }
 
     /// The picture at `on` in page `page`'s box, if there is one. See
-    /// [`Context::figure`].
+    /// [`Context::figure`]. The pictures are read with the page's links and
+    /// notes, off the thread that draws; only a page whose read has not
+    /// landed yet is read here.
     fn figure_at(&self, page: usize, on: (f64, f64)) -> Option<usize> {
         let index = page.checked_sub(1)?;
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
@@ -3907,7 +3913,9 @@ impl Viewer {
             (rect.left..=rect.left + rect.width).contains(&x)
                 && (rect.top..=rect.top + rect.height).contains(&y)
         };
-        (self.document.pictures_aside(index).into_iter().enumerate())
+        let kept = self.pictures.borrow().get(&index).cloned();
+        let pictures = kept.unwrap_or_else(|| Rc::new(self.document.pictures_aside(index)));
+        (pictures.iter().enumerate())
             .filter(|(_, (rect, _))| inside(rect))
             .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
             .map(|(at, _)| at)
@@ -4400,12 +4408,13 @@ impl Viewer {
             .unwrap_or_else(|e| e.into_inner())
             .arrived
             .remove(&index);
-        let Some((links, notes, text, fields)) = arrived else {
+        let Some((links, notes, text, fields, pictures)) = arrived else {
             return false;
         };
         self.links.borrow_mut().insert(index, Rc::new(links));
         self.notes.borrow_mut().insert(index, Rc::new(notes));
         self.fields.borrow_mut().insert(index, Rc::new(fields));
+        self.pictures.borrow_mut().insert(index, Rc::new(pictures));
         self.keep_text(index + 1, Rc::new(text));
         self.trim_annotations(index);
         true
@@ -4429,11 +4438,13 @@ impl Viewer {
         far.sort_unstable_by_key(|index| std::cmp::Reverse(index.abs_diff(here)));
         far.truncate(links.len() - ANNOTATED_KEPT);
         let (mut notes, mut fields) = (self.notes.borrow_mut(), self.fields.borrow_mut());
+        let mut pictures = self.pictures.borrow_mut();
         let mut held = self.annotations.lock().unwrap_or_else(|e| e.into_inner());
         for index in far {
             links.remove(&index);
             notes.remove(&index);
             fields.remove(&index);
+            pictures.remove(&index);
             held.asked.remove(&index);
         }
     }
@@ -4495,6 +4506,7 @@ impl Viewer {
                         document.notes_of(index),
                         document.text_of(index),
                         document.fields_of(index),
+                        document.pictures_aside(index),
                     )
                 }))
                 .unwrap_or_default();
@@ -4530,6 +4542,7 @@ impl Viewer {
         self.links.borrow_mut().clear();
         self.notes.borrow_mut().clear();
         self.fields.borrow_mut().clear();
+        self.pictures.borrow_mut().clear();
         let mut held = self.annotations.lock().unwrap_or_else(|e| e.into_inner());
         *held = Annotations {
             epoch: held.epoch + 1,
@@ -7308,11 +7321,15 @@ const ANNOTATED_KEPT: usize = 512;
 
 /// What is read of a page beside its pixels: its links, notes, text and
 /// form fields.
+/// A page's pictures, each with its area on the page.
+type Pictures = Vec<(Rect, f64)>;
+
 type Read = (
     Vec<Link>,
     Vec<crate::render::Note>,
     PageText,
     Vec<crate::render::Field>,
+    Pictures,
 );
 
 /// The links and notes being read for [`Viewer::links_on`], shared with the
