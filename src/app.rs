@@ -1602,12 +1602,21 @@ pub enum Pinning {
 
 /// The window that asks for the password a copy is given: the password,
 /// typed twice, and whether the two were not the same when Save was
-/// pressed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// pressed. The password is never printed, as [`crate::emit::Password`]
+/// is not.
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Protecting {
     pub typed: String,
     pub again: String,
     pub differ: bool,
+}
+
+impl std::fmt::Debug for Protecting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (f.debug_struct("Protecting"))
+            .field("differ", &self.differ)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The Sign window: what is drawn on the pad, and what it will be called.
