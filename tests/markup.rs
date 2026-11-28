@@ -3329,6 +3329,50 @@ fn subtypes(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// **A clean copy keeps no appearance of what it left out**, since a
+/// note's appearance can hold its words. pdfium's whole save leaves out
+/// what nothing refers to any more.
+#[test]
+fn a_clean_copy_keeps_no_appearance_of_what_it_left_out() {
+    use lopdf::{dictionary, Object, Stream};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-ap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let appearance = file.add_object(Stream::new(
+        dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 20.into(), 20.into()] },
+        b"BT /Helv 4 Tf 0 0 Td (Secret words) Tj ET".to_vec(),
+    ));
+    let page = *file.get_pages().get(&1).unwrap();
+    let page = file.get_dictionary(page).unwrap();
+    let sticky = file
+        .dereference(page.get(b"Annots").unwrap())
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let sticky = file.get_object_mut(sticky).unwrap().as_dict_mut().unwrap();
+    sticky.set("AP", dictionary! { "N" => Object::Reference(appearance) });
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap();
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let words = |stream: &Stream| {
+        stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone())
+    };
+    assert!(!(copy.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .any(|stream| words(stream)
+            .windows(12)
+            .any(|window| window == b"Secret words")));
+}
+
 /// **A copy without annotations leaves out what it is asked to**, with
 /// each one's popup, and keeps the link and a square another program drew.
 /// The document itself is not changed.
