@@ -360,6 +360,11 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
             path => inputs.extend(pdfs_in(path)?),
         }
     }
+    // A file named twice, or under two spellings, is recognised once.
+    let mut named = std::collections::HashSet::new();
+    inputs.retain(|input| {
+        named.insert(std::fs::canonicalize(input).unwrap_or_else(|_| input.into()))
+    });
     if inputs.is_empty() {
         return Err("Name the files or folders to recognise.".into());
     }
@@ -385,8 +390,13 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
             (input, out)
         })
         .collect();
+    // macOS and Windows do not tell names apart by case.
+    let key = |out: &str| match cfg!(any(target_os = "macos", target_os = "windows")) {
+        true => out.to_lowercase(),
+        false => out.to_string(),
+    };
     let mut taken = std::collections::HashSet::new();
-    if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(out)) {
+    if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(key(out))) {
         return Err(format!("Two files would both be saved as {out}."));
     }
     if let Some(folder) = into {
