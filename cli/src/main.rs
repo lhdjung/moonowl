@@ -406,11 +406,11 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
         false => name.to_string(),
     };
     // A copy an earlier run made, named beside its file, as a folder or a
-    // shell's `*.pdf` names both, is not recognised again.
+    // shell's `*.pdf` names both, is not recognised again. The two are
+    // compared as the file system names them, as duplicates are above.
     let base = |input: &str| {
-        key(&std::path::Path::new(input)
-            .with_extension("")
-            .to_string_lossy())
+        let path = std::fs::canonicalize(input).unwrap_or_else(|_| input.into());
+        key(&path.with_extension("").to_string_lossy())
     };
     let bases: std::collections::HashSet<String> = inputs.iter().map(|input| base(input)).collect();
     inputs.retain(|input| {

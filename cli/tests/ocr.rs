@@ -138,6 +138,16 @@ fn a_folder_and_the_names_of_the_copies() {
         .filter(|path| path.to_lowercase().ends_with(".pdf") && !path.contains("._"))
         .collect();
     each.sort();
+    // The earlier copy is named under another spelling than its file.
+    for path in &mut each {
+        if path.ends_with("a-searchable.pdf") {
+            *path = scans
+                .join(".")
+                .join("a-searchable.pdf")
+                .to_string_lossy()
+                .into_owned();
+        }
+    }
     let mut args: Vec<&str> = each.iter().map(String::as_str).collect();
     args.extend(["--into", copies.to_str().unwrap(), "--skip-existing"]);
     let globbed = run(&args);
