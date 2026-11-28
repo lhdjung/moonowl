@@ -64,17 +64,19 @@ fn main() -> ExitCode {
         ["compare", a, b, out] => compare_into(a, b, out),
         ["ocr", rest @ ..] => ocr_command(rest),
         ["annotations", "list", input] => list_annotations(input),
-        ["annotations", "remove", input, out] if !input.starts_with("--") => {
+        ["annotations", "remove", input, out]
+            if !input.starts_with("--") && !out.starts_with("--") =>
+        {
             remove_annotations(input, out, markup::Leaving::ALL)
         }
-        ["annotations", "remove", "--highlights", input, out] => {
+        ["annotations", "remove", "--highlights", input, out] if !out.starts_with("--") => {
             let leaving = markup::Leaving {
                 highlights: true,
                 notes: false,
             };
             remove_annotations(input, out, leaving)
         }
-        ["annotations", "remove", "--notes", input, out] => {
+        ["annotations", "remove", "--notes", input, out] if !out.starts_with("--") => {
             let leaving = markup::Leaving {
                 highlights: false,
                 notes: true,

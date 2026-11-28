@@ -42,4 +42,8 @@ fn notes_are_listed_and_taken_out() {
     assert!(!run(&["annotations", "remove", &notes, &out])
         .status
         .success());
+    // An option given after the file is not taken for the copy's name.
+    let late = run(&["annotations", "remove", &notes, "--notes"]);
+    assert_eq!(late.status.code(), Some(2), "{late:?}");
+    assert!(!std::path::Path::new("--notes").exists());
 }
