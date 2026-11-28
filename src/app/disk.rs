@@ -712,7 +712,6 @@ impl Viewer {
             && self.markup_at.is_none()
             && self.pinning.is_none()
         {
-            self.pinning = None;
             self.commenting = None;
             self.comment_menu = false;
             self.notice = "The document changed while a comment was being written, so the comment was not saved.".into();

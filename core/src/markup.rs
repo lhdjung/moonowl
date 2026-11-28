@@ -1185,7 +1185,7 @@ pub struct Leaving {
 }
 
 impl Leaving {
-    /// Both.
+    /// The highlights and the notes.
     pub const ALL: Leaving = Leaving {
         highlights: true,
         notes: true,
@@ -1277,7 +1277,7 @@ fn leaving_out(page: &PdfPage, leaving: Leaving) -> Vec<(usize, bool)> {
 
 /// The annotations in `doomed`, by their places on `page`, with the replies
 /// to them and their popups, in order. Each says whether it counts: a popup
-/// does not, and what was in `doomed` says for itself.
+/// does not, and an annotation in `doomed` counts as `doomed` says.
 fn with_replies(
     page: &PdfPage,
     mut doomed: std::collections::BTreeMap<usize, bool>,

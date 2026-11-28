@@ -136,6 +136,7 @@ src/              the app: the interface, the windows, the keyboard
   harness.rs      the reader driven with no window and no screen
 build.rs          the app's icon in the Windows executable
 core/src/         moonowl-core: documents, settings and themes
+  lib.rs          the core's modules, and `atomic_write`
   layout.rs       where each page sits, and what is on screen
   render.rs       the renderer trait pdfium sits behind
   pdfium.rs       the one pdfium instance, behind the one lock it needs
@@ -165,7 +166,9 @@ core/src/         moonowl-core: documents, settings and themes
                   written in as text that is not drawn
   synctex.rs      LaTeX's SyncTeX file, read both ways, the editor started,
                   and `--synctex-forward` across the socket
-  export.rs       a page saved as a picture, and the document's text
+  export.rs       a page or one of its pictures saved as a PNG, the
+                  document's text, and the smaller, unlocked and
+                  password copies
   sign.rs         a drawn signature as the specification's own /Ink annotation
   config.rs       the config directory and `atomic_write`
   stats.rs        counters for what a session costs
@@ -461,8 +464,8 @@ square is a review comment, not one of the reader's marks.
   automatic: this app does not write to somebody's file without being asked.
   What is not found stays in the journal and is counted out loud.
 - **A clean copy** ("Clean copy" under Export, `markup::copy_without`) is
-  a copy for sharing without the reader's marks and other programs' sticky
-  notes and text boxes, with their popups and replies. Links, form fields,
+  a copy for sharing without the reader's marks and the sticky notes and
+  text boxes in the document, with their popups and replies. Links, form fields,
   drawn and typed signatures and every other annotation stay. It is
   always written whole, into a new file, since an appended copy keeps the
   earlier version and what was left out with it: a signed document is

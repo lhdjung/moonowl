@@ -430,7 +430,8 @@ page's scale.
 `labels`, `title`, `details`, `markup`/`markup_on`/`walk`, `attachments`,
 `signatures`, `seals`, `stamp`, `release`/`retake`/`released`, `encrypted`,
 `sealed`, `certified`, `path`, `password`, `opened_in`. The `_aside` methods
-are for work nobody is looking at yet, and wait for pdfium's lock to be free. Everything but `pages`, `size_of`, `render` and `opened_in` has a
+are for work that may wait, such as recognising text or saving a picture, and
+take pdfium's lock only when no page being drawn wants it. Everything but `pages`, `size_of`, `render` and `opened_in` has a
 default (`render_owned` copies what `render` lends; the rest do nothing), so
 swapping pdfium for another renderer is a contained job.
 
@@ -601,7 +602,7 @@ old file's permissions, ACL and extended attributes put on the new one first.
 | `library.toml` | `library.rs` | per-document entries (last place, title, marks, trimmed margins, markup journal) and the `open` restore list |
 | `keys.toml` | `keys.rs` | key overrides; not watched — there is a Reload button |
 | `signatures/*.toml` | `sign.rs` | one file per drawn signature |
-| `undo/` | `markup.rs` | the copies of a document taken before each write, for undo, in the window's own config folder |
+| `undo/` | `markup.rs` | the copies of a document taken before each write, for undo, in the config folder |
 | `instance.lock`, `instance.sock` | `single.rs` | the single-instance claim, and the socket a second launch hands its document over |
 | `crash.log` | `main.rs` | every panic, with its backtrace |
 
