@@ -264,7 +264,9 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
         let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
             continue;
         };
-        if masked || width.max(height) <= most {
+        // Decoded whole, a picture past this would take gigabytes.
+        if masked || width.max(height) <= most || u64::from(width) * u64::from(height) > 100_000_000
+        {
             continue;
         }
         let filters: Vec<Vec<u8>> = match stream.dict.get(b"Filter") {
@@ -281,7 +283,12 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
         } else if filters.iter().all(|filter| filter == b"FlateDecode") {
             let raw = match filters.is_empty() {
                 true => Some(stream.content.clone()),
-                false => stream.decompressed_content().ok(),
+                // A small stream can inflate to far more than the picture
+                // says it holds. The extra byte a row is for a predictor.
+                false => (stream.decompressed_content_with_limit(
+                    height as usize * (width as usize * channels as usize + 1),
+                ))
+                .ok(),
             };
             raw.and_then(|raw| match channels {
                 1 => GrayImage::from_raw(width, height, raw).map(DynamicImage::ImageLuma8),
