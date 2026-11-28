@@ -418,7 +418,7 @@ pub fn add_pinned(
 /// The note is found by its place among the page's annotations and by its
 /// rectangle, since the place moves when an annotation before it comes or
 /// goes, and a card can be open over a note while that happens. A note that
-/// has moved is looked for by its rectangle alone.
+/// has moved is looked for by its rectangle and its words.
 pub fn set_pinned(
     path: &str,
     page: usize,
@@ -448,12 +448,20 @@ pub fn set_pinned(
                 .all(|d| d.abs() < 0.5)
             }))
         };
-        let index = match same(note.index) {
-            true => note.index,
-            false => (0..annotations.len())
-                .find(|&at| same(at))
-                .ok_or_else(gone)?,
+        // A reply usually has the rectangle of the note it answers, so of
+        // two notes in one place, the one with the words the card was
+        // opened on, and then the one nearer its old place.
+        let words = |at: usize| {
+            (annotations.get(at).ok())
+                .and_then(|found| found.contents())
+                .unwrap_or_default()
+                .trim()
+                == note.text
         };
+        let index = (0..annotations.len())
+            .filter(|&at| same(at))
+            .min_by_key(|&at| (!words(at), at.abs_diff(note.index)))
+            .ok_or_else(gone)?;
         if text.is_empty() {
             return take_out(&mut page, index, "the note");
         }
