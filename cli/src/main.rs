@@ -349,6 +349,8 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
     let mut given = args.iter();
     while let Some(&arg) = given.next() {
         match arg {
+            "--to" if to.is_some() => return Err("--to is given twice.".into()),
+            "--into" if into.is_some() => return Err("--into is given twice.".into()),
             "--to" => to = Some(*given.next().ok_or("--to needs the name of the copy.")?),
             "--into" => into = Some(*given.next().ok_or("--into needs a folder.")?),
             "--skip-existing" => skip = true,
@@ -363,9 +365,6 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
     }
     if to.is_some() && (into.is_some() || inputs.len() > 1) {
         return Err("--to names the copy of one file. For several, use --into FOLDER.".into());
-    }
-    if let Some(folder) = into {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
     }
     let jobs: Vec<(String, String)> = (inputs.into_iter())
         .map(|input| {
@@ -389,6 +388,9 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
     let mut taken = std::collections::HashSet::new();
     if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(out)) {
         return Err(format!("Two files would both be saved as {out}."));
+    }
+    if let Some(folder) = into {
+        std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
     }
     let count = jobs.len();
     let jobs: Vec<(String, String)> = (jobs.into_iter())
