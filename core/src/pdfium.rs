@@ -357,7 +357,6 @@ impl Document {
         (marks, files)
     }
 
-    /// A page's links, behind pdfium's lock. See [`PageSource::links_of`].
     /// [`PageSource::pictures_of`], with pdfium's lock already held.
     fn pictures_held(&self, index: usize) -> Vec<(Rect, f64)> {
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -381,6 +380,7 @@ impl Document {
             .collect()
     }
 
+    /// A page's links, behind pdfium's lock. See [`PageSource::links_of`].
     fn links_held(&self, index: usize) -> Vec<Link> {
         let _library = library();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
