@@ -123,9 +123,13 @@ pub fn pdfium() -> Result<&'static Pdfium, String> {
 /// because the ones that are not there cost nothing.
 fn library_dir() -> String {
     let name = Pdfium::pdfium_platform_library_name();
+    // The executable itself, not a link to it, which on macOS is what
+    // `current_exe` names when the program was started through one: the
+    // library is beside the program, not beside the link.
     let exe = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        .and_then(|exe| exe.canonicalize())
+        .ok();
+    let exe = exe.and_then(|exe| exe.parent().map(Path::to_path_buf));
     if let Some(dir) = &exe {
         let beside = [
             dir.join("../Frameworks"),
