@@ -559,6 +559,24 @@ fn a_page_the_engine_fails_on_is_counted_and_the_rest_are_read() {
     assert_eq!(found.unwrap_err(), "Tesseract did not answer in time.");
 }
 
+/// **An engine found missing is said, even after a page failed another
+/// way**, rather than passing the pages not read as read.
+#[test]
+fn a_missing_engine_is_said_after_another_failure() {
+    let document = render::open(&fixture::scanned_pdf()).unwrap();
+    let calls = AtomicUsize::new(0);
+    let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| match calls
+        .fetch_add(1, Ordering::Relaxed)
+    {
+        0 => Err("Tesseract did not answer in time.".into()),
+        _ => Err(ocr::NO_ENGINE.into()),
+    });
+    assert_eq!(
+        found.map(|found| found.pages.len()),
+        Err(ocr::NO_ENGINE.into())
+    );
+}
+
 /// A stop while the engine reads the last page saves no copy, whether the
 /// engine is stopped (Tesseract) or finishes its page (Vision).
 #[test]

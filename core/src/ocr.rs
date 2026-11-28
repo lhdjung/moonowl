@@ -249,11 +249,11 @@ fn recognise_on(
         read = answers.iter().collect();
         drawn
     })?;
-    // Without an engine, no page can be read.
-    if let Some(said) = (read.iter()).find_map(|read| read.words.as_ref().err()) {
-        if engine_missing(said) {
-            return Err(said.clone());
-        }
+    // Without an engine, no page can be read. The pages the threads passed
+    // over once that was known were not read either.
+    let mut errors = read.iter().filter_map(|read| read.words.as_ref().err());
+    if let Some(said) = errors.find(|said| engine_missing(said)) {
+        return Err(said.clone());
     }
     halted()?;
     read.sort_by_key(|read| (read.page, read.order));
