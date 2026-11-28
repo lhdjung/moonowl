@@ -1010,6 +1010,27 @@ fn a_picture_too_large_is_refused() {
     );
 }
 
+/// **A picture drawn far larger or smaller than its pixels is saved at its
+/// own pixels.** pdfium would first draw a stretched one at its size on the
+/// page, and a picture smaller than a point not at all.
+#[test]
+fn a_stretched_or_tiny_picture_is_saved_at_its_own_pixels() {
+    let (dir, _) = draft_in("stretched-picture");
+    for (name, content) in [
+        ("stretched.pdf", &b"q 7000 0 0 7000 0 0 cm /Im0 Do Q"[..]),
+        ("tiny.pdf", &b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q"[..]),
+    ] {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, content, (10, 10));
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        assert_eq!(
+            (document.picture_aside(0, 0)).map(|(_, width, height)| (width, height)),
+            Ok((10, 10)),
+            "{name}"
+        );
+    }
+}
+
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
 /// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
 fn large_picture_pdf(path: &std::path::Path) {

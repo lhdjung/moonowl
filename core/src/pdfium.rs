@@ -1216,19 +1216,30 @@ impl PageSource for Document {
                         if width as f64 * height as f64 > crate::export::FIGURE_PIXELS {
                             return Ok(None);
                         }
-                        let turned = (picture.matrix())
-                            .is_ok_and(|m| m.b().abs() + m.c().abs() > m.a().abs() + m.d().abs());
+                        let matrix = picture.matrix()?;
+                        let (a, b, c, d) = (matrix.a(), matrix.b(), matrix.c(), matrix.d());
+                        let turned = b.abs() + c.abs() > a.abs() + d.abs();
                         let (width, height) = match turned {
                             true => (height, width),
                             false => (width, height),
                         };
-                        (picture.get_processed_bitmap_with_size(document, width, height)).map(
-                            |bitmap| {
-                                let (width, height) =
-                                    (bitmap.width() as u32, bitmap.height() as u32);
-                                Some((bitmap.as_rgba_bytes(), width, height))
-                            },
-                        )
+                        // pdfium draws the picture first at the size it has
+                        // on the page, one pixel a point, before pdfium-render
+                        // draws it again at the size asked for. A small
+                        // picture stretched over a poster would take far
+                        // more memory than its pixels in that first drawing,
+                        // and one smaller than a point none at all. Either is
+                        // read at its own pixels, without its mask or turn.
+                        let drawn = f64::from((a.abs() + c.abs()) * (b.abs() + d.abs()));
+                        let processed = match (1.0..=crate::export::FIGURE_PIXELS).contains(&drawn)
+                        {
+                            true => picture.get_processed_bitmap_with_size(document, width, height),
+                            false => picture.get_raw_bitmap(),
+                        };
+                        processed.map(|bitmap| {
+                            let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+                            Some((bitmap.as_rgba_bytes(), width, height))
+                        })
                     });
                 }
                 seen += 1;
