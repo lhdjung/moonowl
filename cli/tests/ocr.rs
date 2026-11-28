@@ -130,6 +130,25 @@ fn a_folder_and_the_names_of_the_copies() {
     let said = String::from_utf8_lossy(&skipping.stdout);
     assert!(said.contains("c-searchable.pdf"), "{said}");
     assert!(said.contains("Skipped 3 files"), "{said}");
+    // The files named one by one, as a shell's `scans/*.pdf` names them:
+    // the copy an earlier run made is still not recognised again.
+    let mut each: Vec<String> = std::fs::read_dir(&scans)
+        .unwrap()
+        .map(|entry| entry.unwrap().path().to_string_lossy().into_owned())
+        .filter(|path| path.to_lowercase().ends_with(".pdf") && !path.contains("._"))
+        .collect();
+    each.sort();
+    let mut args: Vec<&str> = each.iter().map(String::as_str).collect();
+    args.extend(["--into", copies.to_str().unwrap(), "--skip-existing"]);
+    let globbed = run(&args);
+    let said = String::from_utf8_lossy(&globbed.stdout);
+    assert!(
+        globbed.status.success(),
+        "{}",
+        String::from_utf8_lossy(&globbed.stderr)
+    );
+    assert!(said.contains("Skipped 4 files"), "{said}");
+    assert!(!copies.join("a-searchable-searchable.pdf").exists());
     let again = run(&[scans.to_str().unwrap(), "--into", copies.to_str().unwrap()]);
     assert!(
         !again.status.success(),

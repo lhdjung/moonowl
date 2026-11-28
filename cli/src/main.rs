@@ -376,6 +376,23 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
     inputs.retain(|input| {
         named.insert(std::fs::canonicalize(input).unwrap_or_else(|_| input.into()))
     });
+    // macOS and Windows do not tell names apart by case.
+    let key = |name: &str| match cfg!(any(target_os = "macos", target_os = "windows")) {
+        true => name.to_lowercase(),
+        false => name.to_string(),
+    };
+    // A copy an earlier run made, named beside its file, as a folder or a
+    // shell's `*.pdf` names both, is not recognised again.
+    let base = |input: &str| {
+        key(&std::path::Path::new(input)
+            .with_extension("")
+            .to_string_lossy())
+    };
+    let bases: std::collections::HashSet<String> = inputs.iter().map(|input| base(input)).collect();
+    inputs.retain(|input| {
+        let base = base(input);
+        !(base.strip_suffix("-searchable")).is_some_and(|original| bases.contains(original))
+    });
     if inputs.is_empty() {
         return Err("Name the files or folders to recognise.".into());
     }
@@ -401,11 +418,6 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
             (input, out)
         })
         .collect();
-    // macOS and Windows do not tell names apart by case.
-    let key = |out: &str| match cfg!(any(target_os = "macos", target_os = "windows")) {
-        true => out.to_lowercase(),
-        false => out.to_string(),
-    };
     let mut taken = std::collections::HashSet::new();
     if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(key(out))) {
         return Err(format!("Two files would both be saved as {out}."));
@@ -439,7 +451,7 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
 }
 
 /// The PDFs `path` names: the file itself, or every PDF directly in a
-/// folder, in order of name, without the copies an earlier run made.
+/// folder, in order of name.
 fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
     let folder = std::path::Path::new(path);
     if !folder.is_dir() {
@@ -459,15 +471,6 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
         })
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
-    // A copy an earlier run made sits beside its file.
-    let stem = |file: &String| {
-        let stem = std::path::Path::new(file).file_stem().unwrap_or_default();
-        stem.to_string_lossy().into_owned()
-    };
-    let stems: std::collections::HashSet<String> = found.iter().map(stem).collect();
-    found.retain(|file| {
-        !(stem(file).strip_suffix("-searchable")).is_some_and(|original| stems.contains(original))
-    });
     found.sort();
     if found.is_empty() {
         return Err(format!("{path} has no PDFs in it."));
