@@ -22,8 +22,24 @@ Checked cargo build --release -p moonowl-cli
 
 $folder = Join-Path $env:LOCALAPPDATA "Programs\moonowl-cli"
 New-Item -ItemType Directory -Force $folder | Out-Null
-Copy-Item target\release\moonowl-cli.exe (Join-Path $folder "moonowl.exe") -Force
-Copy-Item pdfium\bin\pdfium.dll $folder -Force
+# Both files are copied in beside their places first, and only then moved
+# into them, so that the tool is never left beside a pdfium of another
+# version. A file in use cannot be written over or deleted, but it can be
+# renamed, so the old one is set aside and deleted once nothing uses it.
+$files = @(
+    @("target\release\moonowl-cli.exe", "moonowl.exe"),
+    @("pdfium\bin\pdfium.dll", "pdfium.dll")
+)
+foreach ($file in $files) {
+    Copy-Item $file[0] (Join-Path $folder "$($file[1]).new") -Force
+}
+foreach ($file in $files) {
+    $place = Join-Path $folder $file[1]
+    Remove-Item "$place.old" -Force -ErrorAction SilentlyContinue
+    if (Test-Path $place) { Move-Item $place "$place.old" -Force }
+    Move-Item "$place.new" $place -Force
+    Remove-Item "$place.old" -Force -ErrorAction SilentlyContinue
+}
 
 # The PATH is read from the registry as it is written there, with names
 # such as %USERPROFILE% left in. GetEnvironmentVariable would hand them back
