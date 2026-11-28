@@ -3459,7 +3459,9 @@ fn a_popup_that_names_a_link_leaves_the_link() {
         notes: false,
     };
     assert_eq!(markup::copy_without(&path, &copy, highlights, true), Ok(1));
-    assert_eq!(subtypes(&copy), ["Text", "Popup", "Square", "Link"]);
+    // The highlight's own popup still names it as its `/Parent`, and the
+    // copy, which lopdf finishes, leaves that out too.
+    assert_eq!(subtypes(&copy), ["Text", "Square", "Link"]);
     markup::remove_all(&path, &[1]).unwrap();
     assert_eq!(subtypes(&path), ["Text", "Popup", "Square", "Link"]);
 }

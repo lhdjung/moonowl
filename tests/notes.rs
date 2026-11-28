@@ -760,3 +760,43 @@ fn a_highlight_with_replies_keeps_its_kind() {
         moonowl::markup::restyle(&path, 1, 1, moonowl::markup::Style::Underline).unwrap_err();
     assert!(refused.contains("replies"), "{refused}");
 }
+
+/// **A clean copy leaves out a reply without `/Type`**, with the
+/// highlight it answers. The specification makes `/Type` optional on an
+/// annotation, and pdfium follows no link to a dictionary that lacks it, so
+/// lopdf finds the reply instead.
+#[test]
+fn a_clean_copy_leaves_out_a_reply_without_a_type() {
+    let path = highlight_with_reply("untyped");
+    let mut file = lopdf::Document::load(&path).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let annots = (file.get_dictionary(page).unwrap())
+        .get(b"Annots")
+        .and_then(|annots| file.dereference(annots))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .clone();
+    for annot in annots {
+        let annot = annot.as_reference().unwrap();
+        let entries = file.get_object_mut(annot).unwrap().as_dict_mut().unwrap();
+        entries.remove(b"Type");
+    }
+    file.save(&path).unwrap();
+    let copy = path.replace("notes.pdf", "clean.pdf");
+    let highlights = moonowl::markup::Leaving {
+        highlights: true,
+        notes: false,
+    };
+    moonowl::markup::copy_without(&path, &copy, highlights, true).unwrap();
+    let said: Vec<String> = notes_in(&copy).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Check this against the second edition."]);
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let kept = (copy.objects.values()).any(|object| {
+        object.as_dict().is_ok_and(|entries| {
+            entries.get(b"Contents").and_then(|said| said.as_str()).ok() == Some(b"An answer.")
+        })
+    });
+    assert!(!kept, "the reply is still in the file");
+}

@@ -855,6 +855,12 @@ fn popup_of(page: &PdfPage, index: usize) -> Option<usize> {
 
 /// The place in the page's annotations of the one that annotation `index`
 /// names under `key`: its `/Popup`, or with `IRT` the note it replies to.
+///
+/// ponytail: pdfium follows no link to a dictionary without `/Type /Annot`,
+/// which the specification leaves optional, and offers no other way to
+/// follow one. A reply to such an annotation stays in the reader's own file
+/// when the annotation is taken out. A clean copy, which lopdf finishes,
+/// leaves it out (`outline::forget_replies`).
 fn linked(page: &PdfPage, index: usize, key: &str) -> Option<usize> {
     let bindings = page.bindings();
     let handle = bindings.get_handle_from_page(page);
