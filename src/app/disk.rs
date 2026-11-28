@@ -691,14 +691,14 @@ impl Viewer {
             self.selection = selection;
         }
         // If the comment's mark or passage did not survive, the field has
-        // nowhere to stand, so the draft goes and the reader is told.
-        // A new sticky note has its place still; one already in the
-        // document may have moved in its page's list.
-        let pinned_new = matches!(self.pinning, Some(Pinning::New { .. }));
+        // nowhere to stand, so the draft goes and the reader is told. A
+        // sticky note's words stay: a new one has its place still, and one
+        // already in the document is found again by its rectangle (see
+        // `markup::set_pinned`), which says so if the note has gone.
         if self.commenting.is_some()
             && self.mark_open.is_none()
             && self.markup_at.is_none()
-            && !pinned_new
+            && self.pinning.is_none()
         {
             self.pinning = None;
             self.commenting = None;

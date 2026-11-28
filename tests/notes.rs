@@ -373,3 +373,36 @@ fn a_note_that_has_moved_is_still_the_one_changed() {
         Err("That note is no longer there.".to_string())
     );
 }
+
+/// **A note's words are kept when Done is pressed during another write**:
+/// they are written once that write has landed.
+#[test]
+fn a_note_edited_during_another_write_is_saved() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-owed", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (300.0, 300.0), "Kept.", "").unwrap();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.while_writing(|reader| {
+        reader.right_click_on_page(1, (0.2, 0.2));
+        reader.click("[data-item=add-note]");
+        reader.type_text("New.");
+        reader.click(".note-card-done");
+        reader.click(".note-spot");
+        reader.click(".note-card-edit");
+        reader.type_text(" Changed.");
+        reader.click(".note-card-done");
+    });
+    reader.settle();
+    let mut said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    said.sort();
+    assert_eq!(
+        said,
+        ["Kept. Changed.", "New."],
+        "{}",
+        reader.state().notice
+    );
+}
