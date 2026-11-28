@@ -466,7 +466,8 @@ square is a review comment, not one of the reader's marks.
   drawn and typed signatures and every other annotation stay. It is
   always written whole, into a new file, since an appended copy keeps the
   earlier version and what was left out with it: a signed document is
-  refused, and usage rights are taken out. `Leaving` chooses highlights,
+  refused, and usage rights are taken out where lopdf can read the copy.
+  `Leaving` chooses highlights,
   notes or both; the menu offers both.
 
 ## Forms (`forms.rs`, `app/forms.rs`)
@@ -649,8 +650,8 @@ change any object in the file, and does so after pdfium has saved:
   password typed twice, and at most 127 bytes, since other readers use no
   more. An unlocked copy is pdfium's (`FPDF_REMOVE_SECURITY`). A signed
   document gets no smaller, unlocked or password copy, since each is
-  written whole and the signature would not hold in it; usage rights are
-  taken out of them.
+  written whole and the signature would not hold in it. Usage rights are
+  taken out of them, except where lopdf cannot read the copy.
 - *The document's details*: Title, Author and Subject in the Information
   window write `/Info` (`objects::write_details`). XMP is left alone.
 - *A PNG made into a page* for the organiser's "Add files…" (`arrange::picture_pdf`),

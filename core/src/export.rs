@@ -179,7 +179,8 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     keeps_no_signature(document, "an unlocked copy")?;
     let mut saved = unlocked_bytes(document)?;
     // The copy is written whole, so Adobe's usage rights no longer hold in
-    // it, and Adobe Reader would say it was changed.
+    // it, and Adobe Reader would say it was changed. If lopdf cannot read
+    // the copy, they stay in, as they do when a highlight is written.
     if crate::markup::usage_rights(&saved) {
         let work = crate::objects::Work {
             unrights: true,

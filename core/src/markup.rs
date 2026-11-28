@@ -1172,7 +1172,7 @@ impl Leaving {
 /// the earlier version, and the annotations with it. So the copy is always
 /// written whole: a signed document is refused, since only appending keeps
 /// its signature, and Adobe's usage rights are taken out, since their
-/// signature no longer holds.
+/// signature no longer holds. If lopdf cannot read the copy, they stay in.
 pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result<usize, String> {
     let bytes = whole_document(from)?;
     let rights = usage_rights(&bytes);
