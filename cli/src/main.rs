@@ -502,8 +502,12 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
         for _ in 0..at_once.min(jobs.len()) {
             scope.spawn(|| {
                 while let Some((input, out)) = jobs.get(next.fetch_add(1, Ordering::Relaxed)) {
+                    // Each copy reads one page at a time, and the files
+                    // use the cores between them, so each Tesseract it
+                    // starts uses one thread.
                     let ran = std::process::Command::new(&program)
                         .args(["ocr", ALONE, input, out])
+                        .env("OMP_THREAD_LIMIT", "1")
                         .output();
                     match ran {
                         Ok(ran) => {
