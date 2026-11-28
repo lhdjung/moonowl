@@ -96,7 +96,8 @@ pub struct Work {
     /// Objects that are the same are written once (`merge_twins`).
     pub merge: bool,
     /// Annotations that no page has any more leave the structure tree
-    /// (`outline::forget_annotations`), for a copy that leaves them out.
+    /// (`outline::forget_annotations`) and the file, for a copy that leaves
+    /// them out. The document is then always written.
     pub untag: bool,
     /// Pictures larger than a page this long, in points, at
     /// [`SMALLER_DPI`] are scaled down and written as JPEG
@@ -177,8 +178,12 @@ impl Work {
         if self.merge {
             changed |= merge_twins(document);
         }
+        // pdfium's save keeps the annotations a copy left out, as objects
+        // that nothing refers to. Only this write drops them, so the
+        // document counts as changed and is always written.
         if self.untag {
-            changed |= crate::outline::forget_annotations(document);
+            crate::outline::forget_annotations(document);
+            changed = true;
         }
         if let Some(longest) = self.shrink {
             changed |= shrink_pictures(document, longest);

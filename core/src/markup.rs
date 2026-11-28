@@ -1217,7 +1217,7 @@ impl Leaving {
 /// the earlier version, and the annotations with it. So the copy is always
 /// written whole: a signed document is refused, since only appending keeps
 /// its signature, and Adobe's usage rights are taken out, since their
-/// signature no longer holds. If lopdf cannot read the copy, they stay in.
+/// signature no longer holds. A copy that lopdf cannot write is not made.
 /// See [`crate::export::write_copy`] for where it is made.
 pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result<usize, String> {
     let copy = crate::export::Copy::Clean(leaving);
@@ -1257,20 +1257,31 @@ pub(crate) fn without_at(
     if count == 0 {
         return Ok(None);
     }
-    // A tagged document names each annotation in its structure tree, which
-    // would keep what was left out in the file. Adobe's usage rights no
-    // longer hold in a copy written whole. If lopdf cannot read the copy,
-    // both stay as pdfium wrote them.
+    // pdfium's save keeps what was left out as objects nothing refers to,
+    // and a tagged document names each annotation in its structure tree.
+    // lopdf takes both out, so a copy it cannot write is not made at all.
+    // Adobe's usage rights no longer hold in a copy written whole.
     let work = crate::objects::Work {
         untag: true,
         unrights: usage_rights(&bytes),
         ..Default::default()
     };
-    let bytes = lopdf
-        .rework(bytes, &work)
-        .map_or_else(|refused| refused.bytes, |(written, _)| written);
-    Ok(Some((bytes, count)))
+    match lopdf.rework(bytes, &work) {
+        Ok((bytes, _)) => Ok(Some((bytes, count))),
+        Err(refused) => Err(match refused.why {
+            crate::objects::Why::TooLarge => CLEAN_TOO_LARGE.into(),
+            _ => CLEAN_NOT_MADE.into(),
+        }),
+    }
 }
+
+/// Said when a clean copy is too large for this process to finish.
+const CLEAN_TOO_LARGE: &str = "This document is too large for a copy without \
+     its highlights and notes to be made here.";
+
+/// Said when what a clean copy left out could not be taken out of the file.
+const CLEAN_NOT_MADE: &str = "A copy without the highlights and notes could not \
+     be made, because they could not be taken out of the file completely.";
 
 /// Said when a clean copy of a signed document is asked for.
 const SIGNED_COPY: &str = "This document is signed, and the signed part of the file \

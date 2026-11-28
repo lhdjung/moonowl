@@ -3559,3 +3559,36 @@ fn a_signed_document_has_no_clean_copy() {
     assert!(refused.contains("signed"), "{refused}");
     assert!(!std::path::Path::new(&copy).exists());
 }
+
+/// **A clean copy that lopdf cannot finish is not made**, because pdfium's
+/// save alone would keep what was left out in the file. Under `cargo test`
+/// lopdf works in this process, which refuses a document over
+/// `objects::LIMIT`.
+#[test]
+fn a_clean_copy_lopdf_cannot_finish_is_not_made() {
+    use lopdf::{dictionary, Object, Stream};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-large-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("large.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    // pdfium compresses a stream with no filter when it saves, so the
+    // padding is bytes that do not compress.
+    let mut seed = 1u32;
+    let noise = (0..=moonowl::objects::LIMIT)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        })
+        .collect();
+    let padding = file.add_object(Stream::new(dictionary! {}, noise));
+    file.catalog_mut()
+        .unwrap()
+        .set("Padding", Object::Reference(padding));
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap_err();
+    assert!(refused.contains("too large"), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
+}

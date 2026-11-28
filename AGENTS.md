@@ -470,8 +470,9 @@ square is a review comment, not one of the reader's marks.
   always written whole, into a new file, since an appended copy keeps the
   earlier version and what was left out with it: a signed document is
   refused, and usage rights are taken out where lopdf can read the copy.
-  So is what the structure tree says of the annotations left out, since a
-  tagged document names each one there and would keep it in the file.
+  pdfium's save keeps the annotations left out as objects nothing refers
+  to, and a tagged document names each one in its structure tree, so lopdf
+  takes both out, and a copy it cannot write is not made at all.
   `Leaving` chooses highlights,
   notes or both; the menu offers both.
 
