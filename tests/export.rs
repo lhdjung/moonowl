@@ -940,6 +940,33 @@ fn a_turned_picture_is_saved() {
     assert_eq!((width, height), (500, 1000));
 }
 
+/// **A picture too large to hold is refused**, and nothing is drawn.
+#[test]
+fn a_picture_too_large_is_refused() {
+    let (dir, _) = draft_in("huge-picture");
+    let from = dir.join("huge.pdf");
+    large_picture_pdf(&from);
+    // Only the size the picture says it has is read before the refusal.
+    let mut document = lopdf::Document::load(&from).unwrap();
+    for object in document.objects.values_mut() {
+        if let Ok(stream) = object.as_stream_mut() {
+            if stream.dict.has(b"Width") {
+                stream.dict.set("Width", 6000);
+                stream.dict.set("Height", 6000);
+            }
+        }
+    }
+    document.save(&from).unwrap();
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    assert_eq!(document.pictures_aside(0).len(), 1);
+    assert_eq!(
+        document
+            .picture_aside(0, 0)
+            .map(|(_, width, height)| (width, height)),
+        Err("That picture is too large to be saved.".to_string())
+    );
+}
+
 /// One page 200 points square, covered by a colour picture of 1,000 pixels
 /// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
 fn large_picture_pdf(path: &std::path::Path) {

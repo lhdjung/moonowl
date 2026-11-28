@@ -1203,9 +1203,8 @@ impl PageSource for Document {
                         // picture turned a quarter is asked for turned, or
                         // it would come out stretched.
                         let (width, height) = (picture.width()?, picture.height()?);
-                        // As many pixels as a page saved as a picture, at
-                        // most, so that a huge scan cannot exhaust memory.
-                        if width as f64 * height as f64 > crate::export::PICTURE_PIXELS {
+                        // A huge scan would exhaust memory.
+                        if width as f64 * height as f64 > crate::export::FIGURE_PIXELS {
                             return Ok(None);
                         }
                         let turned = (picture.matrix())

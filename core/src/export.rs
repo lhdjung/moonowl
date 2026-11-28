@@ -22,6 +22,12 @@ pub const PICTURE_DPI: f64 = 300.0;
 /// billions of pixels.
 pub const PICTURE_PIXELS: f64 = 100_000_000.0;
 
+/// The most pixels a picture saved from a page has. Unlike a page, it is
+/// held whole while it is converted, in up to three copies of four bytes a
+/// pixel, so this cap keeps it near 300MB at worst. A larger picture is
+/// refused.
+pub const FIGURE_PIXELS: f64 = 25_000_000.0;
+
 /// The most bytes of pixels drawn at a time. A whole A4 page at 300 dpi is
 /// 35MB, and macOS keeps a freed block that large for the life of the
 /// process, so the page is drawn in strips of rows, and each strip is
