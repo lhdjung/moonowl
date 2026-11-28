@@ -194,16 +194,23 @@ impl Work {
 
 /// Whether lopdf reads the `/DecodeParms` of `stream`, if it has any. lopdf
 /// undoes a predictor only where the parameters are written in place, in
-/// the stream's dictionary or in an array there, and otherwise hands back
-/// rows still under the predictor. A TIFF predictor leaves them as long as
-/// the picture's, so they cannot be told from its pixels.
+/// the stream's dictionary or in an array there, with every value written
+/// out rather than kept in an object of its own. Otherwise it hands back
+/// rows still under the predictor, or undoes it with the wrong number of
+/// colours. A TIFF predictor leaves the rows as long as the picture's, so
+/// they cannot be told from its pixels.
 fn params_read(stream: &lopdf::Stream) -> bool {
-    match stream.dict.get(b"DecodeParms") {
-        Err(_) | Ok(Object::Dictionary(_)) | Ok(Object::Null) => true,
-        Ok(Object::Array(params)) => {
-            (params.iter()).all(|params| matches!(params, Object::Dictionary(_) | Object::Null))
+    let in_place = |params: &Object| match params {
+        Object::Dictionary(params) => {
+            (params.iter()).all(|(_, value)| !matches!(value, Object::Reference(_)))
         }
-        Ok(_) => false,
+        Object::Null => true,
+        _ => false,
+    };
+    match stream.dict.get(b"DecodeParms") {
+        Err(_) => true,
+        Ok(Object::Array(params)) => params.iter().all(in_place),
+        Ok(params) => in_place(params),
     }
 }
 

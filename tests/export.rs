@@ -1154,51 +1154,62 @@ fn picture_pdf_sized(path: &std::path::Path, content: &[u8], size: (u32, u32)) {
 }
 
 /// **A picture whose predictor lopdf would not undo is not made smaller.**
-/// With its `/DecodeParms` in an object of its own, lopdf hands back rows
-/// still under a TIFF predictor, which are as long as the picture's pixels
-/// and would be written as a scrambled JPEG.
+/// With its `/DecodeParms`, or one of the values in them, in an object of
+/// its own, lopdf hands back rows still under a TIFF predictor, which are
+/// as long as the picture's pixels and would be written as a scrambled
+/// JPEG.
 #[test]
 fn a_smaller_copy_leaves_a_picture_under_a_predictor_it_cannot_read() {
     use lopdf::{dictionary, Object};
     let (dir, _) = draft_in("smaller-predictor");
-    let from = dir.join("predicted.pdf");
-    large_picture_pdf(&from);
-    let mut document = lopdf::Document::load(&from).unwrap();
-    let params = document.add_object(dictionary! {
-        "Predictor" => 2, "Columns" => 1000, "Colors" => 3, "BitsPerComponent" => 8,
-    });
-    for object in document.objects.values_mut() {
-        if let Ok(picture) = object.as_stream_mut() {
-            if picture.dict.has(b"Width") {
-                picture.dict.set("DecodeParms", Object::Reference(params));
+    for apart in [true, false] {
+        let from = dir.join(format!("predicted-{apart}.pdf"));
+        large_picture_pdf(&from);
+        let mut document = lopdf::Document::load(&from).unwrap();
+        let params = match apart {
+            true => Object::Reference(document.add_object(dictionary! {
+                "Predictor" => 2, "Columns" => 1000, "Colors" => 3, "BitsPerComponent" => 8,
+            })),
+            false => {
+                let predictor = document.add_object(Object::Integer(2));
+                Object::Dictionary(dictionary! {
+                    "Predictor" => predictor, "Columns" => 1000, "Colors" => 3, "BitsPerComponent" => 8,
+                })
+            }
+        };
+        for object in document.objects.values_mut() {
+            if let Ok(picture) = object.as_stream_mut() {
+                if picture.dict.has(b"Width") {
+                    picture.dict.set("DecodeParms", params.clone());
+                }
             }
         }
+        document.save(&from).unwrap();
+        let work = moonowl::objects::Work {
+            shrink: Some(200.0),
+            ..Default::default()
+        };
+        let bytes = std::fs::read(&from).unwrap();
+        let written = match moonowl::objects::rework(bytes, &work) {
+            Ok((written, _)) => written,
+            Err(refused) => refused.bytes,
+        };
+        let written = lopdf::Document::load_mem(&written).unwrap();
+        let filters: Vec<_> = (written.objects.values())
+            .filter_map(|object| object.as_stream().ok())
+            .filter(|stream| stream.dict.has(b"Width"))
+            .map(|stream| {
+                stream
+                    .dict
+                    .get(b"Filter")
+                    .unwrap()
+                    .as_name()
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect();
+        assert_eq!(filters, [b"FlateDecode".to_vec()], "{apart}");
     }
-    document.save(&from).unwrap();
-    let work = moonowl::objects::Work {
-        shrink: Some(200.0),
-        ..Default::default()
-    };
-    let bytes = std::fs::read(&from).unwrap();
-    let written = match moonowl::objects::rework(bytes, &work) {
-        Ok((written, _)) => written,
-        Err(refused) => refused.bytes,
-    };
-    let written = lopdf::Document::load_mem(&written).unwrap();
-    let filters: Vec<_> = (written.objects.values())
-        .filter_map(|object| object.as_stream().ok())
-        .filter(|stream| stream.dict.has(b"Width"))
-        .map(|stream| {
-            stream
-                .dict
-                .get(b"Filter")
-                .unwrap()
-                .as_name()
-                .unwrap()
-                .to_vec()
-        })
-        .collect();
-    assert_eq!(filters, [b"FlateDecode".to_vec()]);
 }
 
 /// **A picture's soft mask is not made smaller**, though the picture is:
