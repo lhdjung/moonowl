@@ -233,8 +233,19 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
             Some((*id, channels))
         })
         .collect();
+    // A picture that is another's mask stays as it is: a soft mask must keep
+    // its picture's size where the picture has a `/Matte`, and JPEG would
+    // blur the edge of what it lets through.
+    let masks: std::collections::HashSet<ObjectId> = (document.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .flat_map(|stream| [b"SMask".as_slice(), b"Mask"].map(|key| stream.dict.get(key)))
+        .filter_map(|mask| mask.ok()?.as_reference().ok())
+        .collect();
     let mut changed = false;
     for (id, channels) in channels {
+        if masks.contains(&id) {
+            continue;
+        }
         let Some(Object::Stream(stream)) = document.objects.get_mut(&id) else {
             continue;
         };
@@ -263,7 +274,9 @@ fn shrink_pictures(document: &mut Document, longest: f64) -> bool {
                 .collect(),
             _ => Vec::new(),
         };
-        let picture = if filters == [b"DCTDecode".to_vec()] {
+        // A JPEG's `/DecodeParms` can say its colours are not to be
+        // converted as usual, which would be lost with them.
+        let picture = if filters == [b"DCTDecode".to_vec()] && !stream.dict.has(b"DecodeParms") {
             image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()
         } else if filters.iter().all(|filter| filter == b"FlateDecode") {
             let raw = match filters.is_empty() {

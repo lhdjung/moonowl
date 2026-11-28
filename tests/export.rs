@@ -942,6 +942,86 @@ fn picture_pdf(path: &std::path::Path, content: &[u8]) {
     document.save(path).unwrap();
 }
 
+/// **A picture's soft mask is not made smaller**, though the picture is:
+/// JPEG would blur the edge it draws.
+#[test]
+fn a_smaller_copy_leaves_soft_masks_alone() {
+    use lopdf::{dictionary, Object, Stream};
+    let (dir, _) = draft_in("smaller-mask");
+    let from = dir.join("masked.pdf");
+    large_picture_pdf(&from);
+    let mut document = lopdf::Document::load(&from).unwrap();
+    let mask = Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1000, "Height" => 1000,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        (0..1000 * 1000).map(|at| (at % 251) as u8).collect(),
+    );
+    let mask = document.add_object(mask);
+    // The colour picture is given a mask; a masked picture is left alone
+    // too, so a second, unmasked one shows that the copy shrinks pictures.
+    let picture = (document.objects.iter())
+        .find(|(_, object)| object.as_stream().is_ok_and(|s| s.dict.has(b"Width")))
+        .map(|(id, _)| *id)
+        .unwrap();
+    let mut masked = document
+        .get_object(picture)
+        .unwrap()
+        .as_stream()
+        .unwrap()
+        .clone();
+    masked.dict.set("SMask", Object::Reference(mask));
+    let masked = document.add_object(masked);
+    let page = *document.get_pages().get(&1).unwrap();
+    let content = document.add_object(Stream::new(
+        dictionary! {},
+        b"q 100 0 0 100 0 0 cm /Im0 Do Q q 100 0 0 100 100 100 cm /Im1 Do Q".to_vec(),
+    ));
+    let page = document
+        .get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    page.set("Contents", content);
+    page.set(
+        "Resources",
+        dictionary! { "XObject" => dictionary! { "Im0" => picture, "Im1" => masked } },
+    );
+    document.save(&from).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    let to = dir
+        .join("masked-smaller.pdf")
+        .to_string_lossy()
+        .into_owned();
+    moonowl::export::smaller(&*render::open(&from).unwrap(), &to)
+        .expect("a smaller copy")
+        .expect("one that is smaller");
+    let read = lopdf::Document::load(&to).unwrap();
+    let widths: Vec<(i64, bool)> = (read.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .filter(|stream| stream.dict.has(b"Width"))
+        .map(|stream| {
+            let gray = stream
+                .dict
+                .get(b"ColorSpace")
+                .and_then(|c| c.as_name())
+                .ok()
+                == Some(b"DeviceGray");
+            (stream.dict.get(b"Width").unwrap().as_i64().unwrap(), gray)
+        })
+        .collect();
+    assert!(widths.contains(&(1000, true)), "the mask {widths:?}");
+    assert!(
+        widths.contains(&(1000, false)),
+        "the masked picture {widths:?}"
+    );
+    assert!(
+        widths.contains(&(417, false)),
+        "the other picture {widths:?}"
+    );
+}
+
 /// **A signed document gets no copy written whole**, smaller or with a
 /// password, since its signature would not hold in it.
 #[test]
