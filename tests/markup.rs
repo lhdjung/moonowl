@@ -2549,9 +2549,9 @@ fn a_sweep_that_ends_at_the_top_of_the_next_page_can_be_highlighted() {
     );
 }
 
-/// **A highlight's popup comes out with it**, by any of the three ways a
-/// highlight is taken out or made again. Left behind, it is a note on the
-/// page that points at nothing.
+/// **A highlight's popup comes out with it**, by either way a highlight is
+/// taken out. Left behind, it is a note on the page that points at nothing.
+/// A recoloured highlight is changed in place and keeps its popup.
 #[test]
 fn a_highlight_takes_its_popup_with_it() {
     // Whether the file still has a popup, and how many highlights page one
@@ -2591,7 +2591,7 @@ fn a_highlight_takes_its_popup_with_it() {
 
     let path = copy("recoloured");
     markup::recolour(&path, 1, comment(&path), "#00ff00").expect("recoloured");
-    assert_eq!(left(&path), (false, 1), "recoloured");
+    assert_eq!(left(&path), (true, 1), "recoloured");
 
     let path = copy("all");
     markup::remove_all(&path, &[1]).expect("all taken out");

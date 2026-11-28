@@ -139,7 +139,8 @@ impl Viewer {
             }
         }
         // Whether any passage the file carried a mark on last time still
-        // carries one, in any colour, since a recolour is a new mark. A
+        // carries one, in any colour, since the journal knows a mark by its
+        // colour and a recolour changes it. A
         // rebuild takes them all, even when the new file brings highlights
         // of its own.
         let any_kept = (self.store.journal().iter()).any(|held| {
@@ -1581,9 +1582,10 @@ impl Viewer {
                     );
                     return;
                 }
-                // The journal needs nothing: the old mark's entry is last
-                // time's reading of a file that still carries marks, which
-                // `sync_journal` lets go of, and the new mark is read in.
+                // The journal needs nothing: the mark's entry in its old
+                // colour is last time's reading of a file that still carries
+                // marks, which `sync_journal` lets go of, and the mark is
+                // read in again in its new colour.
                 self.marking = vec![(
                     mark.page,
                     crate::markup::painted(mark.style, &mark.quads),

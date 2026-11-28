@@ -360,7 +360,7 @@ fn mark_one(
         } else {
             finish_area(&page);
         }
-        appear(&page)
+        appear(&page, page.annotations().len().saturating_sub(1))
     }
 }
 
@@ -409,7 +409,7 @@ pub fn add_pinned(
         };
         note.set_bounds(space.upright_up(&icon))
             .map_err(|e| format!("the note could not be placed: {e}"))?;
-        appear(&page)
+        appear(&page, page.annotations().len().saturating_sub(1))
     })
 }
 
@@ -941,7 +941,7 @@ pub fn set_note(
     author: &str,
 ) -> Result<(), String> {
     if note.is_empty() {
-        return remake(path, page, index, None, true, None);
+        return remake(path, page, index, true, None);
     }
     edit(path, |document| {
         let mut page = document
@@ -969,37 +969,87 @@ pub fn set_note(
 
 /// Give one highlight another colour, by where it sits.
 ///
-/// **Made again rather than painted over.** `FPDFAnnot_SetColor` refuses an
-/// annotation that carries an appearance stream — every highlight another
-/// reader wrote does — and pdfium-render's fallback then hands the
-/// annotation to a call meant for page objects. So a new mark goes over the
-/// same runs, with the old one's author and note, and the old one comes out:
-/// one write, as a removal is.
-///
-/// ponytail: replies (`/IRT`) are not carried over to a mark recoloured or
-/// restyled, and a popup of the old mark comes out with it. Recolouring in place wants `FPDFAnnot_SetAP` on
-/// the annotation's handle, which pdfium-render keeps to itself.
+/// The mark is changed in place, so its replies, its popup, its opacity and
+/// its name stay with it. `FPDFAnnot_SetColor` refuses an annotation that
+/// carries an appearance stream, as every highlight another reader wrote
+/// does, so the appearance is taken off first and drawn again by
+/// [`appear`] in the new colour. A recoloured mark is printed, as every
+/// mark the reader makes is.
 pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<(), String> {
-    let rgb =
+    let [red, green, blue] =
         crate::palette::legible(crate::palette::read_colour(color).ok_or("That is not a colour.")?);
-    remake(path, page, index, Some(rgb), false, None)
+    edit(path, |document| {
+        let page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let gone = || "That highlight is no longer there.".to_string();
+        // By index, so only a highlight: see [`remove`].
+        let old = page.annotations().get(index).map_err(|_| gone())?;
+        style_of(&old).ok_or_else(gone)?;
+        drop(old);
+        // FPDF_ANNOT_APPEARANCEMODE_NORMAL, FPDFANNOT_COLORTYPE_Color (`/C`)
+        // and FPDF_ANNOT_FLAG_PRINT.
+        const NORMAL: i32 = 0;
+        const COLOUR: u32 = 0;
+        const PRINT: i32 = 4;
+        let bindings = page.bindings();
+        let handle = bindings.get_handle_from_page(&page);
+        let painted = unsafe {
+            let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+            if annotation.is_null() {
+                return Err(gone());
+            }
+            // pdfium writes the alpha it is given as `/CA`, so the mark's
+            // own opacity is given back to it.
+            let mut opacity = 1.0;
+            bindings.FPDFAnnot_GetNumberValue(annotation, "CA", &mut opacity);
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let painted = bindings.is_true(bindings.FPDFAnnot_SetAP(
+                annotation,
+                NORMAL as _,
+                std::ptr::null(),
+            )) && bindings.is_true(bindings.FPDFAnnot_SetColor(
+                annotation,
+                COLOUR as _,
+                red.into(),
+                green.into(),
+                blue.into(),
+                alpha,
+            ));
+            let flags = bindings.FPDFAnnot_GetFlags(annotation);
+            bindings.FPDFAnnot_SetFlags(annotation, flags | PRINT);
+            bindings.FPDFPage_CloseAnnot(annotation);
+            painted
+        };
+        if !painted {
+            return Err("The highlight's colour could not be changed.".into());
+        }
+        appear(&page, index)
+    })
 }
 
 /// Make one mark on a passage another kind of mark: a highlight, an
-/// underline or a strike-out. It keeps its colour and its comment, and it is
-/// made again as [`recolour`] makes it. A box is not a mark on a passage, so
-/// it cannot become one, and no mark can become a box.
+/// underline or a strike-out. It keeps its colour and its comment. A box is
+/// not a mark on a passage, so it cannot become one, and no mark can become
+/// a box.
 pub fn restyle(path: &str, page: usize, index: usize, style: Style) -> Result<(), String> {
-    remake(path, page, index, None, false, Some(style))
+    remake(path, page, index, false, Some(style))
 }
 
-/// One highlight made again over the same runs, in `rgb` or its own colour,
-/// with or without its comment, and in `style` or its own. See [`recolour`].
+/// One highlight made again over the same runs, with or without its
+/// comment, and in `style` or its own.
+///
+/// **Made again rather than changed.** pdfium cannot change an
+/// annotation's subtype, so a new mark goes over the same runs, with the
+/// old one's colour, author and note, and the old one comes out: one
+/// write, as a removal is. pdfium cannot set `/IRT` either, so a mark with
+/// replies is not made again with its comment, since the replies would
+/// then answer nothing. A popup of the old mark comes out with it.
 fn remake(
     path: &str,
     page: usize,
     index: usize,
-    rgb: Option<[u8; 3]>,
     unnoted: bool,
     style: Option<Style>,
 ) -> Result<(), String> {
@@ -1018,6 +1068,13 @@ fn remake(
                 .chain(popup_of(&page, index))
                 .collect(),
         };
+        if !unnoted && with_replies(&page, [(index, true)].into()).len() > doomed.len() {
+            return Err(
+                "This highlight has replies, which would be lost if it became \
+                 another kind of mark."
+                    .into(),
+            );
+        }
         let kept_colour = colour_of(&page, index);
         // What other programs name the mark by and file it under.
         let kept: Vec<(&str, String)> = (["NM", "Subj"].into_iter())
@@ -1039,21 +1096,19 @@ fn remake(
         let (creator, note) = (old.creator(), old.contents().filter(|_| !unnoted));
         let (made, changed) = (old.creation_date(), old.modification_date());
         let (printed, hidden) = (old.is_printed(), old.is_hidden());
-        let [red, green, blue] = rgb
-            .or(kept_colour)
-            .ok_or("the highlight's colour could not be read")?;
+        let [red, green, blue] = kept_colour.ok_or("the highlight's colour could not be read")?;
         let colour = PdfColor::new(red, green, blue, 255);
         let mut new = create(annotations, style)?;
         // `/C`, as in [`mark_one`].
         new.set_stroke_color(colour)
             .map_err(|e| format!("the colour was refused: {e}"))?;
         // `/F`, as far as pdfium-render reaches. `/NM` and `/Subj` are
-        // carried below. ponytail: `/CA` and `/IRT` are not, since pdfium
-        // can set neither; pdfium draws the new mark's appearance itself.
-        // A mark given another colour or another kind is printed, as every
-        // mark the reader makes is, whatever the old one said. A comment taken out changes nothing
-        // else about the mark.
-        let _ = new.set_is_printed(printed || rgb.is_some() || style != was);
+        // carried below. ponytail: `/CA` is not, since pdfium-render sets
+        // it with the colour; pdfium draws the new mark's appearance itself.
+        // A mark given another kind is printed, as every mark the reader
+        // makes is, whatever the old one said. A comment taken out changes
+        // nothing else about the mark.
+        let _ = new.set_is_printed(printed || style != was);
         let _ = new.set_is_hidden(hidden);
         if let Some(creator) = creator {
             let _ = new.set_creator(&creator);
@@ -1095,7 +1150,7 @@ fn remake(
             finish_area(&page);
         }
         set_string_values(&page, &kept);
-        appear(&page)
+        appear(&page, page.annotations().len().saturating_sub(1))
     })
 }
 
@@ -1109,11 +1164,11 @@ fn remake(
 /// has no appearance of its own: comments, their pop-ups, the text markups,
 /// squares, circles, ink and form fields. The other annotations of those
 /// kinds, which somebody else wrote, are given an empty appearance while the
-/// page is drawn and have it taken away afterwards. Only the new mark, the
-/// last on the page, keeps one. The empty appearances stay in the file as
+/// page is drawn and have it taken away afterwards. Only the mark at
+/// `index`, the one just made or changed, keeps one. The empty appearances stay in the file as
 /// objects that nothing refers to, which is why a link, the commonest
 /// annotation by far and one pdfium draws nothing for, is left alone.
-fn appear(page: &PdfPage) -> Result<(), String> {
+fn appear(page: &PdfPage, index: usize) -> Result<(), String> {
     // FPDF_ANNOT_APPEARANCEMODE_NORMAL.
     const NORMAL: i32 = 0;
     // The subtypes pdfium makes an appearance for, by their FPDF_ANNOT_
@@ -1124,9 +1179,10 @@ fn appear(page: &PdfPage) -> Result<(), String> {
     let handle = bindings.get_handle_from_page(page);
     let held: Vec<_> = unsafe {
         let count = bindings.FPDFPage_GetAnnotCount(handle);
-        (0..count - 1)
-            .filter_map(|index| {
-                let annotation = bindings.FPDFPage_GetAnnot(handle, index);
+        (0..count)
+            .filter(|&at| at as usize != index)
+            .filter_map(|at| {
+                let annotation = bindings.FPDFPage_GetAnnot(handle, at);
                 if annotation.is_null() {
                     return None;
                 }

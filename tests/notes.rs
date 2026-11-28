@@ -731,3 +731,32 @@ fn a_note_on_a_turned_page_is_where_it_was_pinned() {
         );
     }
 }
+
+/// **A recoloured highlight keeps its replies**: it is changed in place,
+/// so the replies still answer it, and taking it out takes them too.
+#[test]
+fn a_recoloured_highlight_keeps_its_replies() {
+    let path = highlight_with_reply("recolour");
+    moonowl::markup::recolour(&path, 1, 1, "#2f9e44").unwrap();
+    let marks = moonowl::render::open(&path).unwrap().markup();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].index, 1, "the mark stays where it was");
+    assert!(
+        marks[0].color.eq_ignore_ascii_case("#2f9e44"),
+        "{}",
+        marks[0].color
+    );
+    assert_eq!(moonowl::markup::remove(&path, 1, 1), Ok(1));
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Check this against the second edition."]);
+}
+
+/// **A highlight with replies is not made another kind of mark**, since
+/// it would be made again and the replies would answer nothing.
+#[test]
+fn a_highlight_with_replies_keeps_its_kind() {
+    let path = highlight_with_reply("restyle");
+    let refused =
+        moonowl::markup::restyle(&path, 1, 1, moonowl::markup::Style::Underline).unwrap_err();
+    assert!(refused.contains("replies"), "{refused}");
+}
