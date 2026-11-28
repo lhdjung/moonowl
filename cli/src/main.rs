@@ -27,14 +27,16 @@ Usage:
                                            already, as after new scans are added
                                            to a folder.
   moonowl annotations list IN.pdf          Every highlight with its words and
-                                           comment, and every note, by page.
+                                           comment, and every sticky note, by
+                                           page.
   moonowl annotations remove IN.pdf OUT.pdf
                                            Save a copy without highlights, notes
                                            and comments, as the reader's Clean
                                            copy does. Links, form fields and
                                            signatures stay.
       --highlights                         Take out only the highlights.
-      --notes                              Take out only the notes.
+      --notes                              Take out only the sticky notes and
+                                           text boxes.
   moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
                                            page (PAGE from 1, X and Y in points
                                            from the top left).
