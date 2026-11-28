@@ -442,3 +442,38 @@ fn a_note_removed_takes_its_replies() {
     moonowl::markup::set_pinned(&path, 1, &notes[0], "", "").unwrap();
     assert_eq!(notes_in(&path), [("Another.".to_string(), true)]);
 }
+
+/// **A note being written goes when its page does**: after a recompile
+/// that leaves fewer pages, Done has nowhere to pin it, so it is not
+/// written on another page.
+#[test]
+fn a_note_whose_page_went_is_not_written() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-gone", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("draft.pdf");
+    fixture::draft(&path, 2);
+    let path = path.to_string_lossy().into_owned();
+    // Two across, so that the second page is on screen.
+    let options = Options {
+        settings: vec![
+            ("fit_mode".into(), serde_json::json!("page")),
+            ("spread_mode".into(), serde_json::json!("two")),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    reader.right_click_on_page(2, (0.2, 0.2));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Lost.");
+    fixture::draft(std::path::Path::new(&path), 1);
+    reader.document_changed(&path);
+    reader.settle();
+    assert!(reader.harness.query(".note-card").is_none());
+    assert!(
+        reader.state().notice.contains("not saved"),
+        "{}",
+        reader.state().notice
+    );
+    assert!(notes_in(&path).is_empty());
+}
