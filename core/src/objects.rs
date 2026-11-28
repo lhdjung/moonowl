@@ -897,6 +897,18 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     if let Ok(catalog) = document.catalog_mut() {
         catalog.remove(b"Perms");
     }
+    // AES-256 is Adobe's extension level 8 to PDF 1.7, as ISO 32000-1's
+    // readers are told in the catalog.
+    let adbe = lopdf::dictionary! { "BaseVersion" => Object::Name(b"1.7".to_vec()), "ExtensionLevel" => 8 };
+    if let Ok(catalog) = document.catalog_mut() {
+        match catalog.get_mut(b"Extensions").and_then(Object::as_dict_mut) {
+            Ok(extensions) => extensions.set("ADBE", adbe),
+            Err(_) => catalog.set("Extensions", lopdf::dictionary! { "ADBE" => adbe }),
+        }
+    }
+    if document.version.as_str() < "1.7" {
+        document.version = "1.7".into();
+    }
     let mut key = [0; 32];
     getrandom::fill(&mut key).ok()?;
     // A file has an identifier of its own, which a reader may ask for once
