@@ -176,8 +176,21 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
 /// The copy is read from the file, with the password the document was
 /// opened with. pdfium's lock is held while it loads and saves.
 pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
+    keeps_no_signature(document, "an unlocked copy")?;
     let saved = unlocked_bytes(document)?;
     crate::atomic_write(std::path::Path::new(to), &saved)
+}
+
+/// Refused, saying so, when `document` is signed or certified: a `copy`
+/// such as "a smaller copy" is written whole, and the signature would not
+/// hold in it.
+fn keeps_no_signature(document: &dyn PageSource, copy: &str) -> Result<(), String> {
+    match document.sealed() || document.certified().is_some() {
+        true => Err(format!(
+            "This document is signed, and the signature would not hold in {copy}."
+        )),
+        false => Ok(()),
+    }
 }
 
 /// The bytes [`unlocked`] writes.
@@ -208,6 +221,7 @@ fn unlocked_bytes(document: &dyn PageSource) -> Result<Vec<u8>, String> {
 /// before it is written, to make sure it can be.
 pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<(), String> {
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+    keeps_no_signature(document, "a copy with a password")?;
     let name = crate::store::file_name(document.path());
     let bytes = match document.encrypted() {
         true => unlocked_bytes(document)?,
@@ -244,6 +258,7 @@ pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>
     if document.encrypted() {
         return Err("This document is encrypted, so a smaller copy of it cannot be made.".into());
     }
+    keeps_no_signature(document, "a smaller copy")?;
     let name = crate::store::file_name(document.path());
     let bytes = std::fs::read(document.path()).map_err(|e| format!("{name}: {e}"))?;
     let longest = (0..document.pages())
@@ -252,8 +267,11 @@ pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>
             size.width.max(size.height)
         })
         .fold(0.0, f64::max);
+    // The copy is written whole, so Adobe's usage rights no longer hold in
+    // it, and Adobe Reader would say it was changed.
     let work = crate::objects::Work {
         shrink: Some(longest),
+        unrights: true,
         ..Default::default()
     };
     let was = bytes.len() as u64;

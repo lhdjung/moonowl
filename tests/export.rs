@@ -942,6 +942,20 @@ fn picture_pdf(path: &std::path::Path, content: &[u8]) {
     document.save(path).unwrap();
 }
 
+/// **A signed document gets no copy written whole**, smaller or with a
+/// password, since its signature would not hold in it.
+#[test]
+fn a_signed_document_gets_no_copy_written_whole() {
+    let (dir, _) = draft_in("signed-copies");
+    let document = render::open(&moonowl::fixture::signed_pdf()).unwrap();
+    let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+    let smaller = moonowl::export::smaller(&*document, &to).unwrap_err();
+    assert!(smaller.contains("signed"), "{smaller}");
+    let protected = moonowl::export::protected(&*document, "sesame", &to).unwrap_err();
+    assert!(protected.contains("signed"), "{protected}");
+    assert!(!std::path::Path::new(&to).exists());
+}
+
 /// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
 /// and looks the same.
 #[test]

@@ -830,6 +830,11 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     if document.is_encrypted() {
         return None;
     }
+    // The copy is written whole, so Adobe's usage rights no longer hold in
+    // it. A signed or certified document is refused before this.
+    if let Ok(catalog) = document.catalog_mut() {
+        catalog.remove(b"Perms");
+    }
     let mut key = [0; 32];
     getrandom::fill(&mut key).ok()?;
     // A file has an identifier of its own, which a reader may ask for once
