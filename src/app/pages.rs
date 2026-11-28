@@ -210,7 +210,7 @@ impl Viewer {
                 .into();
             return;
         }
-        if self.refuses_job(Reads::Nothing) {
+        if self.refuses_signed("a clean copy") || self.refuses_job(Reads::Nothing) {
             return;
         }
         let suggested = crate::arrange::beside(self.document.path(), "clean");

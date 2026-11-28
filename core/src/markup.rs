@@ -1234,11 +1234,11 @@ pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result
         }
         Ok(())
     })?;
-    if count == 0 {
-        return Ok(0);
-    }
     if signed {
         return Err(SIGNED_COPY.into());
+    }
+    if count == 0 {
+        return Ok(0);
     }
     let written = match rights {
         true => {

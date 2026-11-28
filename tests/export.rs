@@ -1238,7 +1238,7 @@ fn a_smaller_copy_scales_its_pictures_down() {
 #[test]
 fn a_signed_document_refuses_a_copy_before_asking() {
     let mut reader = Reader::open(&moonowl::fixture::signed_pdf());
-    for item in ["save-smaller", "save-protected"] {
+    for item in ["save-smaller", "save-protected", "save-clean"] {
         reader.click(".chip.title");
         reader.click(&format!("[data-item={item}]"));
         assert!(
