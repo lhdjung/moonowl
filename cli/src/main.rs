@@ -513,7 +513,8 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, String> {
 const ALONE: &str = "--one-of-several";
 
 /// Each file of `jobs` recognised into its copy by a copy of this program
-/// of its own, as many at once as the machine has cores. Processes rather
+/// of its own, as many at once as the machine has cores, up to four, since
+/// each holds its file in memory several times while it writes. Processes rather
 /// than threads, because pdfium answers one call at a time in each
 /// process. What each copy says is passed on as it finishes.
 fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
@@ -521,7 +522,7 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
     let program = std::env::current_exe().map_err(|e| format!("this program: {e}"))?;
     let at_once = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get())
-        .clamp(1, 8);
+        .clamp(1, 4);
     let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
     std::thread::scope(|scope| {
         for _ in 0..at_once.min(jobs.len()) {
