@@ -481,8 +481,28 @@ fn a_note_whose_page_went_is_not_written() {
 /// **Taking out every highlight takes their replies too.**
 #[test]
 fn highlights_removed_together_take_their_replies() {
+    let path = highlight_with_reply("all");
+    moonowl::markup::remove_all(&path, &[1]).unwrap();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Check this against the second edition."]);
+}
+
+/// **A highlight's comment taken off takes the replies to it**, which
+/// would otherwise answer nothing. The highlight stays.
+#[test]
+fn a_comment_removed_takes_its_replies() {
+    let path = highlight_with_reply("uncomment");
+    moonowl::markup::set_note(&path, 1, 1, "", "").unwrap();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Check this against the second edition."]);
+    assert_eq!(moonowl::render::open(&path).unwrap().markup().len(), 1);
+}
+
+/// A copy of the notes fixture, with a sticky note that replies to its
+/// highlight.
+fn highlight_with_reply(name: &str) -> String {
     use lopdf::{dictionary, Object};
-    let dir = std::env::temp_dir().join(format!("moonowl-all-{}-replies", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("moonowl-{name}-{}-replies", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("notes.pdf");
@@ -506,9 +526,7 @@ fn highlights_removed_together_take_their_replies() {
     let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
     page.set("Annots", annots);
     file.save(&path).unwrap();
-    moonowl::markup::remove_all(&path, &[1]).unwrap();
-    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
-    assert_eq!(said, ["Check this against the second edition."]);
+    path
 }
 
 /// **A note refused for good does not keep the window from closing.** Its

@@ -915,25 +915,6 @@ pub(crate) fn colour_of(page: &PdfPage, index: usize) -> Option<[u8; 3]> {
     }
 }
 
-/// Take out the popup [`popup_of`] found, once the annotation that was at
-/// `gone` has been taken out of the list before it.
-fn drop_popup(
-    annotations: &mut PdfPageAnnotations,
-    popup: Option<usize>,
-    gone: usize,
-) -> Result<(), String> {
-    let Some(at) = popup else {
-        return Ok(());
-    };
-    let at = if at > gone { at - 1 } else { at };
-    if let Ok(popup @ PdfPageAnnotation::Popup(_)) = annotations.get(at) {
-        annotations
-            .delete_annotation(popup)
-            .map_err(|e| format!("the highlight's comment could not be taken out: {e}"))?;
-    }
-    Ok(())
-}
-
 /// Write a comment on one highlight, by where it sits; an empty one takes
 /// the comment off — the mark made again without one, as [`recolour`] makes
 /// it, because pdfium has no call that takes a key out, and `/Contents ()`
@@ -981,8 +962,8 @@ pub fn set_note(
 /// same runs, with the old one's author and note, and the old one comes out:
 /// one write, as a removal is.
 ///
-/// ponytail: replies (`/IRT`) are not carried over, and a popup of the old
-/// mark comes out with it. Recolouring in place wants `FPDFAnnot_SetAP` on
+/// ponytail: replies (`/IRT`) are not carried over to a mark recoloured or
+/// restyled, and a popup of the old mark comes out with it. Recolouring in place wants `FPDFAnnot_SetAP` on
 /// the annotation's handle, which pdfium-render keeps to itself.
 pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<(), String> {
     let rgb =
@@ -1013,7 +994,16 @@ fn remake(
             .pages()
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
-        let popup = popup_of(&page, index);
+        // A comment taken off takes the replies to it too, as a removal
+        // does. Otherwise only the mark's popup goes with it.
+        let doomed: std::collections::BTreeSet<usize> = match unnoted {
+            true => (with_replies(&page, [(index, true)].into()).into_iter())
+                .map(|(at, _)| at)
+                .collect(),
+            false => std::iter::once(index)
+                .chain(popup_of(&page, index))
+                .collect(),
+        };
         let kept_colour = colour_of(&page, index);
         // What other programs name the mark by and file it under.
         let kept: Vec<(&str, String)> = (["NM", "Subj"].into_iter())
@@ -1070,10 +1060,16 @@ fn remake(
         for quad in quads {
             append(&mut new, quad)?;
         }
-        annotations
-            .delete_annotation(old)
-            .map_err(|e| format!("the old highlight could not be taken out: {e}"))?;
-        drop_popup(annotations, popup, index)?;
+        drop(old);
+        // From the end, so that taking one out moves none still to come.
+        // The new mark is after all of them.
+        for &at in doomed.iter().rev() {
+            if let Ok(annotation) = annotations.get(at) {
+                annotations
+                    .delete_annotation(annotation)
+                    .map_err(|e| format!("the old highlight could not be taken out: {e}"))?;
+            }
+        }
         // A subject that only names the kind, as Acrobat's "Highlight"
         // and "Cross-Out" do, would name the old kind.
         let kept: Vec<(&str, String)> = (kept.into_iter())
