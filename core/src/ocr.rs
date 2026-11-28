@@ -145,7 +145,9 @@ fn recognise_on(
     // takes it, so at most one picture more than there are threads exists
     // at a time.
     let mut read: Vec<Read> = Vec::new();
-    let mut pages: Vec<(usize, crate::render::PageText, crate::layout::Size)> = Vec::new();
+    // Each page's letters that lie over its pictures, since only a word
+    // found there can lie over text. The rest of its text is let go.
+    let mut pages: Vec<(usize, Vec<crate::render::Cell>, crate::layout::Size)> = Vec::new();
     let mut failures: std::collections::BTreeMap<usize, String> = Default::default();
     let missing = AtomicBool::new(false);
     let (give, take) = std::sync::mpsc::sync_channel::<Job>(0);
@@ -207,7 +209,25 @@ fn recognise_on(
                         parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size)
                     }
                 };
-                pages.push((index, text, size));
+                let over = |cell: &crate::render::Cell, part: &Crop| {
+                    let (left, top) = (part.x * size.width, part.y * size.height);
+                    let (right, bottom) = (
+                        left + part.width * size.width,
+                        top + part.height * size.height,
+                    );
+                    f64::from(cell.left) < right
+                        && f64::from(cell.left + cell.width) > left
+                        && f64::from(cell.top) < bottom
+                        && f64::from(cell.top + cell.height) > top
+                };
+                let letters = (text.chars.iter().zip(&text.boxes))
+                    .filter(|(c, cell)| {
+                        !c.is_whitespace() && parts.iter().any(|part| over(cell, part))
+                    })
+                    .map(|(_, cell)| *cell)
+                    .collect();
+                drop(text);
+                pages.push((index, letters, size));
                 for (order, part) in parts.into_iter().enumerate() {
                     halted()?;
                     let (across, down) = (part.width * size.width, part.height * size.height);
@@ -409,14 +429,14 @@ fn parts_of(mut boxes: Vec<Rect>, size: crate::layout::Size) -> Vec<Crop> {
 /// box is seldom exactly where the letters are, and one shifted by half a
 /// letter misses every letter's middle, but it still covers much of them.
 /// Both are measured on the page as it is drawn, from its top left.
-fn over_text(word: &Word, text: &crate::render::PageText, size: crate::layout::Size) -> bool {
+fn over_text(word: &Word, letters: &[crate::render::Cell], size: crate::layout::Size) -> bool {
     let left = word.at.left * size.width;
     let top = word.at.top * size.height;
     let (right, bottom) = (
         left + word.at.width * size.width,
         top + word.at.height * size.height,
     );
-    let covered: f64 = (text.boxes.iter())
+    let covered: f64 = (letters.iter())
         .map(|cell| {
             let (x0, y0) = (f64::from(cell.left), f64::from(cell.top));
             let (x1, y1) = (x0 + f64::from(cell.width), y0 + f64::from(cell.height));
@@ -1103,10 +1123,7 @@ mod tests {
             width: 10.0,
             height: 20.0,
         };
-        let text = crate::render::PageText {
-            chars: vec!['O', 'w', 'l'],
-            boxes: vec![cell(100.0), cell(110.0), cell(120.0)],
-        };
+        let text = [cell(100.0), cell(110.0), cell(120.0)];
         let size = crate::layout::Size {
             width: 1000.0,
             height: 1000.0,
