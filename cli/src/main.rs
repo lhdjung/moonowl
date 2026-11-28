@@ -346,13 +346,22 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
         return recognise(input, out, true);
     }
     let (mut inputs, mut to, mut into, mut skip) = (Vec::new(), None, None, false);
-    let mut given = args.iter();
-    while let Some(&arg) = given.next() {
+    let mut options = true;
+    let mut given = args.iter().copied();
+    // The word after an option that takes one, which is not another option.
+    fn value<'a>(given: &mut impl Iterator<Item = &'a str>, said: &str) -> Result<&'a str, String> {
+        (given.next())
+            .filter(|value| !value.starts_with("--"))
+            .ok_or_else(|| said.to_string())
+    }
+    while let Some(arg) = given.next() {
         match arg {
+            path if !options => inputs.extend(pdfs_in(path)?),
+            "--" => options = false,
             "--to" if to.is_some() => return Err("--to is given twice.".into()),
             "--into" if into.is_some() => return Err("--into is given twice.".into()),
-            "--to" => to = Some(*given.next().ok_or("--to needs the name of the copy.")?),
-            "--into" => into = Some(*given.next().ok_or("--into needs a folder.")?),
+            "--to" => to = Some(value(&mut given, "--to needs the name of the copy.")?),
+            "--into" => into = Some(value(&mut given, "--into needs a folder.")?),
             "--skip-existing" => skip = true,
             flag if flag.starts_with("--") => {
                 return Err(format!("{flag} is not an option of ocr."))
