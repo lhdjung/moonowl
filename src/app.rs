@@ -1038,8 +1038,13 @@ impl Away {
     pub fn to_the_system() -> Self {
         Away::new(|url| {
             if cfg!(target_os = "macos") && url.starts_with("dict://") {
-                if let Err(err) = std::process::Command::new("open").arg(url).spawn() {
-                    eprintln!("could not look up {url}: {err}");
+                match std::process::Command::new("open").arg(url).spawn() {
+                    // Waited for, so that it does not stay behind as a
+                    // process that has ended until the app does.
+                    Ok(mut child) => {
+                        std::thread::spawn(move || child.wait());
+                    }
+                    Err(err) => eprintln!("could not look up {url}: {err}"),
                 }
             } else if crate::nav::opens(url) {
                 if let Err(err) = webbrowser::open(url) {
@@ -9979,7 +9984,9 @@ fn Page(
                                     },
                                     Icon { name: "search", stroke: muted.clone(), class: "rest" }
                                     Icon { name: "search", stroke: ink.clone(), class: "hot" }
-                                    "Look up"
+                                    // Off macOS the word goes to a search on
+                                    // the web, and the button says so.
+                                    {if cfg!(target_os = "macos") { "Look up" } else { "Search the web" }}
                                 }
                             }
                         }
