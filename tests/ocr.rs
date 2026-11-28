@@ -646,13 +646,16 @@ fn a_tesseract_given_up_on_ends_what_it_started() {
     });
     assert_eq!(answer, Err(ocr::STOPPED.into()));
     let pid = std::fs::read_to_string(&started).unwrap();
+    // Running, and not a zombie: an ended process stays one where nothing
+    // reaps orphans, as in a container without an init.
     let alive = || {
-        std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status()
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
             .unwrap()
-            .success()
+            .stdout;
+        let state = String::from_utf8_lossy(&state);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
     };
     let began = std::time::Instant::now();
     while alive() && began.elapsed().as_secs() < 2 {
