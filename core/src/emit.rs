@@ -466,6 +466,9 @@ pub enum Choosing {
     ExportHighlights,
     /// Where this page (one-based) is saved as a picture.
     SavePicture(usize),
+    /// Where picture `at` on this page (one-based) is saved. See
+    /// `PageSource::pictures_aside`.
+    SaveFigure(usize, usize),
     /// Where the text of every page is saved.
     SaveText,
     /// Where a copy with the annotations drawn into the pages is saved.
@@ -521,7 +524,7 @@ impl Choosing {
                 ("Plain text", &["txt"]),
                 ("JSON", &["json"]),
             ],
-            Choosing::SavePicture(_) => &[("PNG picture", &["png"])],
+            Choosing::SavePicture(_) | Choosing::SaveFigure(..) => &[("PNG picture", &["png"])],
             Choosing::SaveText => &[("Plain text", &["txt"])],
             Choosing::SaveAttachment(..) => &[],
             Choosing::AddFiles => &[("PDF or picture", &["pdf", "jpg", "jpeg", "png"])],

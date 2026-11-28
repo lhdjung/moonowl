@@ -806,3 +806,31 @@ fn a_clean_copy_leaves_the_highlights_out() {
     assert_eq!(copy.pages(), 3);
     assert!(copy.markup().is_empty());
 }
+
+/// **A picture on the page is saved at its own resolution** from a
+/// right-click on it, and a right-click on type does not offer one.
+#[test]
+fn a_right_click_on_a_picture_saves_it() {
+    let (dir, path) = draft_in("figure");
+    let to = dir.join("scan.png").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &moonowl::fixture::scanned_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=save-figure]");
+    reader.settle();
+    let (asked, _) = reader.dialogs().pop().expect("a save dialog");
+    assert_eq!(asked, Choosing::SaveFigure(1, 0));
+    assert_eq!(reader.state().notice, "Saved the picture as scan.png.");
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&to).unwrap()));
+    let info = decoder.read_info().expect("a PNG");
+    assert_eq!((info.info().width, info.info().height), (1224, 1584));
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.2));
+    assert!(reader.harness.query("[data-item=save-picture]").is_some());
+    assert!(reader.harness.query("[data-item=save-figure]").is_none());
+}

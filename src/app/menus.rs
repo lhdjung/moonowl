@@ -28,6 +28,8 @@ pub(super) struct DocumentFacts {
     encrypted: bool,
     /// The job running that the menu offers to stop, if there is one.
     stopping: Option<Stoppable>,
+    /// The picture a right-click was on. See [`Context::figure`].
+    figure: Option<usize>,
 }
 
 impl DocumentFacts {
@@ -44,6 +46,9 @@ impl DocumentFacts {
             highlighted: held.has_highlights(),
             encrypted: held.document.encrypted(),
             stopping: held.stoppable.as_ref().map(|(job, _)| *job),
+            figure: here
+                .and(held.context.as_ref())
+                .and_then(|context| context.figure),
         }
     }
 }
@@ -69,6 +74,7 @@ pub(super) fn document_items(
         highlighted,
         encrypted,
         stopping,
+        figure,
     } = facts.clone();
     let recognising = stopping == Some(Stoppable::Recognising);
     rsx! {
@@ -296,6 +302,15 @@ pub(super) fn document_items(
                 onclick: move |_| viewer.write().save_picture(page),
                 Icon { name: "picture", stroke: ink.clone() }
                 span { class: "menu-label", "Save the page as a picture…" }
+            }
+            if let Some(at) = figure {
+                button {
+                    class: "menu-item",
+                    "data-item": "save-figure",
+                    onclick: move |_| viewer.write().save_figure(page, at),
+                    Icon { name: "picture", stroke: ink.clone() }
+                    span { class: "menu-label", "Save this picture…" }
+                }
             }
         }
         div { class: "menu-rule" }
@@ -894,7 +909,13 @@ pub(super) fn context_menu(
     ink: &str,
 ) -> Element {
     let ink = ink.to_string();
-    let Context { at, page, on, over } = context;
+    let Context {
+        at,
+        page,
+        on,
+        over,
+        figure,
+    } = context;
     let held = viewer.read();
     let key = |action| held.chord_for(action);
     let (key_copy, key_quote, key_markup, key_full, key_mark, key_print) = (
@@ -921,8 +942,14 @@ pub(super) fn context_menu(
     // `.body`'s space, which starts under the chrome.
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
-        Over::Link(_) => (10.0 + f64::from(u8::from(bar_away)), 3.0),
-        Over::Page => (8.0 + f64::from(u8::from(bar_away)), 2.0),
+        Over::Link(_) => (
+            10.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            3.0,
+        ),
+        Over::Page => (
+            8.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            2.0,
+        ),
     };
     let tall = rows * MENU_ROW + rules * MENU_RULE + 14.0;
     let (wide, high) = (held.window_width, held.layout.viewport.height);

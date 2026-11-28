@@ -496,6 +496,13 @@ pub trait PageSource: Send + Sync {
         Vec::new()
     }
 
+    /// Picture `at` of [`PageSource::pictures_aside`] on page `index`, at
+    /// its own resolution, with its mask and its turn: RGBA, its width and
+    /// its height.
+    fn picture_aside(&self, _index: usize, _at: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        Err("This document's pictures cannot be read.".into())
+    }
+
     /// The links on one page, in the order the document lists them.
     ///
     /// Asked per page and asked late, like the text: a document of typeset

@@ -79,6 +79,28 @@ pub fn save_picture(document: &dyn PageSource, index: usize, to: &str) -> Result
     })
 }
 
+/// Picture `at` on page `index`, as [`PageSource::pictures_aside`] lists
+/// them, written to `to` as a PNG at its own resolution.
+pub fn save_figure(
+    document: &dyn PageSource,
+    index: usize,
+    at: usize,
+    to: &str,
+) -> Result<(), String> {
+    let (rgba, width, height) = document.picture_aside(index, at)?;
+    let failed = |e: png::EncodingError| {
+        std::io::Error::other(format!("The picture could not be made: {e}"))
+    };
+    crate::config::atomic_write_with(std::path::Path::new(to), &mut |file| {
+        let mut encoder = png::Encoder::new(file, width, height);
+        encoder.set_color(png::ColorType::Rgba);
+        encoder.set_depth(png::BitDepth::Eight);
+        let mut writer = encoder.write_header().map_err(failed)?;
+        writer.write_image_data(&rgba).map_err(failed)?;
+        writer.finish().map_err(failed)
+    })
+}
+
 /// Said when the document was closed or written while its text was being
 /// read.
 pub const CLOSED_WHILE_READ: &str =

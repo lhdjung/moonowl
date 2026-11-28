@@ -1143,7 +1143,7 @@ impl PageSource for Document {
         let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
         let mut found = Vec::new();
         for object in objects {
-            pictures_of(&object, None, 0, &mut found);
+            pictures_of(&object, None, 0, &mut |_, rect| found.push(rect));
         }
         (found.into_iter())
             .map(|rect| {
@@ -1152,6 +1152,37 @@ impl PageSource for Document {
             })
             .filter(|(_, area)| *area > 0.0)
             .collect()
+    }
+
+    fn picture_aside(&self, index: usize, at: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        let _library = library_when_free();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let document = held
+            .document
+            .as_ref()
+            .ok_or("That document has been closed.")?;
+        let page = (document.pages().get(index as i32)).map_err(|e| e.to_string())?;
+        let objects = page.objects();
+        let mut seen = 0;
+        let mut taken = None;
+        for object in (0..objects.len()).filter_map(|n| objects.get(n).ok()) {
+            pictures_of(&object, None, 0, &mut |object, _| {
+                if seen == at {
+                    taken = object.as_image_object().map(|picture| {
+                        picture.get_processed_bitmap(document).map(|bitmap| {
+                            let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+                            (bitmap.as_rgba_bytes(), width, height)
+                        })
+                    });
+                }
+                seen += 1;
+            });
+        }
+        match taken {
+            Some(Ok(picture)) => Ok(picture),
+            Some(Err(e)) => Err(format!("The picture could not be read: {e}")),
+            None => Err("That picture is no longer on the page.".into()),
+        }
     }
 
     fn try_text_of(&self, index: usize) -> Option<PageText> {
@@ -1268,12 +1299,13 @@ const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
 /// so those boxes are carried out through the matrix of each form around
 /// them, `around`. A page of type with a figure, drawn through one form
 /// as `\includepdf` draws it, is then only its figure. Forms nested deeper
-/// than eight are not looked into.
+/// than eight are not looked into. Each picture is handed to `found` with
+/// its box, in the order the page draws them.
 fn pictures_of(
     object: &PdfPageObject,
     around: Option<PdfMatrix>,
     depth: usize,
-    found: &mut Vec<PdfRect>,
+    found: &mut dyn FnMut(&PdfPageObject, PdfRect),
 ) {
     if object.object_type() == PdfPageObjectType::Image {
         let Ok(quad) = object.bounds() else {
@@ -1293,12 +1325,8 @@ fn pictures_of(
         let ys = corners.map(|(_, y)| y.value);
         let least = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
         let most = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        found.push(PdfRect::new_from_values(
-            least(ys),
-            least(xs),
-            most(ys),
-            most(xs),
-        ));
+        let rect = PdfRect::new_from_values(least(ys), least(xs), most(ys), most(xs));
+        found(object, rect);
         return;
     }
     let Some(form) = object.as_x_object_form_object().filter(|_| depth < 8) else {

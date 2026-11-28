@@ -44,6 +44,7 @@ impl Viewer {
         match choosing {
             Choosing::ExportHighlights => self.write_highlights(first),
             Choosing::SavePicture(page) => self.write_picture(page, first),
+            Choosing::SaveFigure(page, at) => self.write_figure(page, at, first),
             Choosing::SaveText => self.write_text(first),
             Choosing::SaveFlattened => self.write_flattened(first),
             Choosing::SaveClean => self.write_clean(first),
@@ -77,6 +78,41 @@ impl Viewer {
         self.choose.ask(
             Choosing::SavePicture(page),
             Some(suggested.to_string_lossy().into_owned()),
+        );
+    }
+
+    /// "Save this picture…" on a page's right-click: asks where picture
+    /// `at` on page `page` (one-based) goes.
+    pub fn save_figure(&mut self, page: usize, at: usize) {
+        self.close_menu();
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        let suggested = crate::arrange::beside(
+            self.document.path(),
+            &format!("picture on page {}", self.label(page)),
+        );
+        let suggested = std::path::Path::new(&suggested).with_extension("png");
+        self.choose.ask(
+            Choosing::SaveFigure(page, at),
+            Some(suggested.to_string_lossy().into_owned()),
+        );
+    }
+
+    fn write_figure(&mut self, page: usize, at: usize, to: String) {
+        let document = self.document.clone();
+        self.on_thread(
+            {
+                let to = to.clone();
+                move || crate::export::save_figure(&*document, page - 1, at, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.notice = format!("Saved the picture as {name}.");
+                }
+                Err(said) => viewer.notice = said,
+            },
         );
     }
 

@@ -1543,6 +1543,9 @@ pub struct Context {
     /// Where on that page, in its box's space, when it was on one.
     pub on: Option<(f64, f64)>,
     pub over: Over,
+    /// The picture under it, as [`crate::render::PageSource::pictures_aside`]
+    /// lists that page's: the smallest one, where they overlap.
+    pub figure: Option<usize>,
 }
 
 /// What a right-click landed on, most particular first: a selection is
@@ -3849,7 +3852,29 @@ impl Viewer {
         // right-clicked to be copied is a search still going.
         self.markup_at = None;
         self.menu = Some(Menu::Context);
-        self.context = Some(Context { at, page, on, over });
+        let figure = on.and_then(|on| self.figure_at(page, on));
+        self.context = Some(Context {
+            at,
+            page,
+            on,
+            over,
+            figure,
+        });
+    }
+
+    /// The picture at `on` in page `page`'s box, if there is one. See
+    /// [`Context::figure`].
+    fn figure_at(&self, page: usize, on: (f64, f64)) -> Option<usize> {
+        let index = page.checked_sub(1)?;
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        let inside = |rect: &Rect| {
+            (rect.left..=rect.left + rect.width).contains(&x)
+                && (rect.top..=rect.top + rect.height).contains(&y)
+        };
+        (self.document.pictures_aside(index).into_iter().enumerate())
+            .filter(|(_, (rect, _))| inside(rect))
+            .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
+            .map(|(at, _)| at)
     }
 
     /// **A comment has a menu of its own**, over its card, which a click and

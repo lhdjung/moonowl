@@ -68,9 +68,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   ⌘-click follows "[12]" or "Figure 3" (`Viewer::follow_reference`);
   resting on such a phrase could show where it leads in the same card a
   link shows.
-- **"Save picture…" on a figure**, from the page's right-click menu,
-  which saves a picture the document carries as a PNG. pdfium already
-  reads a page's image objects. Firefox can do this too.
 - **"Copy page as image", and copying a figure.** Both need the clipboard
   to take pictures, which the `Clip` door does not yet do.
 - **Forms: lists, combo boxes and a form's own scripts**, later, if at all.
