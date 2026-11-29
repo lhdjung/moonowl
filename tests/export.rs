@@ -1616,4 +1616,7 @@ fn a_document_with_no_end_marker_is_copied() {
     let to = dir.join("shut.pdf").to_string_lossy().into_owned();
     moonowl::export::protected(&*document, "owl", &to).expect("a copy with a password");
     assert!(render::open_with(&to, Some("owl")).is_ok());
+    let flat = dir.join("flat.pdf").to_string_lossy().into_owned();
+    moonowl::export::flattened(&*document, &flat).expect("a flattened copy");
+    assert_eq!(render::open(&flat).unwrap().pages(), document.pages());
 }

@@ -199,8 +199,9 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
     if document.encrypted() {
         return Err(ENCRYPTED_FLAT.into());
     }
-    crate::objects::flatten(document.path(), to).unwrap_or_else(|| {
-        let (bytes, flat) = flatten_at(document.path(), |bytes, work| {
+    let read = document.stamp();
+    crate::objects::flatten(document.path(), to, read).unwrap_or_else(|| {
+        let (bytes, flat) = flatten_at(document.path(), read, |bytes, work| {
             crate::objects::rework(bytes, work).map_err(|refused| refused.bytes)
         })?;
         crate::atomic_write(std::path::Path::new(to), &bytes).map(|()| flat)
@@ -526,16 +527,23 @@ pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>
 /// The bytes of [`flattened`]'s copy of the document at `path`, made in
 /// this process with `rework` for lopdf's part. pdfium's lock is taken for one page at a
 /// time, so the pages being drawn for the window go between them. Loading
-/// the copy and saving it hold the lock throughout.
+/// the copy and saving it hold the lock throughout. Only the draft that
+/// was opened, `read`, is flattened, as for [`write_copy`].
 pub(crate) fn flatten_at(
     path: &str,
+    read: Option<crate::render::Stamp>,
     rework: impl FnOnce(
         Vec<u8>,
         &crate::objects::Work,
     ) -> Result<(Vec<u8>, crate::objects::Done), Vec<u8>>,
 ) -> Result<(Vec<u8>, Flat), String> {
     let name = crate::store::file_name(path);
-    let bytes = crate::markup::whole_document(path)?;
+    // A file that is gone is said to be gone, and one replaced since it was
+    // opened is not flattened.
+    let bytes = crate::markup::into_draft(read, || crate::markup::whole_document(path))?;
+    if read.is_some() && crate::render::stamp_of(path) != read {
+        return Err(COPY_CHANGED.into());
+    }
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
     let copy = pdfium

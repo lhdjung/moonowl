@@ -262,7 +262,7 @@ fn a_flattened_copy_is_made_by_the_other_process() {
     std::fs::copy(fixture::links_pdf(), &path).unwrap();
     let document = render::open(&path.to_string_lossy()).unwrap();
     let to = dir.join("flat.pdf");
-    let flat = objects::flatten(&path.to_string_lossy(), &to.to_string_lossy());
+    let flat = objects::flatten(&path.to_string_lossy(), &to.to_string_lossy(), None);
     assert!(matches!(flat, Some(Ok(_))), "made by the other process");
     let flat = flat.unwrap().unwrap();
     assert!(!flat.form_kept && !flat.links_lost);

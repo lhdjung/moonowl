@@ -525,7 +525,11 @@ enum Ask {
     Attachment(Attachment),
     /// [`flatten`] of the document at `from`, which the other process
     /// reads from the disk itself, and writes to `to`.
-    Flatten { from: String, to: String },
+    Flatten {
+        from: String,
+        to: String,
+        read: Option<crate::render::Stamp>,
+    },
     /// [`report`], which the other process reads both files for and writes
     /// itself.
     Report(Box<crate::report::Asked>),
@@ -878,8 +882,8 @@ pub fn serve() -> std::io::Result<()> {
             None => (Answer::Declined, Vec::new()),
         },
         Ask::Attachment(asked) => (attachment_here(&asked), Vec::new()),
-        Ask::Flatten { from, to } => {
-            let made = crate::export::flatten_at(&from, |bytes, work| {
+        Ask::Flatten { from, to, read } => {
+            let made = crate::export::flatten_at(&from, read, |bytes, work| {
                 rework_here(bytes, work, usize::MAX)
             });
             match made.and_then(|(bytes, flat)| {
@@ -1064,10 +1068,15 @@ pub fn save_attachment(
 /// is no other process, so that the copy is made here instead. A process
 /// that failed or took too long is not tried again here, since a document
 /// that ended pdfium in the other process would end the app.
-pub fn flatten(from: &str, to: &str) -> Option<Result<crate::export::Flat, String>> {
+pub fn flatten(
+    from: &str,
+    to: &str,
+    read: Option<crate::render::Stamp>,
+) -> Option<Result<crate::export::Flat, String>> {
     let asked = Ask::Flatten {
         from: from.into(),
         to: to.into(),
+        read,
     };
     Some(match apart_until(&asked, &[], true)? {
         Some((Answer::Flattened(flat), _)) => Ok(flat),
