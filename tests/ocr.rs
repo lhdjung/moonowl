@@ -30,11 +30,22 @@ fn text(document: &dyn PageSource, index: usize) -> String {
 
 /// Off macOS the words come from Tesseract, which a machine may not have.
 fn can_recognise() -> bool {
-    cfg!(target_os = "macos")
-        || std::process::Command::new("tesseract")
-            .arg("--version")
-            .output()
-            .is_ok()
+    cfg!(target_os = "macos") || has_tesseract()
+}
+
+/// Whether Tesseract is installed. Where `MOONOWL_NEEDS_TESSERACT` is set,
+/// as it is on Linux in CI, a machine without it fails the test instead of
+/// skipping it.
+fn has_tesseract() -> bool {
+    let found = std::process::Command::new("tesseract")
+        .arg("--version")
+        .output()
+        .is_ok();
+    assert!(
+        found || std::env::var_os("MOONOWL_NEEDS_TESSERACT").is_none(),
+        "no tesseract, and MOONOWL_NEEDS_TESSERACT is set"
+    );
+    found
 }
 
 /// The scans are recognised, the one with a line stamped on it too, and the
@@ -99,11 +110,7 @@ fn only_the_scanned_pages_are_recognised() {
 
 #[test]
 fn tesseract_finds_the_same_words() {
-    if std::process::Command::new("tesseract")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if !has_tesseract() {
         return;
     }
     let document = render::open(&fixture::scanned_pdf()).unwrap();

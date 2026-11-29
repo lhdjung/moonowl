@@ -2,13 +2,24 @@
 //! file is recognised by a copy of it.
 
 /// Whether this machine can recognise text: Vision on macOS, Tesseract
-/// elsewhere, which CI does not install.
+/// elsewhere.
 fn engine() -> bool {
-    cfg!(target_os = "macos")
-        || std::process::Command::new("tesseract")
-            .arg("--version")
-            .output()
-            .is_ok()
+    cfg!(target_os = "macos") || has_tesseract()
+}
+
+/// Whether Tesseract is installed. Where `MOONOWL_NEEDS_TESSERACT` is set,
+/// as it is on Linux in CI, a machine without it fails the test instead of
+/// skipping it.
+fn has_tesseract() -> bool {
+    let found = std::process::Command::new("tesseract")
+        .arg("--version")
+        .output()
+        .is_ok();
+    assert!(
+        found || std::env::var_os("MOONOWL_NEEDS_TESSERACT").is_none(),
+        "no tesseract, and MOONOWL_NEEDS_TESSERACT is set"
+    );
+    found
 }
 
 /// **Every file gets its searchable copy beside it**, and none is written

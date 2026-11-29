@@ -521,7 +521,9 @@ from 13 seconds to 4, and Vision, which shares the Neural Engine, from 7
 to 5.4. The copy is then written on another thread, from the file only if it has not changed on disk
 since. The engine is Vision on macOS (through `objc2`, with no
 crate of its own) and the `tesseract` command elsewhere; a box is the
-word's width and its line's height on both. A signed document is refused,
+word's width and its line's height on both. CI installs Tesseract on Linux and sets
+`MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
+Tesseract fails the tests rather than skipping them. A signed document is refused,
 since the text changes its pages.
 
 ## Page edits (`arrange.rs`, `organiser.rs`, `app/organise.rs`, `app/pages.rs`, `plans/page-edits.md`)
