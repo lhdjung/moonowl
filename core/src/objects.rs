@@ -323,7 +323,7 @@ fn shrink_pictures(document: &mut Document, longest: f64, limit: usize) -> bool 
         // A JPEG's `/DecodeParms` can say its colours are not to be
         // converted as usual, which would be lost with them.
         let picture = if filters == [b"DCTDecode".to_vec()] && !stream.dict.has(b"DecodeParms") {
-            image::load_from_memory_with_format(&stream.content, image::ImageFormat::Jpeg).ok()
+            jpeg_sized(&stream.content, width, height)
         } else if filters.iter().all(|filter| filter == b"FlateDecode") && params_read(stream) {
             let raw = match filters.is_empty() {
                 true => Some(stream.content.clone()),
@@ -1967,10 +1967,35 @@ pub fn signed(document: &Document) -> bool {
     })
 }
 
+/// A JPEG decoded only if its own header gives no more pixels than the
+/// picture's dictionary, which the limits on what is decoded were checked
+/// against. The header can say otherwise, and would be believed.
+fn jpeg_sized(content: &[u8], width: u32, height: u32) -> Option<image::DynamicImage> {
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(content), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
+
+    /// A JPEG larger than its dictionary says is not decoded at all.
+    #[test]
+    fn a_jpeg_past_its_stated_size_is_not_decoded() {
+        let mut jpeg = Vec::new();
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30));
+        let encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        picture.write_with_encoder(encoder).unwrap();
+        assert!(jpeg_sized(&jpeg, 40, 30).is_some());
+        assert!(jpeg_sized(&jpeg, 20, 30).is_none());
+        assert!(jpeg_sized(&jpeg, 40, 15).is_none());
+    }
 
     /// Two pictures with the same pixels and palettes that differ only in
     /// bytes that are not UTF-8 stay two pictures, and two that are the
