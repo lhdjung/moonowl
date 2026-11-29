@@ -60,6 +60,16 @@ pub struct Found {
     pub failed: usize,
 }
 
+/// Why `found` holds no words, where it holds none: the document has no
+/// scanned pages, so its text is all there already, or the scanned pages it
+/// has gave no words.
+pub fn nothing_found(found: &Found) -> &'static str {
+    match found.pages.is_empty() {
+        true => "This document has no scanned pages, so its text can already be searched.",
+        false => "No text was found on this document's scanned pages.",
+    }
+}
+
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 

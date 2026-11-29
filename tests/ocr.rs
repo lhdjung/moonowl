@@ -278,7 +278,10 @@ fn a_document_of_text_has_nothing_to_recognise() {
     let mut reader = Reader::open(&fixture::references_pdf());
     recognise_into(&mut reader, &copy);
     reader.settle();
-    assert_eq!(reader.state().notice, "No text to recognise.");
+    assert_eq!(
+        reader.state().notice,
+        "This document has no scanned pages, so its text can already be searched."
+    );
     assert!(!std::path::Path::new(&copy).exists());
 }
 

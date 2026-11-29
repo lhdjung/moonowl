@@ -1011,7 +1011,7 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, Failure> {
         .into());
     }
     if pages == 0 {
-        return Ok(format!("{input} has no text to recognise."));
+        return Ok(format!("{input}: {}", ocr::nothing_found(&found)));
     }
     ocr::write(input, read, &found.pages, out, true)
         .map_err(|why| written(out)(format!("{input}: {why}")))?;
