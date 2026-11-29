@@ -320,6 +320,25 @@ impl Recolorer {
         // 144MB idle without it, 169MB with, and the same 177-228MB of
         // graphics memory mid-scroll either way.
         drop(source);
+        self.free_uploads();
+    }
+
+    /// **The page's upload is freed as soon as the GPU has read it.**
+    /// `write_texture` copies the pixels into a buffer of wgpu's own, as large
+    /// as the page, and wgpu frees that buffer only when the device is next
+    /// polled after the GPU is done with it. Nothing in the app polls, and a
+    /// submission polls only what had finished before it, so a window that
+    /// goes still after a page arrives kept the last page's upload: 52MB for a
+    /// page at a maximized window's size. A thread waits for the work and
+    /// polls, so the window's own thread never waits for the GPU.
+    fn free_uploads(&self) {
+        let device = self.device.device.clone();
+        std::thread::spawn(move || {
+            let _ = device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                timeout: Some(std::time::Duration::from_secs(5)),
+            });
+        });
     }
 
     /// Run the ramp from the page as drawn onto the page as shown.
