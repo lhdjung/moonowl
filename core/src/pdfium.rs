@@ -399,83 +399,6 @@ impl Document {
             .collect()
     }
 
-    /// A page's links, behind pdfium's lock. See [`PageSource::links_of`].
-    fn links_held(&self, index: usize) -> Vec<Link> {
-        let _library = library();
-        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(document) = held.document.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(page) = document.pages().get(index as i32) else {
-            return Vec::new();
-        };
-        let space = crate::markup::Space::of(&page);
-        self.learn(index, space);
-        let mut links = Vec::new();
-        for link in page.links().iter() {
-            let Ok(rect) = link.rect() else { continue };
-            let area = space.down(&rect);
-            // A link with no area is not a link anybody can click, whatever
-            // it points at.
-            if area.width <= 0.0 || area.height <= 0.0 {
-                continue;
-            }
-            let action = link.action();
-            let away = action
-                .as_ref()
-                .and_then(|action| action.as_uri_action())
-                .and_then(|uri| uri.uri().ok())
-                .filter(|uri| !uri.is_empty());
-            let target = match away {
-                Some(uri) => Target::Away(uri),
-                None => {
-                    let place = link.destination().or_else(|| {
-                        action
-                            .as_ref()?
-                            .as_local_destination_action()?
-                            .destination()
-                            .ok()
-                    });
-                    let Some(place) = place else { continue };
-                    let Ok(page) = place.page_index() else {
-                        continue;
-                    };
-                    // Measured in the space of the page it points *at*,
-                    // which is what `/XYZ top` is measured in, and placed
-                    // when followed: see [`PageSource::place`].
-                    Target::Place {
-                        page: page as usize + 1,
-                        spot: spot_of(&place),
-                    }
-                }
-            };
-            links.push(Link { rect: area, target });
-        }
-        // **A link covers its words whole, top to bottom.** Word draws a
-        // `/Rect` from the ascender to the baseline, so a tint inside it would
-        // leave every p, g and j its printed blue below the line. Each link takes in
-        // the height of the characters centred inside it; its width is the
-        // file's.
-        if !links.is_empty() {
-            let text = read_text(&page);
-            for link in &mut links {
-                let r = link.rect;
-                let (mut top, mut bottom) = (r.top, r.top + r.height);
-                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
-                    let x = (cell.left + cell.width / 2.0) as f64;
-                    let y = (cell.top + cell.height / 2.0) as f64;
-                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
-                        top = top.min(cell.top as f64);
-                        bottom = bottom.max((cell.top + cell.height) as f64);
-                    }
-                }
-                link.rect.top = top;
-                link.rect.height = bottom - top;
-            }
-        }
-        links
-    }
-
     /// [`PageSource::render_owned`], with pdfium's lock already held.
     fn owned_held(
         &self,
@@ -790,7 +713,79 @@ impl PageSource for Document {
     /// contents page links to hundreds. Each carries its spot and is placed
     /// when followed: see [`PageSource::place`].
     fn links_of(&self, index: usize) -> Vec<Link> {
-        self.links_held(index)
+        let _library = library();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(document) = held.document.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(page) = document.pages().get(index as i32) else {
+            return Vec::new();
+        };
+        let space = crate::markup::Space::of(&page);
+        self.learn(index, space);
+        let mut links = Vec::new();
+        for link in page.links().iter() {
+            let Ok(rect) = link.rect() else { continue };
+            let area = space.down(&rect);
+            // A link with no area is not a link anybody can click, whatever
+            // it points at.
+            if area.width <= 0.0 || area.height <= 0.0 {
+                continue;
+            }
+            let action = link.action();
+            let away = action
+                .as_ref()
+                .and_then(|action| action.as_uri_action())
+                .and_then(|uri| uri.uri().ok())
+                .filter(|uri| !uri.is_empty());
+            let target = match away {
+                Some(uri) => Target::Away(uri),
+                None => {
+                    let place = link.destination().or_else(|| {
+                        action
+                            .as_ref()?
+                            .as_local_destination_action()?
+                            .destination()
+                            .ok()
+                    });
+                    let Some(place) = place else { continue };
+                    let Ok(page) = place.page_index() else {
+                        continue;
+                    };
+                    // Measured in the space of the page it points *at*,
+                    // which is what `/XYZ top` is measured in, and placed
+                    // when followed: see [`PageSource::place`].
+                    Target::Place {
+                        page: page as usize + 1,
+                        spot: spot_of(&place),
+                    }
+                }
+            };
+            links.push(Link { rect: area, target });
+        }
+        // **A link covers its words whole, top to bottom.** Word draws a
+        // `/Rect` from the ascender to the baseline, so a tint inside it would
+        // leave every p, g and j its printed blue below the line. Each link takes in
+        // the height of the characters centred inside it; its width is the
+        // file's.
+        if !links.is_empty() {
+            let text = read_text(&page);
+            for link in &mut links {
+                let r = link.rect;
+                let (mut top, mut bottom) = (r.top, r.top + r.height);
+                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
+                    let x = (cell.left + cell.width / 2.0) as f64;
+                    let y = (cell.top + cell.height / 2.0) as f64;
+                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
+                        top = top.min(cell.top as f64);
+                        bottom = bottom.max((cell.top + cell.height) as f64);
+                    }
+                }
+                link.rect.top = top;
+                link.rect.height = bottom - top;
+            }
+        }
+        links
     }
 
     /// The notes on one page: any annotation with words in it.
@@ -1285,7 +1280,7 @@ impl PageSource for Document {
                                 }
                                 _ => bitmap.as_rgba_bytes(),
                             };
-                            Ok(Some(seen.apply(&rgba, width, height)))
+                            Ok(Some(seen.apply(rgba, width, height)))
                         })
                     });
                 }
@@ -1468,7 +1463,10 @@ impl Turn {
 
     /// `rgba`, `width` by `height` pixels in rows from the top, turned, with
     /// its new width and height.
-    fn apply(self, rgba: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+    fn apply(self, rgba: Vec<u8>, width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+        if self == Turn::NONE {
+            return (rgba, width, height);
+        }
         let (w, h) = (i64::from(width), i64::from(height));
         let m = self.0;
         let (across, down) = match m[0][0] == 0 {

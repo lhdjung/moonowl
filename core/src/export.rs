@@ -171,6 +171,10 @@ pub fn text(document: &dyn PageSource) -> Result<String, String> {
     Ok(out)
 }
 
+/// Said when a smaller copy of an encrypted document is asked for.
+pub const ENCRYPTED_SMALLER: &str =
+    "This document is encrypted, so a smaller copy of it cannot be made.";
+
 /// Said instead of making a flattened copy of an encrypted document, which
 /// pdfium cannot write again with its password.
 pub const ENCRYPTED_FLAT: &str =
@@ -372,11 +376,12 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
                 let _library = crate::pdfium::library();
                 let bindings = crate::pdfium::pdfium()?.bindings();
                 let copy = unsafe { bindings.FPDF_LoadMemDocument64(&made, Some(password)) };
-                let count = unsafe { bindings.FPDF_GetPageCount(copy) };
-                if !copy.is_null() {
-                    unsafe { bindings.FPDF_CloseDocument(copy) };
-                }
-                !copy.is_null() && count as usize == *pages
+                !copy.is_null()
+                    && unsafe {
+                        let count = bindings.FPDF_GetPageCount(copy);
+                        bindings.FPDF_CloseDocument(copy);
+                        count as usize == *pages
+                    }
             };
             match opens {
                 true => Ok(Some((made, 0))),
@@ -396,18 +401,13 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
             match crate::objects::rework_within(bytes, &work, limit) {
                 Ok((made, _)) if made.len() < was => Ok(Some((made, 0))),
                 Ok(_) => Ok(None),
+                Err(refused) if refused.why == crate::objects::Why::TooLarge => {
+                    Err(format!("{name} is too large to be made smaller here."))
+                }
                 // lopdf refuses a document it cannot read and one it could
                 // make no smaller in the same way, and neither can be made
                 // smaller.
-                Err(refused) => match refused.why {
-                    crate::objects::Why::Unreadable => Ok(None),
-                    crate::objects::Why::TooLarge => {
-                        Err(format!("{name} is too large to be made smaller here."))
-                    }
-                    crate::objects::Why::Stopped => {
-                        Err(format!("{name} could not be made smaller."))
-                    }
-                },
+                Err(_) => Ok(None),
             }
         }
         Copy::Clean(leaving) => crate::markup::without_at(from, *leaving, limit),
@@ -500,7 +500,7 @@ pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<
 /// then nothing is written. See [`write_copy`] for where it is made.
 pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>, String> {
     if document.encrypted() {
-        return Err("This document is encrypted, so a smaller copy of it cannot be made.".into());
+        return Err(ENCRYPTED_SMALLER.into());
     }
     keeps_no_signature(document, "a smaller copy")?;
     let longest = (0..document.pages())

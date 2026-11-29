@@ -171,14 +171,11 @@ impl Work {
             set_details(document, details);
             changed = true;
         }
-        if self.unform {
-            if let Ok(catalog) = document.catalog_mut() {
+        if let Ok(catalog) = document.catalog_mut() {
+            if self.unform {
                 changed |= catalog.remove(b"AcroForm").is_some();
-                changed |= catalog.remove(b"Perms").is_some();
             }
-        }
-        if self.unrights {
-            if let Ok(catalog) = document.catalog_mut() {
+            if self.unform || self.unrights {
                 changed |= catalog.remove(b"Perms").is_some();
             }
         }
@@ -1551,13 +1548,7 @@ fn rework_until(bytes: Vec<u8>, work: &Work, quits: bool) -> Result<(Vec<u8>, Do
             bytes,
             why: Why::Stopped,
         }),
-        None => rework_here(bytes, work, LIMIT).map_err(|bytes| Refused {
-            why: match bytes.len() > LIMIT {
-                true => Why::TooLarge,
-                false => Why::Unreadable,
-            },
-            bytes,
-        }),
+        None => rework_within(bytes, work, LIMIT),
     }
 }
 

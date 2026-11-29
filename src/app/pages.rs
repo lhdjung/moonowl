@@ -220,8 +220,7 @@ impl Viewer {
     pub fn save_smaller(&mut self) {
         self.close_menu();
         if self.document.encrypted() {
-            self.notice =
-                "This document is encrypted, so a smaller copy of it cannot be made.".into();
+            self.notice = crate::export::ENCRYPTED_SMALLER.into();
             return;
         }
         if self.refuses_signed("a smaller copy") || self.refuses_job(Reads::Nothing) {
