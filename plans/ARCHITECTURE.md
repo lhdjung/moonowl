@@ -512,7 +512,7 @@ Details that carry weight:
   It draws the job nearest the page the reader is on first
   (`Chosen::set_middle`); jobs for pages scrolled past are cancelled by an
   atomic flag.
-- **Past `MAX_PIXELS` a page is drawn whole at a lower resolution**, and a
+- **Past `WHOLE_MOST` a page is drawn whole at `MAX_PIXELS`**, and a
   second widget (`PageWidget::detail`) draws the part on screen, plus a
   margin, at full size over it.
 - **A texture registered in one frame is drawn from the next** (`fresh`), and a

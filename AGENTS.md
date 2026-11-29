@@ -324,8 +324,8 @@ array of tables lands inside the last table. Two tests say so.
   before touching relayout.
 - *Only pages near the viewport are mounted* (`OVERSCAN`), at most
   `MOUNTED_MOST` of them, rendered nearest-the-middle first.
-- *A page is drawn whole under `MAX_PIXELS`, and past it only what is on
-  screen is sharp*: a second widget per page (`PageWidget::detail`) draws the
+- *A page is drawn whole up to `WHOLE_MOST`, and past it at `MAX_PIXELS`
+  with only what is on screen sharp*: a second widget per page (`PageWidget::detail`) draws the
   visible part plus a margin at full size, as a tighter crop, over the page
   stretched. It keeps its part until the next lands, and renders after every
   whole page in the queue. `Ramped::shown` is what it reads.
@@ -361,7 +361,7 @@ pages waiting for their links and notes are a queue (`ANNOTATIONS_QUEUED`),
 and at most `ANNOTATED_KEPT` pages keep theirs. A window that cannot be seen
 (minimised, covered, or a tab not chosen) mounts no pages once it has been
 hidden for `emit::HIDDEN_FOR`, a minute (`Viewer::hide`): a page at a
-maximised window's size is about 60MB of graphics memory. `stats.rs` and
+maximised window's size is about 50MB of graphics memory. `stats.rs` and
 `tests/cost.rs` are the instruments — measure with the Pages tab open and
 scrolled.
 

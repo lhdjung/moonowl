@@ -30,7 +30,7 @@ use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat, Ima
 use blitz_traits::shell::ShellProvider;
 
 use crate::gpu::{PageTexture, Recolorer};
-use crate::layout::{Crop, View, MAX_PIXELS};
+use crate::layout::{Crop, View, MAX_PIXELS, WHOLE_MOST};
 
 /// The longest side a page is drawn at when there is no device to ask: wgpu's
 /// default `max_texture_dimension_2d`. With a device, [`PageWidget::max_side`]
@@ -782,9 +782,12 @@ impl PageWidget {
 
     fn drawn_size(max_side: f64, width: u32, height: u32) -> (u32, u32) {
         let pixels = width as f64 * height as f64;
-        let shrink = (MAX_PIXELS / pixels)
-            .sqrt()
-            .min(max_side / width.max(height) as f64);
+        let ceiling = if pixels <= WHOLE_MOST {
+            1.0
+        } else {
+            (MAX_PIXELS / pixels).sqrt()
+        };
+        let shrink = ceiling.min(max_side / width.max(height) as f64);
         if shrink >= 1.0 {
             return (width.max(1), height.max(1));
         }
@@ -1556,6 +1559,11 @@ mod drawn {
         let (width, height) = PageWidget::drawn_size(MAX_SIDE, 2800, 27451);
         assert!(height <= 8192 && width < 2800, "{width}x{height}");
         assert_eq!(PageWidget::drawn_size(MAX_SIDE, 1200, 1600), (1200, 1600));
+        // A page a little past the ceiling is drawn whole at full size, and
+        // one well past it at the ceiling.
+        assert_eq!(PageWidget::drawn_size(MAX_SIDE, 3000, 4250), (3000, 4250));
+        let (width, height) = PageWidget::drawn_size(MAX_SIDE, 4000, 5600);
+        assert!((width as f64 * height as f64) <= MAX_PIXELS * 1.001);
         // A smaller device gets a smaller texture.
         let (_, height) = PageWidget::drawn_size(4096.0, 2800, 27451);
         assert!(height <= 4096, "{height}");

@@ -137,6 +137,15 @@ pub const MOUNTED_MOST: usize = 256;
 /// it — see `PageWidget::detail` in the app.
 pub const MAX_PIXELS: f64 = 12_000_000.0;
 
+/// The largest page that is drawn whole at its full size, past
+/// [`MAX_PIXELS`]. A page a little over the ceiling, such as a page fitted to
+/// the width of a maximized window on a 14-inch Retina screen at 12.7 million
+/// pixels, would otherwise be drawn whole at the ceiling and again, sharp,
+/// where it is on screen: 48MB and 27MB, where drawing it whole at full size
+/// takes 51MB. Up to this size, drawing the pages whole takes less memory than
+/// the ceiling and the sharp parts do, even with three pages mounted.
+pub const WHOLE_MOST: f64 = 16_000_000.0;
+
 /// PDF points to CSS pixels, so that "100%" is the size a browser shows a
 /// page at.
 pub const PDF_TO_CSS_UNITS: f64 = 96.0 / 72.0;
