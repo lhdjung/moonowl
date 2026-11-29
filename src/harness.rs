@@ -341,6 +341,8 @@ pub struct Reader {
     /// the real one is the machine's clipboard, and a suite that took it would
     /// empty the clipboard of whoever is running `cargo test`.
     copied: Rc<RefCell<Vec<String>>>,
+    /// What a text field copied through the shell. See [`FieldClipboard`].
+    field_copied: Arc<std::sync::Mutex<Vec<String>>>,
     /// Every document this reader handed over to print. See
     /// [`crate::app::Printer`].
     printed: Rc<RefCell<Vec<String>>>,
@@ -681,16 +683,19 @@ impl Reader {
         self.opened.borrow().clone()
     }
 
-    /// Everything this reader has copied, in order — see [`crate::app::Clip`].
-    /// Nothing reaches the machine's own clipboard.
     /// Every document this reader handed to a program that prints, in order.
     /// Nothing was opened; see [`crate::app::Printer`].
     pub fn printed(&self) -> Vec<String> {
         self.printed.borrow().clone()
     }
 
+    /// Everything this reader has copied: what the app copied, in order —
+    /// see [`crate::app::Clip`] — and then what a text field copied itself.
+    /// Nothing reaches the machine's own clipboard.
     pub fn copied(&self) -> Vec<String> {
-        self.copied.borrow().clone()
+        let mut copied = self.copied.borrow().clone();
+        copied.extend(self.field_copied.lock().unwrap().iter().cloned());
+        copied
     }
 
     /// Whether the pointer is on the screen: whether the root is not wearing
@@ -888,9 +893,11 @@ impl Reader {
 
         // `Harness::from_vdom`, taken apart for the one field it does not
         // offer: the fonts.
+        let field_copied = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut doc = DioxusDocument::new(
             vdom,
             DocumentConfig {
+                shell_provider: Some(Arc::new(FieldClipboard(field_copied.clone())) as _),
                 viewport: Some(Viewport::new(
                     options.width,
                     options.height,
@@ -921,6 +928,7 @@ impl Reader {
             post,
             asks,
             copied,
+            field_copied,
             printed,
             dialogs,
             answers_only: false,
@@ -2124,4 +2132,15 @@ fn parse_key(key: &str) -> Key {
     }
     key.parse()
         .unwrap_or_else(|_| panic!("no key called {key:?}"))
+}
+
+/// The shell, as far as a text field's own ⌘C and ⌘X reach it: what they
+/// copy is written down here, where a window would put it on the clipboard.
+struct FieldClipboard(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl blitz_traits::shell::ShellProvider for FieldClipboard {
+    fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().push(text);
+        Ok(())
+    }
 }
