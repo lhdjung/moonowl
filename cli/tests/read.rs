@@ -153,3 +153,17 @@ fn failures_have_their_exit_codes() {
     assert_eq!(piped.status.code(), Some(0), "{piped:?}");
     assert!(piped.stderr.is_empty(), "{piped:?}");
 }
+
+/// **A closed standard error does not change the exit code**, as behind
+/// `2>&1 | head`, where what reads the messages has stopped.
+#[test]
+fn a_closed_standard_error_keeps_the_exit_code() {
+    let mut child = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(["text", "no-such-file.pdf"])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(child.stderr.take());
+    assert_eq!(child.wait().unwrap().code(), Some(3));
+}

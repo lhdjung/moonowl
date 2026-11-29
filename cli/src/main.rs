@@ -157,7 +157,7 @@ fn main() -> ExitCode {
         .map(|arg| arg.into_string())
         .collect::<Result<Vec<String>, _>>()
     else {
-        eprintln!("moonowl: a file name is not valid Unicode, which this tool cannot read.");
+        say("moonowl: a file name is not valid Unicode, which this tool cannot read.");
         return ExitCode::from(2);
     };
     // The reader runs lopdf's work in a second copy of its own executable,
@@ -319,7 +319,7 @@ fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
             if code == MISUSED {
                 lines.push(USAGE.to_string());
             }
-            eprintln!("{}", lines.join("\n\n"));
+            say(&lines.join("\n\n"));
             ExitCode::from(code)
         }
     }
@@ -337,6 +337,13 @@ fn put(text: &str) {
         };
         std::process::exit(code);
     }
+}
+
+/// Writes `text` and a newline to standard error. Nothing is said when it
+/// is closed, as it is behind `2>&1 | head`: `eprintln!` would panic.
+fn say(text: &str) {
+    use std::io::Write;
+    let _ = writeln!(std::io::stderr().lock(), "{text}");
 }
 
 /// Takes `flag` out of `args`, and says whether it was there.
@@ -931,10 +938,10 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
         .filter_map(|file| match file.to_str() {
             Some(name) => Some(name.to_string()),
             None => {
-                eprintln!(
+                say(&format!(
                     "moonowl: passing over {}, whose name is not valid Unicode.",
                     file.display()
-                );
+                ));
                 None
             }
         })
@@ -1031,14 +1038,14 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
                             // copies of it are still writing.
                             use std::io::Write;
                             let _ = std::io::stdout().lock().write_all(&ran.stdout);
-                            eprint!("{}", String::from_utf8_lossy(&ran.stderr));
+                            let _ = std::io::stderr().lock().write_all(&ran.stderr);
                             if !ran.status.success() {
                                 let code = ran.status.code().and_then(|c| u8::try_from(c).ok());
                                 fail(code.filter(|&c| c != 0).unwrap_or(FAILED));
                             }
                         }
                         Err(e) => {
-                            eprintln!("moonowl: {input}: {e}");
+                            say(&format!("moonowl: {input}: {e}"));
                             fail(FAILED);
                         }
                     }
