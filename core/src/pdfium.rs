@@ -386,7 +386,7 @@ impl Document {
         let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
         let mut found = Vec::new();
         for object in objects {
-            pictures_of(&object, None, 0, &mut |_, rect| found.push(rect));
+            pictures_of(&object, None, 0, &mut |_, rect, _| found.push(rect));
         }
         (found.into_iter())
             .map(|rect| {
@@ -1204,11 +1204,17 @@ impl PageSource for Document {
         // and putting it back. Left automatic, each change would rewrite the
         // page's content in the document being read.
         page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+        let page_turn = Turn::clockwise(match page.rotation() {
+            Ok(PdfPageRenderRotation::Degrees90) => 1,
+            Ok(PdfPageRenderRotation::Degrees180) => 2,
+            Ok(PdfPageRenderRotation::Degrees270) => 3,
+            _ => 0,
+        });
         let objects = page.objects();
         let mut seen = 0;
         let mut taken = None;
         for object in (0..objects.len()).filter_map(|n| objects.get(n).ok()) {
-            pictures_of(&object, None, 0, &mut |object, rect| {
+            pictures_of(&object, None, 0, &mut |object, rect, around| {
                 // Counted as `pictures_held` counts them, which leaves out
                 // a picture with no area.
                 if rect.width().value * rect.height().value <= 0.0 {
@@ -1239,19 +1245,27 @@ impl PageSource for Document {
                         // picture stretched over a poster would take far
                         // more memory than its pixels in that first drawing,
                         // and one smaller than a point none at all. Either is
-                        // read at its own pixels, without its mask or turn.
+                        // read at its own pixels, without its mask.
                         let drawn = f64::from((a.abs() + c.abs()) * (b.abs() + d.abs()));
                         let whole = (1.0..=crate::export::FIGURE_PIXELS).contains(&drawn);
                         let processed = match whole {
                             true => picture.get_processed_bitmap_with_size(document, width, height),
                             false => picture.get_raw_bitmap(),
                         };
-                        // pdfium-render makes `a` and `d` positive before
-                        // pdfium draws the picture, since pdfium draws
-                        // nothing otherwise. A picture the page mirrors or
-                        // turns a half is then mirrored back here.
-                        let (across, down) =
-                            (whole && !turned && a < 0.0, whole && !turned && d < 0.0);
+                        // pdfium draws the picture as it sits in the form
+                        // around it, or on the page, but pdfium-render
+                        // makes `a` and `d` positive first, since pdfium
+                        // draws nothing otherwise. A picture read at its
+                        // own pixels is not turned at all. What is left of
+                        // its own turn is done here, then the turns of the
+                        // forms around it and the page's `/Rotate`.
+                        let own = match whole && turned {
+                            true => Turn::NONE,
+                            false => Turn::of(a, b, c, d),
+                        };
+                        let outer =
+                            around.map_or(Turn::NONE, |m| Turn::of(m.a(), m.b(), m.c(), m.d()));
+                        let seen = page_turn.after(outer.after(own));
                         processed.and_then(|bitmap| {
                             let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
                             // pdfium hands back no bitmap at all for a
@@ -1270,7 +1284,7 @@ impl PageSource for Document {
                                 }
                                 _ => bitmap.as_rgba_bytes(),
                             };
-                            Ok(Some((mirrored(rgba, width, across, down), width, height)))
+                            Ok(Some(seen.apply(&rgba, width, height)))
                         })
                     });
                 }
@@ -1406,28 +1420,67 @@ fn grey_to_rgba(grey: &[u8], width: u32, height: u32) -> Vec<u8> {
         .collect()
 }
 
-/// `rgba`, `width` pixels a row, mirrored left to right when `across` and
-/// top to bottom when `down`.
-fn mirrored(mut rgba: Vec<u8>, width: u32, across: bool, down: bool) -> Vec<u8> {
-    let row = width as usize * 4;
-    if across {
-        for line in rgba.chunks_exact_mut(row.max(4)) {
-            line.reverse();
-            line.as_chunks_mut::<4>()
-                .0
-                .iter_mut()
-                .for_each(|pixel| pixel.reverse());
+/// A turn by quarters, mirrored or not, as a matrix of -1, 0 and 1. It
+/// takes a point `(x, y)`, with y upwards as PDF has it, to
+/// `(m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y)`.
+#[derive(Clone, Copy, PartialEq)]
+struct Turn([[i64; 2]; 2]);
+
+impl Turn {
+    const NONE: Turn = Turn([[1, 0], [0, 1]]);
+
+    /// The turn nearest a PDF matrix `[a b c d]`, which takes `(x, y)` to
+    /// `(a x + c y, b x + d y)`.
+    fn of(a: f32, b: f32, c: f32, d: f32) -> Turn {
+        let sign = |value: f32| if value < 0.0 { -1 } else { 1 };
+        match b.abs() + c.abs() > a.abs() + d.abs() {
+            true => Turn([[0, sign(c)], [sign(b), 0]]),
+            false => Turn([[sign(a), 0], [0, sign(d)]]),
         }
     }
-    if down {
-        rgba = rgba
-            .chunks_exact(row.max(4))
-            .rev()
-            .flatten()
-            .copied()
-            .collect();
+
+    /// A page's `/Rotate`: `quarters` quarter turns clockwise.
+    fn clockwise(quarters: u32) -> Turn {
+        (0..quarters).fold(Turn::NONE, |turn, _| Turn([[0, 1], [-1, 0]]).after(turn))
     }
-    rgba
+
+    /// `first`, and then this turn.
+    fn after(self, first: Turn) -> Turn {
+        let (m, n) = (self.0, first.0);
+        Turn(std::array::from_fn(|i| {
+            std::array::from_fn(|j| m[i][0] * n[0][j] + m[i][1] * n[1][j])
+        }))
+    }
+
+    /// `rgba`, `width` by `height` pixels in rows from the top, turned, with
+    /// its new width and height.
+    fn apply(self, rgba: &[u8], width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+        let (w, h) = (i64::from(width), i64::from(height));
+        let m = self.0;
+        let (across, down) = match m[0][0] == 0 {
+            true => (h, w),
+            false => (w, h),
+        };
+        // The least each coordinate becomes, taken off so that every pixel
+        // lands inside the picture.
+        let least = |row: [i64; 2]| row[0].min(0) * (w - 1) + row[1].min(0) * (h - 1);
+        let (left, bottom) = (least(m[0]), least(m[1]));
+        let mut turned = vec![0; (w * h * 4) as usize];
+        for (at, pixel) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take((w * h) as usize)
+            .enumerate()
+        {
+            let (x, y) = (at as i64 % w, h - 1 - at as i64 / w);
+            let to_x = m[0][0] * x + m[0][1] * y - left;
+            let to_y = m[1][0] * x + m[1][1] * y - bottom;
+            let to = ((down - 1 - to_y) * across + to_x) as usize * 4;
+            turned[to..to + 4].copy_from_slice(pixel);
+        }
+        (turned, across as u32, down as u32)
+    }
 }
 
 /// The pictures `object` draws, each as its box in the page's space: a
@@ -1437,12 +1490,13 @@ fn mirrored(mut rgba: Vec<u8>, width: u32, across: bool, down: bool) -> Vec<u8> 
 /// them, `around`. A page of type with a figure, drawn through one form
 /// as `\includepdf` draws it, is then only its figure. Forms nested deeper
 /// than eight are not looked into. Each picture is handed to `found` with
-/// its box, in the order the page draws them.
+/// its box and the matrix of the forms around it, in the order the page
+/// draws them.
 fn pictures_of(
     object: &PdfPageObject,
     around: Option<PdfMatrix>,
     depth: usize,
-    found: &mut dyn FnMut(&PdfPageObject, PdfRect),
+    found: &mut dyn FnMut(&PdfPageObject, PdfRect, Option<PdfMatrix>),
 ) {
     if object.object_type() == PdfPageObjectType::Image {
         let Ok(quad) = object.bounds() else {
@@ -1463,7 +1517,7 @@ fn pictures_of(
         let least = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
         let most = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
         let rect = PdfRect::new_from_values(least(ys), least(xs), most(ys), most(xs));
-        found(object, rect);
+        found(object, rect, around);
         return;
     }
     let Some(form) = object.as_x_object_form_object().filter(|_| depth < 8) else {

@@ -1025,6 +1025,63 @@ fn a_mirrored_picture_is_saved_as_it_is_seen() {
     }
 }
 
+/// **A picture on a turned page, or in a turned form, is saved as it is
+/// seen.** Red grows to the right in the picture, and green downwards.
+/// Turned a quarter clockwise, by the page's `/Rotate` or by the matrix of
+/// the form around it, red grows downwards and green to the left.
+#[test]
+fn a_picture_on_a_turned_page_is_saved_as_it_is_seen() {
+    use lopdf::{dictionary, Object, Stream};
+    let (dir, _) = draft_in("turned-page");
+    let drawn = b"q 200 0 0 100 0 0 cm /Im0 Do Q";
+    for name in ["page.pdf", "form.pdf"] {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, drawn, (1000, 500));
+        let mut file = lopdf::Document::load(&from).unwrap();
+        let page = *file.get_pages().get(&1).unwrap();
+        if name == "page.pdf" {
+            let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+            page.set("Rotate", 90);
+        } else {
+            let resources = file
+                .get_dictionary(page)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap();
+            let resources = resources.as_dict().unwrap().clone();
+            let form = file.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Form",
+                    "BBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+                    "Matrix" => vec![0.into(), (-1).into(), 1.into(), 0.into(), 0.into(), 200.into()],
+                    "Resources" => resources,
+                },
+                drawn.to_vec(),
+            ));
+            let content = file.add_object(Stream::new(dictionary! {}, b"/Fm0 Do".to_vec()));
+            let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+            page.set("Contents", content);
+            page.set(
+                "Resources",
+                dictionary! { "XObject" => dictionary! { "Fm0" => Object::Reference(form) } },
+            );
+        }
+        file.save(&from).unwrap();
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        let (rgba, width, height) = document.picture_aside(0, 0).expect(name);
+        assert_eq!((width, height), (500, 1000), "{name}");
+        let at = |x: u32, y: u32| &rgba[((y * width + x) * 4) as usize..][..3];
+        assert!(
+            at(10, height - 10)[0] > at(10, 10)[0],
+            "{name}: red grows downwards"
+        );
+        assert!(
+            at(10, 10)[1] > at(width - 10, 10)[1],
+            "{name}: green grows to the left"
+        );
+    }
+}
+
 /// **A picture too large to hold is refused**, and nothing is drawn.
 #[test]
 fn a_picture_too_large_is_refused() {
