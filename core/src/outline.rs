@@ -522,6 +522,11 @@ pub(crate) fn forget_annotations(document: &mut Document) -> usize {
 
 /// The annotations in `document` that no page has in its `/Annots`. pdfium
 /// keeps an annotation it took off a page in the file it saves.
+///
+/// ponytail: an annotation that was on no page in the original file counts
+/// too, so a reply to it is taken out and counted. Telling the two apart
+/// would mean reading the original file with lopdf as well. If documents
+/// with such replies turn up, pass the original's set in `Work`.
 fn annotations_gone(document: &Document) -> HashSet<ObjectId> {
     let mut on_pages = HashSet::new();
     for page in document.get_pages().into_values() {

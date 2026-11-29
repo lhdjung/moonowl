@@ -864,11 +864,13 @@ fn set_string_values(page: &PdfPage, values: &[(&str, String)]) {
 ///
 /// This asks pdfium directly, because `pdfium-render` does not read an
 /// annotation's links. A `/Popup` that names an annotation of another kind,
-/// as some programs write, is not followed, so that nothing but a popup is
-/// taken out with its annotation.
+/// as some programs write, is not followed, and neither is a popup that
+/// belongs to another annotation (its `/Parent`), so that nothing but this
+/// annotation's own popup is taken out with it.
 fn popup_of(page: &PdfPage, index: usize) -> Option<usize> {
     linked(page, index, "Popup")
         .filter(|&at| matches!(page.annotations().get(at), Ok(PdfPageAnnotation::Popup(_))))
+        .filter(|&at| linked(page, at, "Parent").is_none_or(|parent| parent == index))
 }
 
 /// The place in the page's annotations of the one that annotation `index`
