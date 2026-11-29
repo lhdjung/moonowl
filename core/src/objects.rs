@@ -962,6 +962,7 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     if document.is_encrypted() || !read_whole(&document) {
         return None;
     }
+    let was = Shape::of(&document);
     // The copy is written whole, so Adobe's usage rights no longer hold in
     // it. A signed or certified document is refused before this.
     if let Ok(catalog) = document.catalog_mut() {
@@ -1018,7 +1019,11 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     // they are packed.
     let mut written = Vec::new();
     document.save_to(&mut written).ok()?;
-    Some(written)
+    // Read back with the password, as every result of lopdf's is.
+    let read =
+        Document::load_mem_with_options(&written, lopdf::LoadOptions::with_password(password))
+            .ok()?;
+    (read.xref_recovery.is_none() && Shape::of(&read).holds(&was)).then_some(written)
 }
 
 /// Write the file the document at `from` carries at `index`, named `name`,
