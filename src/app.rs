@@ -6019,9 +6019,10 @@ impl Viewer {
     /// most, on one line.
     pub fn word_to_look_up(&self) -> Option<String> {
         // This is asked on every frame the popover is up. Three words span
-        // two pages at most, and only text already read is used, so a long
-        // selection is never read again here, and nothing waits for the
-        // renderer.
+        // two pages at most, so a long selection is given up on before any
+        // of it is read. A page's text is nearly always kept already, since
+        // the selection was made on it, and when it is not, it is read here
+        // only if pdfium is free, so nothing waits for the renderer.
         let mut pages = self.selection?.pages();
         if pages.clone().count() > 2 || pages.any(|page| self.text_reading(page, false).is_none()) {
             return None;

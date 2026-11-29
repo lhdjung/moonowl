@@ -1,5 +1,7 @@
-//! The document in other forms: one page as a picture, the text of every
-//! page, and a copy with its annotations drawn into the pages.
+//! The document in other forms: a page or one of its pictures as a PNG,
+//! the text of every page, a copy with its annotations drawn into the
+//! pages, and the copies Export writes whole: unlocked, smaller, with a
+//! password, and without the reader's marks.
 
 use crate::layout::{Crop, View};
 use crate::render::PageSource;

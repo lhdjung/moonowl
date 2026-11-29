@@ -1,7 +1,9 @@
 //! The document's own objects, read and written through lopdf, for what
-//! pdfium cannot write: an incremental update, a smaller file, and the
-//! document's details. A PNG is made into a page here too, because decoding
-//! it takes as much memory as lopdf does.
+//! pdfium cannot write: an incremental update, a smaller file, a copy with
+//! a password, and the document's details. A PNG is made into a page here
+//! too, because decoding it takes as much memory as lopdf does. This is
+//! also the app's second process ([`APART`]), which makes the copies
+//! Export writes whole and saves pictures and attached files.
 //!
 //! pdfium does the editing and saves the whole document. What happens here
 //! comes after, on pdfium's bytes, and every function falls back to those

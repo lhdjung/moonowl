@@ -51,7 +51,7 @@ pub struct Rendered {
 /// already on the GPU. So on Unix the pixels are mapped from the system for
 /// themselves alone, and unmapped when dropped. The pages arrive zeroed,
 /// which is what pdfium wants anyway, since it clears the bitmap itself.
-/// Elsewhere a `Vec` already does this: Windows and Linux hand a block this
+/// On Windows a `Vec` already does this, since Windows hands a block this
 /// large straight back.
 pub struct Pixels {
     #[cfg(unix)]

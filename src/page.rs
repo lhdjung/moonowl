@@ -321,7 +321,7 @@ pub struct PageWidget {
     /// of the page it shows. The link preview has them; a thumbnail does not.
     own_links: Option<Rc<RefCell<Vec<[f32; 4]>>>>,
     /// Whether this widget draws only what is on screen of the page, at the
-    /// page's full size, over the whole page drawn under [`MAX_PIXELS`]. See
+    /// page's full size, over the whole page drawn at [`MAX_PIXELS`]. See
     /// [`PageWidget::detail`].
     detail: bool,
     /// The part of the page the texture holds; `None` is all of it.
@@ -535,12 +535,12 @@ impl PageWidget {
     }
 
     /// **Only what is on screen, at the page's full size**, laid over the
-    /// page drawn whole. A page is drawn whole under [`MAX_PIXELS`], and past
-    /// that — fit width on a large display, any real zoom — it is stretched
-    /// and soft. This widget draws nothing until then, and from then on the
-    /// part of the page in the window and a margin, at the pixels the box
-    /// has: sharp at any zoom, and as much memory as the window, not the
-    /// page. Scrolled past its part, it keeps it until the next one lands,
+    /// page drawn whole. A page is drawn whole up to [`WHOLE_MOST`], and past
+    /// that — fit width on a large display, any real zoom — it is drawn at
+    /// [`MAX_PIXELS`] and stretched and soft. This widget draws nothing until
+    /// then, and from then on the part of the page in the window and a
+    /// margin, at the pixels the box has: sharp at any zoom, and as much
+    /// memory as the window, not the page. Scrolled past its part, it keeps it until the next one lands,
     /// and the page drawn whole shows at the edges meanwhile.
     ///
     /// Not a page to the counters: it is the same page, and [`stats::MOUNTED`]

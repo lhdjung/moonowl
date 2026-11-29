@@ -1552,10 +1552,6 @@ fn pictures_of(
     }
 }
 
-/// Draw one page into `into` in `format`, grown to fit; how many bytes of it
-/// are the page, and how long pdfium took. See [`PageSource::render`].
-/// With `annotations` false, only the page's own content is drawn, without
-/// its annotations or the values in its form fields.
 /// The bytes a bitmap takes. A row can be wider than the pixels in it, so
 /// pdfium is asked rather than assumed. (For BGRA it works out at exactly four
 /// bytes a pixel, because the stride is rounded up to a multiple of four and
@@ -1564,7 +1560,10 @@ fn bytes_for(width: u32, height: u32, format: PdfBitmapFormat) -> usize {
     PdfBitmap::bytes_required_for_size_and_format(width as i32, height as i32, format)
 }
 
-/// A page drawn into `into`, which is [`bytes_for`] the size and format.
+/// Draws one page into `into`, which is [`bytes_for`] the size and format,
+/// and answers how long pdfium took. See [`PageSource::render`]. With
+/// `annotations` false, only the page's own content is drawn, without its
+/// annotations or the values in its form fields.
 fn draw(
     held: &Open,
     index: usize,
