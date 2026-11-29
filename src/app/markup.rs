@@ -687,6 +687,9 @@ impl Viewer {
                     // An edit of this same note, begun during this write,
                     // read the words the note had before it. It is saved
                     // over the words just written, which the note now has.
+                    // If its field still holds the old words untouched, it
+                    // holds the new ones, so that a press elsewhere does not
+                    // write the old words back.
                     if let (
                         Pinning::Kept { page, note },
                         Some(Pinning::Kept {
@@ -697,6 +700,9 @@ impl Viewer {
                     {
                         if page == on && note.rect == owed.rect && note.text == owed.text {
                             owed.text = words.clone();
+                            if viewer.commenting.as_ref() == Some(&note.text) {
+                                viewer.commenting = Some(words.clone());
+                            }
                         }
                     }
                     if replies.load(Ordering::Relaxed) > 0 {
