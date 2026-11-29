@@ -14,7 +14,9 @@ use std::time::Instant;
 use pdfium_render::prelude::*;
 
 use crate::layout::{Crop, Size, View};
-use crate::render::{Bitmap, Heading, Link, PageSource, PageText, Pin, Rect, Rendered, Target};
+use crate::render::{
+    Bitmap, Heading, Link, PageSource, PageText, Pin, Pixels, Rect, Rendered, Target,
+};
 
 /// The lock every call into pdfium is taken behind.
 ///
@@ -483,9 +485,8 @@ impl Document {
         view: View,
     ) -> Result<Rendered, String> {
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut bgra = Vec::new();
-        let (wanted, drew_in) = draw(&held, index, (width, height), view, BGRA, true, &mut bgra)?;
-        bgra.truncate(wanted);
+        let mut bgra = Pixels::zeroed(bytes_for(width, height, BGRA));
+        let drew_in = draw(&held, index, (width, height), view, BGRA, true, &mut bgra)?;
         Ok(Rendered {
             width,
             height,
@@ -1322,6 +1323,18 @@ impl PageSource for Document {
         let _library = library();
         let mut held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut scratch = std::mem::take(&mut held.scratch);
+        let wanted = bytes_for(width, height, BGRA);
+        // Grown, never shrunk: the margin sample's eight small probes run
+        // between full-size pages on another thread, and a buffer cut to fit
+        // each would free the 24MB block and take it back sixteen times an open.
+        //
+        // Grown as a new zeroed block rather than resized, because pdfium clears
+        // the bitmap itself: `resize` would write every byte of a page that pdfium
+        // then writes again, and a large zeroed block comes from the system already
+        // zeroed, without that write.
+        if scratch.len() < wanted {
+            scratch = vec![0; wanted];
+        }
         let drawn = draw(
             &held,
             index,
@@ -1329,9 +1342,9 @@ impl PageSource for Document {
             view,
             BGRA,
             true,
-            &mut scratch,
+            &mut scratch[..wanted],
         );
-        if let Ok((wanted, drew_in)) = drawn {
+        if let Ok(drew_in) = drawn {
             take(Bitmap {
                 width,
                 height,
@@ -1379,9 +1392,9 @@ impl PageSource for Document {
     ) -> Result<Vec<u8>, String> {
         let library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut grey = Vec::new();
-        let view = View { rotation: 0, crop };
         let format = PdfBitmapFormat::Gray;
+        let mut grey = vec![0; bytes_for(width, height, format)];
+        let view = View { rotation: 0, crop };
         // The words recognised go into the page as its own text, so what an
         // annotation or a form field shows over the page is not read.
         draw(
@@ -1543,6 +1556,15 @@ fn pictures_of(
 /// are the page, and how long pdfium took. See [`PageSource::render`].
 /// With `annotations` false, only the page's own content is drawn, without
 /// its annotations or the values in its form fields.
+/// The bytes a bitmap takes. A row can be wider than the pixels in it, so
+/// pdfium is asked rather than assumed. (For BGRA it works out at exactly four
+/// bytes a pixel, because the stride is rounded up to a multiple of four and
+/// it is already one.)
+fn bytes_for(width: u32, height: u32, format: PdfBitmapFormat) -> usize {
+    PdfBitmap::bytes_required_for_size_and_format(width as i32, height as i32, format)
+}
+
+/// A page drawn into `into`, which is [`bytes_for`] the size and format.
 fn draw(
     held: &Open,
     index: usize,
@@ -1550,8 +1572,8 @@ fn draw(
     view: View,
     format: PdfBitmapFormat,
     annotations: bool,
-    into: &mut Vec<u8>,
-) -> Result<(usize, f64), String> {
+    into: &mut [u8],
+) -> Result<f64, String> {
     let page = held
         .document
         .as_ref()
@@ -1560,24 +1582,8 @@ fn draw(
         .get(index as i32)
         .map_err(|e| format!("page {index}: {e}"))?;
 
-    // A row can be wider than the pixels in it; ask rather than assume.
-    // (For BGRA it works out at exactly four bytes a pixel, because the
-    // stride is rounded up to a multiple of four and it is already one.)
-    let wanted = PdfBitmap::bytes_required_for_size_and_format(width as i32, height as i32, format);
-    // Grown, never shrunk: the margin sample's eight small probes run
-    // between full-size pages on another thread, and a buffer cut to fit
-    // each would free the 24MB block and take it back sixteen times an open.
-    //
-    // Grown as a new zeroed block rather than resized, because pdfium clears
-    // the bitmap itself: `resize` would write every byte of a page that pdfium
-    // then writes again, and a large zeroed block comes from the system already
-    // zeroed, without that write.
-    if into.len() < wanted {
-        *into = vec![0; wanted];
-    }
-    let mut bitmap =
-        PdfBitmap::from_bytes(width as i32, height as i32, format, &mut into[..wanted])
-            .map_err(|e| format!("page {index}: {e}"))?;
+    let mut bitmap = PdfBitmap::from_bytes(width as i32, height as i32, format, into)
+        .map_err(|e| format!("page {index}: {e}"))?;
 
     // **The crop is a window onto a page drawn whole, not a page drawn
     // small.** `start_x`/`start_y` are where the page's top-left corner goes
@@ -1661,7 +1667,7 @@ fn draw(
         .map_err(|e| format!("page {index}: {e}"))?;
     let drew_in = began.elapsed().as_secs_f64() * 1000.0;
     drop(bitmap);
-    Ok((wanted, drew_in))
+    Ok(drew_in)
 }
 
 /// How far down its page a destination sits, as a fraction of the page's

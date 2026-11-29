@@ -512,7 +512,7 @@ struct Software {
     /// buffer and this costs a word, and a selection makes the second copy that
     /// the ramp is written into. The GPU path keeps only what is under the
     /// runs, because there a copy of the page is 25MB of texture.
-    plain: Arc<Vec<u8>>,
+    plain: Arc<crate::render::Pixels>,
     /// And what `drawn_links` answers.
     links: Vec<[f32; 4]>,
     /// What is painted through the selection ramp on top of it.
@@ -1107,7 +1107,7 @@ impl PageWidget {
         let data = if regions.is_empty() {
             Blob::new(page.plain.clone())
         } else {
-            let mut pixels = page.plain.as_ref().clone();
+            let mut pixels = page.plain.to_vec();
             crate::recolor::duotone_cpu(&mut pixels, width, height, &regions);
             Blob::new(Arc::new(pixels))
         };

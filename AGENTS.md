@@ -368,11 +368,14 @@ scrolled.
 **A page's pixels exist once.** `PageSource::render` *lends* the pixels
 (pdfium's `scratch` buffer, for the length of the call); anything that has to
 keep them or send them to another thread uses `render_owned`, which pdfium
-draws straight into a buffer the caller keeps. Copying out of `render` instead
-(`bitmap.bgra.to_vec()`) passes every test and costs a whole page, up to 48MB,
-for the life of the process: macOS keeps a freed block that size as dirty
-`MALLOC_LARGE (empty)`. Trace one with `MallocStackLogging=1` and
-`malloc_history <pid> <address>` on the debug build (release is stripped).
+draws straight into a buffer the caller keeps. That buffer is a
+`render::Pixels`, mapped from the system and unmapped when dropped, and never
+a `Vec`: macOS keeps a freed block the size of a page as dirty
+`MALLOC_LARGE (empty)` for the life of the process, and with a `Vec` per page
+drawn that was 80 to 140MB after opening a paper. A fresh mapping costs about
+5ms a page in page faults, against a render of about 70ms. Trace a block
+left behind with `MallocStackLogging=1` and `malloc_history <pid> <address>`
+on the debug build (release is stripped).
 
 ## Windows
 

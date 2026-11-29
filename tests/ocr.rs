@@ -218,7 +218,7 @@ fn recognised_words_are_written_into_the_page_unseen() {
         m.top + m.height > 112.0 && m.top + m.height < 122.0,
         "{m:?}"
     );
-    assert!(pixels(&*after) == looked, "the page looks as it did");
+    assert!(*pixels(&*after) == *looked, "the page looks as it did");
 }
 
 /// "Recognise text…" asks where to save the copy, as the file dialog

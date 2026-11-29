@@ -37,8 +37,111 @@ pub struct Bitmap<'a> {
 pub struct Rendered {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub bgra: Pixels,
     pub drew_in: f64,
+}
+
+/// A page's pixels, in memory that goes back to the system when they are
+/// dropped.
+///
+/// **Not a `Vec`, because of macOS.** Its allocator keeps a freed block the
+/// size of a page as dirty memory that counts against the app, and asking it
+/// to let go (`malloc_zone_pressure_relief`) frees nothing. Every page drawn
+/// left one behind: after a page or two, 80 to 140MB of the app was pages
+/// already on the GPU. So on Unix the pixels are mapped from the system for
+/// themselves alone, and unmapped when dropped. The pages arrive zeroed,
+/// which is what pdfium wants anyway, since it clears the bitmap itself.
+/// Elsewhere a `Vec` already does this: Windows and Linux hand a block this
+/// large straight back.
+pub struct Pixels {
+    #[cfg(unix)]
+    start: std::ptr::NonNull<u8>,
+    #[cfg(unix)]
+    len: usize,
+    #[cfg(not(unix))]
+    bytes: Vec<u8>,
+}
+
+// The mapping belongs to this value alone, as a `Vec`'s memory does.
+#[cfg(unix)]
+unsafe impl Send for Pixels {}
+#[cfg(unix)]
+unsafe impl Sync for Pixels {}
+
+impl Pixels {
+    /// `len` bytes, all zero.
+    #[cfg(unix)]
+    pub fn zeroed(len: usize) -> Pixels {
+        if len == 0 {
+            return Pixels {
+                start: std::ptr::NonNull::dangling(),
+                len,
+            };
+        }
+        // SAFETY: a new private mapping, at an address the system chooses,
+        // of memory nothing else refers to.
+        let mapped = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        match std::ptr::NonNull::new(mapped.cast::<u8>()) {
+            Some(start) if mapped != libc::MAP_FAILED => Pixels { start, len },
+            _ => std::alloc::handle_alloc_error(
+                std::alloc::Layout::array::<u8>(len).expect("a page's size"),
+            ),
+        }
+    }
+
+    /// `len` bytes, all zero.
+    #[cfg(not(unix))]
+    pub fn zeroed(len: usize) -> Pixels {
+        Pixels {
+            bytes: vec![0; len],
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        if self.len > 0 {
+            // SAFETY: the mapping `zeroed` made, unmapped once.
+            unsafe { libc::munmap(self.start.as_ptr().cast(), self.len) };
+        }
+    }
+}
+
+impl std::ops::Deref for Pixels {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        #[cfg(unix)]
+        // SAFETY: `len` bytes mapped readable and writable, or none.
+        return unsafe { std::slice::from_raw_parts(self.start.as_ptr(), self.len) };
+        #[cfg(not(unix))]
+        return &self.bytes;
+    }
+}
+
+impl std::ops::DerefMut for Pixels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        #[cfg(unix)]
+        // SAFETY: as in `deref`, and borrowed mutably through `self`.
+        return unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), self.len) };
+        #[cfg(not(unix))]
+        return &mut self.bytes;
+    }
+}
+
+impl AsRef<[u8]> for Pixels {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
 }
 
 /// One line of a document's own table of contents.
@@ -366,10 +469,12 @@ pub trait PageSource: Send + Sync {
     ) -> Result<Rendered, String> {
         let mut drawn = None;
         self.render(index, width, height, view, &mut |bitmap| {
+            let mut bgra = Pixels::zeroed(bitmap.bgra.len());
+            bgra.copy_from_slice(bitmap.bgra);
             drawn = Some(Rendered {
                 width: bitmap.width,
                 height: bitmap.height,
-                bgra: bitmap.bgra.to_vec(),
+                bgra,
                 drew_in: bitmap.drew_in,
             });
         })?;

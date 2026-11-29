@@ -74,6 +74,11 @@ toml = "0.8"
 [dev-dependencies]
 moonowl-core = { path = ".", features = ["harness"] }
 
+# Memory for a page's pixels that is given back when they are dropped. See
+# `render::Pixels`. Already in the tree, under the standard library's users.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 # Vision, for recognising text, and the system's appearance.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

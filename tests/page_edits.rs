@@ -621,6 +621,7 @@ fn drawn(path: &str) -> Vec<Vec<u8>> {
             (document.render_owned(index, 306, 396, moonowl::layout::View::WHOLE))
                 .unwrap()
                 .bgra
+                .to_vec()
         })
         .collect()
 }
