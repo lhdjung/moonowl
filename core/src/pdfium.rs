@@ -1389,11 +1389,11 @@ impl PageSource for Document {
         width: u32,
         height: u32,
         crop: Option<Crop>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Pixels, String> {
         let library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let format = PdfBitmapFormat::Gray;
-        let mut grey = vec![0; bytes_for(width, height, format)];
+        let mut grey = Pixels::zeroed(bytes_for(width, height, format));
         let view = View { rotation: 0, crop };
         // The words recognised go into the page as its own text, so what an
         // annotation or a form field shows over the page is not read.
@@ -1410,13 +1410,14 @@ impl PageSource for Document {
         drop(library);
         // pdfium pads each row to four bytes; the rows are closed up here.
         let (width, stride) = (width as usize, grey.len() / height.max(1) as usize);
-        if stride != width {
-            for row in 1..height as usize {
-                grey.copy_within(row * stride..row * stride + width, row * width);
-            }
+        if stride == width {
+            return Ok(grey);
         }
-        grey.truncate(width * height as usize);
-        Ok(grey)
+        let mut rows = Pixels::zeroed(width * height as usize);
+        for (row, padded) in rows.chunks_exact_mut(width).zip(grey.chunks_exact(stride)) {
+            row.copy_from_slice(&padded[..width]);
+        }
+        Ok(rows)
     }
 }
 

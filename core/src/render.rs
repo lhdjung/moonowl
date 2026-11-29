@@ -503,14 +503,15 @@ pub trait PageSource: Send + Sync {
         width: u32,
         height: u32,
         crop: Option<crate::layout::Crop>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Pixels, String> {
         let view = View { rotation: 0, crop };
         let drawn = self.render_aside(index, width, height, view)?;
-        Ok((drawn.bgra.as_chunks::<4>().0.iter())
-            .map(|[b, g, r, _]| {
-                ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8
-            })
-            .collect())
+        let colour = drawn.bgra.as_chunks::<4>().0;
+        let mut grey = Pixels::zeroed(colour.len());
+        for (grey, [b, g, r, _]) in grey.iter_mut().zip(colour) {
+            *grey = ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8;
+        }
+        Ok(grey)
     }
 
     /// Where the document was opened from.

@@ -350,7 +350,7 @@ struct Job {
     /// order of its parts.
     order: usize,
     part: Crop,
-    grey: Vec<u8>,
+    grey: crate::render::Pixels,
     width: u32,
     height: u32,
     dpi: f64,
@@ -368,9 +368,8 @@ struct Read {
 /// cores, so that the window keeps one, and at most four.
 ///
 /// ponytail: four, because each part waiting or being read is a picture of
-/// up to `MOST_PIXELS` bytes, and macOS keeps a freed block that size. If a
-/// machine with many cores reads scans slowly, raise it and measure the
-/// memory.
+/// up to `MOST_PIXELS` bytes held at once. If a machine with many cores
+/// reads scans slowly, raise it and measure the memory.
 fn engines() -> usize {
     std::thread::available_parallelism()
         .map_or(1, |cores| cores.get().saturating_sub(1))
