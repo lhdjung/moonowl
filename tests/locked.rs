@@ -383,6 +383,13 @@ fn a_copy_with_a_password_opens_only_with_it() {
             Some(moonowl::render::Refusal::Locked)
         );
         let copy = moonowl::render::open_with(&to, Some("sesame")).expect("the password opens it");
+        if let Some(old) = password {
+            assert_eq!(
+                moonowl::render::open_with(&to, Some(old)).err(),
+                Some(moonowl::render::Refusal::Locked),
+                "the old password no longer opens it"
+            );
+        }
         assert_eq!(copy.pages(), document.pages());
         assert_eq!(copy.text_of(0).chars, document.text_of(0).chars, "{from}");
         // AES-256 is Adobe's extension level 8 to PDF 1.7.

@@ -821,6 +821,13 @@ fn a_note_card_follows_its_page() {
             .is_none(),
         "the card is not over the page that took the number"
     );
+    assert!(
+        reader
+            .harness
+            .query(".page[data-page='3'] .note-card.read")
+            .is_some(),
+        "the card is over its note, back on the third page"
+    );
 }
 
 /// **The card of a note goes with the note.** Undo takes a note just
