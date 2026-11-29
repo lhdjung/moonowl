@@ -109,6 +109,9 @@ pub struct Recolorer {
     /// The second pass: the parts of a page painted through a ramp of their
     /// own. See `regions.wgsl`.
     regions: wgpu::ComputePipeline,
+    /// Whether a thread is polling the device for finished uploads. See
+    /// [`Recolorer::free_uploads`].
+    polling: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 thread_local! {
@@ -199,6 +202,7 @@ impl Recolorer {
             device,
             pipeline,
             regions,
+            polling: Default::default(),
         }
     }
 
@@ -323,21 +327,43 @@ impl Recolorer {
         self.free_uploads();
     }
 
-    /// **The page's upload is freed as soon as the GPU has read it.**
+    /// **The page's upload is freed soon after the GPU has read it.**
     /// `write_texture` copies the pixels into a buffer of wgpu's own, as large
     /// as the page, and wgpu frees that buffer only when the device is next
     /// polled after the GPU is done with it. Nothing in the app polls, and a
     /// submission polls only what had finished before it, so a window that
     /// goes still after a page arrives kept the last page's upload: 52MB for a
-    /// page at a maximized window's size. A thread waits for the work and
-    /// polls, so the window's own thread never waits for the GPU.
+    /// page at a maximized window's size.
+    ///
+    /// One thread per device polls until no submission is left in flight. It
+    /// never waits on the GPU through wgpu, since a waiting poll holds the
+    /// device's fence, and the window's next `submit` would wait for it.
+    /// Instead it sleeps and polls without waiting, which holds the fence
+    /// only for a moment.
     fn free_uploads(&self) {
-        let device = self.device.device.clone();
+        use std::sync::atomic::Ordering;
+        if self.polling.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let (device, polling) = (self.device.device.clone(), self.polling.clone());
         std::thread::spawn(move || {
-            let _ = device.poll(wgpu::PollType::Wait {
-                submission_index: None,
-                timeout: Some(std::time::Duration::from_secs(5)),
-            });
+            let empty = || {
+                (device.poll(wgpu::PollType::Poll)).map_or(true, |status| status.is_queue_empty())
+            };
+            // At most five seconds, as long as a GPU could take over a page.
+            for _ in 0..250 {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+                if !empty() {
+                    continue;
+                }
+                polling.store(false, Ordering::Release);
+                // An upload that came after the poll found this thread still
+                // polling and started none of its own, so it is polled for here.
+                if empty() || polling.swap(true, Ordering::AcqRel) {
+                    return;
+                }
+            }
+            polling.store(false, Ordering::Release);
         });
     }
 
