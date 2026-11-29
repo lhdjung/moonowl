@@ -739,16 +739,29 @@ fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<usize, Strin
         .iter()
         .filter(|(at, counted)| *counted && *at != index)
         .count();
-    let annotations = page.annotations_mut();
-    // From the end, so that taking one out moves none still to come.
-    for &(at, _) in doomed.iter().rev() {
+    delete_from_end(
+        page.annotations_mut(),
+        doomed.iter().map(|&(at, _)| at),
+        what,
+    )?;
+    Ok(replies)
+}
+
+/// Takes the annotations at `doomed`, in order, off the page. They go from
+/// the end, so that taking one out moves none still to come.
+fn delete_from_end(
+    annotations: &mut PdfPageAnnotations,
+    doomed: impl DoubleEndedIterator<Item = usize>,
+    what: &str,
+) -> Result<(), String> {
+    for at in doomed.rev() {
         if let Ok(annotation) = annotations.get(at) {
             annotations
                 .delete_annotation(annotation)
                 .map_err(|e| format!("{what} could not be taken out: {e}"))?;
         }
     }
-    Ok(replies)
+    Ok(())
 }
 
 /// Whether a mark's subject is only the name of its kind, as other readers
@@ -1149,15 +1162,8 @@ fn remake(
             append(&mut new, quad)?;
         }
         drop(old);
-        // From the end, so that taking one out moves none still to come.
-        // The new mark is after all of them.
-        for &at in doomed.iter().rev() {
-            if let Ok(annotation) = annotations.get(at) {
-                annotations
-                    .delete_annotation(annotation)
-                    .map_err(|e| format!("the old highlight could not be taken out: {e}"))?;
-            }
-        }
+        // The new mark is after all of them, so it does not move.
+        delete_from_end(annotations, doomed.iter().copied(), "the old highlight")?;
         // A subject that only names the kind, as Acrobat's "Highlight"
         // and "Cross-Out" do, would name the old kind.
         let kept: Vec<(&str, String)> = (kept.into_iter())
@@ -1249,15 +1255,8 @@ pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
                 .map(|index| (index, true))
                 .collect();
             let doomed = with_replies(&page, highlights);
-            let annotations = page.annotations_mut();
-            // From the end, so that taking one out moves none still to come.
-            for (index, _) in doomed.into_iter().rev() {
-                if let Ok(annotation) = annotations.get(index) {
-                    annotations
-                        .delete_annotation(annotation)
-                        .map_err(|e| format!("a highlight could not be taken out: {e}"))?;
-                }
-            }
+            let doomed = doomed.into_iter().map(|(index, _)| index);
+            delete_from_end(page.annotations_mut(), doomed, "a highlight")?;
         }
         Ok(())
     })
@@ -1316,15 +1315,8 @@ pub(crate) fn without_at(
         for mut page in document.pages().iter() {
             let doomed = leaving_out(&page, leaving);
             count += doomed.iter().filter(|(_, counted)| *counted).count();
-            let annotations = page.annotations_mut();
-            // From the end, so that taking one out moves none still to come.
-            for &(index, _) in doomed.iter().rev() {
-                if let Ok(annotation) = annotations.get(index) {
-                    annotations
-                        .delete_annotation(annotation)
-                        .map_err(|e| format!("an annotation could not be taken out: {e}"))?;
-                }
-            }
+            let doomed = doomed.iter().map(|&(index, _)| index);
+            delete_from_end(page.annotations_mut(), doomed, "an annotation")?;
         }
         Ok(())
     })?;
