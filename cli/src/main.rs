@@ -172,13 +172,18 @@ fn main() -> ExitCode {
     }
     // `--json` and `--password-env` go anywhere after the command. `ocr`
     // reads its own options, and takes neither.
-    let ocr = args.first() == Some(&"ocr");
-    let json = !ocr && take_flag(&mut args, "--json");
+    let ocr_first = |args: &[&str]| args.first() == Some(&"ocr");
+    let json = !ocr_first(&args) && take_flag(&mut args, "--json");
     let finish = |done: Result<Out, Failure>| finish(done, json);
-    let password = match ocr {
+    let password = match ocr_first(&args) {
         true => Ok(None),
         false => take_value(&mut args, "--password-env"),
     };
+    // Either option given before `ocr` was taken out above.
+    let ocr = ocr_first(&args);
+    if ocr && (json || matches!(password, Ok(Some(_)))) {
+        return finish(Err(misused("ocr takes neither --json nor --password-env.")));
+    }
     let reads = matches!(
         args.as_slice(),
         ["text" | "search" | "info" | "render", ..] | ["annotations", "list", ..]
@@ -781,17 +786,20 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
     let mut options = true;
     let mut given = args.iter().copied();
     // The word after an option that takes one, which is not another option.
-    fn value<'a>(given: &mut impl Iterator<Item = &'a str>, said: &str) -> Result<&'a str, String> {
+    fn value<'a>(
+        given: &mut impl Iterator<Item = &'a str>,
+        said: &str,
+    ) -> Result<&'a str, Failure> {
         (given.next())
             .filter(|value| !value.starts_with("--"))
-            .ok_or_else(|| said.to_string())
+            .ok_or_else(|| misused(said))
     }
     while let Some(arg) = given.next() {
         match arg {
             path if !options => inputs.extend(pdfs_in(path)?),
             "--" => options = false,
-            "--to" if to.is_some() => return Err("--to is given twice.".into()),
-            "--into" if into.is_some() => return Err("--into is given twice.".into()),
+            "--to" if to.is_some() => return Err(misused("--to is given twice.")),
+            "--into" if into.is_some() => return Err(misused("--into is given twice.")),
             "--to" => to = Some(value(&mut given, "--to needs the name of the copy.")?),
             "--into" => into = Some(value(&mut given, "--into needs a folder.")?),
             "--skip-existing" => skip = true,
@@ -830,10 +838,12 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
         n => format!("Passed over {n} files that are the copies of other files named."),
     };
     if inputs.is_empty() {
-        return Err("Name the files or folders to recognise.".into());
+        return Err(misused("Name the files or folders to recognise."));
     }
     if to.is_some() && (into.is_some() || inputs.len() > 1) {
-        return Err("--to names the copy of one file. For several, use --into FOLDER.".into());
+        return Err(misused(
+            "--to names the copy of one file. For several, use --into FOLDER.",
+        ));
     }
     let jobs: Vec<(String, String)> = (inputs.into_iter())
         .map(|input| {

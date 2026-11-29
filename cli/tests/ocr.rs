@@ -62,7 +62,7 @@ fn several_files_are_recognised_at_once() {
         assert_eq!(pages, 6);
     }
     let again = run();
-    assert!(!again.status.success());
+    assert_eq!(again.status.code(), Some(5));
     assert!(String::from_utf8_lossy(&again.stderr).contains("already exists"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -176,13 +176,14 @@ fn a_folder_and_the_names_of_the_copies() {
     assert!(said.contains("Skipped 4 files"), "{said}");
     assert!(!copies.join("a-searchable-searchable.pdf").exists());
     let again = run(&[scans.to_str().unwrap(), "--into", copies.to_str().unwrap()]);
-    assert!(
-        !again.status.success(),
+    assert_eq!(
+        again.status.code(),
+        Some(5),
         "without it, a copy there is refused"
     );
 
     let two = run(&[scans.to_str().unwrap(), "--to", "x.pdf"]);
-    assert!(!two.status.success());
+    assert_eq!(two.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&two.stderr).contains("--into"));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -204,4 +205,25 @@ fn a_signed_document_is_not_recognised() {
     assert!(!ran.status.success());
     assert!(String::from_utf8_lossy(&ran.stderr).contains("signed"));
     assert!(!dir.join("signed-searchable.pdf").exists());
+}
+
+/// **A command ocr cannot read exits with 2**, as for every other command,
+/// so that an agent fixes the command rather than the document.
+#[test]
+fn a_misused_ocr_exits_with_2() {
+    for args in [
+        &["ocr"][..],
+        &["ocr", "a.pdf", "--to"],
+        &["ocr", "a.pdf", "--to", "x.pdf", "--to", "y.pdf"],
+        &["ocr", "a.pdf", "--into", "x", "--into", "y"],
+        &["ocr", "a.pdf", "--json"],
+        &["--json", "ocr", "a.pdf"],
+    ] {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(args)
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+        assert!(ran.stdout.is_empty() || args[0] == "--json", "{args:?}");
+    }
 }
