@@ -117,6 +117,14 @@ fn failures_have_their_exit_codes() {
         "MOONOWL_TEST_PASSWORD",
     ]);
     assert_eq!(code, 2);
+    // A command that cannot open a locked document does not suggest a
+    // password.
+    let (said, code) = json(&["pages", &locked, "1", "x.pdf"]);
+    assert_eq!(code, 4);
+    assert!(
+        !said["error"].as_str().unwrap().contains("--password-env"),
+        "{said}"
+    );
 
     let missing = std::env::temp_dir().join("moonowl-cli-no-such-file.pdf");
     let (_, code) = json(&["text", &missing.to_string_lossy()]);
@@ -131,4 +139,17 @@ fn failures_have_their_exit_codes() {
     // A page out of range is a failure of the command.
     let document = moonowl_core::fixture::contents_pdf();
     assert_eq!(run(&["text", &document, "13"]).status.code(), Some(1));
+    // A page that is not a number is a mistake in the command.
+    assert_eq!(run(&["text", &document, "abc"]).status.code(), Some(2));
+    // A reader that stops reading ends the command quietly.
+    let mut piped = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(["text", &document])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .unwrap();
+    drop(piped.stdout.take());
+    let piped = piped.wait_with_output().unwrap();
+    assert_eq!(piped.status.code(), Some(0), "{piped:?}");
+    assert!(piped.stderr.is_empty(), "{piped:?}");
 }

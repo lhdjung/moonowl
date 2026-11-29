@@ -52,6 +52,11 @@ moonowl annotations remove in.pdf clean.pdf
 
 ## Exit codes
 
-0 done, 1 failed, 2 not a command in a form moonowl reads, 3 a document
-could not be found or read, 4 a password is needed or wrong, 5 the file to
-be written exists already.
+0 done, 1 failed (also on a page the document does not have), 2 not a
+command in a form moonowl reads (also a page that is not a number), 3 a
+document could not be found or read, 4 a password is needed or wrong, 5 the
+file to be written exists already. A broken pipe, as with `| head`, ends
+the command quietly with 0.
+
+A locked document opens only for `text`, `search`, `info`, `render` and
+`annotations list`.

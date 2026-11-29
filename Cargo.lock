@@ -2816,6 +2816,7 @@ dependencies = [
 name = "moonowl-cli"
 version = "0.1.0"
 dependencies = [
+ "chrono",
  "moonowl-core",
  "serde_json",
 ]

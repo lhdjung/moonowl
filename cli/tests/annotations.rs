@@ -19,6 +19,20 @@ fn notes_are_listed_and_taken_out() {
     assert!(listed.status.success());
     let listed = String::from_utf8(listed.stdout).unwrap();
     assert!(listed.starts_with("p. 1"), "{listed}");
+    // As JSON, a date is one a program reads.
+    let dated = dir.join("dated.pdf").to_string_lossy().into_owned();
+    std::fs::copy(moonowl_core::fixture::prose_pdf(), &dated).unwrap();
+    moonowl_core::markup::add_pinned(&dated, 1, (100.0, 100.0), "Dated.", "").unwrap();
+    let json = run(&["annotations", "list", &dated, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let note = (json["annotations"].as_array().unwrap().iter())
+        .find(|listed| listed["kind"] == "note")
+        .unwrap_or_else(|| panic!("{json}"));
+    let created = note["created"].as_str().unwrap_or_else(|| panic!("{json}"));
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(created).is_ok(),
+        "{created}"
+    );
 
     let out = dir.join("clean.pdf").to_string_lossy().into_owned();
     let removed = run(&["annotations", "remove", "--notes", &notes, &out]);

@@ -16,8 +16,9 @@ moonowl-core = { path = "../core" }
 # What `--json` prints. The core already uses it, so it costs the binary
 # nothing.
 serde_json = "1"
+# The dates `--json` prints, in RFC 3339. The core already uses it.
+chrono = "0.4"
 
 [dev-dependencies]
 # The reader's test documents, for the tests.
 moonowl-core = { path = "../core", features = ["harness"] }
-serde_json = "1"

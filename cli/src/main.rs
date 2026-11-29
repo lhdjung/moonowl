@@ -73,11 +73,15 @@ No command writes over an existing file.
 Exit codes:
   0  The command did what it was asked. A search that finds nothing has
      still done that.
-  1  The command failed, for example on a damaged file.
-  2  The command was not given in a form this tool reads.
+  1  The command failed, for example on a damaged file or on a page the
+     document does not have.
+  2  The command was not given in a form this tool reads, for example with
+     a page that is not a number.
   3  A document could not be found or read.
   4  A document needs a password, or the password is wrong.
-  5  The file to be written exists already.";
+  5  The file to be written exists already.
+When ocr recognises several files and they fail in different ways, the
+code is 1.";
 
 /// What a command has to say: a sentence, or data that `--json` prints as
 /// it is and that is otherwise printed as `text`.
@@ -88,7 +92,7 @@ enum Out {
 
 /// Why a command failed, and the exit code that says what kind of failure
 /// it was. See the exit codes in [`USAGE`].
-#[derive(Debug)]
+#[derive(Debug, PartialEq)]
 struct Failure {
     code: u8,
     said: String,
@@ -134,6 +138,10 @@ fn new_file(out: &str) -> Result<(), Failure> {
 /// The password `--password-env` named, read once in `main`.
 static PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
+/// Whether the command can open a locked document, which only the
+/// commands that read one can.
+static TAKES_PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// The agents' instructions that `moonowl skill` prints.
 const SKILL: &str = include_str!("../SKILL.md");
 
@@ -159,7 +167,7 @@ fn main() -> ExitCode {
     }
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     if matches!(args.as_slice(), ["--help" | "-h" | "help"]) {
-        println!("{USAGE}");
+        put(&format!("{USAGE}\n"));
         return ExitCode::SUCCESS;
     }
     // `--json` and `--password-env` go anywhere after the command. `ocr`
@@ -171,13 +179,14 @@ fn main() -> ExitCode {
         true => Ok(None),
         false => take_value(&mut args, "--password-env"),
     };
+    let reads = matches!(
+        args.as_slice(),
+        ["text" | "search" | "info" | "render", ..] | ["annotations", "list", ..]
+    );
+    TAKES_PASSWORD.store(reads, std::sync::atomic::Ordering::Relaxed);
     match password {
         Ok(None) => {}
         Ok(Some(name)) => {
-            let reads = matches!(
-                args.as_slice(),
-                ["text" | "search" | "info" | "render", ..] | ["annotations", "list", ..]
-            );
             if !reads {
                 return finish(Err(misused(
                     "--password-env is an option of text, search, info, render and annotations list.",
@@ -269,16 +278,16 @@ fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
     match (done, json) {
         (Ok(Out::Said(said)), false) | (Ok(Out::Data { text: said, .. }), false) => {
             if !said.is_empty() {
-                println!("{said}");
+                put(&format!("{said}\n"));
             }
             ExitCode::SUCCESS
         }
         (Ok(Out::Said(said)), true) => {
-            println!("{}", json!({ "said": said }));
+            put(&format!("{}\n", json!({ "said": said })));
             ExitCode::SUCCESS
         }
         (Ok(Out::Data { json, .. }), true) => {
-            println!("{json}");
+            put(&format!("{json}\n"));
             ExitCode::SUCCESS
         }
         (Err(Failure { code, said }), true) => {
@@ -286,7 +295,7 @@ fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
                 true => "This is not a command moonowl knows. Run moonowl --help.".to_string(),
                 false => said,
             };
-            println!("{}", json!({ "error": said, "code": code }));
+            put(&format!("{}\n", json!({ "error": said, "code": code })));
             ExitCode::from(code)
         }
         (Err(Failure { code, said }), false) => {
@@ -302,6 +311,20 @@ fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
             eprintln!("{}", lines.join("\n\n"));
             ExitCode::from(code)
         }
+    }
+}
+
+/// Writes `text` to standard output. When whatever reads it has stopped,
+/// as `head` does, the tool stops too, quietly: `println!` would panic.
+fn put(text: &str) {
+    use std::io::Write;
+    let mut out = std::io::stdout().lock();
+    if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
+        let code = match e.kind() {
+            std::io::ErrorKind::BrokenPipe => 0,
+            _ => FAILED.into(),
+        };
+        std::process::exit(code);
     }
 }
 
@@ -341,9 +364,13 @@ fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
             code: LOCKED,
             said: match password {
                 Some(_) => format!("{path}: That password does not open this document."),
-                None => {
+                None if TAKES_PASSWORD.load(std::sync::atomic::Ordering::Relaxed) => {
                     format!("{path}: This document needs a password. Give it with --password-env.")
                 }
+                None => format!(
+                    "{path}: This document needs a password, and this command cannot open a \
+                     locked document. Only text, search, info, render and annotations list can."
+                ),
             },
         },
         render::Refusal::Said(said) => Failure {
@@ -351,6 +378,11 @@ fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
             said: format!("{path}: {said}"),
         },
     })
+}
+
+/// A date as a program reads it, as the reader's JSON export writes it.
+fn rfc3339(made: Option<chrono::DateTime<chrono::FixedOffset>>) -> Option<String> {
+    made.map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
 }
 
 /// How `page` is named in the document: its label where it has labels, or
@@ -542,13 +574,16 @@ fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
 
 /// Pages as a reader types them: "3", "1-4", "10-" (to the end), joined by
 /// commas, numbered from 1. Answers the page numbers in the order given.
-fn page_list(wanted: &str, count: usize) -> Result<Vec<usize>, String> {
-    let number = |text: &str| -> Result<usize, String> {
+fn page_list(wanted: &str, count: usize) -> Result<Vec<usize>, Failure> {
+    // A page that is not a number is a mistake in the command, and a page
+    // the document does not have is a failure of it.
+    let number = |text: &str| -> Result<usize, Failure> {
         match text.trim().parse::<usize>() {
             Ok(page) if (1..=count).contains(&page) => Ok(page),
-            _ => Err(format!(
-                "\"{text}\" is not a page of this document, which has {count}."
-            )),
+            Ok(_) => {
+                Err(format!("\"{text}\" is not a page of this document, which has {count}.").into())
+            }
+            Err(_) => Err(misused(format!("\"{text}\" is not a page number."))),
         }
     };
     let mut pages = Vec::new();
@@ -562,7 +597,7 @@ fn page_list(wanted: &str, count: usize) -> Result<Vec<usize>, String> {
                     number(last)?
                 };
                 if first > last {
-                    return Err(format!("\"{part}\" runs backwards."));
+                    return Err(misused(format!("\"{part}\" runs backwards.")));
                 }
                 pages.extend(first..=last);
             }
@@ -655,9 +690,10 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
             block += &format!("\n{}", mark.note);
         }
         out.push(block);
+        // The same fields as the reader's own JSON export.
         listed.push(json!({
-            "kind": "highlight", "page": mark.page, "label": page, "colour": mark.color,
-            "made": made, "words": quote, "comment": mark.note,
+            "kind": "highlight", "page": mark.page, "label": page, "color": mark.color,
+            "created": rfc3339(mark.made), "quote": quote, "comment": mark.note,
         }));
     }
     for index in 0..document.pages() {
@@ -675,8 +711,8 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
                 .collect();
             out.push(format!("{}\n{}", cite.join(" · "), note.text));
             listed.push(json!({
-                "kind": "note", "page": index + 1, "label": page, "by": note.by,
-                "when": note.when, "text": note.text,
+                "kind": "note", "page": index + 1, "label": page, "author": note.by,
+                "created": rfc3339(note.made), "text": note.text,
             }));
         }
     }
@@ -930,7 +966,7 @@ const ALONE: &str = "--one-of-several";
 /// than threads, because pdfium answers one call at a time in each
 /// process. What each copy says is passed on as it finishes.
 fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
-    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     // On Linux the copies are started through /proc/self/exe, which still
     // names this program after an install replaces its file during a long
     // run. The name the file had would then be "moonowl (deleted)".
@@ -941,7 +977,9 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
     let at_once = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get())
         .clamp(1, 4);
-    let (next, failed) = (AtomicUsize::new(0), AtomicBool::new(false));
+    // The exit code of each copy that failed.
+    let (next, failed) = (AtomicUsize::new(0), std::sync::Mutex::new(Vec::new()));
+    let fail = |code: u8| failed.lock().unwrap_or_else(|e| e.into_inner()).push(code);
     std::thread::scope(|scope| {
         for _ in 0..at_once.min(jobs.len()) {
             scope.spawn(|| {
@@ -955,35 +993,44 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
                         .output();
                     match ran {
                         Ok(ran) => {
-                            print!("{}", String::from_utf8_lossy(&ran.stdout));
+                            put(&String::from_utf8_lossy(&ran.stdout));
                             eprint!("{}", String::from_utf8_lossy(&ran.stderr));
                             if !ran.status.success() {
-                                failed.store(true, Ordering::Relaxed);
+                                let code = ran.status.code().and_then(|c| u8::try_from(c).ok());
+                                fail(code.filter(|&c| c != 0).unwrap_or(FAILED));
                             }
                         }
                         Err(e) => {
                             eprintln!("moonowl: {input}: {e}");
-                            failed.store(true, Ordering::Relaxed);
+                            fail(FAILED);
                         }
                     }
                 }
             });
         }
     });
-    match failed.load(Ordering::Relaxed) {
-        true => Err("Some files were not recognised.".into()),
-        false => Ok(String::new()),
+    // Failures of one kind keep its exit code, and mixed ones are 1.
+    let failed = failed.into_inner().unwrap_or_else(|e| e.into_inner());
+    match failed.first() {
+        None => Ok(String::new()),
+        Some(&code) => Err(Failure {
+            code: match failed.iter().all(|&c| c == code) {
+                true => code,
+                false => FAILED,
+            },
+            said: "Some files were not recognised.".into(),
+        }),
     }
 }
 
 fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Failure> {
-    let number = |text: &str, what: &str| -> Result<f64, String> {
-        text.parse::<f64>()
-            .map_err(|_| format!("\"{text}\" is not a number for {what}."))
+    let number = |text: &str, what: &str| -> Result<f64, Failure> {
+        (text.parse::<f64>())
+            .map_err(|_| misused(format!("\"{text}\" is not a number for {what}.")))
     };
     let page = number(page, "the page")? as usize;
     if page == 0 {
-        return Err("Pages are numbered from 1.".into());
+        return Err(misused("Pages are numbered from 1."));
     }
     let (file, line) = synctex::line_at(pdf, page, number(x, "x")?, number(y, "y")?)?;
     Ok(format!("{}:{line}", file.display()))
@@ -992,7 +1039,7 @@ fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Fa
 fn synctex_forward(pdf: &str, tex: &str, line: &str) -> Result<String, Failure> {
     let line: u32 = line
         .parse()
-        .map_err(|_| format!("\"{line}\" is not a line number."))?;
+        .map_err(|_| misused(format!("\"{line}\" is not a line number.")))?;
     match synctex::place_of(pdf, tex, line)? {
         Some((page, x, y)) => Ok(format!("page {page} at {x:.1} {y:.1}")),
         None => Err(format!("Line {line} of {tex} made nothing in {pdf}.").into()),
