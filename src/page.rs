@@ -1511,7 +1511,10 @@ impl Widget for PageWidget {
         ) else {
             return scene;
         };
-        stats::PAGE_SHOWN.store(true, Ordering::Relaxed);
+        // A page of the document, and not a thumbnail or a link's preview.
+        if !self.plain {
+            stats::PAGE_SHOWN.store(true, Ordering::Relaxed);
+        }
         scene.fill(
             Fill::NonZero,
             placing,
