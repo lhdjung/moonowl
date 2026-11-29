@@ -599,7 +599,7 @@ impl Viewer {
             page,
             note: note.clone(),
         };
-        self.write_pinned(kept, String::new());
+        self.write_pinned(kept, String::new(), false);
     }
 
     /// Puts the comment field away, and with it the words a write refused
@@ -660,8 +660,10 @@ impl Viewer {
 
     /// A sticky note written into the document: a new one with `text`, or a
     /// kept one changed to say it, or taken out when `text` is empty. Words
-    /// whose write is refused are put back into the card.
-    fn write_pinned(&mut self, pinning: Pinning, text: String) {
+    /// whose write is refused are put back into the card. With `emptied`,
+    /// the reader took its words out rather than choosing Remove, and is
+    /// told that the note went with them.
+    fn write_pinned(&mut self, pinning: Pinning, text: String, emptied: bool) {
         if self.busy() {
             self.notice = "Still writing to this document. Try again in a moment.".into();
             return;
@@ -705,9 +707,16 @@ impl Viewer {
                             }
                         }
                     }
-                    if replies.load(Ordering::Relaxed) > 0 {
-                        viewer.say_also_removed("Replies also removed.");
-                    }
+                    let replied = replies.load(Ordering::Relaxed) > 0;
+                    let said = match (emptied && words.is_empty(), replied) {
+                        (false, false) => return,
+                        (true, false) => "With its words taken out, the note was removed.",
+                        (false, true) => "Replies also removed.",
+                        (true, true) => {
+                            "With its words taken out, the note and its replies were removed."
+                        }
+                    };
+                    viewer.say_also_removed(said);
                     return;
                 };
                 let for_now = crate::markup::refused_for_now(&refused);
@@ -764,7 +773,7 @@ impl Viewer {
             }
             self.close_comment();
             if writes {
-                self.write_pinned(pinning, note);
+                self.write_pinned(pinning, note, true);
             }
             return true;
         }

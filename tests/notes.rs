@@ -1090,3 +1090,30 @@ fn a_new_note_sits_at_the_click_whatever_the_turn_on_screen() {
         );
     }
 }
+
+/// **A note whose words are all taken out is removed, and the reader is
+/// told so**, with the chord that puts it back.
+#[test]
+fn a_note_emptied_is_removed_and_said() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-emptied", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (300.0, 300.0), "Kept.", "").unwrap();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.click(".note-spot");
+    reader.click(".note-card-edit");
+    reader.press_chord("mod+a");
+    reader.press("Backspace");
+    assert_eq!(reader.field(".note-card-field"), "");
+    reader.click(".note-card-done");
+    reader.settle();
+    assert!(notes_in(&path).is_empty());
+    let notice = reader.state().notice;
+    assert!(
+        notice.starts_with("With its words taken out, the note was removed.\nPress "),
+        "{notice}"
+    );
+}
