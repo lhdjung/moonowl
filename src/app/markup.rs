@@ -508,6 +508,12 @@ impl Viewer {
         else {
             return false;
         };
+        // Words typed into a comment or a note are written before the
+        // popover takes the field's place. While a write is under way they
+        // are owed, and the field stays.
+        if !self.save_comment() {
+            return false;
+        }
         self.menu = None;
         self.mark_open = None;
         self.close_comment();
@@ -590,9 +596,12 @@ impl Viewer {
     /// Puts the comment field away, and with it the words a write refused
     /// for good, which belong to that field alone. Left behind, they would
     /// keep the same words typed into another field from being written.
+    /// The sticky note the field was for goes too: if it stayed, the next
+    /// comment on a highlight would be written as that note.
     pub(super) fn close_comment(&mut self) {
         self.commenting = None;
         self.refused_comment = None;
+        self.pinning = None;
     }
 
     /// Says what was taken out along with a mark or a note, and the chord
@@ -709,7 +718,6 @@ impl Viewer {
         };
         if self.refused_comment.take().as_ref() == Some(typed) {
             self.close_comment();
-            self.pinning = None;
             self.mark_open = None;
             return true;
         }
@@ -725,7 +733,6 @@ impl Viewer {
                 return false;
             }
             self.close_comment();
-            self.pinning = None;
             if writes {
                 self.write_pinned(pinning, note);
             }

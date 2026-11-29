@@ -344,6 +344,26 @@ fn a_note_is_pinned_from_a_right_click() {
     assert_eq!(notes_in(&path).len(), 1, "undo puts it back");
 }
 
+/// **⌘⇧H keeps the words of a note being written.** The colour popover
+/// takes the card's place, and the note is written first.
+#[test]
+fn a_note_being_written_is_kept_when_the_popover_comes_up() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-popover", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.press_chord("mod+a");
+    reader.right_click_on_page(1, (0.5, 0.9));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Not to be lost.");
+    reader.press_chord("mod+shift+h");
+    reader.settle();
+    assert_eq!(notes_in(&path), [("Not to be lost.".to_string(), true)]);
+}
+
 /// **A card open over a note changes that note**, even when the notes
 /// before it have gone and its place among the page's annotations has
 /// moved.

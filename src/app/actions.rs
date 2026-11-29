@@ -304,7 +304,11 @@ pub(super) fn perform(
         // and a keystroke that made one silently would be a keystroke nobody
         // could undo.
         Action::Markup => {
-            if !viewer.write().open_markup() {
+            // With a selection, the popover stays down only while a comment's
+            // words wait for a write to land, which needs no notice.
+            if !viewer.write().open_markup()
+                && viewer.read().selection.is_none_or(|sweep| sweep.is_empty())
+            {
                 let held = viewer.read();
                 let nothing = held.text_on(held.page()).is_empty();
                 drop(held);
