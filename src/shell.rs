@@ -356,6 +356,9 @@ pub struct Shell {
     /// window rather than once per frame, because the query below walks the document
     /// and a scroll is the one path in this app that must not grow work.
     painted: std::collections::HashSet<WindowId>,
+    /// The windows whose renderer this shell made ready itself, so the
+    /// `ResumeReady` that follows is dropped. See [`Shell::finish_resume`].
+    ready_early: std::collections::HashSet<WindowId>,
     /// The interface scale each window asked for. **Blitz zooms the viewport
     /// on ⌃/⌘ with =, − and 0 by itself**, which here are the document's
     /// zoom keys; after every key the window is put back at this.
@@ -441,6 +444,7 @@ impl Shell {
             focus: None,
             seen: None,
             painted: std::collections::HashSet::new(),
+            ready_early: std::collections::HashSet::new(),
             ui_scales: std::collections::HashMap::new(),
             pressed_from: None,
             appkit_moved: None,
@@ -685,6 +689,22 @@ impl Shell {
         }
     }
 
+    /// **A window's renderer is made ready as soon as it is resumed.** On
+    /// the desktop the renderer makes its device before `resume` returns, and
+    /// then sends `ResumeReady` through the proxy. But while macOS animates a
+    /// window being maximized, which takes about 300ms, it does not deliver
+    /// what the proxy sends, so the window would draw nothing until the
+    /// animation ended. So the shell completes the resume itself, and drops
+    /// the `ResumeReady` that arrives later, since completing twice would
+    /// register the page widgets' textures twice.
+    fn finish_resume(&mut self, id: WindowId) {
+        if let Some(view) = self.inner.windows.get_mut(&id) {
+            if view.complete_resume() {
+                self.ready_early.insert(id);
+            }
+        }
+    }
+
     fn open(&mut self, event_loop: &dyn ActiveEventLoop, spec: WindowSpec) {
         // Which window a tab is joining, asked before this one is made.
         #[cfg(target_os = "macos")]
@@ -884,14 +904,15 @@ impl Shell {
             crate::tabs::tab_onto(front.as_ref(), view.window.as_ref());
         }
         if self.started {
-            // A window made after the first `can_create_surfaces` has to be
-            // resumed here; the renderer answers with `ResumeReady`, which
-            // `BlitzApplication` turns into `complete_resume` once the view is
-            // in its map — which is why the insert above happens either way.
+            // A window made after the first `can_create_surfaces` is resumed
+            // here, and made ready at once (see `finish_resume`). Both need
+            // the view in the map, which is why the insert above happens
+            // either way.
             if let Some(view) = self.inner.windows.get_mut(&id) {
                 view.resume();
                 view.request_redraw();
             }
+            self.finish_resume(id);
         }
     }
 }
@@ -1380,6 +1401,10 @@ impl ApplicationHandler for Shell {
             }
             self.inner.can_create_surfaces(event_loop);
             self.started = true;
+            let ids: Vec<WindowId> = self.inner.windows.keys().copied().collect();
+            for id in ids {
+                self.finish_resume(id);
+            }
         }
     }
 
@@ -1615,6 +1640,11 @@ impl ApplicationHandler for Shell {
                     }
                     self.inner.windows.clear();
                     event_loop.exit();
+                    continue;
+                }
+            }
+            if let BlitzShellEvent::ResumeReady { window_id } = event {
+                if self.ready_early.remove(&window_id) {
                     continue;
                 }
             }

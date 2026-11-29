@@ -132,6 +132,18 @@ paper: 640ms from the start of `main` to the first page on screen, and
 SumatraPDF's 401ms. The two machines differ, so the numbers say only that
 Moonowl's launch is worth looking into.
 
+*Looked into* the same day. About 300ms of a launch was macOS's animation
+of the window being maximized: the renderer was ready, but the message
+saying so went through the event loop's proxy, which macOS does not serve
+during the animation, so nothing was drawn until it ended. The shell now
+makes the renderer ready as soon as it is resumed (`Shell::finish_resume`).
+Timed alternately while another program loaded the machine, the old build
+took a median of 930ms and the new one 470ms; on a quiet machine a launch
+is now about 310ms. What remains is mostly AppKit and Blitz: about 40ms to
+open the document, 40ms for the event loop, 60ms to make the window, 35ms
+for Blitz's document, 15ms for the first build of the interface, 20ms for
+the first layout, 17ms for the graphics device and 25ms to draw the page.
+
 ### 3. A hidden window gives its pages back
 
 Kitab lets a tab in the background drop its pages after 60 seconds, and

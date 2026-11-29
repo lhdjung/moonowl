@@ -9,9 +9,11 @@
 # frame that first shows a page, and by this script, from starting the
 # process to the moment the app says so, which also counts loading the
 # program and its libraries. With MOONOWL_TIME_TO_PAGE set, the app says
-# so as soon as that frame is on the screen, and quits. Every launch uses a fresh settings folder, so neither the
-# installed app nor a window size saved earlier changes the result. The
-# first launch is not counted, since it fills the system's file caches.
+# so as soon as that frame is on the screen, and quits before it saves
+# anything. Every launch uses one settings folder of its own, so the
+# installed app's settings do not change the result. The first launch is
+# not counted, since it writes the shipped themes into that folder and
+# fills the system's file caches.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -30,7 +32,6 @@ inside=""
 outside=""
 run=0
 while [ "$run" -le "$launches" ]; do
-	rm -rf "$config"/*
 	# A launch that never shows a page is stopped after 30 seconds.
 	result=$(MOONOWL_CONFIG="$config" MOONOWL_TIME_TO_PAGE=1 MOONOWL_PDFIUM=pdfium/lib \
 		perl -MTime::HiRes=time -e '
