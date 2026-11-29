@@ -1,5 +1,10 @@
 # Kitab: what Moonowl might take from it
 
+**Status, 29 November 2026.** Items 1 to 3 below are built: the reading
+commands in `moonowl-cli` with `--json`, exit codes and `cli/SKILL.md`;
+`scripts/time-to-page.sh`; and `Viewer::hide`. The command palette is
+not, for the reasons under "Not worth taking".
+
 Asked on 29 November 2026: Kitab is a new reader. What does it do well, and
 what could Moonowl usefully take from it?
 
@@ -121,6 +126,12 @@ runs it a dozen times on a fixture and prints the median. That is enough
 to notice a slower launch. Comparing against Preview or Skim from outside
 needs screen capture, and can wait until someone asks how Moonowl compares.
 
+*Measured* on 29 November 2026, on an Apple silicon Mac with a 17-page
+paper: 640ms from the start of `main` to the first page on screen, and
+652ms from starting the process. Kitab reports 253ms on Windows against
+SumatraPDF's 401ms. The two machines differ, so the numbers say only that
+Moonowl's launch is worth looking into.
+
 ### 3. A hidden window gives its pages back
 
 Kitab lets a tab in the background drop its pages after 60 seconds, and
@@ -128,33 +139,28 @@ drops its MuPDF document too. In Moonowl, a window that sits in a tab
 behind another, or is minimised, keeps its mounted pages and their
 textures for as long as it lives.
 
-Measure first: with `stats.rs`, open five documents as tabs and see what
-the hidden ones hold. If each holds tens of megabytes, unmount the pages of
-a window that has been occluded for a minute, and mount them again when it
-is shown. The page spaces stay, so the scroll position does not move. If
-the hidden windows hold little, there is nothing to do.
+*Measured* on 29 November 2026: one window with a paper open costs 257MB,
+and five cost 785MB, so each window beyond the first costs about 130MB.
+Most of that is graphics memory. The page textures alone were about 60MB
+per window, with one page mounted: a page at a maximised window's size on
+a Retina screen, kept as the page and its recoloured copy. The rest is the
+window's own graphics device and surfaces, which a hidden window still
+needs.
 
-### 4. A command palette, perhaps
-
-Kitab's ⌘K palette finds commands, open tabs, recent files and headings
-by typing a few letters, and shows each command's shortcut. It is a small
-window that appears only when asked for, so it adds nothing to the screen
-otherwise. Moonowl's keymap already names every action and its chords, and
-the Keyboard page is drawn from it, so the palette's list exists.
-
-This is the least certain of the four. It helps people who use the
-keyboard, and Moonowl's menus already put every action under a label. It
-is worth building only if the menus become hard to search.
+So a window that cannot be seen for a minute now mounts no pages, and
+mounts them again when it is shown (`Viewer::hide`, `emit::HIDDEN_FOR`).
+Hiding the app took a window from 280MB to 206MB.
 
 ## Worth knowing for later
 
-- **Signing with a certificate is smaller than `signing-assessment.md`
-  expects.** Kitab signs with a `.pfx` or `.p12` file and checks the
-  signatures in a document when it opens, in about 1,400 lines of pure
-  Rust over the RustCrypto crates (`cms`, `x509-cert`, `rsa`, `p256`,
-  `p384`, `p12-keystore`), with no network access and a trust store the
-  reader fills by hand. Those crates are MIT or Apache-2.0. If certificate
-  signing is ever taken up, that is the stack to start from, though its
+- **Signing with a certificate may be smaller than
+  `signing-assessment.md` expects.** Kitab signs with a `.pfx` or `.p12`
+  file and checks the signatures in a document when it opens, in about
+  1,400 lines of Rust. Its code is AGPL and cannot come into Moonowl. The
+  crates it is built on can: the RustCrypto crates `cms`, `x509-cert`,
+  `rsa`, `p256`, `p384` and `p12-keystore` are MIT or Apache-2.0. If
+  certificate signing is ever taken up, Moonowl would write its own code
+  on those crates, and Kitab's size is a rough guide to the work. Their
   cost to the binary would need measuring.
 - **Read aloud.** Kitab reads with the system's voices, marks the word
   being read and scrolls with it. It is already under "Next" in
@@ -170,6 +176,12 @@ is worth building only if the menus become hard to search.
 
 ## Not worth taking
 
+- **A command palette.** Kitab's ⌘K palette finds commands, open tabs,
+  recent files and headings by typing a few letters. Moonowl's keymap
+  already lists every action, so it would be cheap. But Moonowl's toolbar
+  and menus already show every action with a label, and a palette would be
+  a second way to do the same thing. It is worth building only if the menus
+  become hard to search.
 - **A quick blurred render before the sharp one.** Kitab draws a page at
   low resolution first, so something appears sooner. With pdfium's single
   lock, the blurred pass would delay the sharp render of the next page by
