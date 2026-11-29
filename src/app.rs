@@ -4903,8 +4903,24 @@ impl Viewer {
         self.note_open = Some((page, note));
     }
 
+    /// The note whose card is open, while the note is still on its page as
+    /// it was: the file may have been read again since, by an undo or a
+    /// recompile, and the note gone from it.
+    pub fn shown_note(&self) -> Option<&(usize, crate::render::Note)> {
+        self.note_open.as_ref().filter(|(page, note)| {
+            let Some(index) = page.checked_sub(1) else {
+                return false;
+            };
+            (self.notes_on(index).iter()).any(|now| now.rect == note.rect && now.text == note.text)
+        })
+    }
+
+    /// Puts the note's card away, and answers whether it was shown, so that
+    /// Escape is not spent on a card nobody could see.
     pub fn close_note(&mut self) -> bool {
-        self.note_open.take().is_some()
+        let shown = self.shown_note().is_some();
+        self.note_open = None;
+        shown
     }
 
     /// What has been typed into the password field so far.
@@ -8154,15 +8170,8 @@ pub fn Reader(
                 notes: held.note_areas(index + 1),
                 underlined: Vec::new(),
                 opened: held
-                    .note_open
-                    .as_ref()
+                    .shown_note()
                     .filter(|(page, _)| *page == index + 1)
-                    // Only while the note is still on the page as it was,
-                    // since the file may have been read again since.
-                    .filter(|(_, note)| {
-                        (held.notes_on(index).iter())
-                            .any(|now| now.rect == note.rect && now.text == note.text)
-                    })
                     .map(|(_, note)| (held.layout.place_on(index, note.rect), note.clone())),
                 pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),

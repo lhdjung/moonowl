@@ -814,6 +814,12 @@ fn a_note_card_goes_with_its_note() {
     reader.settle();
     assert!(notes_in(&path).is_empty());
     assert!(reader.harness.query(".note-card").is_none());
+    // Escape is not spent on the card nobody can see: the first one puts
+    // the selection away.
+    reader.press_chord("mod+a");
+    assert!(reader.harness.query(".selected").is_some());
+    reader.press("Escape");
+    assert!(reader.harness.query(".selected").is_none());
 }
 
 /// **A highlight taken out says how many replies went with it**, so that
