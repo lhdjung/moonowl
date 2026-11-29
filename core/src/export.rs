@@ -216,11 +216,7 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
 /// would say it was changed. If lopdf cannot read the copy, they stay in,
 /// as they do when a highlight is written. A copy too large for lopdf to
 /// read in this process is refused, as a smaller copy is.
-pub(crate) fn without_rights(
-    bytes: Vec<u8>,
-    lopdf: crate::objects::Lopdf,
-    name: &str,
-) -> Result<Vec<u8>, String> {
+pub(crate) fn without_rights(bytes: Vec<u8>, limit: usize, name: &str) -> Result<Vec<u8>, String> {
     if !crate::markup::usage_rights(&bytes) {
         return Ok(bytes);
     }
@@ -228,7 +224,7 @@ pub(crate) fn without_rights(
         unrights: true,
         ..Default::default()
     };
-    match lopdf.rework(bytes, &work) {
+    match crate::objects::rework_within(bytes, &work, limit) {
         Ok((written, _)) => Ok(written),
         Err(refused) if refused.why == crate::objects::Why::TooLarge => {
             Err(format!("{name} is too large to be unlocked here."))
@@ -292,18 +288,19 @@ pub struct Copied {
 /// saves. Where there is no other process, the copy is made here.
 pub fn write_copy(from: &str, to: &str, copy: &Copy, new: bool) -> Result<Option<Copied>, String> {
     crate::objects::copy(from, to, copy, new)
-        .unwrap_or_else(|| copy_here(from, to, copy, new, crate::objects::Lopdf::Apart))
+        .unwrap_or_else(|| copy_here(from, to, copy, new, crate::objects::LIMIT))
 }
 
-/// [`write_copy`], made in this process, with `lopdf` for lopdf's part.
+/// [`write_copy`], made in this process, with lopdf's part on at most
+/// `limit` bytes (see [`crate::objects::rework_within`]).
 pub(crate) fn copy_here(
     from: &str,
     to: &str,
     copy: &Copy,
     new: bool,
-    lopdf: crate::objects::Lopdf,
+    limit: usize,
 ) -> Result<Option<Copied>, String> {
-    let Some((bytes, left_out)) = copy_bytes(from, copy, lopdf)? else {
+    let Some((bytes, left_out)) = copy_bytes(from, copy, limit)? else {
         return Ok(None);
     };
     let to = std::path::Path::new(to);
@@ -320,17 +317,13 @@ pub(crate) fn copy_here(
 
 /// The bytes of [`copy_here`]'s copy, and how many annotations it left
 /// out, or `None` when there is nothing to write.
-fn copy_bytes(
-    from: &str,
-    copy: &Copy,
-    lopdf: crate::objects::Lopdf,
-) -> Result<Option<(Vec<u8>, usize)>, String> {
+fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, usize)>, String> {
     let name = crate::store::file_name(from);
     let read = || crate::markup::whole_document(from);
     match copy {
         Copy::Unlocked(opened) => {
             let saved = unlocked_bytes(from, opened.as_deref())?;
-            Ok(Some((without_rights(saved, lopdf, &name)?, 0)))
+            Ok(Some((without_rights(saved, limit, &name)?, 0)))
         }
         Copy::Protected {
             encrypted,
@@ -345,12 +338,15 @@ fn copy_bytes(
                 true => unlocked_bytes(from, opened.as_deref())?,
                 false => read()?,
             };
-            let made = lopdf.encrypt(&bytes, password).map_err(|why| match why {
-                crate::objects::Why::TooLarge => {
-                    format!("{name} is too large to be given a password here.")
-                }
-                _ => "The copy with a password could not be made.".to_string(),
-            })?;
+            let made =
+                crate::objects::encrypt_within(&bytes, password, limit).map_err(
+                    |why| match why {
+                        crate::objects::Why::TooLarge => {
+                            format!("{name} is too large to be given a password here.")
+                        }
+                        _ => "The copy with a password could not be made.".to_string(),
+                    },
+                )?;
             drop(bytes);
             // Opened with the password before it is written, to make sure
             // it can be.
@@ -379,7 +375,7 @@ fn copy_bytes(
                 unrights: true,
                 ..Default::default()
             };
-            match lopdf.rework(bytes, &work) {
+            match crate::objects::rework_within(bytes, &work, limit) {
                 Ok((made, _)) if made.len() < was => Ok(Some((made, 0))),
                 Ok(_) => Ok(None),
                 // lopdf refuses a document it cannot read and one it could
@@ -396,7 +392,7 @@ fn copy_bytes(
                 },
             }
         }
-        Copy::Clean(leaving) => crate::markup::without_at(from, *leaving, lopdf),
+        Copy::Clean(leaving) => crate::markup::without_at(from, *leaving, limit),
     }
 }
 

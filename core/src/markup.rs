@@ -1302,12 +1302,13 @@ pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result
 }
 
 /// The bytes of [`copy_without`]'s copy, and how many annotations it left
-/// out, made in this process with `lopdf` for lopdf's part. `None` when
-/// there are none to leave out.
+/// out, made in this process, with lopdf's part on at most `limit` bytes
+/// (see [`crate::objects::rework_within`]). `None` when there are none to
+/// leave out.
 pub(crate) fn without_at(
     from: &str,
     leaving: Leaving,
-    lopdf: crate::objects::Lopdf,
+    limit: usize,
 ) -> Result<Option<(Vec<u8>, usize)>, String> {
     let bytes = whole_document(from)?;
     let mut count = 0;
@@ -1342,7 +1343,7 @@ pub(crate) fn without_at(
         unrights: usage_rights(&bytes),
         ..Default::default()
     };
-    match lopdf.rework(bytes, &work) {
+    match crate::objects::rework_within(bytes, &work, limit) {
         Ok((bytes, done)) => Ok(Some((bytes, count + done.replies))),
         Err(refused) => Err(match refused.why {
             crate::objects::Why::TooLarge => CLEAN_TOO_LARGE.into(),

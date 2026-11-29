@@ -896,7 +896,7 @@ pub fn serve() -> std::io::Result<()> {
             to,
             copy,
             new,
-        } => match crate::export::copy_here(&from, &to, &copy, new, Lopdf::Here) {
+        } => match crate::export::copy_here(&from, &to, &copy, new, usize::MAX) {
             Ok(copied) => (Answer::Copied(copied), Vec::new()),
             Err(why) => (Answer::Unwritten(why), Vec::new()),
         },
@@ -1125,36 +1125,29 @@ pub fn copy(
     })
 }
 
-/// Where lopdf works on a copy that [`crate::export::copy_here`] makes.
-#[derive(Clone, Copy)]
-pub(crate) enum Lopdf {
-    /// In this process, with no limit, since this is the other process.
-    Here,
-    /// In the other process where there is one, through [`rework`]. A
-    /// copy with a password is encrypted here, up to [`LIMIT`], since a
-    /// copy goes to the other process whole where there is one.
-    Apart,
+/// [`rework`] in this process, on a document of at most `limit` bytes, for
+/// a copy that [`crate::export::copy_here`] makes. In the other process
+/// there is no limit; in the app's own, it is [`LIMIT`].
+pub(crate) fn rework_within(
+    bytes: Vec<u8>,
+    work: &Work,
+    limit: usize,
+) -> Result<(Vec<u8>, Done), Refused> {
+    rework_here(bytes, work, limit).map_err(|bytes| Refused {
+        why: match bytes.len() > limit {
+            true => Why::TooLarge,
+            false => Why::Unreadable,
+        },
+        bytes,
+    })
 }
 
-impl Lopdf {
-    pub(crate) fn rework(self, bytes: Vec<u8>, work: &Work) -> Result<(Vec<u8>, Done), Refused> {
-        match self {
-            Lopdf::Here => rework_here(bytes, work, usize::MAX).map_err(|bytes| Refused {
-                bytes,
-                why: Why::Unreadable,
-            }),
-            Lopdf::Apart => rework(bytes, work),
-        }
-    }
-
-    pub(crate) fn encrypt(self, bytes: &[u8], password: &str) -> Result<Vec<u8>, Why> {
-        match self {
-            Lopdf::Here => encrypt_here(bytes, password).ok_or(Why::Unreadable),
-            // The copy itself is made in the other process where there is
-            // one (`copy`), so this is the app's own process.
-            Lopdf::Apart if bytes.len() > LIMIT => Err(Why::TooLarge),
-            Lopdf::Apart => encrypt_here(bytes, password).ok_or(Why::Unreadable),
-        }
+/// A copy of a document of at most `limit` bytes with `password`, made in
+/// this process. See [`rework_within`].
+pub(crate) fn encrypt_within(bytes: &[u8], password: &str, limit: usize) -> Result<Vec<u8>, Why> {
+    match bytes.len() > limit {
+        true => Err(Why::TooLarge),
+        false => encrypt_here(bytes, password).ok_or(Why::Unreadable),
     }
 }
 
