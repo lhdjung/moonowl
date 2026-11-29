@@ -3934,6 +3934,8 @@ impl Viewer {
             (rect.left..=rect.left + rect.width).contains(&x)
                 && (rect.top..=rect.top + rect.height).contains(&y)
         };
+        // What the thread has read already is taken first, as for the text.
+        self.take_annotations(index);
         let kept = self.pictures.borrow().get(&index).cloned();
         let pictures = kept.or_else(|| Some(Rc::new(self.document.try_pictures_of(index)?)))?;
         (pictures.iter().enumerate())
