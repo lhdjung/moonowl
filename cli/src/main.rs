@@ -126,9 +126,9 @@ fn misused(said: impl Into<String>) -> Failure {
 }
 
 /// Refuses `out` if a file is there already, since no command writes over
-/// one.
+/// one. A link counts as a file even when what it names is gone.
 fn new_file(out: &str) -> Result<(), Failure> {
-    match std::path::Path::new(out).exists() {
+    match std::fs::symlink_metadata(out).is_ok() {
         true => Err(Failure {
             code: EXISTS,
             said: format!("{out} already exists."),

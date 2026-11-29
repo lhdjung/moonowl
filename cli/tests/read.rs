@@ -180,3 +180,18 @@ fn info_gives_its_dates_in_rfc_3339() {
         assert!(info["details"].get(words).is_none(), "{info}");
     }
 }
+
+/// **A link at the name to be written is a file there already**, even
+/// when what it names is gone, and is answered with exit code 5.
+#[cfg(unix)]
+#[test]
+fn a_dangling_link_is_a_file_there_already() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-link-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let link = dir.join("page.png");
+    std::os::unix::fs::symlink(dir.join("gone.png"), &link).unwrap();
+    let document = moonowl_core::fixture::contents_pdf();
+    let ran = run(&["render", &document, "1", link.to_str().unwrap()]);
+    assert_eq!(ran.status.code(), Some(5), "{ran:?}");
+}
