@@ -416,10 +416,12 @@ pub fn add_pinned(
 /// The words of sticky note `note` on page `page` made `text`, or the note
 /// taken out, with its popup, when `text` is empty.
 ///
-/// The note is found by its place among the page's annotations and by its
-/// rectangle, since the place moves when an annotation before it comes or
-/// goes, and a card can be open over a note while that happens. A note that
-/// has moved is looked for by its rectangle and its words.
+/// The note is found by its rectangle and its words, nearest its place
+/// among the page's annotations, since the place moves when an annotation
+/// before it comes or goes, and a card can be open over a note while that
+/// happens. The words must match: a reply usually has the rectangle of the
+/// note it answers, and a note taken out by another program must not have
+/// its reply written over.
 ///
 /// Answers how many replies were taken out with a note taken out.
 pub fn set_pinned(
@@ -451,9 +453,7 @@ pub fn set_pinned(
                 .all(|d| d.abs() < 0.5)
             }))
         };
-        // A reply usually has the rectangle of the note it answers, so of
-        // two notes in one place, the one with the words the card was
-        // opened on, and then the one nearer its old place.
+        // `Note::text` is the note's `/Contents`, trimmed, as read.
         let words = |at: usize| {
             (annotations.get(at).ok())
                 .and_then(|found| found.contents())
@@ -462,8 +462,8 @@ pub fn set_pinned(
                 == note.text
         };
         let index = (0..annotations.len())
-            .filter(|&at| same(at))
-            .min_by_key(|&at| (!words(at), at.abs_diff(note.index)))
+            .filter(|&at| same(at) && words(at))
+            .min_by_key(|&at| at.abs_diff(note.index))
             .ok_or_else(gone)?;
         if text.is_empty() {
             replies = take_out(&mut page, index, "the note")?;

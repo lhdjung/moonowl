@@ -394,6 +394,37 @@ fn a_note_that_has_moved_is_still_the_one_changed() {
     );
 }
 
+/// **A note is told from another in the same place by its words**, as a
+/// reply usually has the rectangle of the note it answers. Once the note
+/// has gone, the other is not taken for it.
+#[test]
+fn a_note_is_told_from_its_neighbour_by_its_words() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-neighbour", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (100.0, 100.0), "Other", "").unwrap();
+    moonowl::markup::add_pinned(&path, 1, (100.0, 100.0), "Note", "").unwrap();
+    let notes = moonowl::render::open(&path).unwrap().notes_of(0);
+    let note = notes.iter().find(|note| note.text == "Note").unwrap();
+    assert_eq!(notes[0].rect, note.rect, "both in one place");
+    moonowl::markup::set_pinned(&path, 1, note, "Changed", "").unwrap();
+    let mut said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    said.sort();
+    assert_eq!(said, ["Changed", "Other"]);
+
+    let notes = moonowl::render::open(&path).unwrap().notes_of(0);
+    let note = notes.iter().find(|note| note.text == "Changed").unwrap();
+    moonowl::markup::set_pinned(&path, 1, note, "", "").unwrap();
+    assert_eq!(
+        moonowl::markup::set_pinned(&path, 1, note, "Again", ""),
+        Err("That note is no longer there.".to_string())
+    );
+    assert_eq!(notes_in(&path), [("Other".to_string(), true)]);
+}
+
 /// **A note's words are kept when Done is pressed during another write**:
 /// they are written once that write has landed.
 #[test]
