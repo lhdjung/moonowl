@@ -819,10 +819,16 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
         key(&path.with_extension("").to_string_lossy())
     };
     let bases: std::collections::HashSet<String> = inputs.iter().map(|input| base(input)).collect();
+    let named = inputs.len();
     inputs.retain(|input| {
         let base = base(input);
         !(base.strip_suffix("-searchable")).is_some_and(|original| bases.contains(original))
     });
+    let copies = match named - inputs.len() {
+        0 => String::new(),
+        1 => "Passed over 1 file that is the copy of another file named.".into(),
+        n => format!("Passed over {n} files that are the copies of other files named."),
+    };
     if inputs.is_empty() {
         return Err("Name the files or folders to recognise.".into());
     }
@@ -869,14 +875,18 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
         [(input, out)] => recognise(input, out, false),
         _ => recognise_all(&jobs),
     };
-    let said = said.map_err(|why| match skipped.is_empty() {
+    let also = [copies, skipped]
+        .into_iter()
+        .filter(|line| !line.is_empty());
+    let also = also.collect::<Vec<_>>().join("\n");
+    let said = said.map_err(|why| match also.is_empty() {
         true => why,
         false => Failure {
-            said: format!("{}\n{skipped}", why.said),
+            said: format!("{}\n{also}", why.said),
             ..why
         },
     })?;
-    Ok([said, skipped]
+    Ok([said, also]
         .into_iter()
         .filter(|line| !line.is_empty())
         .collect::<Vec<_>>()

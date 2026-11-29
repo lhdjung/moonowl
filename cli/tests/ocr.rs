@@ -90,6 +90,11 @@ fn a_folder_and_the_names_of_the_copies() {
         "{}",
         String::from_utf8_lossy(&ran.stderr)
     );
+    let said = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        said.contains("Passed over 1 file that is the copy"),
+        "{said}"
+    );
     let mut made: Vec<String> = std::fs::read_dir(&copies)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
