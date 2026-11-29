@@ -701,6 +701,12 @@ pub trait PageSource: Send + Sync {
         Vec::new()
     }
 
+    /// When the document says it was created and when it was last changed,
+    /// where it says so in a form that can be read, for a program to read.
+    fn dates(&self) -> Dates {
+        [None, None]
+    }
+
     /// Every highlight in the document, in reading order.
     ///
     /// The whole document rather than a page at a time, unlike the links and
@@ -891,6 +897,10 @@ pub fn open(path: &str) -> Result<Arc<dyn PageSource>, Refusal> {
 // ponytail: on Windows, two rewrites in place of one length inside one tick
 // look the same; hash the bytes if that is ever seen.
 pub type Stamp = (u64, std::time::SystemTime, u64);
+
+/// When a document says it was created and when it was last changed. See
+/// [`PageSource::dates`].
+pub type Dates = [Option<chrono::DateTime<chrono::FixedOffset>>; 2];
 
 pub fn stamp_of(path: &str) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;

@@ -204,6 +204,9 @@ pub struct Document {
     /// What the document says about itself, read at open with everything else
     /// that costs a page load. See [`PageSource::details`].
     details: Vec<(String, String)>,
+    /// When the document says it was created and last changed. See
+    /// [`PageSource::dates`].
+    dates: crate::render::Dates,
     /// Whether the file is encrypted, password or no password. See
     /// [`PageSource::encrypted`], which is the one thing that asks.
     encrypted: bool,
@@ -561,7 +564,7 @@ impl Document {
             .get(PdfDocumentMetadataTagType::Title)
             .map(|tag| tag.value().trim().to_string())
             .unwrap_or_default();
-        let details = read_details(&document, sizes.first(), path);
+        let (details, dates) = read_details(&document, sizes.first(), path);
         // **A signature field is not a signature.** `FPDF_GetSignatureCount`
         // counts every `/FT /Sig` field in the `/AcroForm`, signed or not, and
         // a great many documents ship with a blank one — the line at the foot
@@ -609,6 +612,7 @@ impl Document {
             spots,
             title,
             details,
+            dates,
             encrypted,
             password: password.map(str::to_string),
             sealed,
@@ -691,6 +695,10 @@ impl PageSource for Document {
 
     fn details(&self) -> Vec<(String, String)> {
         self.details.clone()
+    }
+
+    fn dates(&self) -> crate::render::Dates {
+        self.dates
     }
 
     /// The links on one page. Three things about pdfium's answer:
@@ -1862,12 +1870,13 @@ fn own_numbering(labels: Vec<String>) -> Vec<String> {
 /// the document does not name is left out rather than shown empty.
 ///
 /// Dates are PDF date strings (`D:20240131120000+01'00'`), which nobody reads
-/// as written, so this turns them into a date.
+/// as written, so this turns them into a date. They are also answered as
+/// dates, created and then changed, for a program to read.
 fn read_details(
     document: &PdfDocument<'_>,
     first: Option<&Size>,
     path: &str,
-) -> Vec<(String, String)> {
+) -> (Vec<(String, String)>, crate::render::Dates) {
     let metadata = document.metadata();
     let tag = |which: PdfDocumentMetadataTagType| {
         metadata
@@ -1895,17 +1904,12 @@ fn read_details(
             .strip_prefix("Pdf")
             .map(|number| number.replace('_', ".")),
     );
-    put(
-        "Created",
-        tag(PdfDocumentMetadataTagType::CreationDate).map(|raw| readable_date(&raw)),
-    );
-    put(
-        "Changed",
-        tag(PdfDocumentMetadataTagType::ModificationDate)
-            .or_else(|| mod_date(path))
-            .map(|raw| readable_date(&raw)),
-    );
-    out
+    let created = tag(PdfDocumentMetadataTagType::CreationDate);
+    let changed = tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path));
+    put("Created", created.as_deref().map(readable_date));
+    put("Changed", changed.as_deref().map(readable_date));
+    let dates = [created, changed].map(|raw| crate::markup::shown_date(&raw?));
+    (out, dates)
 }
 
 /// `/ModDate`, read out of the file, because pdfium will never be asked for it.

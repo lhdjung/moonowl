@@ -167,3 +167,16 @@ fn a_closed_standard_error_keeps_the_exit_code() {
     drop(child.stderr.take());
     assert_eq!(child.wait().unwrap().code(), Some(3));
 }
+
+/// **`info --json` gives its dates in RFC 3339**, as `annotations list`
+/// does, and not in the words the reader's Information window shows.
+#[test]
+fn info_gives_its_dates_in_rfc_3339() {
+    let (info, code) = json(&["info", &moonowl_core::fixture::signed_pdf()]);
+    assert_eq!(code, 0);
+    assert_eq!(info["signatures"][0]["when"], "2024-03-14T09:30:00+01:00");
+    assert!(info.get("created").is_some() && info.get("changed").is_some());
+    for words in ["Created", "Changed", "Pages"] {
+        assert!(info["details"].get(words).is_none(), "{info}");
+    }
+}

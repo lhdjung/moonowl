@@ -33,6 +33,8 @@ moonowl annotations list paper.pdf --json
 - `search` ignores accents, ligatures and case, as the reader's Find does.
   `--match-case` and `--whole-words` narrow it. Finding nothing is not a
   failure: the count is 0.
+- Dates in JSON, such as `created`, `changed` and a signature's `when`,
+  are RFC 3339, or `null` when the document gives none that can be read.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
 - For a locked PDF, put the password in an environment variable and name

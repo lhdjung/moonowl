@@ -478,6 +478,7 @@ fn info(input: &str) -> Result<Out, Failure> {
     let pages = document.pages();
     let title = document.title();
     let details = document.details();
+    let [created, changed] = document.dates();
     let encrypted = document.encrypted();
     let outline = document.outline();
     let seals = document.seals();
@@ -519,12 +520,17 @@ fn info(input: &str) -> Result<Out, Failure> {
         "title": title,
         "pages": pages,
         "page_size": first.map(|size| json!({ "width": size.width, "height": size.height })),
+        // The dates are a program's, as in `annotations list`, and not the
+        // words the Information window shows.
         "details": (details.into_iter())
+            .filter(|(name, _)| !matches!(name.as_str(), "Created" | "Changed" | "Pages"))
             .map(|(name, value)| (name, Value::String(value)))
             .collect::<serde_json::Map<_, _>>(),
+        "created": rfc3339(created),
+        "changed": rfc3339(changed),
         "encrypted": encrypted,
         "signatures": seals.iter().map(|seal| json!({
-            "signed": seal.filled, "when": seal.when, "reason": seal.reason,
+            "signed": seal.filled, "when": rfc3339(seal.made), "reason": seal.reason,
             "certifies": seal.locks, "says": seal.says(),
         })).collect::<Vec<_>>(),
         "attachments": attachments,

@@ -395,6 +395,9 @@ pub struct Seal {
     /// When it says it was signed: the `/M` entry, in words. Empty when it
     /// gives none.
     pub when: String,
+    /// The same, as a date for a program to read. `None` when it gives none
+    /// or it cannot be read.
+    pub made: Option<chrono::DateTime<chrono::FixedOffset>>,
     /// Why, in the signer's own words. Empty when they gave none.
     pub reason: String,
     /// The DocMDP level, when it sets one: 1 permits no change at all, 2
@@ -448,6 +451,7 @@ pub(crate) fn seals_of(document: &pdfium_render::prelude::PdfDocument) -> Vec<Se
         .map(|signature| Seal {
             filled: !signature.bytes().is_empty(),
             when: in_words(&signature.signing_date().unwrap_or_default()),
+            made: (signature.signing_date()).and_then(|raw| crate::markup::shown_date(&raw)),
             reason: signature.reason().unwrap_or_default(),
             locks: signature
                 .modification_detection_permission()
