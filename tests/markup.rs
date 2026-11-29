@@ -3424,7 +3424,7 @@ fn a_clean_copy_keeps_no_appearance_of_what_it_left_out() {
     file.save(&path).unwrap();
     let path = path.to_string_lossy().into_owned();
     let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
-    markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap();
     let copy = lopdf::Document::load(&copy).unwrap();
     let words = |stream: &Stream| {
         stream
@@ -3476,7 +3476,7 @@ fn a_clean_copy_of_a_tagged_document_keeps_nothing_it_left_out() {
     file.save(&path).unwrap();
     let path = path.to_string_lossy().into_owned();
     let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
-    markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap();
     let copy = lopdf::Document::load(&copy).unwrap();
     let kept = (copy.objects.values()).any(|object| {
         object.as_dict().is_ok_and(|entries| {
@@ -3523,7 +3523,10 @@ fn a_popup_that_names_a_link_leaves_the_link() {
         highlights: true,
         notes: false,
     };
-    assert_eq!(markup::copy_without(&path, &copy, highlights, true), Ok(1));
+    assert_eq!(
+        markup::copy_without(&path, &copy, highlights, true, None),
+        Ok(1)
+    );
     // The highlight's own popup still names it as its `/Parent`, and the
     // copy, which lopdf finishes, leaves that out too.
     assert_eq!(subtypes(&copy), ["Text", "Square", "Link"]);
@@ -3549,7 +3552,7 @@ fn a_copy_leaves_out_highlights_and_notes() {
         notes: true,
     };
     assert_eq!(
-        markup::copy_without(&notes, &at("notes.pdf"), only_notes, true),
+        markup::copy_without(&notes, &at("notes.pdf"), only_notes, true, None),
         Ok(1)
     );
     assert_eq!(
@@ -3558,7 +3561,7 @@ fn a_copy_leaves_out_highlights_and_notes() {
     );
 
     assert_eq!(
-        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true),
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true, None),
         Ok(2)
     );
     assert_eq!(subtypes(&at("all.pdf")), ["Square", "Link"]);
@@ -3591,16 +3594,24 @@ fn a_copy_leaves_out_highlights_and_notes() {
 
     // Nothing is written over when that is asked, and nothing is written
     // when there is nothing to leave out.
-    assert!(markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true).is_err());
+    assert!(
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true, None).is_err()
+    );
     // Unless it is asked to, as after the save dialog asked about it.
     assert_eq!(
-        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, false),
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, false, None),
         Ok(2)
     );
     let plain = at("plain.pdf");
     moonowl::fixture::draft(std::path::Path::new(&plain), 2);
     assert_eq!(
-        markup::copy_without(&plain, &at("plain-copy.pdf"), markup::Leaving::ALL, true),
+        markup::copy_without(
+            &plain,
+            &at("plain-copy.pdf"),
+            markup::Leaving::ALL,
+            true,
+            None
+        ),
         Ok(0)
     );
     assert!(!dir.join("plain-copy.pdf").exists());
@@ -3622,7 +3633,7 @@ fn a_signed_document_has_no_clean_copy() {
     markup::add(&path, &[(1, quads)], "#ffd60a", "Moonowl").expect("the mark is appended");
 
     let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
-    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap_err();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap_err();
     assert!(refused.contains("signed"), "{refused}");
     assert!(!std::path::Path::new(&copy).exists());
 }
@@ -3655,7 +3666,7 @@ fn a_clean_copy_lopdf_cannot_finish_is_not_made() {
     file.save(&path).unwrap();
     let path = path.to_string_lossy().into_owned();
     let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
-    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true).unwrap_err();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap_err();
     assert!(refused.contains("too large"), "{refused}");
     assert!(!std::path::Path::new(&copy).exists());
 }

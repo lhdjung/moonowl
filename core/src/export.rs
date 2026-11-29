@@ -95,6 +95,10 @@ pub fn save_picture(
 
 /// Said when the document changed before its picture was saved, since a
 /// picture is known by its place among the page's pictures.
+/// Said when the document on disk is no longer the one a copy was asked of.
+pub const COPY_CHANGED: &str =
+    "The document changed on disk while the copy was being made, so it was not saved.";
+
 pub const FIGURE_CHANGED: &str =
     "The document changed while the picture's name was chosen, so it was not saved.";
 
@@ -208,7 +212,7 @@ pub fn flattened(document: &dyn PageSource, to: &str) -> Result<Flat, String> {
 pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     keeps_no_signature(document, "an unlocked copy")?;
     let copy = Copy::Unlocked(document.password().map(str::to_string));
-    write_copy(document.path(), to, &copy, false).map(drop)
+    write_copy(document.path(), to, &copy, false, document.stamp()).map(drop)
 }
 
 /// The bytes of `name` with Adobe's usage rights taken out. The copy is
@@ -286,9 +290,19 @@ pub struct Copied {
 /// writing the copy itself, as it makes a flattened copy: the app then holds
 /// neither file, and pdfium's lock is not held while a whole book loads and
 /// saves. Where there is no other process, the copy is made here.
-pub fn write_copy(from: &str, to: &str, copy: &Copy, new: bool) -> Result<Option<Copied>, String> {
-    crate::objects::copy(from, to, copy, new)
-        .unwrap_or_else(|| copy_here(from, to, copy, new, crate::objects::LIMIT))
+///
+/// With `read`, the copy is made only of that draft of the document: what
+/// was checked of the document, such as that it is not signed, was checked
+/// of that draft.
+pub fn write_copy(
+    from: &str,
+    to: &str,
+    copy: &Copy,
+    new: bool,
+    read: Option<crate::render::Stamp>,
+) -> Result<Option<Copied>, String> {
+    crate::objects::copy(from, to, copy, new, read)
+        .unwrap_or_else(|| copy_here(from, to, copy, new, read, crate::objects::LIMIT))
 }
 
 /// [`write_copy`], made in this process, with lopdf's part on at most
@@ -298,8 +312,12 @@ pub(crate) fn copy_here(
     to: &str,
     copy: &Copy,
     new: bool,
+    read: Option<crate::render::Stamp>,
     limit: usize,
 ) -> Result<Option<Copied>, String> {
+    if read.is_some() && crate::render::stamp_of(from) != read {
+        return Err(COPY_CHANGED.into());
+    }
     let Some((bytes, left_out)) = copy_bytes(from, copy, limit)? else {
         return Ok(None);
     };
@@ -472,7 +490,7 @@ pub fn protected(document: &dyn PageSource, password: &str, to: &str) -> Result<
         password: password.into(),
         pages: document.pages(),
     };
-    write_copy(document.path(), to, &copy, false).map(drop)
+    write_copy(document.path(), to, &copy, false, document.stamp()).map(drop)
 }
 
 /// A copy of the document with its large pictures scaled down to
@@ -491,7 +509,13 @@ pub fn smaller(document: &dyn PageSource, to: &str) -> Result<Option<(u64, u64)>
             size.width.max(size.height)
         })
         .fold(0.0, f64::max);
-    let copied = write_copy(document.path(), to, &Copy::Smaller(longest), false)?;
+    let copied = write_copy(
+        document.path(),
+        to,
+        &Copy::Smaller(longest),
+        false,
+        document.stamp(),
+    )?;
     Ok(copied.map(|copied| (copied.was, copied.now)))
 }
 

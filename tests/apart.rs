@@ -331,7 +331,7 @@ fn copies_are_made_by_the_other_process() {
     let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
     let notes = fixture::notes_pdf();
     let clean = Copy::Clean(moonowl::markup::Leaving::ALL);
-    let copied = objects::copy(&notes, &at("clean.pdf"), &clean, true);
+    let copied = objects::copy(&notes, &at("clean.pdf"), &clean, true, None);
     assert_eq!(copied.unwrap().unwrap().unwrap().left_out, 2);
     assert!(render::open(&at("clean.pdf"))
         .unwrap()
@@ -341,7 +341,7 @@ fn copies_are_made_by_the_other_process() {
     let locked = fixture::locked_pdf();
     let unlock = Copy::Unlocked(Some(fixture::LOCKED_PASSWORD.into()));
     assert!(matches!(
-        objects::copy(&locked, &at("open.pdf"), &unlock, true),
+        objects::copy(&locked, &at("open.pdf"), &unlock, true, None),
         Some(Ok(Some(_)))
     ));
     assert!(!render::open(&at("open.pdf")).unwrap().encrypted());
@@ -353,7 +353,7 @@ fn copies_are_made_by_the_other_process() {
         pages: render::open(&notes).unwrap().pages(),
     };
     assert!(matches!(
-        objects::copy(&notes, &at("shut.pdf"), &protect, true),
+        objects::copy(&notes, &at("shut.pdf"), &protect, true, None),
         Some(Ok(Some(_)))
     ));
     assert!(

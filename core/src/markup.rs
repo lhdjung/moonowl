@@ -1301,10 +1301,16 @@ impl Leaving {
 /// written whole: a signed document is refused, since only appending keeps
 /// its signature, and Adobe's usage rights are taken out, since their
 /// signature no longer holds. A copy that lopdf cannot write is not made.
-/// See [`crate::export::write_copy`] for where it is made.
-pub fn copy_without(from: &str, to: &str, leaving: Leaving, new: bool) -> Result<usize, String> {
+/// See [`crate::export::write_copy`] for where it is made, and for `read`.
+pub fn copy_without(
+    from: &str,
+    to: &str,
+    leaving: Leaving,
+    new: bool,
+    read: Option<crate::render::Stamp>,
+) -> Result<usize, String> {
     let copy = crate::export::Copy::Clean(leaving);
-    let copied = crate::export::write_copy(from, to, &copy, new)?;
+    let copied = crate::export::write_copy(from, to, &copy, new, read)?;
     Ok(copied.map_or(0, |copied| copied.left_out))
 }
 

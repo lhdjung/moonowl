@@ -381,11 +381,14 @@ impl Viewer {
     /// The clean copy written to `to`, on a thread. See
     /// [`crate::markup::copy_without`].
     fn write_clean(&mut self, to: String) {
-        let from = self.document.path().to_string();
+        let (from, read) = (self.document.path().to_string(), self.document.stamp());
         self.on_thread_without_document(
             {
                 let to = to.clone();
-                move || crate::markup::copy_without(&from, &to, crate::markup::Leaving::ALL, false)
+                move || {
+                    let all = crate::markup::Leaving::ALL;
+                    crate::markup::copy_without(&from, &to, all, false, read)
+                }
             },
             move |viewer, saved| {
                 viewer.notice = match saved {

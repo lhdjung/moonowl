@@ -539,6 +539,7 @@ enum Ask {
         to: String,
         copy: crate::export::Copy,
         new: bool,
+        read: Option<crate::render::Stamp>,
     },
     /// [`figure`]: picture `at` on page `index` of the document at `from`,
     /// which the other process reads from the disk itself if it is still
@@ -896,7 +897,8 @@ pub fn serve() -> std::io::Result<()> {
             to,
             copy,
             new,
-        } => match crate::export::copy_here(&from, &to, &copy, new, usize::MAX) {
+            read,
+        } => match crate::export::copy_here(&from, &to, &copy, new, read, usize::MAX) {
             Ok(copied) => (Answer::Copied(copied), Vec::new()),
             Err(why) => (Answer::Unwritten(why), Vec::new()),
         },
@@ -1111,12 +1113,14 @@ pub fn copy(
     to: &str,
     copy: &crate::export::Copy,
     new: bool,
+    read: Option<crate::render::Stamp>,
 ) -> Option<Result<Option<crate::export::Copied>, String>> {
     let asked = Ask::Copy {
         from: from.into(),
         to: to.into(),
         copy: copy.clone(),
         new,
+        read,
     };
     Some(match apart_until(&asked, &[], true)? {
         Some((Answer::Copied(copied), _)) => Ok(copied),

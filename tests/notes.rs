@@ -1016,7 +1016,7 @@ fn a_clean_copy_leaves_out_a_reply_without_a_type() {
         notes: false,
     };
     assert_eq!(
-        moonowl::markup::copy_without(&path, &copy, highlights, true),
+        moonowl::markup::copy_without(&path, &copy, highlights, true, None),
         Ok(2),
         "the highlight and the reply to it"
     );

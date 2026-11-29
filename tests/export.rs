@@ -1270,7 +1270,9 @@ fn a_copy_is_not_made_from_half_a_document() {
     let from = from.to_string_lossy().into_owned();
     for copy in [Copy::Smaller(200.0), Copy::Unlocked(None)] {
         let to = dir.join("copy.pdf").to_string_lossy().into_owned();
-        let refused = write_copy(&from, &to, &copy, true).map(drop).unwrap_err();
+        let refused = write_copy(&from, &to, &copy, true, None)
+            .map(drop)
+            .unwrap_err();
         assert!(refused.contains("being written"), "{copy:?}: {refused}");
     }
 }
@@ -1505,6 +1507,22 @@ fn a_large_unlocked_copy_that_keeps_usage_rights_is_refused() {
     let to = dir.join("unlocked.pdf");
     let made = moonowl::export::unlocked(&*document, &to.to_string_lossy());
     assert!(made.is_err(), "{made:?}");
+    assert!(!to.exists());
+}
+
+/// **A copy is made only of the draft it was asked of.** What was checked
+/// of the document, such as that it is not signed, was checked of the one
+/// open, and a file replaced on disk since is not copied.
+#[test]
+fn a_copy_of_a_document_changed_on_disk_is_refused() {
+    let (dir, _) = draft_in("smaller-changed");
+    let from = dir.join("scan.pdf");
+    large_picture_pdf(&from);
+    let document = render::open(&from.to_string_lossy()).unwrap();
+    moonowl::fixture::draft(&from, 2);
+    let to = dir.join("scan-smaller.pdf");
+    let refused = moonowl::export::smaller(&*document, &to.to_string_lossy()).unwrap_err();
+    assert_eq!(refused, moonowl::export::COPY_CHANGED);
     assert!(!to.exists());
 }
 

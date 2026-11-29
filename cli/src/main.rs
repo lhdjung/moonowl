@@ -741,7 +741,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
 /// A copy of `input` without the annotations `leaving` names, as `out`.
 fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, Failure> {
     new_file(out)?;
-    match markup::copy_without(input, out, leaving, true).map_err(written(out))? {
+    match markup::copy_without(input, out, leaving, true, None).map_err(written(out))? {
         0 => Err(
             format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
         ),
