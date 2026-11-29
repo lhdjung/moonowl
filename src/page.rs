@@ -1110,7 +1110,9 @@ impl PageWidget {
         let data = if regions.is_empty() {
             Blob::new(page.plain.clone())
         } else {
-            let mut pixels = page.plain.to_vec();
+            // Not a `Vec`: see `Pixels`.
+            let mut pixels = crate::render::Pixels::zeroed(page.plain.len());
+            pixels.copy_from_slice(&page.plain);
             crate::recolor::duotone_cpu(&mut pixels, width, height, &regions);
             Blob::new(Arc::new(pixels))
         };
