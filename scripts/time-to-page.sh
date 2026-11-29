@@ -15,10 +15,12 @@
 # not counted, since it writes the shipped themes into that folder and
 # fills the system's file caches.
 set -eu
-cd "$(dirname "$0")/.."
 
 [ $# -ge 1 ] || { echo "Usage: sh scripts/time-to-page.sh FILE.pdf [LAUNCHES]" >&2; exit 2; }
-file=$1
+[ -f "$1" ] || { echo "No such file: $1" >&2; exit 2; }
+# The file's whole path, taken before the script moves to the repository.
+file=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+cd "$(dirname "$0")/.."
 launches=${2:-10}
 app=target/release/Moonowl
 [ -x "$app" ] || { echo "Build the app first: cargo build --release" >&2; exit 1; }
