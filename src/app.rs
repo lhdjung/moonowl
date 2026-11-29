@@ -4736,8 +4736,6 @@ impl Viewer {
         self.notice = "Link previews are off. Settings turns them back on under Reading.".into();
     }
 
-    /// Whether the timer armed by rest number `rests` should put the card
-    /// up: the pointer is still on that link and has not been shown it yet.
     /// The window can no longer be seen, or, with `false`, can be seen
     /// again. A window hidden for [`crate::emit::HIDDEN_FOR`] lets its
     /// pages go, and draws them again when it is shown.
@@ -4760,6 +4758,8 @@ impl Viewer {
         self.hidden == (times, true)
     }
 
+    /// Whether the timer armed by rest number `rests` should put the card
+    /// up: the pointer is still on that link and has not been shown it yet.
     pub fn glance_waiting(&self, rests: u64) -> bool {
         rests == self.glance_rests && self.glance.as_ref().is_some_and(|glance| !glance.shown)
     }
