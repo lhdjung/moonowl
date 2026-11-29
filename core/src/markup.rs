@@ -1072,7 +1072,8 @@ pub fn restyle(path: &str, page: usize, index: usize, style: Style) -> Result<()
 /// old one's colour, author and note, and the old one comes out: one
 /// write, as a removal is. pdfium cannot set `/IRT` either, so a mark with
 /// replies is not made again with its comment, since the replies would
-/// then answer nothing. A popup of the old mark comes out with it.
+/// then answer nothing. A popup of the old mark comes out with it, and its
+/// opacity (`/CA`) is not carried.
 fn remake(
     path: &str,
     page: usize,
@@ -1108,9 +1109,14 @@ fn remake(
             );
         }
         let kept_colour = colour_of(&page, index);
-        // What other programs name the mark by and file it under.
-        let kept: Vec<(&str, String)> = (["NM", "Subj"].into_iter())
-            .filter_map(|key| Some((key, string_value(&page, index, key)?)))
+        // What other programs name the mark by and file it under, and the
+        // comment as styled text, as Acrobat shows it, while it stays.
+        let keys: &[&str] = match unnoted {
+            true => &["NM", "Subj"],
+            false => &["NM", "Subj", "RC"],
+        };
+        let kept: Vec<(&str, String)> = (keys.iter())
+            .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
             .collect();
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
@@ -1134,7 +1140,7 @@ fn remake(
         // `/C`, as in [`mark_one`].
         new.set_stroke_color(colour)
             .map_err(|e| format!("the colour was refused: {e}"))?;
-        // `/F`, as far as pdfium-render reaches. `/NM` and `/Subj` are
+        // `/F`, as far as pdfium-render reaches. `/NM`, `/Subj` and `/RC` are
         // carried below. ponytail: `/CA` is not, since pdfium-render sets
         // it with the colour; pdfium draws the new mark's appearance itself.
         // A mark given another kind is printed, as every mark the reader

@@ -3265,6 +3265,7 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("Contents", "A note."),
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
+        ("RC", "<body><p>A note.</p></body>"),
     ] {
         mark.set(key, lopdf::Object::string_literal(value));
     }
@@ -3280,6 +3281,7 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("Contents", "A note."),
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
+        ("RC", "<body><p>A note.</p></body>"),
     ] {
         let kept = lopdf::decode_text_string(mark.get(key.as_bytes()).unwrap()).unwrap();
         assert_eq!(kept, value, "{key}");
