@@ -8119,7 +8119,8 @@ pub fn Reader(
     let pill_up = held.pill_shown();
     let pill_text = held.pill_text();
     let back_offer = held.back_offer();
-    let glance = held.glance_card().filter(|_| !presenting);
+    // A window put away mounts no page, and the preview is one.
+    let glance = held.glance_card().filter(|_| !presenting && !held.put_away);
     // The scrollbar's thumb, and where the page count goes beside it. `None`
     // is a document that fits, which has neither. See [`Viewer::bar_thumb`].
     let thumb = held.bar_thumb();
