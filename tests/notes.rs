@@ -407,6 +407,41 @@ fn a_note_edited_during_another_write_is_saved() {
     );
 }
 
+/// **A click on another comment keeps the words still owed.** A note
+/// edited during another write waits for it, and a click on a comment's
+/// card in the meantime does not put the words away.
+#[test]
+fn a_note_owed_survives_a_click_on_another_comment() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-other", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    std::fs::copy(fixture::notes_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = fit_page(&path);
+    reader.while_writing(|reader| {
+        reader.right_click_on_page(1, (0.2, 0.8));
+        reader.click("[data-item=add-note]");
+        reader.type_text("New.");
+        reader.click(".note-card-done");
+        reader.click(".note-spot");
+        reader.click(".note-card-edit");
+        reader.type_text(" Changed.");
+        // The second card is the highlight's comment.
+        reader.click_nth(".note-card-text", 1);
+    });
+    reader.settle();
+    let pinned: Vec<String> = (notes_in(&path).into_iter())
+        .filter(|(_, pinned)| *pinned)
+        .map(|(text, _)| text)
+        .collect();
+    assert!(
+        pinned.contains(&"Check this against the second edition. Changed.".to_string()),
+        "{pinned:?} {}",
+        reader.state().notice
+    );
+}
+
 /// **A note taken out takes its replies with it**, which would otherwise
 /// answer nothing.
 #[test]

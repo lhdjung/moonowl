@@ -3938,10 +3938,15 @@ impl Viewer {
     /// a right-click on the card both open: what can be done to the words,
     /// and the colours of the passage they are on. `rect` names the comment
     /// as [`Viewer::note_under`] does; `at` is the pointer, in the window.
+    /// Nothing opens while a comment being written waits for another write
+    /// to land, since opening a menu would put its words away.
     pub fn open_note_menu(&mut self, page: usize, rect: Rect, at: (f64, f64)) -> bool {
         let Some((key, colour)) = self.mark_of_note(page, rect) else {
             return false;
         };
+        if !self.save_comment() {
+            return false;
+        }
         if self.typing_page {
             self.cancel_page();
         }
@@ -10125,6 +10130,11 @@ fn Page(
                             onclick: move |event| {
                                 let at = event.client_coordinates();
                                 let mut held = viewer.write();
+                                // A comment being written is kept by a
+                                // press elsewhere, this one too.
+                                if !held.save_comment() {
+                                    return;
+                                }
                                 if held.open_note_menu(index + 1, rect, (at.x, at.y)) {
                                     held.comment_menu = false;
                                 } else {
