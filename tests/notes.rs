@@ -1060,7 +1060,9 @@ fn a_clean_copy_leaves_out_a_reply_without_a_type() {
 }
 
 /// **A new note's icon has its top left where the click was**, with the
-/// pages turned on screen too, since the icon stays upright as they turn.
+/// pages turned on screen too, where it is drawn as well as where it is
+/// clicked. pdfium turns the icon's picture with the view, but not its
+/// place.
 #[test]
 fn a_new_note_sits_at_the_click_whatever_the_turn_on_screen() {
     for turns in 0..4 {
@@ -1087,6 +1089,34 @@ fn a_new_note_sits_at_the_click_whatever_the_turn_on_screen() {
         assert!(
             (x - click.0).abs() < 1.5 && (y - click.1).abs() < 1.5,
             "{turns}: {x}, {y} against {click:?}"
+        );
+        // And the icon is drawn there: the page drawn turned as on screen
+        // has the yellow icon's top left corner where the click was.
+        let document = moonowl::render::open(&path.to_string_lossy()).unwrap();
+        let size = document.size_of(0);
+        let (mut width, mut height) = (size.width.round() as u32, size.height.round() as u32);
+        if turns % 2 == 1 {
+            std::mem::swap(&mut width, &mut height);
+        }
+        let view = moonowl::layout::View {
+            rotation: turns * 90,
+            crop: None,
+        };
+        let drawn = document.render_owned(0, width, height, view).unwrap();
+        let yellow: Vec<(u32, u32)> = (0..width * height)
+            .map(|at| (at % width, at / width))
+            .filter(|&(x, y)| {
+                let pixel = &drawn.bgra[((y * width + x) * 4) as usize..][..3];
+                pixel[2] > 200 && pixel[1] > 150 && pixel[0] < 100
+            })
+            .collect();
+        let left = yellow.iter().map(|(x, _)| *x).min().expect("a yellow icon");
+        let top = yellow.iter().map(|(_, y)| *y).min().unwrap();
+        let (want_left, want_top) = ((width as f32 * 0.3) as u32, (height as f32 * 0.3) as u32);
+        // The yellow begins inside the icon's outline.
+        assert!(
+            left.abs_diff(want_left) <= 3 && top.abs_diff(want_top) <= 3,
+            "{turns}: drawn at {left}, {top} against {want_left}, {want_top}"
         );
     }
 }
