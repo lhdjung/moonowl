@@ -725,9 +725,9 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
         for note in document
             .notes_of(index)
             .into_iter()
-            // Only sticky notes, which are what `remove --notes` takes out
-            // with text boxes. A highlight's comment is listed with it.
-            .filter(|note| note.pinned)
+            // Every note but a highlight's comment, which is listed with
+            // its highlight, as the reader's own export lists them.
+            .filter(|note| !note.marked)
         {
             let page = label(&labels, index + 1);
             let cite = [format!("p. {page}"), note.by.clone(), note.when.clone()];

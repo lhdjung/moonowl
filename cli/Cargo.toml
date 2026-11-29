@@ -22,3 +22,6 @@ chrono = "0.4"
 [dev-dependencies]
 # The reader's test documents, for the tests.
 moonowl-core = { path = "../core", features = ["harness"] }
+# For a test document with another program's note in it. Already in the
+# tree under the core.
+lopdf = { version = "0.46.0", default-features = false }

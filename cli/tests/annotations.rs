@@ -106,3 +106,27 @@ fn a_missing_or_locked_document_has_its_exit_code() {
     assert_eq!(code(&["synctex", "no-such.pdf", "a.tex", "1"]), Some(3));
     assert_eq!(code(&["synctex", "no-such.pdf", "1", "2", "3"]), Some(3));
 }
+
+/// **Every note another program left is listed**, as the reader's own
+/// export lists them, and not only sticky notes: here, words on a square.
+#[test]
+fn every_note_another_program_left_is_listed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-theirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut file = lopdf::Document::load(moonowl_core::fixture::notes_pdf()).unwrap();
+    let square = (file.objects.values_mut())
+        .filter_map(|object| object.as_dict_mut().ok())
+        .find(|dict| dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Square"))
+        .expect("a square");
+    square.set("Contents", lopdf::Object::string_literal("Theirs."));
+    let path = dir.join("theirs.pdf");
+    file.save(&path).unwrap();
+    let listed = run(&["annotations", "list", path.to_str().unwrap(), "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let texts: Vec<&str> = (listed["annotations"].as_array().unwrap().iter())
+        .filter(|listed| listed["kind"] == "note")
+        .filter_map(|listed| listed["text"].as_str())
+        .collect();
+    assert!(texts.contains(&"Theirs."), "{listed}");
+}

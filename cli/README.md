@@ -21,7 +21,7 @@ moonowl ocr scans/                          # every PDF in it, each as NAME-sear
 moonowl ocr scans/ --skip-existing          # only the files without a copy yet
 moonowl ocr a.pdf b.pdf --into searchable/  # the copies in another folder
 moonowl ocr scan.pdf --to scan-text.pdf     # one copy, named
-moonowl annotations list paper.pdf          # every highlight and sticky note
+moonowl annotations list paper.pdf          # every highlight and note
 moonowl annotations remove paper.pdf clean.pdf  # a copy without them
 moonowl synctex paper.pdf 3 120 400         # the source line of a place
 moonowl synctex paper.pdf paper.tex 57      # the place of a source line
