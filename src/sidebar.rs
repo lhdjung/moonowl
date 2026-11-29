@@ -457,7 +457,11 @@ impl Panel {
         let current_heading = heading_for(&headings, here.page, here.offset, held.picked_heading);
         let thumb_scroll = held.thumb_scroll;
         let panel_height = held.thumb_panel();
-        let mounted = column.mounted(thumb_scroll, panel_height);
+        // A window put away holds no thumbnails, as it holds no pages.
+        let mounted = match held.put_away {
+            true => Vec::new(),
+            false => column.mounted(thumb_scroll, panel_height),
+        };
         // The third tab is here only while the find bar is: a Results tab with
         // nothing behind it is a tab that answers a question nobody asked.
         let searching = held.find_open;

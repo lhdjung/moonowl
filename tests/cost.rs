@@ -242,10 +242,13 @@ fn a_hidden_window_gives_its_pages_back() {
         target: Some(moonowl::windows::MAIN.into()),
     };
     let mut reader = Reader::open_with(&Reader::book(), options());
+    reader.press_chord("mod+b");
     reader.settle();
     let pages = |reader: &Reader| reader.attribute_all(".page", "data-page");
     let shown = pages(&reader);
     assert!(!shown.is_empty());
+    let thumbs = reader.state().thumbs;
+    assert!(!thumbs.is_empty());
 
     reader.deliver(seen(false));
     reader.later(30.0);
@@ -257,6 +260,8 @@ fn a_hidden_window_gives_its_pages_back() {
     reader.deliver(seen(false));
     reader.later(61.0);
     assert!(pages(&reader).is_empty(), "a minute gives them back");
+    assert!(reader.state().thumbs.is_empty(), "and the thumbnails");
     reader.deliver(seen(true));
     assert_eq!(pages(&reader), shown, "and they come back with the window");
+    assert_eq!(reader.state().thumbs, thumbs);
 }
