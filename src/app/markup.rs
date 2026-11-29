@@ -565,7 +565,16 @@ impl Viewer {
         if !self.may_pin() || !self.save_comment() {
             return;
         }
-        let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        let (x, y) = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        // The icon's top left on the page, chosen so that its top left as
+        // the page is turned on screen is where the click was.
+        let side = crate::markup::NOTE_SIDE;
+        let at = match self.layout.rotation {
+            90 => (x, y - side),
+            180 => (x - side, y - side),
+            270 => (x - side, y),
+            _ => (x, y),
+        };
         self.note_open = None;
         self.markup_at = None;
         self.mark_open = None;

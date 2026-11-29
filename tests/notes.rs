@@ -1030,3 +1030,35 @@ fn a_clean_copy_leaves_out_a_reply_without_a_type() {
     });
     assert!(!kept, "the reply is still in the file");
 }
+
+/// **A new note's icon has its top left where the click was**, with the
+/// pages turned on screen too, since the icon stays upright as they turn.
+#[test]
+fn a_new_note_sits_at_the_click_whatever_the_turn_on_screen() {
+    for turns in 0..4 {
+        let dir = std::env::temp_dir().join(format!(
+            "moonowl-pinned-{}-view-{turns}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prose.pdf");
+        std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+        let mut reader = fit_page(&path.to_string_lossy());
+        for _ in 0..turns {
+            reader.click(".chip.rotate-right");
+        }
+        reader.settle();
+        let click = reader.point_on(1, (0.3, 0.3));
+        reader.right_click_on_page(1, (0.3, 0.3));
+        reader.click("[data-item=add-note]");
+        reader.type_text("Here.");
+        reader.click(".note-card-done");
+        reader.settle();
+        let (x, y, _, _) = reader.box_of(".note-spot").expect("the note's icon");
+        assert!(
+            (x - click.0).abs() < 1.5 && (y - click.1).abs() < 1.5,
+            "{turns}: {x}, {y} against {click:?}"
+        );
+    }
+}
