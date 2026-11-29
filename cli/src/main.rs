@@ -168,7 +168,7 @@ fn main() -> ExitCode {
             Err(_) => ExitCode::FAILURE,
         };
     }
-    if let Ok(executable) = std::env::current_exe() {
+    if let Ok(executable) = this_program() {
         objects::work_apart(executable);
     }
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -986,6 +986,16 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, Failure> {
     ))
 }
 
+/// This program, to start copies of. On Linux that is /proc/self/exe,
+/// which still names it after an install replaces its file during a long
+/// run; the name the file had would then be "moonowl (deleted)".
+fn this_program() -> std::io::Result<std::path::PathBuf> {
+    match std::path::Path::new("/proc/self/exe") {
+        linux if cfg!(target_os = "linux") && linux.exists() => Ok(linux.to_path_buf()),
+        _ => std::env::current_exe(),
+    }
+}
+
 /// Said to a copy of this program to recognise one file of several.
 const ALONE: &str = "--one-of-several";
 
@@ -996,13 +1006,7 @@ const ALONE: &str = "--one-of-several";
 /// process. What each copy says is passed on as it finishes.
 fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
     use std::sync::atomic::{AtomicUsize, Ordering};
-    // On Linux the copies are started through /proc/self/exe, which still
-    // names this program after an install replaces its file during a long
-    // run. The name the file had would then be "moonowl (deleted)".
-    let program = match std::path::Path::new("/proc/self/exe") {
-        linux if cfg!(target_os = "linux") && linux.exists() => linux.to_path_buf(),
-        _ => std::env::current_exe().map_err(|e| format!("this program: {e}"))?,
-    };
+    let program = this_program().map_err(|e| format!("this program: {e}"))?;
     let at_once = std::thread::available_parallelism()
         .map_or(1, |cores| cores.get())
         .clamp(1, 4);
@@ -1022,7 +1026,11 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
                         .output();
                     match ran {
                         Ok(ran) => {
-                            put(&String::from_utf8_lossy(&ran.stdout));
+                            // Not `put`: a reader that has stopped, as
+                            // `head` does, must not end this process while
+                            // copies of it are still writing.
+                            use std::io::Write;
+                            let _ = std::io::stdout().lock().write_all(&ran.stdout);
                             eprint!("{}", String::from_utf8_lossy(&ran.stderr));
                             if !ran.status.success() {
                                 let code = ran.status.code().and_then(|c| u8::try_from(c).ok());
