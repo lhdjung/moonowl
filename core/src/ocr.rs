@@ -660,10 +660,11 @@ pub fn tesseract_at(
     if !status.success() {
         return Err("Tesseract could not read the page.".into());
     }
-    let stdout = answer
-        .and_then(|reading| reading.join().ok())
+    // An answer that could not be read is a page that failed, not a page
+    // with no words on it.
+    let stdout = (answer.and_then(|reading| reading.join().ok()))
         .and_then(Result::ok)
-        .unwrap_or_default();
+        .ok_or("Tesseract's answer could not be read.")?;
     Ok(read_table(
         &String::from_utf8_lossy(&stdout),
         f64::from(width),
