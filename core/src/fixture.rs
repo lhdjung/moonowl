@@ -654,6 +654,23 @@ pub fn wordless_pdf() -> String {
     })
 }
 
+/// A three-page document whose contents hold the title, and under it an
+/// entry with no title that holds the two chapters.
+pub fn untitled_outline_pdf() -> String {
+    const UNTITLED: &[Section] = &[section(
+        "Book",
+        1,
+        &[section(
+            "",
+            0,
+            &[section("One", 2, &[]), section("Two", 3, &[])],
+        )],
+    )];
+    written("moonowl-fixture-untitled-outline.pdf", || {
+        build(3, UNTITLED)
+    })
+}
+
 /// A three-page document whose contents name a place it does not have.
 pub fn stray_contents_pdf() -> String {
     written("moonowl-fixture-stray-contents.pdf", || build(3, STRAY))

@@ -1747,9 +1747,9 @@ pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapte
     let counts = |heading: &crate::render::Heading| {
         heading.page.is_some_and(|page| (1..=pages).contains(&page))
     };
-    // The top level is the shallowest that counts. An outline whose one
-    // entry at the top has no title has none at depth 0, since its title
-    // is left out and its headings are kept a level down.
+    // The top level is the shallowest that counts. Where only one heading
+    // counts there, usually the document's title, the chapters are the
+    // headings a level down.
     let shallowest = (headings.iter())
         .filter(|heading| counts(heading))
         .map(|heading| heading.depth)
@@ -1762,12 +1762,11 @@ pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapte
         1 => shallowest + 1,
         _ => shallowest,
     };
+    // pdfium answers a destination written as a page number without
+    // checking it, so a heading can lead past the last page.
     let mut starts: Vec<(usize, &str, Option<Pin>)> = (headings.iter())
-        .filter(|heading| heading.depth == top)
+        .filter(|heading| heading.depth == top && counts(heading))
         .filter_map(|heading| Some((heading.page?, heading.title.as_str(), heading.spot)))
-        // pdfium answers a destination written as a page number without
-        // checking it, so a heading can lead past the last page.
-        .filter(|(page, _, _)| (1..=pages).contains(page))
         .collect();
     // In page order, and one chapter to a page: two headings on one
     // page are one chapter, under the first one's name.
@@ -2048,20 +2047,14 @@ mod tests {
         assert_eq!(super::file_safe("A/B: c"), "A-B-c");
     }
 
-    /// An outline whose one entry at the top has no title still has
-    /// chapters: the headings a level down.
+    /// An untitled entry in the outline hides no chapters: its headings
+    /// stand in its place.
     #[test]
-    fn chapters_under_an_untitled_top_are_found() {
-        let heading = |title: &str, page| crate::render::Heading {
-            title: title.into(),
-            depth: 1,
-            page: Some(page),
-            offset: 0.0,
-            spot: None,
-        };
-        let found = super::chapters(&[heading("One", 1), heading("Two", 5)], 10);
+    fn chapters_under_an_untitled_entry_are_found() {
+        let document = crate::render::open(&crate::fixture::untitled_outline_pdf()).unwrap();
+        let found = super::chapters(&document.outline(), document.pages());
         let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
-        assert_eq!(titles, ["One", "Two"]);
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
     }
 
     /// A heading that leads past the last page begins no chapter.

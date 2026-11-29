@@ -2136,11 +2136,16 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
     // Depth-first. Children are pushed in reverse so that popping them comes
     // back to reading order, and the level above is pushed in reverse for the
     // same reason.
-    let mut stack: Vec<_> = top.into_iter().rev().map(|node| (node, 0usize)).collect();
+    // Each entry carries its depth in the list and how deeply it is nested
+    // in the file. An untitled entry is left out of the list, so its
+    // children take its depth there, as if they stood in its place.
+    let mut stack: Vec<_> = (top.into_iter().rev())
+        .map(|node| (node, 0usize, 0usize))
+        .collect();
     // Every entry read counts, titled or not: untitled entries whose
     // children lead back up their own chain are read again at every level.
     let mut read = 0;
-    while let Some((bookmark, depth)) = stack.pop() {
+    while let Some((bookmark, depth, nested)) = stack.pop() {
         read += 1;
         if read > LIMIT {
             break;
@@ -2164,7 +2169,8 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         let (page, spot) = place
             .and_then(|place| Some((Some(place.page_index().ok()? as usize + 1), spot_of(&place))))
             .unwrap_or((None, None));
-        if !title.is_empty() {
+        let titled = !title.is_empty();
+        if titled {
             headings.push(Heading {
                 title,
                 depth,
@@ -2177,10 +2183,11 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         // Only children, never siblings: `iter_direct_children` already walks
         // the sibling chain under a node, so following a sibling here as well
         // is how every entry but the first of its level gets listed twice.
-        if depth + 1 < DEPTH {
+        if nested + 1 < DEPTH {
             let children: Vec<_> = bookmark.iter_direct_children().collect();
+            let below = depth + usize::from(titled);
             for child in children.into_iter().rev() {
-                stack.push((child, depth + 1));
+                stack.push((child, below, nested + 1));
             }
         }
     }
