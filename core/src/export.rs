@@ -93,12 +93,12 @@ pub fn save_picture(
     })
 }
 
-/// Said when the document changed before its picture was saved, since a
-/// picture is known by its place among the page's pictures.
 /// Said when the document on disk is no longer the one a copy was asked of.
 pub const COPY_CHANGED: &str =
     "The document changed on disk while the copy was being made, so it was not saved.";
 
+/// Said when the document changed before its picture was saved, since a
+/// picture is known by its place among the page's pictures.
 pub const FIGURE_CHANGED: &str =
     "The document changed while the picture's name was chosen, so it was not saved.";
 
