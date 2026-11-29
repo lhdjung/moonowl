@@ -2014,46 +2014,18 @@ fn page_size(size: &Size) -> String {
     )
 }
 
-/// `D:20240131120000+01'00'` → `31 January 2024`. Anything that is not a PDF
-/// date string is passed through as written: a value nobody can parse is
-/// still a value somebody put there.
+/// `D:20240131120000+01'00'` → `31 January 2024, 12:00`. Anything that is
+/// not a PDF date string is passed through as written: a value nobody can
+/// parse is still a value somebody put there.
 fn readable_date(raw: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let digits = raw.strip_prefix("D:").unwrap_or(raw);
-    // `get`, not a slice: a non-ASCII character inside the first eight bytes
-    // makes `[..8]` a boundary panic while opening the document.
-    let Some(date) = digits
-        .get(..8)
-        .filter(|date| date.bytes().all(|b| b.is_ascii_digit()))
-    else {
+    let Some(date) = crate::sign::day_in_words(raw) else {
         return raw.to_string();
     };
-    let year = &date[0..4];
-    let month: usize = date[4..6].parse().unwrap_or(0);
-    let day: usize = date[6..8].parse().unwrap_or(0);
-    let Some(name) = MONTHS.get(month.wrapping_sub(1)) else {
-        return raw.to_string();
-    };
-    if !(1..=31).contains(&day) {
-        return raw.to_string();
-    }
     // **And the time, where the document wrote one**, and the difference is
     // not cosmetic: two drafts of a paper compiled the same afternoon are one
     // row and the same row without it. The month is named in English, as
     // every other date in this crate is, and the clock is 24-hour.
+    let digits = raw.strip_prefix("D:").unwrap_or(raw);
     let clock = digits
         .get(8..12)
         .filter(|time| time.bytes().all(|b| b.is_ascii_digit()))
@@ -2062,7 +2034,7 @@ fn readable_date(raw: &str) -> String {
             let minute: usize = time[2..].parse().unwrap_or(60);
             (hour < 24 && minute < 60).then(|| format!(", {hour:02}:{minute:02}"))
         });
-    format!("{day} {name} {year}{}", clock.unwrap_or_default())
+    format!("{date}{}", clock.unwrap_or_default())
 }
 
 /// `with` the file that the annotation at `index` on `page` attaches, if

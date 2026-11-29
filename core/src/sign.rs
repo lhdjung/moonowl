@@ -490,16 +490,26 @@ const MONTHS: [&str; 12] = [
 /// two wrong answers are showing nothing and showing a date that is not the
 /// one written down; showing the string as written is neither.
 pub fn in_words(raw: &str) -> String {
+    day_in_words(raw).unwrap_or_else(|| raw.to_string())
+}
+
+/// [`in_words`], or `None` where `raw` is not a PDF date.
+pub(crate) fn day_in_words(raw: &str) -> Option<String> {
     let digits = raw.strip_prefix("D:").unwrap_or(raw);
-    let number =
-        |from: usize, to: usize| digits.get(from..to).and_then(|s| s.parse::<usize>().ok());
+    // `get`, not a slice: a character of more than one byte among the first
+    // eight would make a slice panic.
+    let number = |from: usize, to: usize| {
+        (digits.get(from..to))
+            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
+            .and_then(|s| s.parse::<usize>().ok())
+    };
     match (number(0, 4), number(4, 6), number(6, 8)) {
         (Some(year), Some(month), Some(day))
             if (1..=12).contains(&month) && (1..=31).contains(&day) =>
         {
-            format!("{day} {} {year}", MONTHS[month - 1])
+            Some(format!("{day} {} {year}", MONTHS[month - 1]))
         }
-        _ => raw.to_string(),
+        _ => None,
     }
 }
 
