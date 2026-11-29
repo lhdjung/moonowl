@@ -319,10 +319,14 @@ pub(crate) fn copy_here(
     read: Option<crate::render::Stamp>,
     limit: usize,
 ) -> Result<Option<Copied>, String> {
+    // The draft that was opened is read even where it does not look whole,
+    // and the stamp is compared after the read, so that a draft that
+    // replaced it meanwhile is not copied.
+    let copied = crate::markup::into_draft(read, || copy_bytes(from, copy, limit));
     if read.is_some() && crate::render::stamp_of(from) != read {
         return Err(COPY_CHANGED.into());
     }
-    let Some((bytes, left_out)) = copy_bytes(from, copy, limit)? else {
+    let Some((bytes, left_out)) = copied? else {
         return Ok(None);
     };
     let to = std::path::Path::new(to);

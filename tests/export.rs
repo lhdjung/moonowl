@@ -1602,3 +1602,18 @@ fn escape_closes_the_password_window() {
     reader.press("Escape");
     assert!(reader.harness.query(".ask-window").is_none());
 }
+
+/// **A document pdfium opened is copied even where it does not read as
+/// whole**, such as a download cut off before its end marker, as long as
+/// it is still the draft that was opened.
+#[test]
+fn a_document_with_no_end_marker_is_copied() {
+    let (dir, path) = draft_in("no-end");
+    let bytes = std::fs::read(&path).unwrap();
+    let end = (bytes.windows(5).rposition(|w| w == b"%%EOF")).expect("an end marker");
+    std::fs::write(&path, &bytes[..end]).unwrap();
+    let document = render::open(&path).unwrap();
+    let to = dir.join("shut.pdf").to_string_lossy().into_owned();
+    moonowl::export::protected(&*document, "owl", &to).expect("a copy with a password");
+    assert!(render::open_with(&to, Some("owl")).is_ok());
+}
