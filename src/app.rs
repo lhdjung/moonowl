@@ -2340,6 +2340,12 @@ pub struct Viewer {
     /// How many times the pointer has come to rest on a link. Each rest arms
     /// a timer that shows the card only if no later rest has begun.
     glance_rests: u64,
+    /// How many times the window has been hidden, and whether it is hidden
+    /// now. See [`Viewer::hide`].
+    hidden: (u64, bool),
+    /// Whether the window has given its pages back, which a window does
+    /// that has been hidden for [`crate::emit::HIDDEN_FOR`].
+    pub put_away: bool,
     /// How many times the pointer has left a link or its card.
     glance_leaves: u64,
     /// Whether the reader is typing a page number into the field in the
@@ -2780,6 +2786,8 @@ impl Viewer {
             comparing: None,
             report_options: None,
             glance_rests: 0,
+            hidden: (0, false),
+            put_away: false,
             glance_leaves: 0,
             typing_page: false,
             page_typed: String::new(),
@@ -4730,6 +4738,28 @@ impl Viewer {
 
     /// Whether the timer armed by rest number `rests` should put the card
     /// up: the pointer is still on that link and has not been shown it yet.
+    /// The window can no longer be seen, or, with `false`, can be seen
+    /// again. A window hidden for [`crate::emit::HIDDEN_FOR`] lets its
+    /// pages go, and draws them again when it is shown.
+    pub fn hide(&mut self, hidden: bool) {
+        if hidden == self.hidden.1 {
+            return;
+        }
+        self.hidden.1 = hidden;
+        if hidden {
+            self.hidden.0 += 1;
+            let event = Event::PutAway(self.hidden.0);
+            crate::emit::after(crate::emit::HIDDEN_FOR, self.post.clone(), event);
+        } else {
+            self.put_away = false;
+        }
+    }
+
+    /// Whether the window is still hidden as it was with this number.
+    pub fn hidden_since(&self, times: u64) -> bool {
+        self.hidden == (times, true)
+    }
+
     pub fn glance_waiting(&self, rests: u64) -> bool {
         rests == self.glance_rests && self.glance.as_ref().is_some_and(|glance| !glance.shown)
     }
@@ -8001,7 +8031,10 @@ pub fn Reader(
     // document replaces the nodes and the textures with them. A recompile
     // does not: a new draft is drawn in place. See `Viewer::opened`.
     let opened = held.opened;
-    let mounted = held.layout.mounted(held.scroll_top);
+    let mounted = match held.put_away {
+        true => Vec::new(),
+        false => held.layout.mounted(held.scroll_top),
+    };
     let content_width = held.layout.content_width();
     let content_height = held.layout.content_height();
     let notice = held.notice.clone();

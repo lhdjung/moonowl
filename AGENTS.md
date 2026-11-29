@@ -358,8 +358,12 @@ pages and the thumbnail column (only its mounted band of rows) hold pixels; the 
 holds text (`search::INDEX_BUDGET`; past it, a page with matches keeps only
 what its matches need), and the
 pages waiting for their links and notes are a queue (`ANNOTATIONS_QUEUED`),
-and at most `ANNOTATED_KEPT` pages keep theirs. `stats.rs` and `tests/cost.rs` are the
-instruments — measure with the Pages tab open and scrolled.
+and at most `ANNOTATED_KEPT` pages keep theirs. A window that cannot be seen
+(minimised, covered, or a tab not chosen) mounts no pages once it has been
+hidden for `emit::HIDDEN_FOR`, a minute (`Viewer::hide`): a page at a
+maximised window's size is about 60MB of graphics memory. `stats.rs` and
+`tests/cost.rs` are the instruments — measure with the Pages tab open and
+scrolled.
 
 **A page's pixels exist once.** `PageSource::render` *lends* the pixels
 (pdfium's `scratch` buffer, for the length of the call); anything that has to

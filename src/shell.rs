@@ -343,6 +343,8 @@ pub struct Shell {
     swap: Option<Swap>,
     /// Which window has the keyboard, reported as winit says so.
     focus: Option<Box<dyn FnMut(String, bool)>>,
+    /// Told when a window can no longer be seen, or can be again.
+    seen: Option<Box<dyn FnMut(String, bool)>>,
     /// Which windows have drawn at least once.
     ///
     /// **So that a window which comes up with a field already in it gets the
@@ -437,6 +439,7 @@ impl Shell {
             tidy: None,
             swap: None,
             focus: None,
+            seen: None,
             painted: std::collections::HashSet::new(),
             ui_scales: std::collections::HashMap::new(),
             pressed_from: None,
@@ -601,6 +604,13 @@ impl Shell {
     /// Say where "which window is in front" should be written down.
     pub fn on_focus(&mut self, tell: impl FnMut(String, bool) + 'static) {
         self.focus = Some(Box::new(tell));
+    }
+
+    /// Told when a window is minimised, covered or a tab not chosen, with
+    /// `false`, and when it can be seen again, with `true`. macOS and
+    /// Windows say so; other systems may never do.
+    pub fn on_seen(&mut self, tell: impl FnMut(String, bool) + 'static) {
+        self.seen = Some(Box::new(tell));
     }
 
     /// Where every window is, in logical pixels — what a new one cascades
@@ -1003,6 +1013,11 @@ impl Shell {
         // Which window has the keyboard, which is what a new window cascades
         // off and what a handed-over document prefers. winit is the only
         // thing that knows, and it says so exactly once per change.
+        if let WindowEvent::Occluded(hidden) = event {
+            if let (Some(tell), Some(label)) = (self.seen.as_mut(), self.labels.get(&window_id)) {
+                tell(label.clone(), !hidden);
+            }
+        }
         if let WindowEvent::Focused(gained) = event {
             if gained {
                 self.last_focused = Some(window_id);

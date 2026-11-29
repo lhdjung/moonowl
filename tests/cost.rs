@@ -230,3 +230,33 @@ fn a_long_books_links_are_not_all_kept() {
     assert!(asked.len() > 512, "{} pages read", asked.len());
     assert_eq!(asked.iter().filter(|&&index| index == 0).count(), 2);
 }
+
+/// **A window that cannot be seen for a minute gives its pages back, and
+/// draws them again when it is shown.** Hidden for less than that, it keeps
+/// them, so a glance at another tab costs nothing.
+#[test]
+fn a_hidden_window_gives_its_pages_back() {
+    use moonowl::emit::{Event, News};
+    let seen = |seen: bool| News {
+        event: Event::Seen(seen),
+        target: Some(moonowl::windows::MAIN.into()),
+    };
+    let mut reader = Reader::open_with(&Reader::book(), options());
+    reader.settle();
+    let pages = |reader: &Reader| reader.attribute_all(".page", "data-page");
+    let shown = pages(&reader);
+    assert!(!shown.is_empty());
+
+    reader.deliver(seen(false));
+    reader.later(30.0);
+    assert_eq!(pages(&reader), shown, "half a minute keeps them");
+    reader.deliver(seen(true));
+    reader.later(60.0);
+    assert_eq!(pages(&reader), shown, "a window shown again keeps them");
+
+    reader.deliver(seen(false));
+    reader.later(61.0);
+    assert!(pages(&reader).is_empty(), "a minute gives them back");
+    reader.deliver(seen(true));
+    assert_eq!(pages(&reader), shown, "and they come back with the window");
+}

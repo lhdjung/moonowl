@@ -53,8 +53,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   `split --ranges` with a page in several files (a cover in every part),
   an `<area> <action>` grammar with help for each area, and shell
   completions.
-- **A hidden window gives its pages back**, from `kitab-assessment.md`,
-  if measuring shows that a window in a background tab holds much.
 - **Following a reference that has no link, through the link preview.**
   ⌘-click follows "[12]" or "Figure 3" (`Viewer::follow_reference`);
   resting on such a phrase could show where it leads in the same card a

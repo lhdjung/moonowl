@@ -266,6 +266,13 @@ fn main() {
     {
         let desk = desk.clone();
         let exchange = exchange.clone();
+        let seen = exchange.clone();
+        shell.on_seen(move |label, seen_now| {
+            seen.post(News {
+                event: Event::Seen(seen_now),
+                target: Some(label),
+            });
+        });
         shell.on_focus(move |label, gained| {
             desk.focused(gained.then_some(label.as_str()));
             exchange.post(News {

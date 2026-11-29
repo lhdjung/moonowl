@@ -121,6 +121,13 @@ pub enum Event {
     /// The window came forward, which is when its tabs may have changed,
     /// or, with `false`, lost the keyboard to another window or app.
     Focused(bool),
+    /// The window can be seen again, or, with `false`, cannot: it is
+    /// minimised, covered, or a tab that is not chosen. See
+    /// `Viewer::hide`.
+    Seen(bool),
+    /// A window that could not be seen for [`HIDDEN_FOR`] gives its pages
+    /// back, for the time it was hidden with this number.
+    PutAway(u64),
     /// The system asked this window to close (its close button), or, with
     /// `true`, asked the app to end through it (the application menu's
     /// Quit). The window answers with `Ask::Close` or `Ask::QuitAnswered` when it
@@ -307,6 +314,12 @@ struct Stopped {
 thread_local! {
     static STOPPED: std::cell::RefCell<Option<Stopped>> = const { std::cell::RefCell::new(None) };
 }
+
+/// How long a window that cannot be seen keeps its pages. Each page is
+/// tens of megabytes of the graphics card's memory, and drawing them again
+/// takes a moment when the window is shown, so a window looked away from
+/// for a moment keeps them.
+pub const HIDDEN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// The time now, as the reader's timers count it: the harness's clock on a
 /// thread that has stopped one, and the real one everywhere else.

@@ -300,6 +300,12 @@ pub(super) async fn listen(
                     viewer.write().tabbed = tabbed;
                 }
             }
+            Event::Seen(seen) => viewer.write().hide(!seen),
+            Event::PutAway(times) => {
+                if viewer.read().hidden_since(times) {
+                    viewer.write().put_away = true;
+                }
+            }
             // Nobody is watching the page scroll by itself any more, and the
             // press that would stop it goes to another window.
             Event::Focused(false) => {
