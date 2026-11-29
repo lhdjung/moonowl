@@ -39,8 +39,13 @@ const STRIP_BYTES: usize = 4 << 20;
 
 /// Page `index` written to `to` as a PNG at [`PICTURE_DPI`], or at most
 /// [`PICTURE_PIXELS`], as printed: in the file's own colours, not the
-/// theme's.
-pub fn save_picture(document: &dyn PageSource, index: usize, to: &str) -> Result<(), String> {
+/// theme's. With `new`, never over a file already there.
+pub fn save_picture(
+    document: &dyn PageSource,
+    index: usize,
+    to: &str,
+    new: bool,
+) -> Result<(), String> {
     let size = document.size_of(index);
     let scale = (PICTURE_DPI / 72.0).min((PICTURE_PIXELS / (size.width * size.height)).sqrt());
     let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
@@ -50,7 +55,7 @@ pub fn save_picture(document: &dyn PageSource, index: usize, to: &str) -> Result
     let failed = |e: png::EncodingError| {
         std::io::Error::other(format!("The picture could not be made: {e}"))
     };
-    crate::config::atomic_write_with(std::path::Path::new(to), &mut |file| {
+    crate::config::atomic_write_with(std::path::Path::new(to), new, &mut |file| {
         let mut encoder = png::Encoder::new(file, width, height);
         encoder.set_color(png::ColorType::Rgb);
         encoder.set_depth(png::BitDepth::Eight);
@@ -115,7 +120,7 @@ pub(crate) fn save_figure_here(
     let failed = |e: png::EncodingError| {
         std::io::Error::other(format!("The picture could not be made: {e}"))
     };
-    crate::config::atomic_write_with(std::path::Path::new(to), &mut |file| {
+    crate::config::atomic_write_with(std::path::Path::new(to), false, &mut |file| {
         let mut encoder = png::Encoder::new(file, width, height);
         encoder.set_color(png::ColorType::Rgba);
         encoder.set_depth(png::BitDepth::Eight);

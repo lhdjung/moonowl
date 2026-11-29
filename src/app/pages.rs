@@ -132,7 +132,7 @@ impl Viewer {
         self.on_thread(
             {
                 let to = to.clone();
-                move || crate::export::save_picture(&*document, page - 1, &to)
+                move || crate::export::save_picture(&*document, page - 1, &to, false)
             },
             move |viewer, saved| match saved {
                 Ok(()) => {

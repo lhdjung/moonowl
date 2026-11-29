@@ -529,7 +529,10 @@ fn render_page(input: &str, page: &str, out: &str) -> Result<String, Failure> {
     let [page] = pages.as_slice() else {
         return Err(misused("render saves one page at a time."));
     };
-    export::save_picture(&*document, page - 1, out)?;
+    export::save_picture(&*document, page - 1, out, true).map_err(|said| match new_file(out) {
+        Err(exists) => exists,
+        Ok(()) => said.into(),
+    })?;
     Ok(format!("Saved page {page} as {out}."))
 }
 

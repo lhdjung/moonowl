@@ -37,12 +37,14 @@ pub fn atomic_write_new(target: &Path, body: &[u8]) -> Result<(), String> {
 }
 
 /// [`atomic_write`], with `write` filling the new file, for a file too large
-/// to hold in memory first.
+/// to hold in memory first. With `new`, never over a file, as
+/// [`atomic_write_new`].
 pub fn atomic_write_with(
     target: &Path,
+    new: bool,
     write: &mut dyn FnMut(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    replace(target, write, false, true, &mut || Ok(()))
+    replace(target, write, false, !new, &mut || Ok(()))
 }
 
 /// Removes what [`atomic_write`] in the process `process` left beside
