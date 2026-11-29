@@ -52,7 +52,15 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 - **More in `moonowl-cli`**, from `pdfmt-assessment.md`:
   `split --ranges` with a page in several files (a cover in every part),
   an `<area> <action>` grammar with help for each area, and shell
-  completions.
+  completions. From `kitab-assessment.md`: commands that read a document
+  (`text`, `search`, `info`, `render`), `--json` on every command, exit
+  codes stated in the help, a password from an environment variable, and
+  a `SKILL.md` for agents.
+- **A measured time to the first page**, from `kitab-assessment.md`: the
+  release build prints how long a launch took to draw the first page, and
+  a script takes the median of a dozen runs.
+- **A hidden window gives its pages back**, from `kitab-assessment.md`,
+  if measuring shows that a window in a background tab holds much.
 - **Following a reference that has no link, through the link preview.**
   ⌘-click follows "[12]" or "Figure 3" (`Viewer::follow_reference`);
   resting on such a phrase could show where it leads in the same card a
