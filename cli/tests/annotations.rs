@@ -85,3 +85,24 @@ fn options_are_never_names_and_help_is_an_answer() {
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
 }
+
+/// **A missing or locked document has the exit code SKILL.md gives it**
+/// in `annotations remove` and `synctex`, as in every other command.
+#[test]
+fn a_missing_or_locked_document_has_its_exit_code() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-codes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    let code = |args: &[&str]| run(args).status.code();
+    assert_eq!(
+        code(&["annotations", "remove", "no-such.pdf", &out]),
+        Some(3)
+    );
+    let locked = moonowl_core::fixture::locked_pdf();
+    let ran = run(&["annotations", "remove", &locked, &out]);
+    assert_eq!(ran.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("needs a password"));
+    assert_eq!(code(&["synctex", "no-such.pdf", "a.tex", "1"]), Some(3));
+    assert_eq!(code(&["synctex", "no-such.pdf", "1", "2", "3"]), Some(3));
+}

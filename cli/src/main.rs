@@ -748,6 +748,9 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
 /// A copy of `input` without the annotations `leaving` names, as `out`.
 fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, Failure> {
     new_file(out)?;
+    // Opened first, so that a missing or locked document has its own exit
+    // code and words, as in every other command.
+    open(input)?.release();
     match markup::copy_without(input, out, leaving, true, None).map_err(written(out))? {
         0 => Err(
             format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
@@ -1073,6 +1076,7 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
 }
 
 fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Failure> {
+    there(pdf)?;
     let number = |text: &str, what: &str| -> Result<f64, Failure> {
         (text.parse::<f64>())
             .map_err(|_| misused(format!("\"{text}\" is not a number for {what}.")))
@@ -1085,7 +1089,18 @@ fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Fa
     Ok(format!("{}:{line}", file.display()))
 }
 
+/// Refuses a document that is not there with the code for a file that
+/// cannot be read. SyncTeX reads only the file beside it, which would
+/// otherwise be all that is said to be missing.
+fn there(pdf: &str) -> Result<(), Failure> {
+    std::fs::metadata(pdf).map(drop).map_err(|e| Failure {
+        code: UNREADABLE,
+        said: format!("{pdf}: {e}"),
+    })
+}
+
 fn synctex_forward(pdf: &str, tex: &str, line: &str) -> Result<String, Failure> {
+    there(pdf)?;
     let line: u32 = line
         .parse()
         .map_err(|_| misused(format!("\"{line}\" is not a line number.")))?;
