@@ -1411,9 +1411,17 @@ fn with_replies(
         }
         doomed.extend(replies.into_iter().map(|index| (index, true)));
     }
-    let popups: Vec<usize> = doomed
-        .keys()
+    // Each one's popup, and any popup that names one of them as its parent,
+    // since a file can link the two in only that direction.
+    let parented = (0..annotations.len())
+        .filter(|at| !doomed.contains_key(at))
+        .filter(|&at| matches!(annotations.get(at), Ok(PdfPageAnnotation::Popup(_))))
+        .filter(|&at| {
+            linked(page, at, "Parent").is_some_and(|parent| doomed.contains_key(&parent))
+        });
+    let popups: Vec<usize> = (doomed.keys())
         .filter_map(|&index| popup_of(page, index))
+        .chain(parented)
         .collect();
     for popup in popups {
         doomed.entry(popup).or_insert(false);

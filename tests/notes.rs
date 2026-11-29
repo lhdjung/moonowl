@@ -1117,3 +1117,70 @@ fn a_note_emptied_is_removed_and_said() {
         "{notice}"
     );
 }
+
+/// **A highlight's popup goes with it** when only the popup names the
+/// other as its parent, and stays when it belongs to another annotation.
+#[test]
+fn a_popup_goes_with_its_parent_alone() {
+    use lopdf::Object;
+    let dir = std::env::temp_dir().join(format!("moonowl-popups-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // The fixture's highlight names its popup, and the popup names it.
+    let kinds = |path: &str| -> Vec<Vec<u8>> {
+        let file = lopdf::Document::load(path).unwrap();
+        let page = *file.get_pages().get(&1).unwrap();
+        let annots = file.get_dictionary(page).unwrap().get(b"Annots").unwrap();
+        let annots = file
+            .dereference(annots)
+            .unwrap()
+            .1
+            .as_array()
+            .unwrap()
+            .clone();
+        (annots.iter())
+            .map(|annot| {
+                let annot = file.dereference(annot).unwrap().1.as_dict().unwrap();
+                annot.get(b"Subtype").unwrap().as_name().unwrap().to_vec()
+            })
+            .collect()
+    };
+    let changed = |name: &str, change: &dyn Fn(&mut lopdf::Document)| {
+        let path = dir.join(name).to_string_lossy().into_owned();
+        let mut file = lopdf::Document::load(fixture::notes_pdf()).unwrap();
+        change(&mut file);
+        file.save(&path).unwrap();
+        let at = kinds(&path)
+            .iter()
+            .position(|kind| kind == b"Highlight")
+            .unwrap();
+        moonowl::markup::remove(&path, 1, at).unwrap();
+        kinds(&path).iter().any(|kind| kind == b"Popup")
+    };
+    let subtype = |file: &lopdf::Document, kind: &[u8]| {
+        (file.objects.iter())
+            .find(|(_, object)| {
+                object.as_dict().is_ok_and(|dict| {
+                    dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(kind)
+                })
+            })
+            .map(|(id, _)| *id)
+            .unwrap()
+    };
+    let popup_left = changed("parent-only.pdf", &|file| {
+        let highlight = subtype(file, b"Highlight");
+        let dict = file
+            .get_object_mut(highlight)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap();
+        dict.remove(b"Popup");
+    });
+    assert!(!popup_left, "a popup that names the highlight goes with it");
+    let popup_left = changed("theirs.pdf", &|file| {
+        let (sticky, popup) = (subtype(file, b"Text"), subtype(file, b"Popup"));
+        let dict = file.get_object_mut(popup).unwrap().as_dict_mut().unwrap();
+        dict.set("Parent", sticky);
+    });
+    assert!(popup_left, "a popup that names another annotation stays");
+}

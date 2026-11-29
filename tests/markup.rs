@@ -3527,11 +3527,11 @@ fn a_popup_that_names_a_link_leaves_the_link() {
         markup::copy_without(&path, &copy, highlights, true, None),
         Ok(1)
     );
-    // The highlight's own popup still names it as its `/Parent`, and the
-    // copy, which lopdf finishes, leaves that out too.
+    // The highlight's own popup still names it as its `/Parent`, so it goes
+    // too, from the copy and from the document.
     assert_eq!(subtypes(&copy), ["Text", "Square", "Link"]);
     markup::remove_all(&path, &[1]).unwrap();
-    assert_eq!(subtypes(&path), ["Text", "Popup", "Square", "Link"]);
+    assert_eq!(subtypes(&path), ["Text", "Square", "Link"]);
 }
 
 /// **A copy without annotations leaves out what it is asked to**, with
