@@ -378,12 +378,9 @@ fn a_picture_on_a_page_is_saved_by_the_other_process() {
     let saved = image::open(&to).unwrap();
     assert_eq!((saved.width(), saved.height()), (128, 128));
 
-    let file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-    file.set_len(std::fs::metadata(&path).unwrap().len() + 1)
-        .unwrap();
+    // Replaced, as a compiler or a sync client replaces it: Windows lets no
+    // other program write into a file pdfium has open.
+    moonowl::fixture::draft(std::path::Path::new(&path), 2);
     let again = dir.join("again.png").to_string_lossy().into_owned();
     assert_eq!(
         objects::figure(&*document, 1, 0, &again),
