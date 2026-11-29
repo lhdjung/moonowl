@@ -2198,6 +2198,9 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
     // chapters, leads to the first entry under it that has one. It is greyed
     // out only if none of them has a page, because only then is its section
     // missing from the file.
+    // A page past the last, which pdfium answers for a destination written
+    // as a page number, is not one to lead to.
+    let pages = document.pages().len() as usize;
     for at in (0..headings.len()).rev() {
         if headings[at].page.is_some() {
             continue;
@@ -2206,7 +2209,7 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         let first = headings[at + 1..]
             .iter()
             .take_while(|below| below.depth > depth)
-            .position(|below| below.page.is_some());
+            .position(|below| below.page.is_some_and(|page| (1..=pages).contains(&page)));
         if let Some(first) = first.map(|first| at + 1 + first) {
             headings[at].page = headings[first].page;
             headings[at].spot = headings[first].spot;
@@ -2230,6 +2233,35 @@ pub fn field_named(name: Option<&str>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{agreed_first_number, readable_date};
+
+    /// **A heading that only groups others leads to the first of them that
+    /// is in the document**, and not to one past the last page.
+    #[test]
+    fn a_grouping_heading_leads_to_a_page_the_document_has() {
+        use lopdf::Object;
+        let mut file = lopdf::Document::load(crate::fixture::untitled_outline_pdf()).unwrap();
+        let title = |dict: &lopdf::Dictionary, of: &[u8]| {
+            dict.get(b"Title").and_then(Object::as_str).ok() == Some(of)
+        };
+        for dict in (file.objects.values_mut()).filter_map(|object| object.as_dict_mut().ok()) {
+            if title(dict, b"Book") {
+                dict.remove(b"Dest");
+            } else if title(dict, b"One") {
+                dict.set(
+                    "Dest",
+                    vec![Object::Integer(8), Object::Name(b"Fit".to_vec())],
+                );
+            }
+        }
+        let path =
+            std::env::temp_dir().join(format!("moonowl-grouping-{}.pdf", std::process::id()));
+        file.save(&path).unwrap();
+        let outline = crate::render::open(path.to_str().unwrap())
+            .unwrap()
+            .outline();
+        assert_eq!(outline[0].title, "Book");
+        assert_eq!(outline[0].page, Some(3), "{outline:?}");
+    }
 
     /// **What is read by index is what a loaded page says**: the size turned
     /// and cropped, and the label. Opening reads both without loading a page.

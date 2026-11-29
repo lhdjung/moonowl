@@ -612,7 +612,8 @@ since the text changes its pages.
     the top level has only one heading, usually the document's title, the
     headings under it are the chapters. A heading that leads nowhere in
     the document, such as a web link or a folder of them, is not counted;
-    one that only groups others leads where the first of them does.
+    one that only groups others leads where the first of them in the
+    document does.
     Two chapters that begin on the
     same page are one, under the first one's name. The pages before the
     first chapter are "Front matter".
