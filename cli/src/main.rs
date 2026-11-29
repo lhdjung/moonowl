@@ -62,6 +62,8 @@ Usage:
 Options for every command but ocr:
   --json                                   Print one JSON object, also when the
                                            command fails.
+  --                                       Every word after it is a name, even
+                                           one that begins with --.
 Options for text, search, info, render and annotations list:
   --password-env NAME                      Open a locked document with the
                                            password in the environment variable
@@ -172,10 +174,19 @@ fn main() -> ExitCode {
         objects::work_apart(executable);
     }
     let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if matches!(args.as_slice(), ["--help" | "-h" | "help"]) {
+    let options_end = args.iter().position(|arg| *arg == "--");
+    let asks_help = (args[..options_end.unwrap_or(args.len())].iter())
+        .any(|arg| matches!(*arg, "--help" | "-h"));
+    if asks_help || args == ["help"] {
         put(&format!("{USAGE}\n"));
         return ExitCode::SUCCESS;
     }
+    // After `--`, every word is a name, even one that begins with `--`.
+    // `ocr` reads its own `--`.
+    let names_after: Vec<&str> = match (options_end, args.first() == Some(&"ocr")) {
+        (Some(at), false) => args.split_off(at).into_iter().skip(1).collect(),
+        _ => Vec::new(),
+    };
     // `--json` and `--password-env` go anywhere after the command. `ocr`
     // reads its own options, and takes neither.
     let ocr_first = |args: &[&str]| args.first() == Some(&"ocr");
@@ -228,24 +239,35 @@ fn main() -> ExitCode {
         let said = format!("{stray} is not an option of {}.", args[0]);
         return finish(Err(misused(said)));
     }
+    // The options left, which the stray check let through, are taken out
+    // of the names, since they go anywhere among them.
+    let flags: Vec<&str> = match ocr {
+        true => Vec::new(),
+        false => {
+            let flags = args
+                .iter()
+                .copied()
+                .filter(|arg| arg.starts_with("--"))
+                .collect();
+            args.retain(|arg| !arg.starts_with("--"));
+            args.extend(names_after);
+            flags
+        }
+    };
     let said = |done: Result<String, Failure>| done.map(Out::Said);
     let done = match args.as_slice() {
         ["text", input] => text(input, None),
         ["text", input, pages] => text(input, Some(pages)),
-        ["search", rest @ ..] => {
-            let (options, words): (Vec<&str>, Vec<&str>) =
-                rest.iter().partition(|arg| arg.starts_with("--"));
+        ["search", input, words] => {
             let options = search::Options {
-                match_case: options.contains(&"--match-case"),
-                whole_words: options.contains(&"--whole-words"),
+                match_case: flags.contains(&"--match-case"),
+                whole_words: flags.contains(&"--whole-words"),
             };
-            match words.as_slice() {
-                [input, words] => find(input, words, options),
-                _ => Err(misused(
-                    "search needs the document and the words, in quotes if there are several.",
-                )),
-            }
+            find(input, words, options)
         }
+        ["search", ..] => Err(misused(
+            "search needs the document and the words, in quotes if there are several.",
+        )),
         ["info", input] => info(input),
         ["render", input, page, out] => said(render_page(input, page, out)),
         ["skill"] => Ok(Out::Data {
@@ -254,28 +276,25 @@ fn main() -> ExitCode {
         }),
         ["combine", out, inputs @ ..] if !inputs.is_empty() => said(combine(out, inputs)),
         ["pages", input, pages, out] => said(pages_of(input, pages, out)),
-        ["split", "--chapters", input, folder] => said(split_at_chapters(input, folder)),
+        ["split", input, folder] if flags == ["--chapters"] => {
+            said(split_at_chapters(input, folder))
+        }
         ["compare", a, b, out] => said(compare_into(a, b, out)),
         ["ocr", rest @ ..] => said(ocr_command(rest)),
-        ["annotations", "list", input] => list_annotations(input),
-        ["annotations", "remove", rest @ ..] => said({
-            // The options go anywhere among the names.
-            let (options, names): (Vec<&str>, Vec<&str>) =
-                rest.iter().partition(|arg| arg.starts_with("--"));
-            let leaving = match options.is_empty() {
+        ["annotations", "list", input] if flags.is_empty() => list_annotations(input),
+        ["annotations", "remove", input, out] => {
+            let leaving = match flags.is_empty() {
                 true => markup::Leaving::ALL,
                 false => markup::Leaving {
-                    highlights: options.contains(&"--highlights"),
-                    notes: options.contains(&"--notes"),
+                    highlights: flags.contains(&"--highlights"),
+                    notes: flags.contains(&"--notes"),
                 },
             };
-            match names.as_slice() {
-                [input, out] => remove_annotations(input, out, leaving),
-                _ => Err(misused(
-                    "annotations remove needs the document and the name of the copy.",
-                )),
-            }
-        }),
+            said(remove_annotations(input, out, leaving))
+        }
+        ["annotations", "remove", ..] => Err(misused(
+            "annotations remove needs the document and the name of the copy.",
+        )),
         ["synctex", pdf, tex, line] => said(synctex_forward(pdf, tex, line)),
         ["synctex", pdf, page, x, y] => said(synctex_inverse(pdf, page, x, y)),
         _ => Err(misused("")),

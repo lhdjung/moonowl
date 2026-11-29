@@ -130,3 +130,42 @@ fn every_note_another_program_left_is_listed() {
         .collect();
     assert!(texts.contains(&"Theirs."), "{listed}");
 }
+
+/// **After `--`, every word is a name**, in every command, so that words
+/// and files that begin with `--` can be given. `--help` anywhere before it
+/// is an answer.
+#[test]
+fn a_double_dash_ends_the_options_and_help_is_an_answer_anywhere() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-dashes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(moonowl_core::fixture::notes_pdf(), dir.join("--draft.pdf")).unwrap();
+    let in_dir = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    assert!(in_dir(&["text", "--", "--draft.pdf"]).status.success());
+    let found = in_dir(&[
+        "search",
+        "--json",
+        "--match-case",
+        "--",
+        "--draft.pdf",
+        "--verbose",
+    ]);
+    assert!(found.status.success(), "{found:?}");
+    let found: serde_json::Value = serde_json::from_slice(&found.stdout).unwrap();
+    assert_eq!(found["count"], 0, "{found}");
+    for args in [
+        &["ocr", "--help"][..],
+        &["--help", "--json"],
+        &["text", "-h"],
+    ] {
+        let help = run(args);
+        assert!(help.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
+    }
+}
