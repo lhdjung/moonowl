@@ -1,0 +1,57 @@
+---
+name: moonowl
+description: Use when a task involves reading, searching or changing a PDF from the command line - getting its text, finding the page that says something, its details and contents, a page as a picture, its highlights and notes, combining, splitting or comparing PDFs, making a scanned PDF searchable, or finding the LaTeX source line behind a place on a page.
+---
+
+# moonowl: PDFs from the command line
+
+`moonowl` is the command-line tool of the Moonowl PDF reader. It runs the
+reader's own code, and it never changes or writes over the files it is
+given: every result goes into a new file, and an existing file is refused.
+
+Run `moonowl --help` for every command. Add `--json` to any command except
+`ocr` to get one JSON object on standard output, also when the command
+fails (`{"error": ..., "code": ...}`).
+
+## Reading a document
+
+Reading the text costs far fewer tokens than reading page images, and the
+page numbers that come back are exact.
+
+```sh
+moonowl info paper.pdf --json          # pages, details, contents with pages, signatures
+moonowl text paper.pdf --json          # the text of every page, by page
+moonowl text paper.pdf 5-9             # the text of pages 5 to 9
+moonowl search paper.pdf "error rate" --json
+moonowl render paper.pdf 7 page7.png   # look at a page: figures, tables, scans
+moonowl annotations list paper.pdf --json
+```
+
+- Pages are numbered from 1 and written as `3`, `1-4`, `10-` (to the end),
+  joined by commas. In JSON, `page` is that number and `label` is the
+  number printed on the page, such as `iv`, which is what to cite.
+- `search` ignores accents, ligatures and case, as the reader's Find does.
+  `--match-case` and `--whole-words` narrow it. Finding nothing is not a
+  failure: the count is 0.
+- A page with no text is usually a scan. `moonowl ocr` makes a searchable
+  copy, or `render` shows the page.
+- For a locked PDF, put the password in an environment variable and name
+  it: `MOONOWL_PW=... moonowl text locked.pdf --password-env MOONOWL_PW`.
+  Never put a password on the command line.
+
+## Changing documents
+
+```sh
+moonowl pages in.pdf 1-3,7 out.pdf        # some pages as a new file
+moonowl combine out.pdf a.pdf b.pdf       # several files as one
+moonowl split --chapters book.pdf parts/  # a file for each chapter
+moonowl compare old.pdf new.pdf diff.pdf  # differences, word by word, as a report
+moonowl ocr scan.pdf                      # scan-searchable.pdf beside it
+moonowl annotations remove in.pdf clean.pdf
+```
+
+## Exit codes
+
+0 done, 1 failed, 2 not a command in a form moonowl reads, 3 a document
+could not be found or read, 4 a password is needed or wrong, 5 the file to
+be written exists already.

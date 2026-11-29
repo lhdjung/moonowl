@@ -1,0 +1,134 @@
+//! `moonowl text`, `search`, `info` and `render`, `--json`, the exit codes
+//! and `--password-env`, run as the program itself.
+
+use serde_json::Value;
+
+fn run(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(args)
+        .env(
+            "MOONOWL_TEST_PASSWORD",
+            moonowl_core::fixture::LOCKED_PASSWORD,
+        )
+        .env("MOONOWL_TEST_WRONG", "not it")
+        .output()
+        .unwrap()
+}
+
+/// What a command printed with `--json`, and its exit code.
+fn json(args: &[&str]) -> (Value, i32) {
+    let ran = run(&[args, &["--json"]].concat());
+    let out = String::from_utf8(ran.stdout).unwrap();
+    let value = serde_json::from_str(&out).unwrap_or_else(|_| panic!("not JSON: {out}"));
+    (value, ran.status.code().unwrap())
+}
+
+/// **A document is read by page, searched as Find searches it, and
+/// described with its contents.**
+#[test]
+fn a_document_is_read_searched_and_described() {
+    let document = moonowl_core::fixture::contents_pdf();
+
+    let (text, code) = json(&["text", &document, "2-3"]);
+    assert_eq!(code, 0);
+    let pages = text["pages"].as_array().unwrap();
+    assert_eq!(pages.len(), 2);
+    assert_eq!(pages[0]["page"], 2);
+    assert!(pages[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Page 2 of the fixture."));
+    let plain = String::from_utf8(run(&["text", &document, "1"]).stdout).unwrap();
+    assert!(plain.starts_with("Page 1 of the fixture."), "{plain}");
+
+    // Case is ignored unless asked for.
+    let (found, code) = json(&["search", &document, "PAGE 12"]);
+    assert_eq!((code, found["count"].as_u64()), (0, Some(1)), "{found}");
+    assert_eq!(found["matches"][0]["page"], 12);
+    assert_eq!(found["matches"][0]["match"], "Page 12");
+    let (found, _) = json(&["search", &document, "PAGE 12", "--match-case"]);
+    assert_eq!(found["count"], 0);
+    // "Page 1" stands alone only on page 1, not inside "Page 10".
+    let (found, _) = json(&["search", &document, "--whole-words", "Page 1"]);
+    assert_eq!(found["count"], 1, "{found}");
+
+    let (info, code) = json(&["info", &document]);
+    assert_eq!(code, 0);
+    assert_eq!(info["pages"], 12);
+    assert_eq!(info["encrypted"], false);
+    let outline = info["outline"].as_array().unwrap();
+    assert_eq!(outline[0]["title"], "Front matter");
+    assert!(outline
+        .iter()
+        .any(|heading| heading["title"] == "Chapter One" && heading["page"] == 3));
+}
+
+/// **A page is saved as a picture, and nothing is written over.**
+#[test]
+fn a_page_is_saved_as_a_picture() {
+    let document = moonowl_core::fixture::contents_pdf();
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-render-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("page.png").to_string_lossy().into_owned();
+    assert!(run(&["render", &document, "3", &out]).status.success());
+    let png = std::fs::read(&out).unwrap();
+    assert_eq!(&png[1..4], b"PNG");
+    assert_eq!(
+        run(&["render", &document, "3", &out]).status.code(),
+        Some(5)
+    );
+    let (said, code) = json(&[
+        "render",
+        &document,
+        "1-2",
+        &dir.join("two.png").to_string_lossy(),
+    ]);
+    assert_eq!(code, 2, "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Each kind of failure has its own exit code, and `--json` reports it
+/// as JSON.**
+#[test]
+fn failures_have_their_exit_codes() {
+    let locked = moonowl_core::fixture::locked_pdf();
+    let (said, code) = json(&["info", &locked]);
+    assert_eq!(code, 4);
+    assert!(
+        said["error"].as_str().unwrap().contains("password"),
+        "{said}"
+    );
+    let (_, code) = json(&["info", &locked, "--password-env", "MOONOWL_TEST_WRONG"]);
+    assert_eq!(code, 4);
+    let (info, code) = json(&["info", &locked, "--password-env", "MOONOWL_TEST_PASSWORD"]);
+    assert_eq!(
+        (code, &info["encrypted"]),
+        (0, &Value::Bool(true)),
+        "{info}"
+    );
+    // A password goes only to the commands that read.
+    let (_, code) = json(&[
+        "compare",
+        &locked,
+        &locked,
+        "x.pdf",
+        "--password-env",
+        "MOONOWL_TEST_PASSWORD",
+    ]);
+    assert_eq!(code, 2);
+
+    let missing = std::env::temp_dir().join("moonowl-cli-no-such-file.pdf");
+    let (_, code) = json(&["text", &missing.to_string_lossy()]);
+    assert_eq!(code, 3);
+    let (said, code) = json(&["no-such-command"]);
+    assert_eq!(code, 2);
+    assert!(said["error"].is_string());
+    assert_eq!(
+        run(&["search", "a.pdf", "words", "--fuzzy"]).status.code(),
+        Some(2)
+    );
+    // A page out of range is a failure of the command.
+    let document = moonowl_core::fixture::contents_pdf();
+    assert_eq!(run(&["text", &document, "13"]).status.code(), Some(1));
+}

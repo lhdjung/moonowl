@@ -4,7 +4,7 @@ version.workspace = true
 edition = "2021"
 publish = false
 license = "MIT OR Apache-2.0"
-description = "Moonowl's page edits, comparisons, text recognition and SyncTeX, from the command line"
+description = "Moonowl's reading, page edits, comparisons, text recognition and SyncTeX, from the command line"
 
 # The command is `moonowl`, but it is built as `moonowl-cli`: it shares the
 # target folder with the app's `Moonowl`, and macOS does not tell the two
@@ -13,7 +13,11 @@ description = "Moonowl's page edits, comparisons, text recognition and SyncTeX, 
 [dependencies]
 # The documents, settings and themes of the reader, with no interface.
 moonowl-core = { path = "../core" }
+# What `--json` prints. The core already uses it, so it costs the binary
+# nothing.
+serde_json = "1"
 
 [dev-dependencies]
 # The reader's test documents, for the tests.
 moonowl-core = { path = "../core", features = ["harness"] }
+serde_json = "1"

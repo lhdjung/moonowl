@@ -52,10 +52,7 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 - **More in `moonowl-cli`**, from `pdfmt-assessment.md`:
   `split --ranges` with a page in several files (a cover in every part),
   an `<area> <action>` grammar with help for each area, and shell
-  completions. From `kitab-assessment.md`: commands that read a document
-  (`text`, `search`, `info`, `render`), `--json` on every command, exit
-  codes stated in the help, a password from an environment variable, and
-  a `SKILL.md` for agents.
+  completions.
 - **A measured time to the first page**, from `kitab-assessment.md`: the
   release build prints how long a launch took to draw the first page, and
   a script takes the median of a dozen runs.

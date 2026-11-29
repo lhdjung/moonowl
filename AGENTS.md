@@ -178,8 +178,9 @@ core/src/         moonowl-core: documents, settings and themes
                   themes and highlight palettes share, as one trait
   palettes.rs     highlight palettes, kept on the shelf
   theme.rs settings.rs keys.rs library.rs watch.rs
-cli/              the `moonowl` command: the core's page edits,
-                  comparisons, text recognition and SyncTeX
+cli/              the `moonowl` command: the core's reading, page
+                  edits, comparisons, text recognition and SyncTeX, with
+                  `--json` and an agents' SKILL.md
 core/build.rs     the shipped theme and palette tables, generated from
                   themes/ and palettes/ and checked
 themes/*.toml     the packaged themes, embedded with include_str!

@@ -532,7 +532,7 @@ impl Search {
 /// cut off at the end, so a match with as much in front of it as behind is a
 /// match nobody can see: what is wanted is enough to place it and then the
 /// sentence it is in.
-fn line(chars: &[char], hit: &Hit) -> (String, String, String) {
+pub fn line(chars: &[char], hit: &Hit) -> (String, String, String) {
     let to = hit.to.min(chars.len());
     let from = hit.from.min(to);
     let before = from.saturating_sub(18);

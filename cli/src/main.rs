@@ -2,13 +2,27 @@
 //! line. Every command is a thin layer over `moonowl-core`, which is the
 //! same code the reader runs.
 
-use moonowl_core::{arrange, compare, markup, objects, ocr, render, report, synctex};
+use moonowl_core::{
+    arrange, compare, export, markup, objects, ocr, render, report, search, select, synctex,
+};
+use serde_json::{json, Value};
 use std::process::ExitCode;
 
 const USAGE: &str = "\
-moonowl: combine, split and compare PDFs, and make scanned ones searchable.
+moonowl: read, combine, split and compare PDFs, and make scanned ones searchable.
 
 Usage:
+  moonowl text IN.pdf [PAGES]              The text of the document, or of the
+                                           pages named, for example 1-3,7.
+  moonowl search IN.pdf WORDS              Every place the words are, with the
+                                           page and the sentence around them.
+                                           Accents, ligatures and case are
+                                           ignored, as in the reader's Find.
+      --match-case                         Tell capitals from small letters.
+      --whole-words                        Find whole words only.
+  moonowl info IN.pdf                      The pages, details, contents,
+                                           signatures and attached files.
+  moonowl render IN.pdf PAGE OUT.png       Save a page as a picture, at 150 dpi.
   moonowl combine OUT.pdf IN.pdf...        Put the pages of several files into one.
   moonowl pages IN.pdf PAGES OUT.pdf       Save some pages as a new file, for
                                            example PAGES = 1-3,7,10-.
@@ -42,8 +56,86 @@ Usage:
                                            from the top left).
   moonowl synctex IN.pdf FILE.tex LINE     The place in the document that a
                                            source line made.
+  moonowl skill                            Instructions for AI agents such as
+                                           Claude Code, as a SKILL.md file.
 
-No command writes over an existing file.";
+Options for every command but ocr:
+  --json                                   Print one JSON object, also when the
+                                           command fails.
+Options for text, search, info, render and annotations list:
+  --password-env NAME                      Open a locked document with the
+                                           password in the environment variable
+                                           NAME, which other users cannot see
+                                           as they can see a command line.
+
+No command writes over an existing file.
+
+Exit codes:
+  0  The command did what it was asked. A search that finds nothing has
+     still done that.
+  1  The command failed, for example on a damaged file.
+  2  The command was not given in a form this tool reads.
+  3  A document could not be found or read.
+  4  A document needs a password, or the password is wrong.
+  5  The file to be written exists already.";
+
+/// What a command has to say: a sentence, or data that `--json` prints as
+/// it is and that is otherwise printed as `text`.
+enum Out {
+    Said(String),
+    Data { text: String, json: Value },
+}
+
+/// Why a command failed, and the exit code that says what kind of failure
+/// it was. See the exit codes in [`USAGE`].
+#[derive(Debug)]
+struct Failure {
+    code: u8,
+    said: String,
+}
+
+const FAILED: u8 = 1;
+const MISUSED: u8 = 2;
+const UNREADABLE: u8 = 3;
+const LOCKED: u8 = 4;
+const EXISTS: u8 = 5;
+
+impl From<String> for Failure {
+    fn from(said: String) -> Self {
+        Failure { code: FAILED, said }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(said: &str) -> Self {
+        said.to_string().into()
+    }
+}
+
+fn misused(said: impl Into<String>) -> Failure {
+    Failure {
+        code: MISUSED,
+        said: said.into(),
+    }
+}
+
+/// Refuses `out` if a file is there already, since no command writes over
+/// one.
+fn new_file(out: &str) -> Result<(), Failure> {
+    match std::path::Path::new(out).exists() {
+        true => Err(Failure {
+            code: EXISTS,
+            said: format!("{out} already exists."),
+        }),
+        false => Ok(()),
+    }
+}
+
+/// The password `--password-env` named, read once in `main`.
+static PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
+/// The agents' instructions that `moonowl skill` prints.
+const SKILL: &str = include_str!("../SKILL.md");
 
 fn main() -> ExitCode {
     let Ok(args) = std::env::args_os()
@@ -65,35 +157,88 @@ fn main() -> ExitCode {
     if let Ok(executable) = std::env::current_exe() {
         objects::work_apart(executable);
     }
-    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
     if matches!(args.as_slice(), ["--help" | "-h" | "help"]) {
         println!("{USAGE}");
         return ExitCode::SUCCESS;
     }
+    // `--json` and `--password-env` go anywhere after the command. `ocr`
+    // reads its own options, and takes neither.
+    let ocr = args.first() == Some(&"ocr");
+    let json = !ocr && take_flag(&mut args, "--json");
+    let finish = |done: Result<Out, Failure>| finish(done, json);
+    let password = match ocr {
+        true => Ok(None),
+        false => take_value(&mut args, "--password-env"),
+    };
+    match password {
+        Ok(None) => {}
+        Ok(Some(name)) => {
+            let reads = matches!(
+                args.as_slice(),
+                ["text" | "search" | "info" | "render", ..] | ["annotations", "list", ..]
+            );
+            if !reads {
+                return finish(Err(misused(
+                    "--password-env is an option of text, search, info, render and annotations list.",
+                )));
+            }
+            match std::env::var(name) {
+                Ok(password) => _ = PASSWORD.set(password),
+                Err(_) => {
+                    return finish(Err(misused(format!(
+                        "The environment variable {name} holds no password."
+                    ))))
+                }
+            }
+        }
+        Err(why) => return finish(Err(why)),
+    }
     // A word that looks like an option is never taken as a file's name,
     // so that `--to out.pdf` given to the wrong command writes no file
-    // called `--to`. `ocr` reads its own options.
+    // called `--to`.
     let options: &[&str] = match args.first() {
         Some(&"split") => &["--chapters"],
         Some(&"annotations") => &["--highlights", "--notes"],
+        Some(&"search") => &["--match-case", "--whole-words"],
         _ => &[],
     };
     let stray = (args.iter().skip(1)).find(|arg| arg.starts_with("--") && !options.contains(arg));
-    if let (Some(stray), false) = (stray, args.first() == Some(&"ocr")) {
-        eprintln!(
-            "moonowl: {stray} is not an option of {}.\n\n{USAGE}",
-            args[0]
-        );
-        return ExitCode::from(2);
+    if let (Some(stray), false) = (stray, ocr) {
+        let said = format!("{stray} is not an option of {}.", args[0]);
+        return finish(Err(misused(said)));
     }
+    let said = |done: Result<String, Failure>| done.map(Out::Said);
     let done = match args.as_slice() {
-        ["combine", out, inputs @ ..] if !inputs.is_empty() => combine(out, inputs),
-        ["pages", input, pages, out] => pages_of(input, pages, out),
-        ["split", "--chapters", input, folder] => split_at_chapters(input, folder),
-        ["compare", a, b, out] => compare_into(a, b, out),
-        ["ocr", rest @ ..] => ocr_command(rest),
+        ["text", input] => text(input, None),
+        ["text", input, pages] => text(input, Some(pages)),
+        ["search", rest @ ..] => {
+            let (options, words): (Vec<&str>, Vec<&str>) =
+                rest.iter().partition(|arg| arg.starts_with("--"));
+            let options = search::Options {
+                match_case: options.contains(&"--match-case"),
+                whole_words: options.contains(&"--whole-words"),
+            };
+            match words.as_slice() {
+                [input, words] => find(input, words, options),
+                _ => Err(misused(
+                    "search needs the document and the words, in quotes if there are several.",
+                )),
+            }
+        }
+        ["info", input] => info(input),
+        ["render", input, page, out] => said(render_page(input, page, out)),
+        ["skill"] => Ok(Out::Data {
+            text: SKILL.trim_end().to_string(),
+            json: json!({ "skill": SKILL }),
+        }),
+        ["combine", out, inputs @ ..] if !inputs.is_empty() => said(combine(out, inputs)),
+        ["pages", input, pages, out] => said(pages_of(input, pages, out)),
+        ["split", "--chapters", input, folder] => said(split_at_chapters(input, folder)),
+        ["compare", a, b, out] => said(compare_into(a, b, out)),
+        ["ocr", rest @ ..] => said(ocr_command(rest)),
         ["annotations", "list", input] => list_annotations(input),
-        ["annotations", "remove", rest @ ..] => {
+        ["annotations", "remove", rest @ ..] => said({
             // The options go anywhere among the names.
             let (options, names): (Vec<&str>, Vec<&str>) =
                 rest.iter().partition(|arg| arg.starts_with("--"));
@@ -106,37 +251,258 @@ fn main() -> ExitCode {
             };
             match names.as_slice() {
                 [input, out] => remove_annotations(input, out, leaving),
-                _ => Err("annotations remove needs the document and the name of the copy.".into()),
+                _ => Err(misused(
+                    "annotations remove needs the document and the name of the copy.",
+                )),
             }
-        }
-        ["synctex", pdf, tex, line] => synctex_forward(pdf, tex, line),
-        ["synctex", pdf, page, x, y] => synctex_inverse(pdf, page, x, y),
-        _ => {
-            eprintln!("{USAGE}");
-            return ExitCode::from(2);
-        }
+        }),
+        ["synctex", pdf, tex, line] => said(synctex_forward(pdf, tex, line)),
+        ["synctex", pdf, page, x, y] => said(synctex_inverse(pdf, page, x, y)),
+        _ => Err(misused("")),
     };
-    match done {
-        Ok(said) => {
+    finish(done)
+}
+
+/// Prints what a command said, or why it failed, and answers the exit
+/// code. With `json`, standard output holds one JSON object either way.
+fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
+    match (done, json) {
+        (Ok(Out::Said(said)), false) | (Ok(Out::Data { text: said, .. }), false) => {
             if !said.is_empty() {
                 println!("{said}");
             }
             ExitCode::SUCCESS
         }
-        Err(why) => {
-            eprintln!("moonowl: {why}");
-            ExitCode::FAILURE
+        (Ok(Out::Said(said)), true) => {
+            println!("{}", json!({ "said": said }));
+            ExitCode::SUCCESS
+        }
+        (Ok(Out::Data { json, .. }), true) => {
+            println!("{json}");
+            ExitCode::SUCCESS
+        }
+        (Err(Failure { code, said }), true) => {
+            let said = match said.is_empty() {
+                true => "This is not a command moonowl knows. Run moonowl --help.".to_string(),
+                false => said,
+            };
+            println!("{}", json!({ "error": said, "code": code }));
+            ExitCode::from(code)
+        }
+        (Err(Failure { code, said }), false) => {
+            // A command given in a form this tool does not read is answered
+            // with the usage too.
+            let mut lines = Vec::new();
+            if !said.is_empty() {
+                lines.push(format!("moonowl: {said}"));
+            }
+            if code == MISUSED {
+                lines.push(USAGE.to_string());
+            }
+            eprintln!("{}", lines.join("\n\n"));
+            ExitCode::from(code)
         }
     }
 }
 
-/// The document at `path`, or what kept it from opening.
-fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, String> {
-    render::open(path).map_err(|refused| format!("{path}: {refused}"))
+/// Takes `flag` out of `args`, and says whether it was there.
+fn take_flag(args: &mut Vec<&str>, flag: &str) -> bool {
+    let before = args.len();
+    args.retain(|arg| *arg != flag);
+    args.len() < before
+}
+
+/// Takes `option` and the word after it out of `args`, and answers the word.
+fn take_value<'a>(args: &mut Vec<&'a str>, option: &str) -> Result<Option<&'a str>, Failure> {
+    let Some(at) = args.iter().position(|arg| *arg == option) else {
+        return Ok(None);
+    };
+    match args.get(at + 1) {
+        Some(value) if !value.starts_with("--") => {
+            let value = *value;
+            args.drain(at..at + 2);
+            match args.contains(&option) {
+                true => Err(misused(format!("{option} is given twice."))),
+                false => Ok(Some(value)),
+            }
+        }
+        _ => Err(misused(format!(
+            "{option} needs the name of an environment variable."
+        ))),
+    }
+}
+
+/// The document at `path`, opened with the password `--password-env`
+/// named, or what kept it from opening.
+fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
+    let password = PASSWORD.get().map(String::as_str);
+    render::open_with(path, password).map_err(|refused| match refused {
+        render::Refusal::Locked => Failure {
+            code: LOCKED,
+            said: match password {
+                Some(_) => format!("{path}: That password does not open this document."),
+                None => {
+                    format!("{path}: This document needs a password. Give it with --password-env.")
+                }
+            },
+        },
+        render::Refusal::Said(said) => Failure {
+            code: UNREADABLE,
+            said: format!("{path}: {said}"),
+        },
+    })
+}
+
+/// How `page` is named in the document: its label where it has labels, or
+/// else its number, counted from 1.
+fn label(labels: &[String], page: usize) -> String {
+    (labels.get(page - 1).cloned()).unwrap_or_else(|| page.to_string())
+}
+
+/// The text of the pages `wanted` names, or of every page, in reading
+/// order. As text, the pages are separated by a blank line, and a page
+/// with no text adds nothing. As JSON, every page named is listed, with an
+/// empty text when it has none, as a scan does.
+fn text(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
+    let document = open(input)?;
+    let count = document.pages();
+    let pages = match wanted {
+        Some(wanted) => page_list(wanted, count)?,
+        None => (1..=count).collect(),
+    };
+    let labels = document.labels();
+    let mut texts = Vec::new();
+    let mut listed = Vec::new();
+    for page in pages {
+        let words = document.text_of(page - 1);
+        let words = select::quote(&words, 0, words.chars.len());
+        let words = words.trim();
+        if !words.is_empty() {
+            texts.push(words.to_string());
+        }
+        listed.push(json!({ "page": page, "label": label(&labels, page), "text": words }));
+    }
+    Ok(Out::Data {
+        text: texts.join("\n\n"),
+        json: json!({ "file": input, "pages": listed }),
+    })
+}
+
+/// Every place `words` occur in the document, as the reader's Find finds
+/// them, with the page and the sentence around each.
+fn find(input: &str, words: &str, options: search::Options) -> Result<Out, Failure> {
+    let typed: Vec<char> = words.chars().collect();
+    let needle = search::fold(&typed, options.match_case).text;
+    if words.trim().is_empty() || needle.is_empty() {
+        return Err(misused("search needs some words to look for."));
+    }
+    let document = open(input)?;
+    let labels = document.labels();
+    let (mut lines, mut found) = (Vec::new(), Vec::new());
+    for page in 1..=document.pages() {
+        let text = document.text_of(page - 1);
+        let folded = search::fold(&text.chars, options.match_case);
+        for hit in search::locate(&folded, &needle, page, options.whole_words) {
+            let (before, hit, after) = search::line(&text.chars, &hit);
+            let label = label(&labels, page);
+            lines.push(format!("p. {label}: {before}[{hit}]{after}"));
+            found.push(json!({
+                "page": page, "label": label, "before": before, "match": hit, "after": after,
+            }));
+        }
+    }
+    let text = match lines.is_empty() {
+        true => format!("“{words}” is not in {input}."),
+        false => lines.join("\n"),
+    };
+    Ok(Out::Data {
+        text,
+        json: json!({ "file": input, "words": words, "count": found.len(), "matches": found }),
+    })
+}
+
+/// What the document says about itself: its title and details, whether it
+/// is encrypted, its contents, its signatures and the files it carries.
+fn info(input: &str) -> Result<Out, Failure> {
+    let document = open(input)?;
+    let pages = document.pages();
+    let title = document.title();
+    let details = document.details();
+    let encrypted = document.encrypted();
+    let outline = document.outline();
+    let seals = document.seals();
+    let attachments = document.attachments();
+    let first = (pages > 0).then(|| document.size_of(0));
+
+    let mut text = vec![format!("File: {input}")];
+    if !title.is_empty() {
+        text.push(format!("Title: {title}"));
+    }
+    text.extend(
+        details
+            .iter()
+            .map(|(name, value)| format!("{name}: {value}")),
+    );
+    text.push(format!(
+        "Encrypted: {}",
+        if encrypted { "yes" } else { "no" }
+    ));
+    for seal in &seals {
+        text.push(format!("Signature: {}", seal.says()));
+    }
+    for name in attachments {
+        text.push(format!("Attached file: {name}"));
+    }
+    if !outline.is_empty() {
+        text.push("Contents:".to_string());
+        let labels = document.labels();
+        for heading in &outline {
+            let indent = "  ".repeat(heading.depth + 1);
+            let page = (heading.page).map_or(String::new(), |page| {
+                format!(", p. {}", label(&labels, page))
+            });
+            text.push(format!("{indent}{}{page}", heading.title));
+        }
+    }
+    let json = json!({
+        "file": input,
+        "title": title,
+        "pages": pages,
+        "page_size": first.map(|size| json!({ "width": size.width, "height": size.height })),
+        "details": (details.into_iter())
+            .map(|(name, value)| (name, Value::String(value)))
+            .collect::<serde_json::Map<_, _>>(),
+        "encrypted": encrypted,
+        "signatures": seals.iter().map(|seal| json!({
+            "signed": seal.filled, "when": seal.when, "reason": seal.reason,
+            "certifies": seal.locks, "says": seal.says(),
+        })).collect::<Vec<_>>(),
+        "attachments": attachments,
+        "outline": outline.iter().map(|heading| json!({
+            "title": heading.title, "depth": heading.depth, "page": heading.page,
+        })).collect::<Vec<_>>(),
+    });
+    Ok(Out::Data {
+        text: text.join("\n"),
+        json,
+    })
+}
+
+/// Page `page` of `input` saved as a PNG at `out`, in the document's own
+/// colours.
+fn render_page(input: &str, page: &str, out: &str) -> Result<String, Failure> {
+    new_file(out)?;
+    let document = open(input)?;
+    let pages = page_list(page, document.pages())?;
+    let [page] = pages.as_slice() else {
+        return Err(misused("render saves one page at a time."));
+    };
+    export::save_picture(&*document, page - 1, out)?;
+    Ok(format!("Saved page {page} as {out}."))
 }
 
 /// Every page of every file in `inputs`, in order, written to `out`.
-fn combine(out: &str, inputs: &[&str]) -> Result<String, String> {
+fn combine(out: &str, inputs: &[&str]) -> Result<String, Failure> {
     let mut sheets = Vec::new();
     for input in inputs {
         let pages = open(input)?.pages();
@@ -150,7 +516,7 @@ fn combine(out: &str, inputs: &[&str]) -> Result<String, String> {
 }
 
 /// The pages `wanted` names, of the file at `input`, written to `out`.
-fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, String> {
+fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, Failure> {
     let count = open(input)?.pages();
     let sheets: Vec<arrange::Sheet> = page_list(wanted, count)?
         .into_iter()
@@ -163,10 +529,8 @@ fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, String> {
     write_new(&sheets, out)
 }
 
-fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, String> {
-    if std::path::Path::new(out).exists() {
-        return Err(format!("{out} already exists."));
-    }
+fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
+    new_file(out)?;
     let links_lost = arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[])?;
     let pages = sheets.len();
     let mut said = format!("Saved {pages} page{} as {out}.", plural(pages));
@@ -211,13 +575,11 @@ fn page_list(wanted: &str, count: usize) -> Result<Vec<usize>, String> {
 /// Each chapter of `input` written to `folder` as a file of its own, named
 /// as the reader names them: its number and its title. A page where one
 /// chapter ends and the next begins goes into both files.
-fn split_at_chapters(input: &str, folder: &str) -> Result<String, String> {
+fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     let document = open(input)?;
     let chapters = arrange::chapters(&document.outline(), document.pages());
     if chapters.len() < 2 {
-        return Err(format!(
-            "{input} has no chapters in its contents to split at."
-        ));
+        return Err(format!("{input} has no chapters in its contents to split at.").into());
     }
     let cuts = arrange::cuts(&*document, chapters.clone());
     document.release();
@@ -244,7 +606,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, String> {
         })
         .collect();
     if let Some((_, taken)) = parts.iter().find(|(_, to)| to.exists()) {
-        return Err(format!("{} already exists.", taken.display()));
+        new_file(&taken.to_string_lossy())?;
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
     let mut links_lost = false;
@@ -257,7 +619,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, String> {
                 for (_, done) in &parts[..written] {
                     let _ = std::fs::remove_file(done);
                 }
-                return Err(said);
+                return Err(said.into());
             }
         }
     }
@@ -271,15 +633,9 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, String> {
 
 /// Every highlight in `input`, with the words under it and its comment,
 /// and then every note another program left, each under its page.
-fn list_annotations(input: &str) -> Result<String, String> {
+fn list_annotations(input: &str) -> Result<Out, Failure> {
     let document = open(input)?;
     let labels = document.labels();
-    let page = |at: usize| {
-        labels
-            .get(at - 1)
-            .cloned()
-            .unwrap_or_else(|| at.to_string())
-    };
     let mut marks = document.markup();
     marks.sort_by(|a, b| {
         let begins = a.begins().partial_cmp(&b.begins());
@@ -287,16 +643,22 @@ fn list_annotations(input: &str) -> Result<String, String> {
             .cmp(&b.page)
             .then(begins.unwrap_or(std::cmp::Ordering::Equal))
     });
-    let mut out = Vec::new();
+    let (mut out, mut listed) = (Vec::new(), Vec::new());
     for mark in &marks {
         let quote = markup::quote_under(&document.text_of(mark.page - 1), &mark.quads);
-        let mut cite = vec![format!("p. {}", page(mark.page)), mark.color.clone()];
-        cite.extend(mark.made.map(|made| made.format("%-d %b %Y").to_string()));
+        let made = mark.made.map(|made| made.format("%-d %b %Y").to_string());
+        let page = label(&labels, mark.page);
+        let mut cite = vec![format!("p. {page}"), mark.color.clone()];
+        cite.extend(made.clone());
         let mut block = format!("{}\n“{quote}”", cite.join(" · "));
         if !mark.note.is_empty() {
             block += &format!("\n{}", mark.note);
         }
         out.push(block);
+        listed.push(json!({
+            "kind": "highlight", "page": mark.page, "label": page, "colour": mark.color,
+            "made": made, "words": quote, "comment": mark.note,
+        }));
     }
     for index in 0..document.pages() {
         for note in document
@@ -306,28 +668,35 @@ fn list_annotations(input: &str) -> Result<String, String> {
             // with text boxes. A highlight's comment is listed with it.
             .filter(|note| note.pinned)
         {
-            let cite = [format!("p. {}", page(index + 1)), note.by, note.when];
+            let page = label(&labels, index + 1);
+            let cite = [format!("p. {page}"), note.by.clone(), note.when.clone()];
             let cite: Vec<&str> = (cite.iter().map(String::as_str))
                 .filter(|part| !part.is_empty())
                 .collect();
             out.push(format!("{}\n{}", cite.join(" · "), note.text));
+            listed.push(json!({
+                "kind": "note", "page": index + 1, "label": page, "by": note.by,
+                "when": note.when, "text": note.text,
+            }));
         }
     }
-    if out.is_empty() {
-        return Ok(format!("{input} has no highlights or notes."));
-    }
-    Ok(out.join("\n\n"))
+    let text = match out.is_empty() {
+        true => format!("{input} has no highlights or notes."),
+        false => out.join("\n\n"),
+    };
+    Ok(Out::Data {
+        text,
+        json: json!({ "file": input, "annotations": listed }),
+    })
 }
 
 /// A copy of `input` without the annotations `leaving` names, as `out`.
-fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, String> {
-    if std::path::Path::new(out).exists() {
-        return Err(format!("{out} already exists."));
-    }
+fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, Failure> {
+    new_file(out)?;
     match markup::copy_without(input, out, leaving, true)? {
-        0 => Err(format!(
-            "{input} has nothing of that kind to take out, so no copy was saved."
-        )),
+        0 => Err(
+            format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
+        ),
         count => Ok(format!(
             "Saved a copy without {count} annotation{} as {out}.",
             plural(count)
@@ -336,10 +705,8 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
 }
 
 /// `a` and `b` compared word by word, and the report saved as `out`.
-fn compare_into(a: &str, b: &str, out: &str) -> Result<String, String> {
-    if std::path::Path::new(out).exists() {
-        return Err(format!("{out} already exists."));
-    }
+fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
+    new_file(out)?;
     let (there, here) = (open(a)?, open(b)?);
     let changes = compare::compare(&*here, &*there)?;
     let (there_file, here_file) = (report::File::of(&*there), report::File::of(&*here));
@@ -365,7 +732,7 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, String> {
 /// A copy is called `IN-searchable.pdf`, the name the reader suggests,
 /// beside its file or in the folder `--into` names, unless `--to` names
 /// the copy of a single file.
-fn ocr_command(args: &[&str]) -> Result<String, String> {
+fn ocr_command(args: &[&str]) -> Result<String, Failure> {
     // One of several files, recognised by a copy of this program that
     // `recognise_all` started.
     if let [ALONE, input, out] = args {
@@ -390,7 +757,7 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
             "--into" => into = Some(value(&mut given, "--into needs a folder.")?),
             "--skip-existing" => skip = true,
             flag if flag.starts_with("--") => {
-                return Err(format!("{flag} is not an option of ocr."))
+                return Err(misused(format!("{flag} is not an option of ocr.")))
             }
             path => inputs.extend(pdfs_in(path)?),
         }
@@ -444,7 +811,7 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
         .collect();
     let mut taken = std::collections::HashSet::new();
     if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(key(out))) {
-        return Err(format!("Two files would both be saved as {out}."));
+        return Err(format!("Two files would both be saved as {out}.").into());
     }
     if let Some(folder) = into {
         std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
@@ -465,7 +832,10 @@ fn ocr_command(args: &[&str]) -> Result<String, String> {
     };
     let said = said.map_err(|why| match skipped.is_empty() {
         true => why,
-        false => format!("{why}\n{skipped}"),
+        false => Failure {
+            said: format!("{}\n{skipped}", why.said),
+            ..why
+        },
     })?;
     Ok([said, skipped]
         .into_iter()
@@ -515,13 +885,11 @@ fn pdfs_in(path: &str) -> Result<Vec<String>, String> {
 /// A copy of `input` with the words on its scanned pages written in, as
 /// `out`. `alone` is for one file of several, which reads one page at a
 /// time, since the other files use the other cores.
-fn recognise(input: &str, out: &str, alone: bool) -> Result<String, String> {
-    if std::path::Path::new(&out).exists() {
-        return Err(format!("{out} already exists."));
-    }
+fn recognise(input: &str, out: &str, alone: bool) -> Result<String, Failure> {
+    new_file(out)?;
     let document = open(input)?;
     if let Some(refused) = ocr::refused(&*document) {
-        return Err(format!("{input}: {refused}"));
+        return Err(format!("{input}: {refused}").into());
     }
     let read = document.stamp();
     let found = match alone {
@@ -540,7 +908,8 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, String> {
         return Err(format!(
             "{input}: {n} page{} could not be read, so no copy was saved.",
             plural(n)
-        ));
+        )
+        .into());
     }
     if pages == 0 {
         return Ok(format!("{input} has no text to recognise."));
@@ -560,7 +929,7 @@ const ALONE: &str = "--one-of-several";
 /// each holds its file in memory several times while it writes. Processes rather
 /// than threads, because pdfium answers one call at a time in each
 /// process. What each copy says is passed on as it finishes.
-fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
+fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     // On Linux the copies are started through /proc/self/exe, which still
     // names this program after an install replaces its file during a long
@@ -607,7 +976,7 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, String> {
     }
 }
 
-fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, String> {
+fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Failure> {
     let number = |text: &str, what: &str| -> Result<f64, String> {
         text.parse::<f64>()
             .map_err(|_| format!("\"{text}\" is not a number for {what}."))
@@ -620,13 +989,13 @@ fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, St
     Ok(format!("{}:{line}", file.display()))
 }
 
-fn synctex_forward(pdf: &str, tex: &str, line: &str) -> Result<String, String> {
+fn synctex_forward(pdf: &str, tex: &str, line: &str) -> Result<String, Failure> {
     let line: u32 = line
         .parse()
         .map_err(|_| format!("\"{line}\" is not a line number."))?;
     match synctex::place_of(pdf, tex, line)? {
         Some((page, x, y)) => Ok(format!("page {page} at {x:.1} {y:.1}")),
-        None => Err(format!("Line {line} of {tex} made nothing in {pdf}.")),
+        None => Err(format!("Line {line} of {tex} made nothing in {pdf}.").into()),
     }
 }
 
