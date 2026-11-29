@@ -1480,6 +1480,34 @@ fn an_unlocked_copy_drops_usage_rights() {
     assert!(render::open(&to).is_ok());
 }
 
+/// **An unlocked copy too large to drop its usage rights here is not
+/// made**, rather than made with rights whose signature no longer holds.
+/// Under `cargo test` there is no other process, so lopdf works here, up
+/// to `objects::LIMIT`.
+#[test]
+fn a_large_unlocked_copy_that_keeps_usage_rights_is_refused() {
+    let (dir, _) = draft_in("unlocked-rights-large");
+    let mut padded = lopdf::Document::load(moonowl::fixture::usage_rights_pdf()).unwrap();
+    // Bytes that do not compress, so that the copy pdfium saves is large too.
+    let mut seed = 1u64;
+    let noise: Vec<u8> = (0..moonowl::objects::LIMIT + 1024 * 1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 56) as u8
+        })
+        .collect();
+    let stream = padded.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), noise));
+    let root = padded.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    (padded.get_object_mut(root).unwrap().as_dict_mut().unwrap()).set("Padding", stream);
+    let from = dir.join("large.pdf");
+    padded.save(&from).unwrap();
+    let document = render::open(&from.to_string_lossy()).unwrap();
+    let to = dir.join("unlocked.pdf");
+    let made = moonowl::export::unlocked(&*document, &to.to_string_lossy());
+    assert!(made.is_err(), "{made:?}");
+    assert!(!to.exists());
+}
+
 /// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
 /// and looks the same.
 #[test]

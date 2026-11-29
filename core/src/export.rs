@@ -204,21 +204,30 @@ pub fn unlocked(document: &dyn PageSource, to: &str) -> Result<(), String> {
     write_copy(document.path(), to, &copy, false).map(drop)
 }
 
-/// The document's bytes with Adobe's usage rights taken out. The copy is
+/// The bytes of `name` with Adobe's usage rights taken out. The copy is
 /// written whole, so the rights no longer hold in it, and Adobe Reader
 /// would say it was changed. If lopdf cannot read the copy, they stay in,
-/// as they do when a highlight is written.
-pub(crate) fn without_rights(bytes: Vec<u8>, lopdf: crate::objects::Lopdf) -> Vec<u8> {
+/// as they do when a highlight is written. A copy too large for lopdf to
+/// read in this process is refused, as a smaller copy is.
+pub(crate) fn without_rights(
+    bytes: Vec<u8>,
+    lopdf: crate::objects::Lopdf,
+    name: &str,
+) -> Result<Vec<u8>, String> {
     if !crate::markup::usage_rights(&bytes) {
-        return bytes;
+        return Ok(bytes);
     }
     let work = crate::objects::Work {
         unrights: true,
         ..Default::default()
     };
-    lopdf
-        .rework(bytes, &work)
-        .map_or_else(|refused| refused.bytes, |(written, _)| written)
+    match lopdf.rework(bytes, &work) {
+        Ok((written, _)) => Ok(written),
+        Err(refused) if refused.why == crate::objects::Why::TooLarge => {
+            Err(format!("{name} is too large to be unlocked here."))
+        }
+        Err(refused) => Ok(refused.bytes),
+    }
 }
 
 /// A copy written whole from a file. See [`write_copy`].
@@ -314,7 +323,7 @@ fn copy_bytes(
     match copy {
         Copy::Unlocked(opened) => {
             let saved = unlocked_bytes(from, opened.as_deref())?;
-            Ok(Some((without_rights(saved, lopdf), 0)))
+            Ok(Some((without_rights(saved, lopdf, &name)?, 0)))
         }
         Copy::Protected {
             encrypted,
