@@ -53,9 +53,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
   `split --ranges` with a page in several files (a cover in every part),
   an `<area> <action>` grammar with help for each area, and shell
   completions.
-- **A measured time to the first page**, from `kitab-assessment.md`: the
-  release build prints how long a launch took to draw the first page, and
-  a script takes the median of a dozen runs.
 - **A hidden window gives its pages back**, from `kitab-assessment.md`,
   if measuring shows that a window in a background tab holds much.
 - **Following a reference that has no link, through the link preview.**

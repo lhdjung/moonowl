@@ -27,6 +27,9 @@ use moonowl::windows::Desk;
 use moonowl::{render, store, watch};
 
 fn main() {
+    if std::env::var_os("MOONOWL_TIME_TO_PAGE").is_some() {
+        _ = moonowl::stats::TIMING_FROM.set(std::time::Instant::now());
+    }
     // Run with `objects::APART`, the executable does one piece of lopdf's
     // work and ends, before any window, socket or setting. Otherwise it
     // names itself as the process that does that work.

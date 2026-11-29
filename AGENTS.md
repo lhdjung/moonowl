@@ -864,6 +864,7 @@ cargo run -- FILE                  # …opened on a document
 cargo test                         # the whole interface, headlessly, and the core
 cargo test -p moonowl-core         # the core alone, in seconds
 cargo clippy --all-targets -- -D warnings
+sh scripts/time-to-page.sh FILE    # how long a launch takes to show a page
 cargo about generate --locked about.hbs -o licenses/rust-crates.txt
 cargo packager --release           # the installers, into target/release
 ```

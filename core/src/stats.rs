@@ -5,7 +5,17 @@
 //! that allocates, and `tests/cost.rs` reads them beside the process's
 //! own footprint.
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::OnceLock;
+use std::time::Instant;
+
+/// When `main` began, set only when `MOONOWL_TIME_TO_PAGE` is set. The app
+/// then prints how long it took until a frame showed a page, and quits, so
+/// that `scripts/time-to-page.sh` can time launches.
+pub static TIMING_FROM: OnceLock<Instant> = OnceLock::new();
+/// Whether a frame has drawn a page's own pixels, as opposed to an empty
+/// box waiting for them.
+pub static PAGE_SHOWN: AtomicBool = AtomicBool::new(false);
 
 /// Pages drawn by the renderer, which should settle at one per mounted page.
 pub static DRAWN: AtomicU64 = AtomicU64::new(0);
