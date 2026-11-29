@@ -4900,6 +4900,10 @@ impl Viewer {
     /// Open one: its words in a card under it, on the page, as a comment's
     /// are beside the page. A press anywhere else or Escape puts it away.
     pub fn open_note(&mut self, page: usize, note: crate::render::Note) {
+        // Words still owed to another note keep their card, alone.
+        if !self.save_comment() {
+            return;
+        }
         self.note_open = Some((page, note));
     }
 
