@@ -109,9 +109,9 @@ pub struct Recolorer {
     /// The second pass: the parts of a page painted through a ramp of their
     /// own. See `regions.wgsl`.
     regions: wgpu::ComputePipeline,
-    /// Whether a thread is polling the device for finished uploads. See
-    /// [`Recolorer::free_uploads`].
-    polling: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// How many uploads a thread is polling the device for, or 0 when no
+    /// thread is. See [`Recolorer::free_uploads`].
+    polling: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 thread_local! {
@@ -335,14 +335,15 @@ impl Recolorer {
     /// goes still after a page arrives kept the last page's upload: 52MB for a
     /// page at a maximized window's size.
     ///
-    /// One thread per device polls until no submission is left in flight. It
+    /// One thread per device polls until no submission is left in flight,
+    /// or for at most five seconds after the last upload it was told of. It
     /// never waits on the GPU through wgpu, since a waiting poll holds the
     /// device's fence, and the window's next `submit` would wait for it.
     /// Instead it sleeps and polls without waiting, which holds the fence
     /// only for a moment.
     fn free_uploads(&self) {
         use std::sync::atomic::Ordering;
-        if self.polling.swap(true, Ordering::AcqRel) {
+        if self.polling.fetch_add(1, Ordering::AcqRel) > 0 {
             return;
         }
         let (device, polling) = (self.device.device.clone(), self.polling.clone());
@@ -350,20 +351,22 @@ impl Recolorer {
             let empty = || {
                 (device.poll(wgpu::PollType::Poll)).map_or(true, |status| status.is_queue_empty())
             };
-            // At most five seconds, as long as a GPU could take over a page.
-            for _ in 0..250 {
-                std::thread::sleep(std::time::Duration::from_millis(20));
-                if !empty() {
-                    continue;
+            let mut seen = 1;
+            loop {
+                // At most five seconds, as long as a GPU could take over a page.
+                for _ in 0..250 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    if empty() {
+                        break;
+                    }
                 }
-                polling.store(false, Ordering::Release);
-                // An upload that came after the poll found this thread still
-                // polling and started none of its own, so it is polled for here.
-                if empty() || polling.swap(true, Ordering::AcqRel) {
-                    return;
+                // An upload that came meanwhile found this thread polling
+                // and started none of its own, so it is polled for here.
+                match polling.compare_exchange(seen, 0, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return,
+                    Err(now) => seen = now,
                 }
             }
-            polling.store(false, Ordering::Release);
         });
     }
 
