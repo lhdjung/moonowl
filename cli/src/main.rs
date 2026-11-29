@@ -1041,7 +1041,12 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
                             let _ = std::io::stderr().lock().write_all(&ran.stderr);
                             if !ran.status.success() {
                                 let code = ran.status.code().and_then(|c| u8::try_from(c).ok());
-                                fail(code.filter(|&c| c != 0).unwrap_or(FAILED));
+                                // A copy that panicked exits with 101, which
+                                // is not one of the codes SKILL.md lists.
+                                fail(
+                                    code.filter(|c| (FAILED..=EXISTS).contains(c))
+                                        .unwrap_or(FAILED),
+                                );
                             }
                         }
                         Err(e) => {
