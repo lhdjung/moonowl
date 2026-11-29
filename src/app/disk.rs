@@ -1324,7 +1324,7 @@ impl Viewer {
     }
 
     /// [`Self::on_thread`] for work that does not read the open document,
-    /// such as writing the highlights out or saving an attachment through
+    /// such as saving an attachment through
     /// the lopdf process. A highlight or a form filled in meanwhile does
     /// not wait for it.
     pub(super) fn on_thread_without_document<T: Send + 'static>(
