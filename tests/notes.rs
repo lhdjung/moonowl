@@ -458,6 +458,34 @@ fn a_note_edited_during_another_write_is_saved() {
     );
 }
 
+/// **A note edited again during its own write keeps the second words.**
+/// The second edit began from the words the card showed, before the first
+/// landed, and is written over them rather than refused as a note gone.
+#[test]
+fn a_note_edited_twice_during_its_write_keeps_the_second_words() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-twice", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (300.0, 300.0), "Kept.", "").unwrap();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.click(".note-spot");
+    reader.click(".note-card-edit");
+    reader.type_text(" First.");
+    reader.while_writing(|reader| {
+        reader.click(".note-card-done");
+        reader.click(".note-spot");
+        reader.click(".note-card-edit");
+        reader.type_text(" Second.");
+        reader.click(".note-card-done");
+    });
+    reader.settle();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Kept. Second."], "{}", reader.state().notice);
+}
+
 /// **A click on another comment keeps the words still owed.** A note
 /// edited during another write waits for it, and a click on a comment's
 /// card in the meantime does not put the words away.

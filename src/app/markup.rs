@@ -675,6 +675,21 @@ impl Viewer {
             },
             move |viewer, written| {
                 let Err(refused) = written else {
+                    // An edit of this same note, begun during this write,
+                    // read the words the note had before it. It is saved
+                    // over the words just written, which the note now has.
+                    if let (
+                        Pinning::Kept { page, note },
+                        Some(Pinning::Kept {
+                            page: on,
+                            note: owed,
+                        }),
+                    ) = (&pinning, &mut viewer.pinning)
+                    {
+                        if page == on && note.rect == owed.rect && note.text == owed.text {
+                            owed.text = words.clone();
+                        }
+                    }
                     if replies.load(Ordering::Relaxed) > 0 {
                         viewer.say_also_removed("Replies also removed.");
                     }
