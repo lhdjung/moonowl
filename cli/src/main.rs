@@ -135,6 +135,12 @@ fn new_file(out: &str) -> Result<(), Failure> {
     }
 }
 
+/// Why writing `out` failed. `new_file` checked before the command began,
+/// so a file there now appeared while it worked, and is said as one.
+fn written(out: &str) -> impl Fn(String) -> Failure + '_ {
+    move |said| new_file(out).err().unwrap_or_else(|| said.into())
+}
+
 /// The password `--password-env` named, read once in `main`.
 static PASSWORD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
 
@@ -534,10 +540,7 @@ fn render_page(input: &str, page: &str, out: &str) -> Result<String, Failure> {
     let [page] = pages.as_slice() else {
         return Err(misused("render saves one page at a time."));
     };
-    export::save_picture(&*document, page - 1, out, true).map_err(|said| match new_file(out) {
-        Err(exists) => exists,
-        Ok(()) => said.into(),
-    })?;
+    export::save_picture(&*document, page - 1, out, true).map_err(written(out))?;
     Ok(format!("Saved page {page} as {out}."))
 }
 
@@ -571,7 +574,8 @@ fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, Failure> {
 
 fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
     new_file(out)?;
-    let links_lost = arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[])?;
+    let links_lost = arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[])
+        .map_err(written(out))?;
     let pages = sheets.len();
     let mut said = format!("Saved {pages} page{} as {out}.", plural(pages));
     if links_lost {
@@ -653,16 +657,16 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
     let mut links_lost = false;
-    for (written, (sheets, to)) in parts.iter().enumerate() {
+    for (made, (sheets, to)) in parts.iter().enumerate() {
         let to = to.to_string_lossy();
         match arrange::assemble_new(None, sheets, arrange::Layout::One, &to, &[]) {
             Ok(lost) => links_lost |= lost,
             // No half of the set is left behind.
             Err(said) => {
-                for (_, done) in &parts[..written] {
+                for (_, done) in &parts[..made] {
                     let _ = std::fs::remove_file(done);
                 }
-                return Err(said.into());
+                return Err(written(&to)(said));
             }
         }
     }
@@ -737,7 +741,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
 /// A copy of `input` without the annotations `leaving` names, as `out`.
 fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Result<String, Failure> {
     new_file(out)?;
-    match markup::copy_without(input, out, leaving, true)? {
+    match markup::copy_without(input, out, leaving, true).map_err(written(out))? {
         0 => Err(
             format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
         ),
@@ -763,7 +767,8 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
         colours: report::COLOURS,
         to: out.to_string(),
         new: true,
-    })?;
+    })
+    .map_err(written(out))?;
     let count = changes.len();
     Ok(format!(
         "{count} difference{}. Saved the comparison as {out}{}",
@@ -973,7 +978,8 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, Failure> {
     if pages == 0 {
         return Ok(format!("{input} has no text to recognise."));
     }
-    ocr::write(input, read, &found.pages, out, true).map_err(|why| format!("{input}: {why}"))?;
+    ocr::write(input, read, &found.pages, out, true)
+        .map_err(|why| written(out)(format!("{input}: {why}")))?;
     Ok(format!(
         "Recognised text on {pages} page{}, saved as {out}.",
         plural(pages)
