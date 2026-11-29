@@ -1147,6 +1147,21 @@ fn plural(count: usize) -> &'static str {
 mod tests {
     use super::page_list;
 
+    /// **A write that failed because its file appeared meanwhile exits
+    /// with 5**, as a file there from the start does, and any other
+    /// failure with 1.
+    #[test]
+    fn a_file_that_appeared_while_writing_is_said_as_one() {
+        let dir = std::env::temp_dir().join(format!("moonowl-cli-appeared-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let out = dir.join("out.pdf");
+        let out = out.to_str().unwrap();
+        assert_eq!(super::written(out)("refused".into()).code, super::FAILED);
+        std::fs::write(out, b"meanwhile").unwrap();
+        assert_eq!(super::written(out)("refused".into()).code, super::EXISTS);
+    }
+
     /// Three chapters. The first ends above the second's heading on page 3,
     /// so page 3 is in both files. The third begins under nothing but the
     /// running head on page 5, so page 5 is in its file alone.
