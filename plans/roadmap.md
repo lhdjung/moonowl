@@ -80,6 +80,16 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Not planned
 
+- **Saving page edits and removals as a copy by default.** The default is
+  already a copy where one is wanted: in the page organiser, "Save as…" is
+  the main button and what Enter presses, and "Save" into the document is
+  the second one, offered only when the draft can be written there. "Clean
+  copy" is always a new file. What writes into the document is what
+  Preview and Acrobat write into it too: highlights, notes, form fields,
+  signatures, page numbers and the document's details. A copy for each of
+  those would leave a file behind for every highlight. Every such write has
+  undo, and removing all highlights or many pages asks first. The undo copy
+  goes when the window closes, so after that an edit cannot be taken back.
 - **Writing a highlight in the helper process**, so that pdfium's lock is
   not held while the document is saved. Measured on 27 November 2026, a
   highlight held the lock for 0.04 to 0.21 seconds on scans and books of
