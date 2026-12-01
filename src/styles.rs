@@ -430,6 +430,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    a little quieter than the label, because the note beside a row is meant to
    be read. */
 .menu-key { flex: 0 0 auto; color: var(--note); }
+/* A word about the item rather than a chord, such as "As printed" beside a
+   theme that does not recolour. Smaller and fainter than the item's name, so
+   that it reads as a remark on the name and not as a second name. */
+.menu-aside { flex: 0 0 auto; color: var(--faint); font-size: 12px; }
 .menu-rule { height: 1px; margin: 5px 8px; background: var(--line); }
 /* A row of a menu that holds a control rather than a choice: the label
    carries the weight and the control sits at the end of it. */

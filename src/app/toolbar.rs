@@ -51,11 +51,12 @@ pub(super) struct Bar {
     reading_line: bool,
     theme_name: String,
     /// Each theme's name, the two colours its swatch is drawn in, whether it
-    /// is one the reader wrote, and whether its page is light. Read through
+    /// is one the reader wrote, whether its page is light, and whether it
+    /// leaves the page as printed. Read through
     /// `palette` rather than handed raw to CSS: a swatch that shows a colour
     /// the renderer cannot read is the one place meant to show what you are
     /// about to get lying about it.
-    theme_rows: Vec<(String, String, String, bool, bool)>,
+    theme_rows: Vec<(String, String, String, bool, bool, bool)>,
     theme_index: usize,
     worn_built_in: bool,
     dark_now: bool,
@@ -111,7 +112,7 @@ pub(super) struct Bar {
 /// write of the viewer, so a scroll frame; this does not.
 #[derive(Clone, Debug, PartialEq)]
 struct Seldom {
-    theme_rows: Vec<(String, String, String, bool, bool)>,
+    theme_rows: Vec<(String, String, String, bool, bool, bool)>,
     keys: [String; 16],
 }
 
@@ -135,6 +136,7 @@ impl Seldom {
                         crate::palette::hex(paper),
                         !theme.built_in,
                         crate::palette::shows_light(theme),
+                        !theme.recolor,
                     )
                 })
                 .collect(),
@@ -1067,7 +1069,7 @@ pub(super) fn Toolbar(
                             div { class: "theme-list",
                                 {
                                     let ink_on = ink_on.clone();
-                                    let row = move |(index, (name, ink, paper, _, _)): (usize, (String, String, String, bool, bool))| {
+                                    let row = move |(index, (name, ink, paper, _, _, printed)): (usize, (String, String, String, bool, bool, bool))| {
                                         let worn = index == theme_index;
                                         rsx! {
                                             button {
@@ -1089,6 +1091,12 @@ pub(super) fn Toolbar(
                                                     "A"
                                                 }
                                                 span { class: "menu-label", "{name}" }
+                                                // A theme that does not recolour
+                                                // changes only the interface, which
+                                                // the swatch alone does not say.
+                                                if printed {
+                                                    span { class: "menu-aside", "As printed" }
+                                                }
                                             }
                                         }
                                     };

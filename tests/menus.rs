@@ -209,6 +209,21 @@ fn the_theme_menu_keeps_its_actions_in_view() {
     );
     assert_eq!(names.len(), moonowl::theme::BUILT_IN.len() + 1);
 
+    // The two themes that leave the page as printed say so, beside their
+    // names and inside the menu.
+    assert_eq!(
+        reader.text_all(".theme-list .menu-aside"),
+        ["As printed", "As printed"]
+    );
+    let menu = reader.harness.layout_rect(".menu.theme");
+    for note in reader.harness.query_all(".theme-list .menu-aside") {
+        let rect = reader.harness.layout_rect_of(note);
+        assert!(
+            rect.x + rect.width <= menu.x + menu.width,
+            "the note is cut off: {rect:?} in {menu:?}"
+        );
+    }
+
     for item in ["[data-item=new-theme]", "[data-item=appearance-settings]"] {
         let node = reader.harness.node(item);
         let rect = reader.harness.layout_rect_of(node);
