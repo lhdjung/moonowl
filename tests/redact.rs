@@ -193,6 +193,28 @@ fn redact_boxes_areas_and_saves_a_copy() {
     assert!(reader.harness.query(".ink").is_none());
 }
 
+/// Areas boxed and not saved do not keep the window: closing it puts them
+/// away, as Escape does.
+#[test]
+fn boxed_areas_do_not_keep_the_window() {
+    use moonowl::app::Ask;
+    let dir = scratch("closing");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let mut reader = Reader::open(from.to_str().unwrap());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.press_chord("mod+w");
+    reader.settle();
+    assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
+    assert!(
+        reader.state().notice.is_empty(),
+        "{}",
+        reader.state().notice
+    );
+}
+
 /// The picture in `shared_pdf`, as its stream holds it.
 fn shared_picture() -> Vec<u8> {
     let document = lopdf::Document::load(moonowl::fixture::shared_pdf()).expect("lopdf reads it");
