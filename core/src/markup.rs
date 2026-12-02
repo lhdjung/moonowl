@@ -902,17 +902,29 @@ pub fn painted(style: Style, quads: &[Rect]) -> Vec<Rect> {
 /// zone is shown as written. Anything else is handed back unchanged — see
 /// [`crate::sign::in_words`] for why.
 pub fn when(raw: &str) -> String {
-    let digits = digits_of(raw);
-    let format = if digits.len() >= 12 {
-        "%-d %b %Y, %H:%M"
-    } else {
-        "%-d %b %Y"
-    };
-    match (read_date(raw), naive(&digits)) {
-        (Some(at), _) => at.with_timezone(&Local).format(format).to_string(),
-        (None, Some(at)) => at.format(format).to_string(),
-        _ => raw.trim().to_string(),
+    match shown(raw) {
+        Some((at, true)) => at.format("%-d %b %Y, %H:%M").to_string(),
+        Some((at, false)) => at.format("%-d %b %Y").to_string(),
+        None => raw.trim().to_string(),
     }
+}
+
+/// **Every PDF date the reader is shown is read here**, so that the marks,
+/// the Information window and the Sign window agree. A date that says its
+/// zone is shown as the reader's own clock says it, and one with no zone as
+/// written. With it, whether the date has a time. `None` where `raw` does
+/// not give at least a day, since a date shown from a year alone would show
+/// a day nobody wrote down.
+pub(crate) fn shown(raw: &str) -> Option<(NaiveDateTime, bool)> {
+    let digits = digits_of(raw);
+    if digits.len() < 8 {
+        return None;
+    }
+    let at = match read_date(raw) {
+        Some(at) => at.with_timezone(&Local).naive_local(),
+        None => naive(&digits)?,
+    };
+    Some((at, digits.len() >= 12))
 }
 
 fn digits_of(raw: &str) -> String {

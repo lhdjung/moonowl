@@ -2034,27 +2034,21 @@ fn page_size(size: &Size) -> String {
     )
 }
 
-/// `D:20240131120000+01'00'` → `31 January 2024, 12:00`. Anything that is
-/// not a PDF date string is passed through as written: a value nobody can
-/// parse is still a value somebody put there.
+/// `D:20240131120000+01'00'` → `31 January 2024, 12:00`, on the reader's
+/// own clock (see [`crate::markup::shown`]). Anything that is not a PDF
+/// date string is passed through as written: a value nobody can parse is
+/// still a value somebody put there.
+///
+/// **And the time, where the document wrote one**, and the difference is not
+/// cosmetic: two drafts of a paper compiled the same afternoon are one row
+/// and the same row without it. The month is named in English, as every
+/// other date in this crate is, and the clock is 24-hour.
 fn readable_date(raw: &str) -> String {
-    let Some(date) = crate::sign::day_in_words(raw) else {
-        return raw.to_string();
-    };
-    // **And the time, where the document wrote one**, and the difference is
-    // not cosmetic: two drafts of a paper compiled the same afternoon are one
-    // row and the same row without it. The month is named in English, as
-    // every other date in this crate is, and the clock is 24-hour.
-    let digits = raw.strip_prefix("D:").unwrap_or(raw);
-    let clock = digits
-        .get(8..12)
-        .filter(|time| time.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|time| {
-            let hour: usize = time[..2].parse().unwrap_or(24);
-            let minute: usize = time[2..].parse().unwrap_or(60);
-            (hour < 24 && minute < 60).then(|| format!(", {hour:02}:{minute:02}"))
-        });
-    format!("{date}{}", clock.unwrap_or_default())
+    match crate::markup::shown(raw) {
+        Some((at, true)) => at.format("%-d %B %Y, %H:%M").to_string(),
+        Some((at, false)) => at.format("%-d %B %Y").to_string(),
+        None => raw.to_string(),
+    }
 }
 
 /// `with` the file that the annotation at `index` on `page` attaches, if
@@ -2360,9 +2354,24 @@ mod tests {
     fn a_date_that_is_not_ascii_is_passed_through_rather_than_panicking() {
         assert_eq!(readable_date("D:2024０131120000"), "D:2024０131120000");
         assert_eq!(readable_date("D:20240131é0"), "31 January 2024");
+        assert_eq!(readable_date("D:20240131120000"), "31 January 2024, 12:00");
+    }
+
+    /// **A date that says its zone is shown on the reader's own clock**,
+    /// as the marks show theirs, and a day that does not exist is not a
+    /// date.
+    #[test]
+    fn a_date_with_a_zone_is_shown_on_the_readers_clock() {
+        use chrono::{Local, TimeZone, Utc};
+        let local = Utc
+            .with_ymd_and_hms(2024, 1, 31, 23, 30, 0)
+            .unwrap()
+            .with_timezone(&Local);
         assert_eq!(
-            readable_date("D:20240131120000+01'00'"),
-            "31 January 2024, 12:00"
+            readable_date("D:20240131233000Z"),
+            local.format("%-d %B %Y, %H:%M").to_string()
         );
+        assert_eq!(readable_date("D:20240231120000"), "D:20240231120000");
+        assert_eq!(readable_date("D:2024"), "D:2024");
     }
 }

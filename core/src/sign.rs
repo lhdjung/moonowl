@@ -486,33 +486,17 @@ const MONTHS: [&str; 12] = [
     "December",
 ];
 
-/// A PDF date in words: `D:20240314093000+01'00'` becomes `14 March 2024`.
+/// A PDF date in words: `D:20240314093000+01'00'` becomes `14 March 2024`,
+/// on the reader's own clock (see [`crate::markup::shown`]).
 ///
 /// Anything that is not that shape is handed back **unchanged** rather than
 /// dropped or guessed at. A date is a fact the document is asserting, and the
 /// two wrong answers are showing nothing and showing a date that is not the
 /// one written down; showing the string as written is neither.
 pub fn in_words(raw: &str) -> String {
-    day_in_words(raw).unwrap_or_else(|| raw.to_string())
-}
-
-/// [`in_words`], or `None` where `raw` is not a PDF date.
-pub(crate) fn day_in_words(raw: &str) -> Option<String> {
-    let digits = raw.strip_prefix("D:").unwrap_or(raw);
-    // `get`, not a slice: a character of more than one byte among the first
-    // eight would make a slice panic.
-    let number = |from: usize, to: usize| {
-        (digits.get(from..to))
-            .filter(|s| s.bytes().all(|b| b.is_ascii_digit()))
-            .and_then(|s| s.parse::<usize>().ok())
-    };
-    match (number(0, 4), number(4, 6), number(6, 8)) {
-        (Some(year), Some(month), Some(day))
-            if (1..=12).contains(&month) && (1..=31).contains(&day) =>
-        {
-            Some(format!("{day} {} {year}", MONTHS[month - 1]))
-        }
-        _ => None,
+    match crate::markup::shown(raw) {
+        Some((at, _)) => at.format("%-d %B %Y").to_string(),
+        None => raw.to_string(),
     }
 }
 

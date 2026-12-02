@@ -1170,11 +1170,14 @@ fn a_signature_says_when_and_why() {
 #[test]
 fn a_date_is_shown_in_words_or_as_it_was_written() {
     assert_eq!(sign::in_words("D:20240314093000+01'00'"), "14 March 2024");
-    assert_eq!(sign::in_words("D:19991231235959Z"), "31 December 1999");
+    // At noon, so that the day is the same on the reader's own clock.
+    assert_eq!(sign::in_words("D:19991231120000Z"), "31 December 1999");
     // No `D:`, which a good many writers leave off.
     assert_eq!(sign::in_words("20240101000000"), "1 January 2024");
     // Month 13 is not a month, and the string is the only honest answer left.
     assert_eq!(sign::in_words("D:20241301000000"), "D:20241301000000");
+    // And neither is the 31st of February.
+    assert_eq!(sign::in_words("D:20240231000000"), "D:20240231000000");
     assert_eq!(sign::in_words("last Tuesday"), "last Tuesday");
     assert_eq!(sign::in_words(""), "");
 }
