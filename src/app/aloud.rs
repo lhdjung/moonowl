@@ -62,13 +62,16 @@ impl Viewer {
 
     /// Reads the first sentence that begins at character `index` of page
     /// `page` or after it, on that page or a later one, and keeps it in
-    /// sight.
+    /// sight. It looks at most [`SILENT_PAGES`] pages on for one, and stops
+    /// if they have none.
     ///
-    /// ponytail: pages with no text, such as scans, are read one after
-    /// another on this thread until one has some. A thread is the upgrade
-    /// if a long scanned stretch ever makes the window wait.
+    /// ponytail: those pages are read on this thread, which a long scan
+    /// makes wait a moment. A thread is the upgrade if the window ever
+    /// shows it.
     fn speak_from(&mut self, mut page: usize, mut index: usize) {
-        while page <= self.pages() {
+        let starting = self.aloud.is_none();
+        let last = self.pages().min(page + SILENT_PAGES - 1);
+        while page <= last {
             let text = self.text_on(page);
             let Some((from, to)) = crate::speech::sentence_from(&text, index) else {
                 (page, index) = (page + 1, 0);
@@ -98,6 +101,16 @@ impl Viewer {
             return;
         }
         self.stop_reading_aloud();
-        self.notice = "Read aloud to the end of the document.".into();
+        self.notice = if starting {
+            "There is no text here to read aloud; the pages may be scans."
+        } else if page <= self.pages() {
+            "Reading aloud stopped, because the pages that follow have no text."
+        } else {
+            "Read aloud to the end of the document."
+        }
+        .into();
     }
 }
+
+/// How many pages reading aloud looks through for the next sentence.
+const SILENT_PAGES: usize = 20;

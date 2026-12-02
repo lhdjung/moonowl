@@ -167,3 +167,15 @@ fn a_stopped_reading_does_not_move_the_next_one_on() {
         "the second reading stays where it is"
     );
 }
+
+#[test]
+fn a_document_with_no_text_says_there_is_nothing_to_read() {
+    let mut reader = Reader::open_with(&moonowl::fixture::wordless_pdf(), Options::default());
+    reader.click(".chip.title");
+    reader.click("[data-item=read-aloud]");
+    assert!(reader.spoken().is_empty());
+    assert_eq!(
+        reader.state().notice,
+        "There is no text here to read aloud; the pages may be scans."
+    );
+}
