@@ -19,6 +19,9 @@
 use moonowl::harness::{Options, Reader};
 use moonowl::stats;
 
+/// The tests here read the process's counters, so they take turns.
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 /// A window small enough that the rasteriser is not the slow part.
 fn options() -> Options {
     Options {
@@ -30,6 +33,7 @@ fn options() -> Options {
 
 #[test]
 fn reading_a_book_does_not_grow_without_bound() {
+    let _turn = ONE_AT_A_TIME.lock();
     let (settled, _) = stats::footprint_mb();
     if settled == 0.0 {
         // macOS answers out of `vmmap` and Linux out of `/proc/self/status`;
@@ -215,6 +219,7 @@ impl moonowl::render::PageSource for Counted {
 /// again when it is back on screen.
 #[test]
 fn a_long_books_links_are_not_all_kept() {
+    let _turn = ONE_AT_A_TIME.lock();
     let document = std::sync::Arc::new(Counted {
         asked: Default::default(),
     });
@@ -237,9 +242,18 @@ fn a_long_books_links_are_not_all_kept() {
 #[test]
 fn a_hidden_window_gives_its_pages_back() {
     use moonowl::emit::{Event, News};
+    let _turn = ONE_AT_A_TIME.lock();
     let seen = |seen: bool| News {
         event: Event::Seen(seen),
         target: Some(moonowl::windows::MAIN.into()),
+    };
+    // How much of the first page on screen is not paper, as the window
+    // shows it.
+    let inked = |reader: &mut Reader| {
+        let (x, y, width, height) = reader.box_of(".page").expect("a page");
+        let shot = reader.screenshot();
+        let corners = (x as u32, y as u32, (x + width) as u32, (y + height) as u32);
+        shot.unlike([255, 255, 255], corners)
     };
     let mut reader = Reader::open_with(&Reader::book(), options());
     reader.press_chord("mod+b");
@@ -249,6 +263,10 @@ fn a_hidden_window_gives_its_pages_back() {
     assert!(!shown.is_empty());
     let thumbs = reader.state().thumbs;
     assert!(!thumbs.is_empty());
+    let ink = inked(&mut reader);
+    assert!(ink > 0.001, "the page is drawn: {ink}");
+    let held = stats::get(&stats::RESIDENT);
+    assert!(held > 0);
 
     reader.deliver(seen(false));
     reader.later(30.0);
@@ -261,7 +279,16 @@ fn a_hidden_window_gives_its_pages_back() {
     reader.later(61.0);
     assert!(pages(&reader).is_empty(), "a minute gives them back");
     assert!(reader.state().thumbs.is_empty(), "and the thumbnails");
+    assert_eq!(stats::get(&stats::MOUNTED), 0, "no page is mounted");
+    assert_eq!(stats::get(&stats::RESIDENT), 0, "and no pixels are held");
     reader.deliver(seen(true));
     assert_eq!(pages(&reader), shown, "and they come back with the window");
     assert_eq!(reader.state().thumbs, thumbs);
+    let again = inked(&mut reader);
+    assert!(
+        again > ink / 2.0,
+        "and are drawn again: {again} against {ink}"
+    );
+    let back = stats::get(&stats::RESIDENT);
+    assert!(back > 0, "holding pixels again: {back} against {held}");
 }
