@@ -184,7 +184,10 @@ fn info_gives_its_dates_in_rfc_3339() {
     let (info, code) = json(&["info", &moonowl_core::fixture::signed_pdf()]);
     assert_eq!(code, 0);
     assert_eq!(info["signatures"][0]["when"], "2024-03-14T09:30:00+01:00");
-    assert!(info.get("created").is_some() && info.get("changed").is_some());
+    // A date with no zone is given with no offset, as the document wrote it.
+    let (info, _) = json(&["info", &moonowl_core::fixture::dated_pdf()]);
+    assert_eq!(info["created"], "2024-03-14T09:30:00+01:00", "{info}");
+    assert_eq!(info["changed"], "2024-01-01T12:00:00", "{info}");
     for words in ["Created", "Changed", "Pages"] {
         assert!(info["details"].get(words).is_none(), "{info}");
     }

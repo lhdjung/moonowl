@@ -857,8 +857,19 @@ pub fn titled_pdf(title: &str) -> String {
     let named = title.to_string();
     written(
         &format!("moonowl-fixture-titled-{digest:016x}.pdf"),
-        move || build_titled(&named),
+        move || build_titled(&named, ""),
     )
+}
+
+/// [`titled_pdf`] with the dates it was made and changed: a
+/// `/CreationDate` that gives its zone and a `/ModDate` that gives none.
+pub fn dated_pdf() -> String {
+    written("moonowl-fixture-dated.pdf", || {
+        build_titled(
+            "Dated",
+            " /CreationDate (D:20240314093000+01'00') /ModDate (D:20240101120000)",
+        )
+    })
 }
 
 /// One page the file itself turns, out of a box that does not begin at 0,0.
@@ -988,7 +999,7 @@ pub fn inherited_pdf() -> String {
     })
 }
 
-fn build_titled(title: &str) -> Vec<u8> {
+fn build_titled(title: &str, more: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     let catalog = pdf.reserve();
     let tree = pdf.reserve();
@@ -1030,7 +1041,7 @@ fn build_titled(title: &str) -> Vec<u8> {
             other => vec![other],
         })
         .collect();
-    pdf.info = Some(pdf.add(format!("<< /Title ({escaped}) >>")));
+    pdf.info = Some(pdf.add(format!("<< /Title ({escaped}){more} >>")));
     pdf.bytes()
 }
 

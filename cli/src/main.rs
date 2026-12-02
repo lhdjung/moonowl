@@ -422,9 +422,10 @@ fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
     })
 }
 
-/// A date as a program reads it, as the reader's JSON export writes it.
-fn rfc3339(made: Option<chrono::DateTime<chrono::FixedOffset>>) -> Option<String> {
-    made.map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true))
+/// A date as a program reads it: RFC 3339, with no offset where the
+/// document gave no zone.
+fn rfc3339(made: Option<markup::PdfDate>) -> Option<String> {
+    made.map(|made| made.rfc3339())
 }
 
 /// How `page` is named in the document: its label where it has labels, or
@@ -730,7 +731,9 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
     let (mut out, mut listed) = (Vec::new(), Vec::new());
     for mark in &marks {
         let quote = markup::quote_under(&document.text_of(mark.page - 1), &mark.quads);
-        let made = mark.made.map(|made| made.format("%-d %b %Y").to_string());
+        let made = mark
+            .made
+            .map(|made| made.at.format("%-d %b %Y").to_string());
         let page = label(&labels, mark.page);
         let mut cite = vec![format!("p. {page}"), mark.color.clone()];
         cite.extend(made.clone());

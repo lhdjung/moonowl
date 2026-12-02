@@ -36,6 +36,8 @@ moonowl annotations list paper.pdf --json
   failure: the count is 0.
 - Dates in JSON, such as `created`, `changed` and a signature's `when`,
   are RFC 3339, or `null` when the document gives none that can be read.
+  A date with no offset, such as `2024-01-01T12:00:00`, is as the
+  document wrote it, and its time zone is not known.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
 - For a locked PDF, put the password in an environment variable and name

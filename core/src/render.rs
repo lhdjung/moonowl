@@ -263,7 +263,7 @@ pub struct Note {
     /// When, in words — see [`crate::markup::when`] — or empty.
     pub when: String,
     /// When it was made, as a date, for an export that a program reads.
-    pub made: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub made: Option<crate::markup::PdfDate>,
     /// The colour of the highlight it is on, as written; `None` for any
     /// other kind of note, and for a highlight whose colour cannot be read.
     pub colour: Option<[u8; 3]>,
@@ -900,7 +900,7 @@ pub type Stamp = (u64, std::time::SystemTime, u64);
 
 /// When a document says it was created and when it was last changed. See
 /// [`PageSource::dates`].
-pub type Dates = [Option<chrono::DateTime<chrono::FixedOffset>>; 2];
+pub type Dates = [Option<crate::markup::PdfDate>; 2];
 
 pub fn stamp_of(path: &str) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;

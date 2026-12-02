@@ -400,7 +400,7 @@ pub struct Seal {
     pub when: String,
     /// The same, as a date for a program to read. `None` when it gives none
     /// or it cannot be read.
-    pub made: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub made: Option<crate::markup::PdfDate>,
     /// Why, in the signer's own words. Empty when they gave none.
     pub reason: String,
     /// The DocMDP level, when it sets one: 1 permits no change at all, 2

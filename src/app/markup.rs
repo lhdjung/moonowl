@@ -376,7 +376,7 @@ impl Viewer {
                 color: mark.color.clone(),
                 quote: quote.clone(),
                 note: mark.note.clone(),
-                made: mark.made,
+                made: mark.made.map(|made| made.at),
                 key: MarkKey::InFile(mark.page, mark.index),
             })
             .collect();
@@ -2275,7 +2275,7 @@ pub fn highlights_as(
                     "page": page,
                     "label": label,
                     "author": note.by,
-                    "created": note.made.map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                    "created": note.made.map(|made| made.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
                     "text": note.text,
                 })
             })

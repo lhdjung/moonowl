@@ -67,7 +67,7 @@ pub struct Mark {
     pub note: String,
     /// When it was made: its `/CreationDate`, or `/M` if the file gives no
     /// creation date. Nothing if the file gives neither.
-    pub made: Option<DateTime<FixedOffset>>,
+    pub made: Option<PdfDate>,
     /// A highlight, an underline, a strike-out or a squiggly line.
     pub style: Style,
 }
@@ -968,13 +968,43 @@ pub(crate) fn read_date(raw: &str) -> Option<DateTime<FixedOffset>> {
     offset.from_local_datetime(&at).single()
 }
 
+/// A date a PDF gives, for a program to read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PdfDate {
+    /// The moment. A date written with no zone is placed in the reader's own
+    /// time, so that it shows the day and hour it says.
+    pub at: DateTime<FixedOffset>,
+    /// Whether the document wrote the date's zone.
+    pub zoned: bool,
+}
+
+impl PdfDate {
+    /// The date in RFC 3339, to the second. A date written with no zone is
+    /// given without an offset (`2024-01-01T12:00:00`), as the document
+    /// wrote it, since its zone is not known.
+    pub fn rfc3339(&self) -> String {
+        match self.zoned {
+            true => (self.at).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            false => self
+                .at
+                .naive_local()
+                .format("%Y-%m-%dT%H:%M:%S")
+                .to_string(),
+        }
+    }
+}
+
 /// A PDF date as the reader reads it. One with no zone is taken to be in
-/// the reader's own time, so it shows the day and hour it says.
-pub(crate) fn shown_date(raw: &str) -> Option<DateTime<FixedOffset>> {
-    read_date(raw).or_else(|| {
-        let at = naive(&digits_of(raw))?;
-        Some(Local.from_local_datetime(&at).earliest()?.fixed_offset())
-    })
+/// the reader's own time, so it shows the day and hour it says. In an hour
+/// the reader's clock skips, it is put on UTC, which keeps its digits.
+pub(crate) fn shown_date(raw: &str) -> Option<PdfDate> {
+    if let Some(at) = read_date(raw) {
+        return Some(PdfDate { at, zoned: true });
+    }
+    let at = naive(&digits_of(raw))?;
+    let at = (Local.from_local_datetime(&at).earliest())
+        .map_or_else(|| at.and_utc().fixed_offset(), |at| at.fixed_offset());
+    Some(PdfDate { at, zoned: false })
 }
 
 /// A date carried from one mark to its remake. One with no zone is common
@@ -2905,8 +2935,9 @@ mod dates {
             "a date with no zone is carried, not dropped",
         );
         let shown = shown_date("D:20240101120000").unwrap();
+        assert_eq!(shown.rfc3339(), "2024-01-01T12:00:00");
         assert_eq!(
-            shown
+            (shown.at)
                 .with_timezone(&Local)
                 .format("%-d %b %Y %H:%M")
                 .to_string(),
