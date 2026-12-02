@@ -1176,16 +1176,34 @@ fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
         permissions: Permissions::all(),
     })
     .ok()?;
+    // What the copy must read back as once decrypted.
+    let plain = document.objects.clone();
     document.encrypt(&state).ok()?;
     // Without object streams, whose objects are encrypted once each before
     // they are packed.
     let mut written = Vec::new();
     document.save_to(&mut written).ok()?;
-    // Read back with the password, as every result of lopdf's is.
-    let read =
-        Document::load_mem_with_options(&written, lopdf::LoadOptions::with_password(password))
-            .ok()?;
-    (read.xref_recovery.is_none() && Shape::of(&read).holds(&was)).then_some(written)
+    reads_back(&written, password, &plain, &was).then_some(written)
+}
+
+/// Whether the encrypted `written`, read back with `password` as every
+/// result of lopdf's is, decrypts to the objects in `plain`, in the shape
+/// `was`.
+fn reads_back(
+    written: &[u8],
+    password: &str,
+    plain: &std::collections::BTreeMap<lopdf::ObjectId, Object>,
+    was: &Shape,
+) -> bool {
+    let options = lopdf::LoadOptions::with_password(password);
+    let Ok(read) = Document::load_mem_with_options(written, options) else {
+        return false;
+    };
+    read.xref_recovery.is_none()
+        && Shape::of(&read).holds(was)
+        && (plain.iter())
+            .filter(|(_, object)| !layout(object))
+            .all(|(id, object)| read.objects.get(id).is_some_and(|got| same(got, object)))
 }
 
 /// Write the file the document at `from` carries at `index`, named `name`,
@@ -2163,6 +2181,34 @@ fn jpeg_sized(content: &[u8], width: u32, height: u32) -> Option<image::DynamicI
 mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
+
+    /// **A copy with a password is read back decrypted**, and refused when
+    /// what it decrypts to is not the document. One byte of a stream's
+    /// ciphertext is changed here, which leaves the file's shape as it was.
+    #[test]
+    fn a_password_copy_that_decrypts_to_something_else_is_refused() {
+        let bytes = std::fs::read(crate::fixture::prose_pdf()).unwrap();
+        let written = encrypt_here(&bytes, "sesame").expect("a copy with a password");
+        let read =
+            Document::load_mem_with_options(&written, lopdf::LoadOptions::with_password("sesame"))
+                .unwrap();
+        let was = Shape::of(&read);
+        assert!(reads_back(&written, "sesame", &read.objects, &was));
+        // The first byte after the first `stream` keyword, which is in the
+        // stream's initialisation vector, so the rest still decrypts.
+        let at = (written.windows(7))
+            .enumerate()
+            .find(|(at, window)| *window == b"stream\n" && &written[at - 3..*at] != b"end")
+            .map(|(at, _)| at + 7)
+            .unwrap();
+        let mut changed = written.clone();
+        changed[at] ^= 0x01;
+        let shaped =
+            Document::load_mem_with_options(&changed, lopdf::LoadOptions::with_password("sesame"))
+                .is_ok_and(|read| read.xref_recovery.is_none() && Shape::of(&read).holds(&was));
+        assert!(shaped, "the shape alone does not tell");
+        assert!(!reads_back(&changed, "sesame", &read.objects, &was));
+    }
 
     /// A JPEG larger than its dictionary says is not decoded at all.
     #[test]
