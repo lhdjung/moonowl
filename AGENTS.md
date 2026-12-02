@@ -540,7 +540,8 @@ top of the page in view, and "Read aloud from here" on a page's
 right-click reads from the start of the sentence clicked. The system's
 speech command reads one sentence at a time (`say` on macOS, `spd-say` on
 Linux, PowerShell's `System.Speech` on Windows, which has not been run
-yet), and the next begins when it ends (`Event::Spoken`). The sentence
+yet), and the next begins when it ends (`Event::Spoken`). A sentence the
+command fails to read stops the reading, with a notice. The sentence
 being read is painted as the selection is (`Viewer::aloud`, read by
 `selected_areas`) and kept in sight. The voice is a door (`Voice`), which
 the harness replaces with a list of what it was asked to read. Escape, the

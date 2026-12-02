@@ -87,3 +87,57 @@ fn read_aloud_begins_at_the_selection_and_ends_with_the_document() {
     );
     assert!(reader.harness.query_all(".selected").is_empty());
 }
+
+#[test]
+fn a_voice_that_fails_stops_reading_and_says_so() {
+    let mut reader = reader();
+    reader.right_click_on_page(1, (0.5, 0.05));
+    reader.click(".menu.context [data-item='read-aloud']");
+    reader.voice_answers(0, false);
+    assert!(
+        reader
+            .state()
+            .notice
+            .contains("could not read the sentence"),
+        "{}",
+        reader.state().notice
+    );
+    assert!(reader.harness.query_all(".selected").is_empty());
+    reader.finish_speaking();
+    assert_eq!(reader.spoken().len(), 1, "nothing more is read");
+}
+
+#[test]
+fn the_voice_says_whether_its_command_read_the_words() {
+    use moonowl::emit::{Event, Post};
+    use std::process::{Child, Command};
+    fn exits(code: &str) -> std::io::Result<Child> {
+        if cfg!(windows) {
+            Command::new("cmd").args(["/C", "exit", code]).spawn()
+        } else {
+            Command::new("sh")
+                .args(["-c", &format!("exit {code}")])
+                .spawn()
+        }
+    }
+    fn answer(post: &Post) -> Event {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
+        loop {
+            if let Some(news) = post.take() {
+                return news.event;
+            }
+            assert!(
+                std::time::Instant::now() < until,
+                "the voice never answered"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+    let post = Post::new();
+    let voice = moonowl::app::Voice::speaking(post.clone(), |_| exits("0"));
+    voice.say(Some("Read.".into()), 7).expect("starts");
+    assert!(matches!(answer(&post), Event::Spoken(7, true)));
+    let voice = moonowl::app::Voice::speaking(post.clone(), |_| exits("1"));
+    voice.say(Some("Not read.".into()), 8).expect("starts");
+    assert!(matches!(answer(&post), Event::Spoken(8, false)));
+}

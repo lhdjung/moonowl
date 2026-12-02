@@ -43,9 +43,20 @@ impl Viewer {
     }
 
     /// The voice has read the sentence with this token: on to the next.
-    pub fn spoken(&mut self, token: u64) {
-        if let Some(aloud) = self.aloud.filter(|aloud| aloud.token == token) {
+    /// If it failed to read it, it stops, since it would fail on every
+    /// sentence after it as quickly.
+    pub fn spoken(&mut self, token: u64, read: bool) {
+        let Some(aloud) = self.aloud.filter(|aloud| aloud.token == token) else {
+            return;
+        };
+        if read {
             self.speak_from(aloud.page, aloud.to);
+        } else {
+            self.stop_reading_aloud();
+            self.notice = format!(
+                "Reading aloud stopped, because {} could not read the sentence.",
+                crate::speech::VOICE
+            );
         }
     }
 

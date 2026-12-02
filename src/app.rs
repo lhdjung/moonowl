@@ -1332,8 +1332,9 @@ door!(
 
 door!(
     /// The voice that reads aloud: `Some` words to read, which stop whatever
-    /// it was reading, or `None` to stop. When the words have been read it
-    /// sends [`crate::emit::Event::Spoken`] with the token. The answer is
+    /// it was reading, or `None` to stop. When the words have been read, or
+    /// the voice has failed to read them, it sends
+    /// [`crate::emit::Event::Spoken`] with the token. The answer is
     /// nothing, or a sentence for the notice line. A harness writes the
     /// words down instead. See [`Viewer::read_aloud`].
     Voice(Option<String>, u64) -> Result<(), String>
@@ -1342,6 +1343,16 @@ door!(
 impl Voice {
     /// The system's own voice, through [`crate::speech::speak`].
     pub fn to_the_system(post: crate::emit::Post) -> Self {
+        Voice::speaking(post, crate::speech::speak)
+    }
+
+    /// A voice that reads through `speak`, which starts a process that
+    /// reads the words it is given. The words have been read when the
+    /// process ends well.
+    pub fn speaking(
+        post: crate::emit::Post,
+        speak: fn(&str) -> std::io::Result<std::process::Child>,
+    ) -> Self {
         type Reading = Arc<std::sync::Mutex<Option<std::process::Child>>>;
         /// Stops the voice when the window goes.
         struct Silencer(Reading);
@@ -1371,7 +1382,7 @@ impl Voice {
             let Some(words) = words else {
                 return Ok(());
             };
-            let child = crate::speech::speak(&words).map_err(|e| {
+            let child = speak(&words).map_err(|e| {
                 format!(
                     "Reading aloud needs {}, which could not be started: {e}",
                     crate::speech::VOICE
@@ -1389,10 +1400,11 @@ impl Voice {
                 match held.as_mut() {
                     Some(child) if child.id() == id => match child.try_wait() {
                         Ok(None) => continue,
-                        _ => {
+                        ended => {
                             held.take();
+                            let read = matches!(ended, Ok(Some(status)) if status.success());
                             post.send(crate::emit::News {
-                                event: crate::emit::Event::Spoken(token),
+                                event: crate::emit::Event::Spoken(token, read),
                                 target: None,
                             });
                             return;

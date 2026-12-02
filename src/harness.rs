@@ -693,11 +693,18 @@ impl Reader {
     /// The voice finishes the sentence it was last asked to read, as the
     /// system's voice says when it has.
     pub fn finish_speaking(&mut self) {
-        let Some(&(_, token)) = self.spoken.borrow().last() else {
+        let last = self.spoken.borrow().len().saturating_sub(1);
+        self.voice_answers(last, true);
+    }
+
+    /// The voice says it has finished sentence `sentence` (counted from 0
+    /// in [`Reader::spoken`]), and whether it read it or failed.
+    pub fn voice_answers(&mut self, sentence: usize, read: bool) {
+        let Some(&(_, token)) = self.spoken.borrow().get(sentence) else {
             return;
         };
         self.post.send(crate::emit::News {
-            event: crate::emit::Event::Spoken(token),
+            event: crate::emit::Event::Spoken(token, read),
             target: None,
         });
         self.settle();
