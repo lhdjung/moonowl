@@ -1175,7 +1175,8 @@ fn a_popup_goes_with_its_parent_alone() {
             })
             .collect()
     };
-    let changed = |name: &str, change: &dyn Fn(&mut lopdf::Document)| {
+    // The highlight is removed, or with `restyled` made an underline.
+    let changed = |name: &str, restyled: bool, change: &dyn Fn(&mut lopdf::Document)| {
         let path = dir.join(name).to_string_lossy().into_owned();
         let mut file = lopdf::Document::load(fixture::notes_pdf()).unwrap();
         change(&mut file);
@@ -1184,7 +1185,11 @@ fn a_popup_goes_with_its_parent_alone() {
             .iter()
             .position(|kind| kind == b"Highlight")
             .unwrap();
-        moonowl::markup::remove(&path, 1, at).unwrap();
+        match restyled {
+            true => moonowl::markup::restyle(&path, 1, at, moonowl::markup::Style::Underline),
+            false => moonowl::markup::remove(&path, 1, at).map(drop),
+        }
+        .unwrap();
         kinds(&path).iter().any(|kind| kind == b"Popup")
     };
     let subtype = |file: &lopdf::Document, kind: &[u8]| {
@@ -1197,7 +1202,7 @@ fn a_popup_goes_with_its_parent_alone() {
             .map(|(id, _)| *id)
             .unwrap()
     };
-    let popup_left = changed("parent-only.pdf", &|file| {
+    let parent_only = |file: &mut lopdf::Document| {
         let highlight = subtype(file, b"Highlight");
         let dict = file
             .get_object_mut(highlight)
@@ -1205,9 +1210,17 @@ fn a_popup_goes_with_its_parent_alone() {
             .as_dict_mut()
             .unwrap();
         dict.remove(b"Popup");
-    });
+    };
+    let popup_left = changed("parent-only.pdf", false, &parent_only);
     assert!(!popup_left, "a popup that names the highlight goes with it");
-    let popup_left = changed("theirs.pdf", &|file| {
+    // Made another kind of mark, the highlight is not taken for one with
+    // replies, and its popup goes.
+    let popup_left = changed("parent-only-restyled.pdf", true, &parent_only);
+    assert!(
+        !popup_left,
+        "a popup that names the restyled highlight goes"
+    );
+    let popup_left = changed("theirs.pdf", false, &|file| {
         let (sticky, popup) = (subtype(file, b"Text"), subtype(file, b"Popup"));
         let dict = file.get_object_mut(popup).unwrap().as_dict_mut().unwrap();
         dict.set("Parent", sticky);

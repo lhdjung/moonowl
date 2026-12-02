@@ -1390,20 +1390,18 @@ fn remake_on(
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
         // A comment taken off takes the replies to it too, as a removal
-        // does. Otherwise only the mark's popup goes with it.
-        let doomed: std::collections::BTreeSet<usize> = match unnoted {
-            true => {
-                let doomed = with_replies(&page, [(index, true)].into());
-                replies = (doomed.iter())
-                    .filter(|(at, counted)| *counted && *at != index)
-                    .count();
-                doomed.into_iter().map(|(at, _)| at).collect()
-            }
-            false => std::iter::once(index)
-                .chain(popup_of(&page, index))
-                .collect(),
-        };
-        if !unnoted && with_replies(&page, [(index, true)].into()).len() > doomed.len() {
+        // does. Otherwise only the mark and its popups go with it.
+        let all = with_replies(&page, [(index, true)].into());
+        let doomed: std::collections::BTreeSet<usize> = (all.iter())
+            .filter(|(at, counted)| unnoted || *at == index || !counted)
+            .map(|(at, _)| *at)
+            .collect();
+        if unnoted {
+            replies = (all.iter())
+                .filter(|(at, counted)| *counted && *at != index)
+                .count();
+        }
+        if !unnoted && all.len() > doomed.len() {
             return Err(
                 "This highlight has replies, which would be lost if it became \
                  another kind of mark."
