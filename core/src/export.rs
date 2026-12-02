@@ -349,8 +349,14 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
     let read = || crate::markup::whole_document(from);
     match copy {
         Copy::Unlocked(opened) => {
-            let saved = unlocked_bytes(from, opened.as_deref())?;
-            Ok(Some((without_rights(saved, limit, &name)?, 0)))
+            let (saved, pages) = unlocked_bytes(from, opened.as_deref())?;
+            let made = without_rights(saved, limit, &name)?;
+            // Opened with no password before it is written, to make sure
+            // it can be.
+            match opens(&made, None, pages)? {
+                true => Ok(Some((made, 0))),
+                false => Err(UNLOCKED_NOT_MADE.into()),
+            }
         }
         Copy::Protected {
             encrypted,
@@ -358,11 +364,10 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
             password,
             pages,
         } => {
-            use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
             // An encrypted document is unlocked first, so its copy has the
             // new password instead of the old one.
             let bytes = match encrypted {
-                true => unlocked_bytes(from, opened.as_deref())?,
+                true => unlocked_bytes(from, opened.as_deref())?.0,
                 false => read()?,
             };
             let made =
@@ -377,18 +382,7 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
             drop(bytes);
             // Opened with the password before it is written, to make sure
             // it can be.
-            let opens = {
-                let _library = crate::pdfium::library();
-                let bindings = crate::pdfium::pdfium()?.bindings();
-                let copy = unsafe { bindings.FPDF_LoadMemDocument64(&made, Some(password)) };
-                !copy.is_null()
-                    && unsafe {
-                        let count = bindings.FPDF_GetPageCount(copy);
-                        bindings.FPDF_CloseDocument(copy);
-                        count as usize == *pages
-                    }
-            };
-            match opens {
+            match opens(&made, Some(password), *pages)? {
                 true => Ok(Some((made, 0))),
                 false => Err("The copy with a password could not be made.".into()),
             }
@@ -419,9 +413,27 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
     }
 }
 
+/// Said when the unlocked copy could not be made, or did not open.
+const UNLOCKED_NOT_MADE: &str = "The unlocked copy could not be made.";
+
+/// Whether a copy opens with `password` and has `pages` pages.
+fn opens(copy: &[u8], password: Option<&str>, pages: usize) -> Result<bool, String> {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+    let _library = crate::pdfium::library();
+    let bindings = crate::pdfium::pdfium()?.bindings();
+    let copy = unsafe { bindings.FPDF_LoadMemDocument64(copy, password) };
+    Ok(!copy.is_null()
+        && unsafe {
+            let count = bindings.FPDF_GetPageCount(copy);
+            bindings.FPDF_CloseDocument(copy);
+            count as usize == pages
+        })
+}
+
 /// The bytes [`unlocked`] writes, of the document at `path` opened with
-/// `password`. pdfium's lock is held while it loads and saves.
-fn unlocked_bytes(path: &str, password: Option<&str>) -> Result<Vec<u8>, String> {
+/// `password`, and how many pages it has. pdfium's lock is held while it
+/// loads and saves.
+fn unlocked_bytes(path: &str, password: Option<&str>) -> Result<(Vec<u8>, usize), String> {
     use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
     const FPDF_REMOVE_SECURITY: u32 = 3;
     let name = crate::store::file_name(path);
@@ -433,11 +445,12 @@ fn unlocked_bytes(path: &str, password: Option<&str>) -> Result<Vec<u8>, String>
         if copy.is_null() {
             return Err(format!("{name} could not be read."));
         }
+        let pages = unsafe { bindings.FPDF_GetPageCount(copy) } as usize;
         let saved = crate::arrange::save_raw(bindings, copy, FPDF_REMOVE_SECURITY);
         unsafe { bindings.FPDF_CloseDocument(copy) };
-        saved
+        saved.map(|saved| (saved, pages))
     };
-    saved.map_err(|_| "The unlocked copy could not be made.".to_string())
+    saved.map_err(|_| UNLOCKED_NOT_MADE.to_string())
 }
 
 /// The most bytes of a password that readers use.

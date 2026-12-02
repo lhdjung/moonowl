@@ -758,7 +758,8 @@ change any object in the file, and does so after pdfium has saved:
 - *A copy with a password* (`export::protected`): AES-256, with the
   password typed twice, and at most 127 bytes, since other readers use no
   more. It is read back with the password, and every object must decrypt
-  to what it was. An unlocked copy is pdfium's (`FPDF_REMOVE_SECURITY`). A signed
+  to what it was. An unlocked copy is pdfium's (`FPDF_REMOVE_SECURITY`), and must open
+  with no password and as many pages before it is written. A signed
   document gets no smaller, unlocked or password copy, since each is
   written whole and the signature would not hold in it. Usage rights are
   taken out of them, except where lopdf cannot read the copy. A copy
