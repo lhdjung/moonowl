@@ -415,6 +415,34 @@ fn redacting_keeps_the_drawing() {
     assert!(reader.harness.query(".draw-cancel").is_some());
 }
 
+/// A new draft on disk puts away what was drawn and not yet written, since
+/// its places are on the pages that have gone.
+#[test]
+fn a_new_draft_puts_the_drawing_away() {
+    let path = readable("new-draft");
+    let mut reader = open(&path);
+    for item in ["draw", "redact"] {
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(&format!(".menu.context [data-item='{item}']"));
+        reader.sweep_page(1, (0.2, 0.3), (0.6, 0.4));
+        std::fs::copy(moonowl::fixture::notes_pdf(), &path).expect("a new draft");
+        reader.document_changed(&path);
+        assert!(reader.harness.query(".draw-bar").is_none(), "{item}");
+        assert!(reader.harness.query(".ink").is_none(), "{item}");
+        assert!(
+            reader
+                .state()
+                .notice
+                .starts_with("The document changed on disk"),
+            "{item}: {}",
+            reader.state().notice
+        );
+        std::fs::copy(moonowl::fixture::prose_pdf(), &path).expect("the first draft");
+        reader.document_changed(&path);
+    }
+    assert!(render::open(&path).expect("reopens").markup().is_empty());
+}
+
 /// Escape puts the pen away too, and writes what was drawn; a pen put away
 /// with nothing drawn writes nothing.
 #[test]

@@ -438,7 +438,9 @@ for ink has mitred corners that spike on a wide stroke; a recolour therefore
 makes it again from its `/InkList` rather than letting pdfium draw it. It is
 read as boxes along its strokes (`markup::ink_runs`), so a click opens it
 only near them. A drawing is never journalled: only the file can carry it.
-A drawing the file refuses goes back to the pen, to be written again.
+A drawing the file refuses goes back to the pen, to be written again, and
+a new draft on disk puts away one not yet written, since its places are on
+the pages that went.
 Until pdfium has drawn it, the strokes are an `<svg>` over the page
 (`Viewer::inked`, taken off after `INK_STAYS`).
 

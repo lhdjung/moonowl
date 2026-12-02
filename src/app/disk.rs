@@ -717,6 +717,17 @@ impl Viewer {
             self.reading = None;
             self.stop_reading_aloud();
         }
+        // Strokes and areas boxed are places on the pages of the draft that
+        // has gone, and on another draft they would land on something else.
+        if self.reloading && !unchanged {
+            if let Some(drawing) = (self.drawing).take_if(|drawing| !drawing.strokes.is_empty()) {
+                self.notice = match drawing.redact {
+                    true => "The document changed on disk, so the areas boxed to black out were put away.",
+                    false => "The document changed on disk, so what was drawn and not yet written was put away.",
+                }
+                .into();
+            }
+        }
         // Words typed into a field outlive a change that moved no page, if
         // the field has a name and its page is still there. The write finds
         // the field by its name and its rectangle, so it cannot go into
