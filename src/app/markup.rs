@@ -728,15 +728,21 @@ impl Viewer {
             return;
         }
         let author = self.author();
-        // A picture is at most this large: two fifths of its page each way.
+        // A picture is at most this large: two fifths of its page each way,
+        // as the reader has the page turned.
+        let turn = self.layout.rotation;
         let most = match &pinning {
             Pinning::Picture { page, .. } => {
                 let size = self.document.size_of(page.saturating_sub(1));
-                (size.width * 0.4, size.height * 0.4)
+                let (wide, high) = (size.width * 0.4, size.height * 0.4);
+                if turn % 180 == 90 {
+                    (high, wide)
+                } else {
+                    (wide, high)
+                }
             }
             _ => (0.0, 0.0),
         };
-        let turn = self.layout.rotation;
         let (writing, words) = (pinning.clone(), text.clone());
         let replies = Replies::default();
         let counted = replies.clone();

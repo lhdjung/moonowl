@@ -193,3 +193,65 @@ fn escape_or_closing_places_no_picture() {
     }
     assert_eq!(reader.asks(), [moonowl::app::Ask::Close]);
 }
+
+/// A picture placed near a corner is moved onto the page, here a page the
+/// file turns a quarter (`/Rotate 90`) and crops, and is upright on it.
+#[test]
+fn a_picture_stays_on_a_turned_page_and_upright() {
+    let (pdf, file) = document_and_picture("turned", image::ImageFormat::Png);
+    std::fs::copy(moonowl::fixture::turned_pdf(90), &pdf).expect("a copy of the fixture");
+    let size = render::open(&pdf).expect("opens").size_of(0);
+    sign::place_picture(
+        &pdf,
+        1,
+        (size.width - 10.0, size.height - 10.0),
+        (1000.0, 1000.0),
+        0,
+        &file,
+        "",
+        false,
+    )
+    .expect("placed");
+    let at = render::open(&pdf).expect("reopens").signatures()[0].at;
+    assert!(
+        (at.left - (size.width - 150.0)).abs() < 1.0
+            && (at.top - (size.height - 75.0)).abs() < 1.0
+            && (at.width - 150.0).abs() < 1.0
+            && (at.height - 75.0).abs() < 1.0,
+        "{at:?} on {size:?}"
+    );
+    // The block, 60 by 30 points, is wider than it is tall.
+    let page = drawn(&pdf);
+    let (x, y) = (at.left + 75.0, at.top + 37.5);
+    assert!(dark_at(&page, x - 25.0, y) && dark_at(&page, x + 25.0, y));
+    assert!(!dark_at(&page, x, y - 25.0) && !dark_at(&page, x, y + 25.0));
+}
+
+/// With the view turned a quarter, a picture is at most two fifths of the
+/// page as the reader sees it: wide along the page's height.
+#[test]
+fn a_picture_fits_the_page_as_it_is_turned() {
+    let (pdf, _) = document_and_picture("turned-view", image::ImageFormat::Png);
+    let wide = scratch("turned-view").join("wide.png");
+    image::RgbImage::from_pixel(1000, 200, image::Rgb([0, 0, 0]))
+        .save(&wide)
+        .expect("a picture");
+    let mut reader = Reader::open_with(
+        &pdf,
+        Options {
+            chooses: vec![vec![wide.to_string_lossy().into_owned()]],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.rotate-right");
+    reader.right_click_on_page(1, (0.3, 0.3));
+    reader.click(".menu.context [data-item='add-picture']");
+    reader.settle();
+    reader.click(".note-card-done");
+    reader.settle();
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    assert_eq!(placed.len(), 1, "{}", reader.state().notice);
+    // Across the reader's view is down the page: 40% of 792 points.
+    let at = placed[0].at;
+    assert!((at.height - 792.0 * 0.4).abs() < 1.0, "{at:?}");
+}

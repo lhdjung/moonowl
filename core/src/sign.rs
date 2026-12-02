@@ -894,7 +894,9 @@ const PICTURE_PIXEL: f64 = 0.75;
 /// with its top left at `at` in the page's own points, as large as it is at
 /// [`PICTURE_PIXEL`] and no larger than `most`, keeping its shape. `turn`
 /// is how the reader has the page turned, as for [`place_text`], so that
-/// the picture is upright as they see it.
+/// the picture is upright as they see it, and `most` is its width and
+/// height as they see them. A picture that would run off the page is moved
+/// onto it.
 ///
 /// It is a `/Stamp` whose appearance is the picture, which every reader
 /// draws, and `description` is its `/Contents`, which a screen reader reads
@@ -976,9 +978,27 @@ fn picture_one(
         .get(page.saturating_sub(1) as i32)
         .map_err(|e| format!("page {page}: {e}"))?;
     let space = crate::markup::Space::of(&page_ref);
+    let (right, below) = view_axes(turn);
+    // The picture stays on the page: its top left moves in as far as it
+    // must, along each side of the page as drawn.
+    let at = {
+        let reach = [(wide, 0.0), (0.0, high), (wide, high)]
+            .map(|(x, y)| (right.0 * x + below.0 * y, right.1 * x + below.1 * y));
+        let inside = |at: f64, reach: [f64; 3], room: f64| {
+            let (least, most) = reach
+                .iter()
+                .fold((0.0, 0.0), |(least, most): (f64, f64), &r| {
+                    (least.min(r), most.max(r))
+                });
+            at.min(room - most).max(-least)
+        };
+        (
+            inside(at.0, reach.map(|r| r.0), page_ref.width().value as f64),
+            inside(at.1, reach.map(|r| r.1), page_ref.height().value as f64),
+        )
+    };
     // The corners as the reader sees the page, in its own points, and then
     // in the page's own space.
-    let (right, below) = view_axes(turn);
     let along = |x: f64, y: f64| {
         space.point_up(
             at.0 + right.0 * x + below.0 * y,
