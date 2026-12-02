@@ -60,7 +60,9 @@ fn a_document_is_read_searched_and_described() {
     assert_eq!(outline[0]["title"], "Front matter");
     assert!(outline
         .iter()
-        .any(|heading| heading["title"] == "Chapter One" && heading["page"] == 3));
+        .any(|heading| heading["title"] == "Chapter One"
+            && heading["page"] == 3
+            && heading["label"] == "3"));
 }
 
 /// **A page is saved as a picture, and nothing is written over.**

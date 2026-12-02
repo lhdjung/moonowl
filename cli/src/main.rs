@@ -529,9 +529,9 @@ fn info(input: &str) -> Result<Out, Failure> {
     for name in attachments {
         text.push(format!("Attached file: {name}"));
     }
+    let labels = document.labels();
     if !outline.is_empty() {
         text.push("Contents:".to_string());
-        let labels = document.labels();
         for heading in &outline {
             let indent = "  ".repeat(heading.depth + 1);
             let page = (heading.page).map_or(String::new(), |page| {
@@ -572,6 +572,7 @@ fn info(input: &str) -> Result<Out, Failure> {
         "attachments": attachments,
         "outline": outline.iter().map(|heading| json!({
             "title": heading.title, "depth": heading.depth, "page": heading.page,
+            "label": heading.page.map(|page| label(&labels, page)),
         })).collect::<Vec<_>>(),
     });
     Ok(Out::Data {
