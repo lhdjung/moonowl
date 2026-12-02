@@ -1560,8 +1560,9 @@ impl Widget for PageWidget {
         ) else {
             return scene;
         };
-        // A page of the document, and not a thumbnail or a link's preview.
-        if !self.plain {
+        // A page of the document, and not a thumbnail or a link's preview,
+        // told only when a launch is being timed.
+        if !self.plain && stats::TIMING_FROM.get().is_some() {
             stats::PAGE_SHOWN.store(true, Ordering::Relaxed);
         }
         scene.fill(
