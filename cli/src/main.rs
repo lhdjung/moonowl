@@ -64,7 +64,7 @@ Options for every command but ocr:
                                            command fails. With --help, the usage
                                            is {\"usage\": ...}.
   --                                       Every word after it is a name, even
-                                           one that begins with --.
+                                           one that begins with -.
 Options for text, search, info, render and annotations list:
   --password-env NAME                      Open a locked document with the
                                            password in the environment variable
@@ -175,7 +175,7 @@ fn main() -> ExitCode {
     if let Ok(executable) = this_program() {
         objects::work_apart(executable);
     }
-    // After `--`, every word is a name, even one that begins with `--`.
+    // After `--`, every word is a name, even one that begins with a dash.
     // `ocr` reads its own `--`.
     let ocr_first = |args: &[&str]| args.first() == Some(&"ocr");
     let names_after: Vec<&str> = match args.iter().position(|arg| *arg == "--") {
@@ -229,18 +229,22 @@ fn main() -> ExitCode {
         }
         Err(why) => return finish(Err(why)),
     }
-    // A word that looks like an option is never taken as a file's name,
-    // so that `--to out.pdf` given to the wrong command writes no file
-    // called `--to`.
+    // A word that begins with a dash is an option, and never taken as a
+    // file's name, so that `-o out.pdf` or `--to out.pdf` given to the
+    // wrong command writes no file called `-o` or `--to`. A name that
+    // begins with a dash goes after `--`.
     let options: &[&str] = match args.first() {
         Some(&"split") => &["--chapters"],
         Some(&"annotations") => &["--highlights", "--notes"],
         Some(&"search") => &["--match-case", "--whole-words"],
         _ => &[],
     };
-    let stray = (args.iter().skip(1)).find(|arg| arg.starts_with("--") && !options.contains(arg));
-    if let (Some(stray), false) = (stray, ocr) {
-        let said = format!("{stray} is not an option of {}.", args[0]);
+    let stray = (args.iter()).position(|arg| arg.starts_with('-') && !options.contains(arg));
+    if let (Some(at), false) = (stray, ocr) {
+        let said = match at {
+            0 => format!("{} is not a command. The command comes first.", args[0]),
+            _ => format!("{} is not an option of {}.", args[at], args[0]),
+        };
         return finish(Err(misused(said)));
     }
     // The options left, which the stray check let through, are taken out
@@ -847,7 +851,7 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
             "--to" => to = Some(value(&mut given, "--to needs the name of the copy.")?),
             "--into" => into = Some(value(&mut given, "--into needs a folder.")?),
             "--skip-existing" => skip = true,
-            flag if flag.starts_with("--") => {
+            flag if flag.starts_with('-') => {
                 return Err(misused(format!("{flag} is not an option of ocr.")))
             }
             path => inputs.extend(pdfs_in(path)?),

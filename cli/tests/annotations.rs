@@ -81,6 +81,24 @@ fn options_are_never_names_and_help_is_an_answer() {
         assert!(String::from_utf8_lossy(&ran.stderr).contains("is not an option"));
     }
     assert!(!std::path::Path::new("--to").exists() && !std::path::Path::new("--into").exists());
+    // A word with one dash is an option too, and so is one before the
+    // command.
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-dash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [
+        &["pages", &notes, "1", "-o"][..],
+        &["--frobnicate", "text", &notes],
+        &["ocr", &notes, "-o"],
+    ] {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+    }
+    assert!(!dir.join("-o").exists());
     let help = run(&["--help"]);
     assert!(help.status.success());
     assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
