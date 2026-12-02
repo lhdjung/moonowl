@@ -105,6 +105,12 @@ pub struct Work {
     /// [`SMALLER_DPI`] are scaled down and written as JPEG
     /// ([`shrink_pictures`]).
     pub shrink: Option<f64>,
+    /// These pages (zero-based) were redacted (`crate::redact`): each keeps
+    /// only the resources its new content uses, and loses its thumbnail and
+    /// anything else it says about what was on it. The structure tree goes,
+    /// since it can quote the words taken out. A page whose resources
+    /// cannot be told for certain is said in [`Done::refused`].
+    pub redacted: Vec<usize>,
 }
 
 /// What the work found, beside the document it wrote.
@@ -182,6 +188,10 @@ impl Work {
         if self.merge {
             changed |= merge_twins(document);
         }
+        if !self.redacted.is_empty() {
+            redacted(document, &self.redacted, done);
+            changed = true;
+        }
         // pdfium's save keeps the annotations a copy left out, as objects
         // that nothing refers to. Only this write drops them, so the
         // document counts as changed and is always written.
@@ -193,6 +203,31 @@ impl Work {
             changed |= shrink_pictures(document, longest, limit);
         }
         changed
+    }
+}
+
+/// The pages at `indices` (zero-based) left with nothing that says what
+/// was on them before they were redacted. See [`Work::redacted`].
+fn redacted(document: &mut Document, indices: &[usize], done: &mut Done) {
+    let pages: Vec<ObjectId> = document.get_pages().into_values().collect();
+    for &at in indices {
+        let resources = pages
+            .get(at)
+            .and_then(|&page| Some((page, crate::arrange::slimmed(document, page)?)));
+        let Some((page, resources)) = resources else {
+            done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
+            continue;
+        };
+        if let Ok(page) = document.get_dictionary_mut(page) {
+            page.set("Resources", Object::Dictionary(resources));
+            for key in [&b"Thumb"[..], b"Metadata", b"PieceInfo", b"StructParents"] {
+                page.remove(key);
+            }
+        }
+    }
+    if let Ok(catalog) = document.catalog_mut() {
+        catalog.remove(b"StructTreeRoot");
+        catalog.remove(b"MarkInfo");
     }
 }
 

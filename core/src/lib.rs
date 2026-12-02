@@ -28,6 +28,7 @@ pub mod palette;
 pub mod palettes;
 pub mod pdfium;
 pub mod recolor;
+pub mod redact;
 pub mod refs;
 pub mod render;
 pub mod report;

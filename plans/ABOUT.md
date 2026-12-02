@@ -101,6 +101,8 @@ editor can show the matching place in the PDF.
   signature valid when you highlight in it.
 - **Read aloud** with the system's own voice, a sentence at a time, with
   the sentence being read highlighted.
+- **Redact**: black out areas of pages in a copy, where the words under
+  them are gone from the file rather than covered.
 - **Put a picture on a page**, with a description that screen readers
   read out in its place.
 - **Arrange pages**: remove, rotate, reorder, or copy pages; combine several

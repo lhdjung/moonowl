@@ -497,7 +497,7 @@ impl Viewer {
         if self.empty() {
             return false;
         }
-        if self.drawing.is_some() {
+        if self.drawing.as_ref().is_some_and(|drawing| !drawing.redact) {
             return true;
         }
         if self.markup_reading.is_some() {
@@ -510,6 +510,8 @@ impl Viewer {
             self.notice = format!("{}, so nothing can be drawn on it.", self.standing.refused);
             return false;
         }
+        // Boxes to black out are put away.
+        self.finish_drawing();
         self.selection = None;
         self.markup_at = None;
         self.mark_open = None;
@@ -526,6 +528,97 @@ impl Viewer {
             ..Drawing::default()
         });
         true
+    }
+
+    /// "Redact…": a drag on a page then boxes an area to black out, and
+    /// "Save redacted copy…" writes a copy with the areas blacked out. The
+    /// document itself is not changed. See [`crate::redact`].
+    pub fn begin_redacting(&mut self) -> bool {
+        self.close_menu();
+        if self.empty() {
+            return false;
+        }
+        if self.document.encrypted() {
+            self.notice = "This document is encrypted, so a redacted copy cannot be made.".into();
+            return false;
+        }
+        if self.refuses_signed("a redacted copy") {
+            return false;
+        }
+        self.finish_drawing();
+        self.selection = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.area = None;
+        self.placing = None;
+        self.drawing = Some(Drawing {
+            colour: "#000000".into(),
+            redact: true,
+            ..Drawing::default()
+        });
+        true
+    }
+
+    /// "Save redacted copy…": asks where the copy goes. The boxes stay on
+    /// the page until it has been written.
+    pub fn save_redacted(&mut self) {
+        if !self.drawing.as_ref().is_some_and(|drawing| drawing.redact)
+            || self.refuses_job(Reads::Nothing)
+        {
+            return;
+        }
+        let Some(drawing) = self.drawing.as_ref() else {
+            return;
+        };
+        let areas: Vec<(usize, Rect)> = (drawing.strokes.iter())
+            .filter_map(|(page, corners, ..)| match corners[..] {
+                [[x0, y0], [x1, y1]] => Some((
+                    *page,
+                    Rect {
+                        left: x0.min(x1),
+                        top: y0.min(y1),
+                        width: (x1 - x0).abs(),
+                        height: (y1 - y0).abs(),
+                    },
+                )),
+                _ => None,
+            })
+            .collect();
+        let suggested = crate::arrange::beside(self.document.path(), "redacted");
+        self.choose
+            .ask(Choosing::SaveRedacted(areas), Some(suggested));
+    }
+
+    /// The redacted copy written to `to`, on a thread.
+    pub(super) fn write_redacted(&mut self, areas: Vec<(usize, Rect)>, to: String) {
+        let from = self.document.path().to_string();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::redact::copy(&from, &areas, &to)
+            },
+            move |viewer, written| match written {
+                Ok(pages) => {
+                    if viewer
+                        .drawing
+                        .as_ref()
+                        .is_some_and(|drawing| drawing.redact)
+                    {
+                        viewer.drawing = None;
+                    }
+                    let name = crate::store::file_name(&to);
+                    let pages = match pages {
+                        1 => "1 page".to_string(),
+                        pages => format!("{pages} pages"),
+                    };
+                    viewer.offer_open(
+                        format!("Saved a copy with {pages} redacted as {name}."),
+                        to.clone(),
+                    );
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
     }
 
     /// The pointer went down on a page while the pen is out: a stroke begins
@@ -565,11 +658,18 @@ impl Viewer {
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
         let size = self.document.size_of(index);
         let at = [x.clamp(0.0, size.width), y.clamp(0.0, size.height)];
+        let redact = self.drawing.as_ref().is_some_and(|drawing| drawing.redact);
         let Some((_, stroke, ..)) =
             (self.drawing.as_mut()).and_then(|drawing| drawing.strokes.last_mut())
         else {
             return;
         };
+        // A box to black out keeps only its first corner and its last.
+        if redact {
+            stroke.truncate(1);
+            stroke.push(at);
+            return;
+        }
         // A point that has not moved says nothing, as on the signature pad.
         if stroke
             .last()
@@ -585,6 +685,15 @@ impl Viewer {
     pub fn pen_up(&mut self) {
         if let Some(drawing) = self.drawing.as_mut() {
             drawing.running = false;
+            // A click is not a box to black out.
+            if drawing.redact
+                && (drawing.strokes.last()).is_some_and(|(_, corners, ..)| match corners[..] {
+                    [[x0, y0], [x1, y1]] => (x1 - x0).abs() < 2.0 || (y1 - y0).abs() < 2.0,
+                    _ => true,
+                })
+            {
+                drawing.strokes.pop();
+            }
         }
     }
 
@@ -625,7 +734,9 @@ impl Viewer {
         let Some(drawing) = self.drawing.as_ref() else {
             return false;
         };
-        if drawing.strokes.is_empty() {
+        // Redaction writes nothing into the document: putting it away
+        // puts the boxes away.
+        if drawing.strokes.is_empty() || drawing.redact {
             self.drawing = None;
             return true;
         }
@@ -710,21 +821,33 @@ impl Viewer {
             },
         );
         let scale = unit.width.max(unit.height);
+        let redact = self.drawing.as_ref().is_some_and(|drawing| drawing.redact);
         let drawing = (self.drawing.iter()).flat_map(|drawing| {
             (drawing.strokes.iter())
                 .filter(|(on, ..)| *on == page)
-                .map(|(_, stroke, colour, nib)| (stroke, colour, *nib))
+                .map(|(_, stroke, colour, nib)| (stroke, colour, *nib, redact))
         });
         let going = (self.inked.iter()).filter(|(on, ..)| *on == page).flat_map(
-            |(_, strokes, colour, nib)| strokes.iter().map(move |stroke| (stroke, colour, *nib)),
+            |(_, strokes, colour, nib)| {
+                strokes
+                    .iter()
+                    .map(move |stroke| (stroke, colour, *nib, false))
+            },
         );
         going
             .chain(drawing)
-            .map(|(stroke, colour, nib)| Stroke {
+            .map(|(stroke, colour, nib, filled)| Stroke {
                 colour: colour.clone(),
                 width: nib.width() * scale,
                 highlighter: nib == crate::markup::Nib::Highlighter,
-                points: (stroke.iter()).map(|&[x, y]| point(x, y)).collect(),
+                filled,
+                points: match (filled, stroke.as_slice()) {
+                    // A box to black out, from corner to corner.
+                    (true, &[[x0, y0], .., [x1, y1]]) => {
+                        vec![point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)]
+                    }
+                    _ => (stroke.iter()).map(|&[x, y]| point(x, y)).collect(),
+                },
             })
             .collect()
     }
@@ -756,11 +879,47 @@ pub(super) fn DrawBar(
     nib: crate::markup::Nib,
     colour: String,
     drawn: bool,
+    /// Whether the boxes are areas to black out. See
+    /// [`Viewer::begin_redacting`].
+    redact: bool,
     /// Each colour as written, and as the page shows it.
     colours: Vec<(String, String)>,
     ink: String,
 ) -> Element {
     use crate::markup::Nib;
+    if redact {
+        return rsx! {
+            div { class: "draw-line",
+                div {
+                    class: "draw-bar",
+                    onmousedown: move |event| event.stop_propagation(),
+                    span { class: "draw-hint", "Drag over what to black out." }
+                    span { class: "markup-divider" }
+                    if drawn {
+                        button {
+                            class: "chip draw-undo",
+                            onclick: move |_| { viewer.write().undo_stroke(); },
+                            Icon { name: "undo", stroke: ink.clone() }
+                            "Undo"
+                        }
+                    }
+                    button {
+                        class: "chip draw-cancel",
+                        onclick: move |_| { viewer.write().finish_drawing(); },
+                        Icon { name: "close", stroke: ink.clone() }
+                        "Cancel"
+                    }
+                    if drawn {
+                        button {
+                            class: "chip action primary draw-redact",
+                            onclick: move |_| viewer.write().save_redacted(),
+                            "Save redacted copy…"
+                        }
+                    }
+                }
+            }
+        };
+    }
     rsx! {
         div { class: "draw-line",
             div {
@@ -818,5 +977,8 @@ pub struct Stroke {
     pub colour: String,
     pub width: f64,
     pub highlighter: bool,
+    /// A box to black out, filled, rather than a line. See
+    /// [`Drawing::redact`].
+    pub filled: bool,
     pub points: Vec<(f64, f64)>,
 }

@@ -23,10 +23,7 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Next
 
-- **Redaction, done the safe way.** The common approach, a black box drawn
-  over the text, leaves the text in the file, which is how most redactions
-  fail. The safe way turns the affected page into a picture with the area
-  blacked out, and then recognising the text gives it back its other words.
+Nothing is planned here now.
 
 ## Additions to what is built
 

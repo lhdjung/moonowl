@@ -1945,6 +1945,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);
 }
 .draw-swatch:hover, .draw-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+/* What the redaction bar says it is for, before its buttons. */
+.draw-hint { padding: 0 10px; color: var(--quiet); }
 
 /* The Information window: what the document says about itself, a row a fact.
 

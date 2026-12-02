@@ -884,7 +884,6 @@ pub fn write(
                 .into(),
         );
     }
-    let (chosen, fonts) = fonts_for(found);
     let name = crate::store::file_name(from);
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
@@ -895,33 +894,7 @@ pub fn write(
     // pdfium's lock is taken for one page at a time, as for a flattened
     // copy, so that the pages being drawn for the window go between them.
     let mut write = || -> Result<Vec<u8>, String> {
-        let failed = |e: pdfium_render::prelude::PdfiumError| {
-            format!("The fonts for the recognised text could not be loaded: {e}")
-        };
-        let held = crate::pdfium::library();
-        let helvetica = copy.fonts_mut().helvetica();
-        let mut loaded = std::collections::HashMap::new();
-        for (at, bytes) in &fonts {
-            let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
-            loaded.insert(*at, font.map_err(failed)?);
-        }
-        drop(held);
-        for ((index, words), chosen) in found.iter().zip(&chosen) {
-            if words.is_empty() {
-                continue;
-            }
-            if GIVE_UP.load(Ordering::Relaxed) {
-                return Err(GIVEN_UP.into());
-            }
-            let words: Vec<_> = (words.iter().zip(chosen))
-                .filter_map(|(word, chosen)| match (*chosen)? {
-                    None => Some((word, helvetica)),
-                    Some(at) => Some((word, loaded[&at])),
-                })
-                .collect();
-            let _held = crate::pdfium::library_when_free();
-            write_page(&mut copy, *index, words)?;
-        }
+        put_words(&mut copy, found)?;
         // Quitting waits for this thread, and saving and compacting a large
         // scan takes a while.
         if GIVE_UP.load(Ordering::Relaxed) {
@@ -950,6 +923,45 @@ pub fn write(
         true => crate::config::atomic_write_new(std::path::Path::new(to), &bytes),
         false => crate::atomic_write(std::path::Path::new(to), &bytes),
     }
+}
+
+/// The words in `found` written into the pages of `copy`, each as a text
+/// object that is not drawn, stretched over the word. pdfium's lock must
+/// not be held: it is taken here for the fonts and then for one page at a
+/// time.
+pub(crate) fn put_words(
+    copy: &mut pdfium_render::prelude::PdfDocument<'static>,
+    found: &[(usize, Vec<Word>)],
+) -> Result<(), String> {
+    let (chosen, fonts) = fonts_for(found);
+    let failed = |e: pdfium_render::prelude::PdfiumError| {
+        format!("The fonts for the recognised text could not be loaded: {e}")
+    };
+    let held = crate::pdfium::library();
+    let helvetica = copy.fonts_mut().helvetica();
+    let mut loaded = std::collections::HashMap::new();
+    for (at, bytes) in &fonts {
+        let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
+        loaded.insert(*at, font.map_err(failed)?);
+    }
+    drop(held);
+    for ((index, words), chosen) in found.iter().zip(&chosen) {
+        if words.is_empty() {
+            continue;
+        }
+        if GIVE_UP.load(Ordering::Relaxed) {
+            return Err(GIVEN_UP.into());
+        }
+        let words: Vec<_> = (words.iter().zip(chosen))
+            .filter_map(|(word, chosen)| match (*chosen)? {
+                None => Some((word, helvetica)),
+                Some(at) => Some((word, loaded[&at])),
+            })
+            .collect();
+        let _held = crate::pdfium::library_when_free();
+        write_page(copy, *index, words)?;
+    }
+    Ok(())
 }
 
 /// The font of each recognised word, chosen before pdfium's lock is taken,

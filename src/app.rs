@@ -1788,6 +1788,11 @@ pub struct Drawing {
     pub strokes: Vec<(usize, Vec<[f64; 2]>, String, crate::markup::Nib)>,
     /// Whether the pointer is down and the last stroke is still being drawn.
     pub running: bool,
+    /// Whether this is redaction rather than drawing: each stroke is then a
+    /// box to black out, from its first point to its last, and the boxes go
+    /// into a redacted copy rather than the document. See
+    /// [`Viewer::begin_redacting`].
+    pub redact: bool,
 }
 
 /// How a write went, the file as that write left it, and the document read
@@ -8290,6 +8295,7 @@ pub fn Reader(
             drawing.nib,
             drawing.colour.clone(),
             !drawing.strokes.is_empty(),
+            drawing.redact,
         )
     });
     let pen_colours: Vec<(String, String)> = match pen {
@@ -9254,8 +9260,8 @@ pub fn Reader(
                     div { class: "page-pill", "{pill_text}" }
                 }
             }
-            if let Some((nib, colour, drawn)) = pen.clone() {
-                ink::DrawBar { viewer, nib, colour, drawn, colours: pen_colours.clone(), ink: ink.clone() }
+            if let Some((nib, colour, drawn, redact)) = pen.clone() {
+                ink::DrawBar { viewer, nib, colour, drawn, redact, colours: pen_colours.clone(), ink: ink.clone() }
             }
             // The line the toolbar's own way back is written on, which is
             // why it outlives the toolbar — and presenting's, which is the
@@ -10129,6 +10135,14 @@ fn Page(
                     view_box: "0 0 {width} {height}",
                     style: "position: absolute; top: 0; left: 0;",
                     for (at, stroke) in ink.iter().enumerate() {
+                        if stroke.filled {
+                            polygon {
+                                key: "{at}",
+                                class: "redaction",
+                                points: ink::polyline(&stroke.points),
+                                fill: on_page(&stroke.colour),
+                            }
+                        } else {
                         polyline {
                             key: "{at}",
                             points: ink::polyline(&stroke.points),
@@ -10138,6 +10152,7 @@ fn Page(
                             "stroke-opacity": if stroke.highlighter { "0.45" } else { "1" },
                             "stroke-linecap": "round",
                             "stroke-linejoin": "round",
+                        }
                         }
                     }
                 }

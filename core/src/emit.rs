@@ -537,6 +537,10 @@ pub enum Choosing {
     /// A picture of a signature, to be placed as a drawn one is. See
     /// `Viewer::sign_with_picture`.
     SignaturePicture,
+    /// Where a copy with these areas blacked out is saved: a page
+    /// (one-based) and a box on it in the page's own points. See
+    /// `crate::redact`.
+    SaveRedacted(Vec<(usize, crate::render::Rect)>),
 }
 
 impl Choosing {

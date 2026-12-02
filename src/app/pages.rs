@@ -65,6 +65,7 @@ impl Viewer {
             Choosing::ReportFile(side) => self.report_side_chosen(side, first),
             Choosing::PlacePicture(page, at) => self.describe_picture(page, at, first),
             Choosing::SignaturePicture => self.sign_with_picture(first),
+            Choosing::SaveRedacted(areas) => self.write_redacted(areas, first),
         }
     }
 
@@ -270,7 +271,7 @@ impl Viewer {
     /// Whether a signed document refuses `copy`, which is written whole,
     /// and says so before anything is asked. See
     /// [`crate::export::keeps_no_signature`].
-    fn refuses_signed(&mut self, copy: &str) -> bool {
+    pub(super) fn refuses_signed(&mut self, copy: &str) -> bool {
         match crate::export::keeps_no_signature(&*self.document, copy) {
             Ok(()) => false,
             Err(said) => {

@@ -171,6 +171,14 @@ pub(super) fn document_items(
             Icon { name: "edit", stroke: ink.clone() }
             span { class: "menu-label", "Draw" }
         }
+        // Areas blacked out in a copy. See [`Viewer::begin_redacting`].
+        button {
+            class: "menu-item",
+            "data-item": "redact",
+            onclick: move |_| { viewer.write().begin_redacting(); },
+            Icon { name: "box", stroke: ink.clone() }
+            span { class: "menu-label", "Redact…" }
+        }
         // The system's voice, a sentence at a time. See
         // [`Viewer::read_aloud`].
         button {
@@ -1014,11 +1022,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            14.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            15.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            12.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            13.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             2.0,
         ),
     };

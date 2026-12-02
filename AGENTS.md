@@ -171,6 +171,7 @@ core/src/         moonowl-core: documents, settings and themes
                   password copies
   sign.rs         a drawn signature as the specification's own /Ink annotation
   speech.rs       the system's voice, and the sentences it reads
+  redact.rs       a copy with areas blacked out, the safe way
   config.rs       the config directory and `atomic_write`
   stats.rs        counters for what a session costs
   fixture.rs      every test PDF, written in Rust
@@ -542,6 +543,25 @@ the harness replaces with a list of what it was asked to read. Escape, the
 menu item, a new document or a reload that moved pages stops it, and so
 does the window going. The words are pdfium's order on the page, so a
 page with two columns is read in whatever order its text was written.
+
+## Redaction (`redact.rs`)
+
+"Redact…" in the Document menu and a page's right-click is the drawing
+mode with `Drawing::redact` set: a drag boxes an area, shown black over
+the page, and "Save redacted copy…" writes a new file
+(`Choosing::SaveRedacted`). The document is never changed. Each page with
+an area is drawn by pdfium at 300 dpi without its annotations, the areas
+are filled black in the picture, and the picture replaces every object the
+page drew. The page's own words wholly outside the areas go back in as
+text that is not drawn, through `ocr::put_words`. Annotations in an area
+are taken out, and a form field in one refuses the copy. lopdf then
+gives each redacted page only the resources its new content uses, takes
+out its thumbnail and the document's structure tree
+(`objects::Work::redacted`), and compacts the file, so nothing the pages
+no longer use stays in it; a copy lopdf cannot do that for is not saved.
+The copy is read back, and refused if a character lies in an area. The
+document's details and its headings are not looked at. Encrypted and
+signed documents are refused, as for the other copies written whole.
 
 ## Recognising text (`ocr.rs`)
 

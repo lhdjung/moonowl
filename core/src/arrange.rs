@@ -1554,7 +1554,10 @@ type Named = std::collections::BTreeMap<&'static [u8], std::collections::BTreeSe
 /// The resource dictionary `page` needs: its own, or the one its page tree
 /// hands down, with only the names its content uses. `None` when that cannot
 /// be said for certain.
-fn slimmed(document: &lopdf::Document, page: lopdf::ObjectId) -> Option<lopdf::Dictionary> {
+pub(crate) fn slimmed(
+    document: &lopdf::Document,
+    page: lopdf::ObjectId,
+) -> Option<lopdf::Dictionary> {
     use lopdf::Object;
     // The page's own dictionary, or the nearest one up the page tree.
     let mut node = document.get_dictionary(page).ok()?;
