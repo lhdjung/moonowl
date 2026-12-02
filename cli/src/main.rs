@@ -3,7 +3,7 @@
 //! same code the reader runs.
 
 use moonowl_core::{
-    arrange, compare, export, markup, objects, ocr, render, report, search, select, synctex,
+    arrange, compare, config, export, markup, objects, ocr, render, report, search, select, synctex,
 };
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -138,10 +138,14 @@ fn new_file(out: &str) -> Result<(), Failure> {
     }
 }
 
-/// Why writing `out` failed. `new_file` checked before the command began,
-/// so a file there now appeared while it worked, and is said as one.
-fn written(out: &str) -> impl Fn(String) -> Failure + '_ {
-    move |said| new_file(out).err().unwrap_or_else(|| said.into())
+/// Why a write failed, with the exit code for a file that is there
+/// already when the write was refused because one appeared at its name
+/// while the command worked. `new_file` checked before the command began.
+fn written(said: String) -> Failure {
+    match said.contains(config::TAKEN) {
+        true => Failure { code: EXISTS, said },
+        false => said.into(),
+    }
 }
 
 /// The password `--password-env` named, read once in `main`.
@@ -573,7 +577,7 @@ fn render_page(input: &str, page: &str, out: &str) -> Result<String, Failure> {
     let [page] = pages.as_slice() else {
         return Err(misused("render saves one page at a time."));
     };
-    export::save_picture(&*document, page - 1, out, true).map_err(written(out))?;
+    export::save_picture(&*document, page - 1, out, true).map_err(written)?;
     Ok(format!("Saved page {page} as {out}."))
 }
 
@@ -607,8 +611,8 @@ fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, Failure> {
 
 fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
     new_file(out)?;
-    let links_lost = arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[])
-        .map_err(written(out))?;
+    let links_lost =
+        arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[]).map_err(written)?;
     let pages = sheets.len();
     let mut said = format!("Saved {pages} page{} as {out}.", plural(pages));
     if links_lost {
@@ -699,7 +703,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
                 for (_, done) in &parts[..made] {
                     let _ = std::fs::remove_file(done);
                 }
-                return Err(written(&to)(said));
+                return Err(written(said));
             }
         }
     }
@@ -777,7 +781,7 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
     // Opened first, so that a missing or locked document has its own exit
     // code and words, as in every other command.
     open(input)?.release();
-    match markup::copy_without(input, out, leaving, true, None).map_err(written(out))? {
+    match markup::copy_without(input, out, leaving, true, None).map_err(written)? {
         0 => Err(
             format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
         ),
@@ -804,7 +808,7 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
         to: out.to_string(),
         new: true,
     })
-    .map_err(written(out))?;
+    .map_err(written)?;
     let count = changes.len();
     Ok(format!(
         "{count} difference{}. Saved the comparison as {out}{}",
@@ -1015,7 +1019,7 @@ fn recognise(input: &str, out: &str, alone: bool) -> Result<String, Failure> {
         return Ok(format!("{input}: {}", ocr::nothing_found(&found)));
     }
     ocr::write(input, read, &found.pages, out, true)
-        .map_err(|why| written(out)(format!("{input}: {why}")))?;
+        .map_err(|why| written(format!("{input}: {why}")))?;
     Ok(format!(
         "Recognised text on {pages} page{}, saved as {out}.",
         plural(pages)
@@ -1148,19 +1152,30 @@ fn plural(count: usize) -> &'static str {
 mod tests {
     use super::page_list;
 
-    /// **A write that failed because its file appeared meanwhile exits
-    /// with 5**, as a file there from the start does, and any other
-    /// failure with 1.
+    /// **A write refused because its file appeared meanwhile exits with
+    /// 5**, as a file there from the start does. Any other failure exits
+    /// with 1, even when a file is at the name afterwards, as one is when
+    /// the other process wrote it and was then ended.
     #[test]
     fn a_file_that_appeared_while_writing_is_said_as_one() {
         let dir = std::env::temp_dir().join(format!("moonowl-cli-appeared-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let out = dir.join("out.pdf");
-        let out = out.to_str().unwrap();
-        assert_eq!(super::written(out)("refused".into()).code, super::FAILED);
-        std::fs::write(out, b"meanwhile").unwrap();
-        assert_eq!(super::written(out)("refused".into()).code, super::EXISTS);
+        let refused = moonowl_core::config::atomic_write_with(&out, true, &mut |file| {
+            std::fs::write(&out, b"meanwhile")?;
+            std::io::Write::write_all(file, b"ours")
+        })
+        .unwrap_err();
+        assert_eq!(super::written(refused).code, super::EXISTS);
+        let other = dir.join("other.pdf");
+        let failed = moonowl_core::config::atomic_write_with(&other, true, &mut |_| {
+            std::fs::write(&other, b"theirs")?;
+            Err(std::io::Error::other("ended"))
+        })
+        .unwrap_err();
+        assert_eq!(super::written(failed).code, super::FAILED);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Three chapters. The first ends above the second's heading on page 3,
