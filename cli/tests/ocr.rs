@@ -227,3 +227,25 @@ fn a_misused_ocr_exits_with_2() {
         assert!(ran.stdout.is_empty() || args[0] == "--json", "{args:?}");
     }
 }
+
+/// **`--skip-existing` passes over a file whose copy's name is a link**,
+/// even one to nothing, as a link there is a file to every command.
+#[cfg(unix)]
+#[test]
+fn a_link_at_the_copys_name_is_a_copy_there() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-ocr-{}-link", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let scan = dir.join("scan.pdf");
+    std::fs::copy(moonowl_core::fixture::scanned_pdf(), &scan).unwrap();
+    std::os::unix::fs::symlink(dir.join("gone.pdf"), dir.join("scan-searchable.pdf")).unwrap();
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .arg("ocr")
+        .arg(&scan)
+        .arg("--skip-existing")
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert!(String::from_utf8_lossy(&ran.stdout).contains("Skipped 1 file"));
+    let _ = std::fs::remove_dir_all(&dir);
+}

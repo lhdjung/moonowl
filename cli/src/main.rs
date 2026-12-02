@@ -689,7 +689,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
             (sheets, std::path::Path::new(folder).join(name))
         })
         .collect();
-    if let Some((_, taken)) = parts.iter().find(|(_, to)| to.exists()) {
+    if let Some((_, taken)) = parts.iter().find(|(_, to)| to.symlink_metadata().is_ok()) {
         new_file(&taken.to_string_lossy())?;
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
@@ -918,7 +918,7 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
     }
     let count = jobs.len();
     let jobs: Vec<(String, String)> = (jobs.into_iter())
-        .filter(|(_, out)| !(skip && std::path::Path::new(out).exists()))
+        .filter(|(_, out)| !(skip && std::path::Path::new(out).symlink_metadata().is_ok()))
         .collect();
     let skipped = match count - jobs.len() {
         0 => String::new(),
@@ -1203,6 +1203,21 @@ mod tests {
         );
         // A second time, nothing is written over.
         assert!(super::split_at_chapters(&book, folder.to_str().unwrap()).is_err());
+        // A link counts as a file, even when what it names is gone, and is
+        // found before anything is written.
+        #[cfg(unix)]
+        {
+            std::fs::remove_dir_all(&folder).unwrap();
+            std::fs::create_dir_all(&folder).unwrap();
+            std::os::unix::fs::symlink(folder.join("gone.pdf"), folder.join("2-Middle.pdf"))
+                .unwrap();
+            let refused = super::split_at_chapters(&book, folder.to_str().unwrap()).unwrap_err();
+            assert!(
+                refused.said.ends_with("2-Middle.pdf already exists."),
+                "{refused:?}"
+            );
+            assert!(!folder.join("1-Opening.pdf").exists());
+        }
         let _ = std::fs::remove_dir_all(&folder);
     }
 
