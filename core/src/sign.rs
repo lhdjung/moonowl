@@ -890,6 +890,10 @@ pub(crate) const PICTURE_NAME: &str = "moonowl-picture";
 /// smaller to fit: a pixel of a screen, at 96 to the inch.
 const PICTURE_PIXEL: f64 = 0.75;
 
+/// How many pixels to the inch a picture keeps at the size it is placed
+/// at. A picture with more is made smaller before it goes into the file.
+const PICTURE_DPI: f64 = 300.0;
+
 /// **Put a picture on a page**: a PNG or a JPEG, from the file at `file`,
 /// with its top left at `at` in the page's own points, as large as it is at
 /// [`PICTURE_PIXEL`] and no larger than `most`, keeping its shape. `turn`
@@ -902,7 +906,9 @@ const PICTURE_PIXEL: f64 = 0.75;
 /// draws, and `description` is its `/Contents`, which a screen reader reads
 /// out in its place. The picture goes in as the organiser puts one on a
 /// page of its own: a JPEG as it is, and a PNG made into a PDF in another
-/// process. That page is then drawn into the stamp as a form.
+/// process. A picture with more than [`PICTURE_DPI`] at the size it is
+/// placed at is made smaller there first, and a JPEG stays a JPEG. That
+/// page is then drawn into the stamp as a form.
 ///
 /// With `multiply`, the picture is multiplied into the page, so that the
 /// white paper a signature was photographed on is not drawn over the page.
@@ -918,7 +924,9 @@ pub fn place_picture(
     multiply: bool,
 ) -> Result<(), String> {
     let pixels = crate::arrange::picture_pixels(file)?;
-    let picture = crate::arrange::as_pdf(file)?;
+    let (wide, high) = picture_size(pixels, most);
+    let longest = (wide.max(high) * PICTURE_DPI / 72.0).ceil() as u32;
+    let picture = crate::arrange::picture_as_pdf(file, longest.max(1))?;
     crate::markup::edit(path, |document| {
         let shape = Shape {
             at,
@@ -929,6 +937,18 @@ pub fn place_picture(
         };
         picture_one(document, page, shape, &picture, description)
     })
+}
+
+/// How large a picture of `pixels` is on the page, in points: as large as
+/// it is, and then smaller to fit `most`, keeping its shape. The picture's
+/// page keeps its shape but not its size, so the size is the pixels'.
+fn picture_size(pixels: (u32, u32), most: (f64, f64)) -> (f64, f64) {
+    let (wide, high) = (
+        pixels.0.max(1) as f64 * PICTURE_PIXEL,
+        pixels.1.max(1) as f64 * PICTURE_PIXEL,
+    );
+    let scale = (most.0 / wide).min(most.1 / high).min(1.0);
+    (wide * scale, high * scale)
 }
 
 /// Where a picture goes and how large it is. See [`place_picture`].
@@ -963,15 +983,7 @@ fn picture_one(
         let first = source.pages().get(0).map_err(|e| refused(&e))?;
         (first.width().value as f64, first.height().value as f64)
     };
-    // As large as it is, and then smaller to fit, keeping its shape. The
-    // picture's page keeps its shape but not its size, so the size is the
-    // pixels'.
-    let (wide, high) = (
-        pixels.0.max(1) as f64 * PICTURE_PIXEL,
-        pixels.1.max(1) as f64 * PICTURE_PIXEL,
-    );
-    let scale = (most.0 / wide).min(most.1 / high).min(1.0);
-    let (wide, high) = (wide * scale, high * scale);
+    let (wide, high) = picture_size(pixels, most);
 
     let mut page_ref = document
         .pages()

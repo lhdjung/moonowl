@@ -531,7 +531,9 @@ going, puts it away unplaced (`Viewer::drop_picture`). `sign::place_picture`
 makes the picture a page as the organiser does and draws that page into a
 `/Stamp` as a form, at three quarters of a point a pixel and at most two
 fifths of the page as the reader has it turned, moved onto the page where
-it would run off. Its `/NM` begins `moonowl-picture`, so the Sign window
+it would run off. A picture with more than 300 pixels to the inch at that
+size is made smaller in the other process first (`arrange::picture_as_pdf`),
+and a JPEG stays a JPEG. Its `/NM` begins `moonowl-picture`, so the Sign window
 lists it. "Use a picture…" in the Sign window places a picture of a
 signature as a drawn one is, multiplied into the page so that the paper
 it was signed on does not cover the page.

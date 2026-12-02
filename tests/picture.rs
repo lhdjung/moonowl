@@ -294,3 +294,73 @@ fn the_page_shows_through_a_transparent_picture() {
     assert_eq!(text(&page), before);
     assert!(dark_at(&page, 135.0, 97.0), "the block is drawn");
 }
+
+/// The pictures written into the file, as their width, height and filter.
+fn pictures_in(path: &str) -> Vec<(i64, i64, String)> {
+    use lopdf::Object;
+    let file = lopdf::Document::load(path).expect("lopdf reads it");
+    (file.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .filter(|stream| {
+            stream.dict.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Image")
+        })
+        .map(|stream| {
+            let number = |key: &[u8]| stream.dict.get(key).and_then(Object::as_i64).unwrap();
+            let filter = (stream.dict.get(b"Filter").and_then(Object::as_name))
+                .map(|name| String::from_utf8_lossy(name).into_owned())
+                .unwrap_or_default();
+            (number(b"Width"), number(b"Height"), filter)
+        })
+        .collect()
+}
+
+/// A picture placed far smaller than its pixels is written with 300 to the
+/// inch, and a JPEG stays a JPEG; one placed as large as it is goes in as
+/// its file has it.
+#[test]
+fn a_picture_keeps_only_the_pixels_it_needs() {
+    let (pdf, file) = document_and_picture("pixels", image::ImageFormat::Jpeg);
+    sign::place_picture(
+        &pdf,
+        1,
+        (100.0, 300.0),
+        (1000.0, 1000.0),
+        0,
+        &file,
+        "",
+        false,
+    )
+    .expect("placed");
+    let jpeg = std::fs::read(&file).unwrap();
+    let written = std::fs::read(&pdf).unwrap();
+    assert!(
+        written.windows(jpeg.len()).any(|window| window == jpeg),
+        "a JPEG small enough goes in as it is"
+    );
+
+    let (pdf, _) = document_and_picture("pixels-large", image::ImageFormat::Jpeg);
+    let photo = scratch("pixels-large").join("photo.jpg");
+    image::RgbImage::from_fn(1600, 1200, |x, y| {
+        image::Rgb([(x % 256) as u8, (y % 256) as u8, 90])
+    })
+    .save(&photo)
+    .expect("a picture");
+    sign::place_picture(
+        &pdf,
+        1,
+        (100.0, 300.0),
+        (72.0, 72.0),
+        0,
+        &photo.to_string_lossy(),
+        "",
+        false,
+    )
+    .expect("placed");
+    // An inch wide at 300 to the inch.
+    assert_eq!(pictures_in(&pdf), [(300, 225, "DCTDecode".to_string())]);
+    let at = render::open(&pdf).expect("reopens").signatures()[0].at;
+    assert!(
+        (at.width - 72.0).abs() < 1.0 && (at.height - 54.0).abs() < 1.0,
+        "{at:?}"
+    );
+}

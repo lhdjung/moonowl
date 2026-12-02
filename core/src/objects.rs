@@ -510,11 +510,9 @@ fn shrink_pictures(document: &mut Document, longest: f64, limit: usize) -> bool 
         let across = (f64::from(width) * scale).round().max(1.0) as u32;
         let down = (f64::from(height) * scale).round().max(1.0) as u32;
         let picture = picture.resize_exact(across, down, image::imageops::FilterType::Triangle);
-        let mut jpeg = Vec::new();
-        let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75);
-        if picture.write_with_encoder(encoder).is_err() || jpeg.len() >= stream.content.len() {
+        let Some(jpeg) = as_jpeg(&picture).filter(|jpeg| jpeg.len() < stream.content.len()) else {
             continue;
-        }
+        };
         stream
             .dict
             .set("Filter", Object::Name(b"DCTDecode".to_vec()));
@@ -670,9 +668,10 @@ enum Ask {
     Rework(Box<Work>),
     /// [`incremental`], followed by the original and the written document.
     Incremental(Update),
-    /// [`picture`], followed by the PNG. The number is how many pixels it
-    /// has, which bounds the document that comes back.
-    Picture(u64),
+    /// [`picture`], followed by the picture. The first number is how many
+    /// pixels it has, which bounds the document that comes back, and the
+    /// second the most pixels it keeps along its longer side.
+    Picture(u64, u32),
     /// [`save_attachment`]. Nothing follows, since the other process reads
     /// the document from the disk itself.
     Attachment(Attachment),
@@ -721,7 +720,7 @@ impl Ask {
             Ask::Report(asked) => Some(&asked.to),
             Ask::Copy { to, .. } => Some(to),
             Ask::Figure(asked) => Some(&asked.to),
-            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) => None,
+            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(..) => None,
         }
     }
 }
@@ -917,7 +916,7 @@ fn apart_with(
     // a document twice what was sent is nonsense. A picture's page holds
     // at most its pixels, three bytes each and one for its mask.
     let most = match ask {
-        Ask::Picture(pixels) => (*pixels as usize).saturating_mul(4),
+        Ask::Picture(pixels, _) => (*pixels as usize).saturating_mul(4),
         _ => 2 * size,
     } + (16 << 20);
     let (answered, heard) = std::sync::mpsc::channel();
@@ -1030,10 +1029,12 @@ pub fn serve() -> std::io::Result<()> {
                 Err(Unwritten::Failed | Unwritten::Stopped) => (Answer::Declined, Vec::new()),
             }
         }
-        Ask::Picture(_) => match crate::arrange::picture_pdf(&receive(&mut input, usize::MAX)?) {
-            Some(bytes) => (Answer::Made, bytes),
-            None => (Answer::Declined, Vec::new()),
-        },
+        Ask::Picture(_, longest) => {
+            match crate::arrange::picture_pdf(&receive(&mut input, usize::MAX)?, longest) {
+                Some(bytes) => (Answer::Made, bytes),
+                None => (Answer::Declined, Vec::new()),
+            }
+        }
         Ask::Attachment(asked) => (attachment_here(&asked), Vec::new()),
         Ask::Flatten { from, to, read } => {
             let made = crate::export::flatten_at(&from, read, |bytes, work| {
@@ -1088,19 +1089,27 @@ pub fn serve() -> std::io::Result<()> {
     output.flush()
 }
 
-/// A PNG of `pixels` pixels as a PDF of one page
-/// ([`crate::arrange::picture_pdf`]). Decoding the picture takes memory the
-/// app would keep, so it is done in the other process. Done in this
-/// process, a picture is refused as too large when its pixels take more
-/// than [`LIMIT`].
-pub fn picture(png: &[u8], pixels: u64) -> Result<Vec<u8>, Why> {
-    match apart(&Ask::Picture(pixels), &[png]) {
+/// A PNG or a JPEG of `pixels` pixels as a PDF of one page, at most
+/// `longest` pixels along its longer side ([`crate::arrange::picture_pdf`]).
+/// Decoding the picture takes memory the app would keep, so it is done in
+/// the other process. Done in this process, a picture is refused as too
+/// large when its pixels take more than [`LIMIT`].
+pub fn picture(bytes: &[u8], pixels: u64, longest: u32) -> Result<Vec<u8>, Why> {
+    match apart(&Ask::Picture(pixels, longest), &[bytes]) {
         Some(Some((Answer::Made, bytes))) => Ok(bytes),
         Some(Some(_)) => Err(Why::Unreadable),
         Some(None) => Err(Why::Stopped),
         None if pixels.saturating_mul(4) > LIMIT as u64 => Err(Why::TooLarge),
-        None => crate::arrange::picture_pdf(png).ok_or(Why::Unreadable),
+        None => crate::arrange::picture_pdf(bytes, longest).ok_or(Why::Unreadable),
     }
+}
+
+/// A picture as a JPEG, at the quality "Smaller copy" writes.
+pub(crate) fn as_jpeg(picture: &image::DynamicImage) -> Option<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75);
+    picture.write_with_encoder(encoder).ok()?;
+    Some(jpeg)
 }
 
 /// The document in `bytes` encrypted under `password` with AES-256, as

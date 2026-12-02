@@ -810,7 +810,11 @@ fn a_png_is_upright_whichever_way_its_exif_says_it_was_stored() {
         writer.write_image_data(stored.as_raw()).unwrap();
         writer.finish().unwrap();
         let path = path_of(&dir, &format!("{tag}.pdf"));
-        std::fs::write(&path, arrange::picture_pdf(&bytes).expect("a page")).unwrap();
+        std::fs::write(
+            &path,
+            arrange::picture_pdf(&bytes, u32::MAX).expect("a page"),
+        )
+        .unwrap();
         upright_on_the_page(&stored, tag, &path);
     }
 }

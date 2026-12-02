@@ -616,7 +616,7 @@ fn read_whole_as(path: &str, whole: bool) -> Result<Source, String> {
             )
             .into_dimensions()
             .map_err(unread)?;
-            crate::objects::picture(&bytes, u64::from(width) * u64::from(height))
+            crate::objects::picture(&bytes, u64::from(width) * u64::from(height), u32::MAX)
                 .map(Source::Pdf)
                 .map_err(|why| match why {
                     crate::objects::Why::TooLarge => {
@@ -697,23 +697,46 @@ pub fn blank_pdf(width: f64, height: f64) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// A PNG as a PDF of one page, the size [`picture_page`] gives it. The
-/// picture is upright, as its EXIF says, if it has any, and where it is
-/// transparent its alpha is a soft mask, so that what is under it shows:
-/// the paper on a page of its own, and the page under a stamp. This
-/// decodes every pixel, so [`crate::objects::picture`] runs it in another
-/// process.
-pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
+/// [`as_pdf`] of a PNG or a JPEG, made smaller to at most `longest`
+/// pixels along its longer side. A picture already that small, or one
+/// that cannot be made smaller here, is answered as [`as_pdf`] makes it.
+pub fn picture_as_pdf(path: &str, longest: u32) -> Result<Vec<u8>, String> {
+    let (width, height) = picture_pixels(path)?;
+    if width.max(height) > longest {
+        let pixels = u64::from(width) * u64::from(height);
+        let smaller = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| crate::objects::picture(&bytes, pixels, longest).ok());
+        if let Some(smaller) = smaller {
+            return Ok(smaller);
+        }
+    }
+    as_pdf(path)
+}
+
+/// A PNG or a JPEG as a PDF of one page, the size [`picture_page`] gives
+/// it, and at most `longest` pixels along its longer side. The picture is
+/// upright, as its EXIF says, if it has any, and where it is transparent
+/// its alpha is a soft mask, so that what is under it shows: the paper on
+/// a page of its own, and the page under a stamp. A JPEG made smaller is
+/// written as a JPEG again. This decodes every pixel, so
+/// [`crate::objects::picture`] runs it in another process.
+pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     use image::ImageDecoder;
     use lopdf::{dictionary, Document, Object, Stream};
-    let reader =
-        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
+    if picture.width().max(picture.height()) > longest {
+        picture = picture.resize(longest, longest, image::imageops::FilterType::Triangle);
+    }
     let (width, height) = (picture.width(), picture.height());
     let alpha = picture.color().has_alpha().then(|| {
         let alpha: Vec<u8> = picture
@@ -724,7 +747,11 @@ pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
         alpha
     });
     let alpha = alpha.filter(|alpha| alpha.iter().any(|&a| a < 255));
-    let rgb = picture.into_rgb8().into_raw();
+    let rgb = image::DynamicImage::ImageRgb8(picture.into_rgb8());
+    let (rgb, filter) = match jpeg.then(|| crate::objects::as_jpeg(&rgb)).flatten() {
+        Some(jpeg) => (jpeg, Some("DCTDecode")),
+        None => (rgb.into_bytes(), None),
+    };
     let (across, down) = picture_page(width, height);
     let mut document = Document::with_version("1.7");
     let mut image = dictionary! {
@@ -749,7 +776,14 @@ pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
         ));
         image.set("SMask", mask);
     }
-    let image = document.add_object(Stream::new(image, rgb));
+    let image = match filter {
+        Some(filter) => {
+            image.set("Filter", filter);
+            Stream::new(image, rgb).with_compression(false)
+        }
+        None => Stream::new(image, rgb),
+    };
+    let image = document.add_object(image);
     let content = format!("q {across} 0 0 {down} 0 0 cm /Picture Do Q");
     let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
     let pages = document.new_object_id();
