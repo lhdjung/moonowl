@@ -390,6 +390,31 @@ fn a_refused_drawing_stays_on_the_page() {
     assert_eq!(reader.asks(), [Ask::Close], "the second lets it go");
 }
 
+/// "Redact…" with strokes drawn and not yet written keeps them: it waits
+/// for a write under way, writes them, and boxes areas once they are in.
+#[test]
+fn redacting_keeps_the_drawing() {
+    let path = readable("redacting");
+    let mut reader = open(&path);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.2, 0.3), (0.6, 0.4));
+    reader.while_writing(|reader| {
+        reader.document_changed(&path);
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='redact']");
+        assert!(reader.harness.query(".draw-cancel").is_none());
+    });
+    assert!(reader.harness.query(".ink polyline").is_some());
+
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    assert!(reader.harness.query(".draw-cancel").is_some());
+}
+
 /// Escape puts the pen away too, and writes what was drawn; a pen put away
 /// with nothing drawn writes nothing.
 #[test]

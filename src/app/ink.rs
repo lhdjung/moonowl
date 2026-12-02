@@ -547,10 +547,19 @@ impl Viewer {
             self.notice = "This document is encrypted, so a redacted copy cannot be made.".into();
             return false;
         }
-        if self.refuses_signed("a redacted copy") {
+        if self.refuses_signed("a redacted copy") || self.busy() {
             return false;
         }
-        self.finish_drawing();
+        // Strokes drawn with the pen are written first, and the areas are
+        // boxed once they have been.
+        if (self.drawing.as_ref())
+            .is_some_and(|drawing| !drawing.redact && !drawing.strokes.is_empty())
+        {
+            self.finish_drawing();
+            self.notice = "Writing the drawing. Try again in a moment.".into();
+            return false;
+        }
+        self.drawing = None;
         self.selection = None;
         self.markup_at = None;
         self.mark_open = None;
