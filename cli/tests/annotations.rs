@@ -159,13 +159,37 @@ fn a_double_dash_ends_the_options_and_help_is_an_answer_anywhere() {
     assert!(found.status.success(), "{found:?}");
     let found: serde_json::Value = serde_json::from_slice(&found.stdout).unwrap();
     assert_eq!(found["count"], 0, "{found}");
-    for args in [
-        &["ocr", "--help"][..],
-        &["--help", "--json"],
-        &["text", "-h"],
-    ] {
+    for args in [&["ocr", "--help"][..], &["text", "-h"]] {
         let help = run(args);
         assert!(help.status.success(), "{args:?}");
         assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
+    }
+}
+
+/// **With `--json`, standard output is one JSON object**, also for help
+/// and for an argument this tool cannot read.
+#[test]
+fn json_is_always_one_object() {
+    for args in [
+        &["--help", "--json"][..],
+        &["help", "--json"],
+        &["--json", "text", "-h"],
+    ] {
+        let ran = run(args);
+        assert!(ran.status.success(), "{args:?}");
+        let said: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+        assert!(said["usage"].as_str().unwrap().starts_with("moonowl:"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(["text", "--json"])
+            .arg(std::ffi::OsStr::from_bytes(b"\xff.pdf"))
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(2));
+        let said: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+        assert_eq!(said["code"], 2, "{said}");
     }
 }

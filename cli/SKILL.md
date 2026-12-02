@@ -11,7 +11,8 @@ given: every result goes into a new file, and an existing file is refused.
 
 Run `moonowl --help` for every command. Add `--json` to any command except
 `ocr` to get one JSON object on standard output, also when the command
-fails (`{"error": ..., "code": ...}`).
+fails (`{"error": ..., "code": ...}`). `moonowl --help --json` gives the
+usage as `{"usage": ...}`.
 
 ## Reading a document
 

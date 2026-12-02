@@ -61,7 +61,8 @@ Usage:
 
 Options for every command but ocr:
   --json                                   Print one JSON object, also when the
-                                           command fails.
+                                           command fails. With --help, the usage
+                                           is {\"usage\": ...}.
   --                                       Every word after it is a name, even
                                            one that begins with --.
 Options for text, search, info, render and annotations list:
@@ -154,17 +155,18 @@ static TAKES_PASSWORD: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 const SKILL: &str = include_str!("../SKILL.md");
 
 fn main() -> ExitCode {
-    let Ok(args) = std::env::args_os()
-        .skip(1)
-        .map(|arg| arg.into_string())
-        .collect::<Result<Vec<String>, _>>()
+    let given: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let Some(mut args) = (given.iter().map(|arg| arg.to_str())).collect::<Option<Vec<&str>>>()
     else {
-        say("moonowl: a file name is not valid Unicode, which this tool cannot read.");
-        return ExitCode::from(2);
+        let json = (given.iter())
+            .take_while(|arg| *arg != "--")
+            .any(|arg| arg == "--json");
+        let said = "A file name is not valid Unicode, which this tool cannot read.";
+        return finish(Err(misused(said)), json);
     };
     // The reader runs lopdf's work in a second copy of its own executable,
     // and so does this tool.
-    if args.first().map(String::as_str) == Some(objects::APART) {
+    if args.first() == Some(&objects::APART) {
         return match objects::serve() {
             Ok(()) => ExitCode::SUCCESS,
             Err(_) => ExitCode::FAILURE,
@@ -173,25 +175,27 @@ fn main() -> ExitCode {
     if let Ok(executable) = this_program() {
         objects::work_apart(executable);
     }
-    let mut args: Vec<&str> = args.iter().map(String::as_str).collect();
-    let options_end = args.iter().position(|arg| *arg == "--");
-    let asks_help = (args[..options_end.unwrap_or(args.len())].iter())
-        .any(|arg| matches!(*arg, "--help" | "-h"));
-    if asks_help || args == ["help"] {
-        put(&format!("{USAGE}\n"));
-        return ExitCode::SUCCESS;
-    }
     // After `--`, every word is a name, even one that begins with `--`.
     // `ocr` reads its own `--`.
-    let names_after: Vec<&str> = match (options_end, args.first() == Some(&"ocr")) {
-        (Some(at), false) => args.split_off(at).into_iter().skip(1).collect(),
+    let ocr_first = |args: &[&str]| args.first() == Some(&"ocr");
+    let names_after: Vec<&str> = match args.iter().position(|arg| *arg == "--") {
+        Some(at) if !ocr_first(&args) => args.split_off(at).into_iter().skip(1).collect(),
         _ => Vec::new(),
     };
     // `--json` and `--password-env` go anywhere after the command. `ocr`
     // reads its own options, and takes neither.
-    let ocr_first = |args: &[&str]| args.first() == Some(&"ocr");
     let json = !ocr_first(&args) && take_flag(&mut args, "--json");
     let finish = |done: Result<Out, Failure>| finish(done, json);
+    // Help is an answer, also as JSON.
+    let asks_help = (args.iter())
+        .take_while(|arg| **arg != "--")
+        .any(|arg| matches!(*arg, "--help" | "-h"));
+    if asks_help || args == ["help"] {
+        return finish(Ok(Out::Data {
+            text: USAGE.to_string(),
+            json: json!({ "usage": USAGE }),
+        }));
+    }
     let password = match ocr_first(&args) {
         true => Ok(None),
         false => take_value(&mut args, "--password-env"),
