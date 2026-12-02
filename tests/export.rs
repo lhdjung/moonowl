@@ -1506,7 +1506,10 @@ fn a_large_unlocked_copy_that_keeps_usage_rights_is_refused() {
     let document = render::open(&from.to_string_lossy()).unwrap();
     let to = dir.join("unlocked.pdf");
     let made = moonowl::export::unlocked(&*document, &to.to_string_lossy());
-    assert!(made.is_err(), "{made:?}");
+    assert_eq!(
+        made.unwrap_err(),
+        "large.pdf is too large to be unlocked here."
+    );
     assert!(!to.exists());
 }
 
