@@ -795,7 +795,8 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
             out.push(format!("{}\n{}", cite.join(" · "), note.text));
             listed.push(json!({
                 "kind": "note", "page": index + 1, "label": page, "author": note.by,
-                "created": rfc3339(note.made), "text": note.text,
+                "created": rfc3339(note.dates[0]), "changed": rfc3339(note.dates[1]),
+                "text": note.text,
             }));
         }
     }

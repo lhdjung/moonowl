@@ -269,10 +269,13 @@ fn the_json_export_dates_a_note_as_a_highlight() {
         icon: true,
         by: "A Reader".into(),
         when: "28 Sep 2026, 21:09".into(),
-        made: Some(moonowl::markup::PdfDate {
-            at: made,
-            zoned: true,
-        }),
+        dates: [
+            Some(moonowl::markup::PdfDate {
+                at: made,
+                zoned: true,
+            }),
+            None,
+        ],
         colour: None,
         marked: false,
         text: "Check this.".into(),

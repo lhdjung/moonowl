@@ -262,8 +262,9 @@ pub struct Note {
     pub by: String,
     /// When, in words — see [`crate::markup::when`] — or empty.
     pub when: String,
-    /// When it was made, as a date, for an export that a program reads.
-    pub made: Option<crate::markup::PdfDate>,
+    /// When it was made and last changed, as dates for an export that a
+    /// program reads: its `/CreationDate` and its `/M`.
+    pub dates: Dates,
     /// The colour of the highlight it is on, as written; `None` for any
     /// other kind of note, and for a highlight whose colour cannot be read.
     pub colour: Option<[u8; 3]>,

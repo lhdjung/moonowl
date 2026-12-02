@@ -43,7 +43,9 @@ moonowl annotations list paper.pdf --json
   document wrote it, and its time zone is not known.
 - `annotations list --json` gives each mark's `kind`: `highlight`,
   `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
-  `drawing` (a drawing's `quote` is `null`) or `note`.
+  `drawing` (a drawing's `quote` is `null`) or `note`. A note has
+  `created` and `changed`, and the text output shows when it was last
+  changed.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
 - For a locked PDF, put the password in an environment variable and name

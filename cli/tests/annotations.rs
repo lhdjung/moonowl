@@ -28,11 +28,13 @@ fn notes_are_listed_and_taken_out() {
     let note = (json["annotations"].as_array().unwrap().iter())
         .find(|listed| listed["kind"] == "note")
         .unwrap_or_else(|| panic!("{json}"));
+    // A sticky note is made and changed at once.
     let created = note["created"].as_str().unwrap_or_else(|| panic!("{json}"));
     assert!(
         chrono::DateTime::parse_from_rfc3339(created).is_ok(),
         "{created}"
     );
+    assert!(note["changed"].is_string(), "{json}");
 
     let out = dir.join("clean.pdf").to_string_lossy().into_owned();
     let removed = run(&["annotations", "remove", "--notes", &notes, &out]);

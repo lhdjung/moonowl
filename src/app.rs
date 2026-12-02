@@ -8449,7 +8449,7 @@ pub fn Reader(
                     icon: false,
                     by: held.author(),
                     when: String::new(),
-                    made: None,
+                    dates: [None; 2],
                     colour: None,
                     marked: true,
                     text: draft.clone(),

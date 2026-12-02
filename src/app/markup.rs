@@ -2275,7 +2275,7 @@ pub fn highlights_as(
                     "page": page,
                     "label": label,
                     "author": note.by,
-                    "created": note.made.map(|made| made.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                    "created": note.dates[0].or(note.dates[1]).map(|made| made.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
                     "text": note.text,
                 })
             })
