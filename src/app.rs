@@ -10412,7 +10412,14 @@ fn Page(
                             "aria-label": "{said}",
                             title: "{said}",
                             style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
-                            onclick: move |_| viewer.write().open_note(index + 1, opening.clone()),
+                            onclick: move |_| {
+                                // A stroke of the pen over a note draws, and
+                                // opens nothing.
+                                if viewer.read().drawing.is_some() {
+                                    return;
+                                }
+                                viewer.write().open_note(index + 1, opening.clone());
+                            },
                         }
                     }
                 }
@@ -10432,6 +10439,9 @@ fn Page(
                             "aria-label": "Comment: {note.text}",
                             style: "position: absolute; top: {line.top + line.height - 4.0}px; left: {line.left}px; width: {line.width}px; border-bottom-color: {shade};",
                             onclick: move |event| {
+                                if viewer.read().drawing.is_some() {
+                                    return;
+                                }
                                 let at = event.client_coordinates();
                                 let mut held = viewer.write();
                                 // A comment being written is kept by a

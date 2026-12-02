@@ -317,6 +317,32 @@ fn undo_during_a_stroke_ends_it() {
     );
 }
 
+/// A stroke over a note draws, and opens neither the note nor the comment.
+#[test]
+fn the_pen_opens_no_notes() {
+    let dir = std::env::temp_dir().join(format!("moonowl-drawn-{}-notes", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory to write in");
+    let path = dir.join("notes.pdf");
+    std::fs::copy(moonowl::fixture::notes_pdf(), &path).expect("a copy of the fixture");
+    let mut reader = Reader::open_with(
+        &path.to_string_lossy(),
+        Options {
+            width: 600,
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.click(".note-spot");
+    reader.click(".note-line");
+    assert!(reader.harness.query(".note-card").is_none());
+    assert!(reader.harness.query(".mark-note").is_none());
+    assert!(
+        reader.harness.query(".draw-bar").is_some(),
+        "the pen is still out"
+    );
+}
+
 /// Escape puts the pen away too, and writes what was drawn; a pen put away
 /// with nothing drawn writes nothing.
 #[test]
