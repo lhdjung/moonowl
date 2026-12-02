@@ -1108,13 +1108,14 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
 fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Failure> {
     there(pdf)?;
     let number = |text: &str, what: &str| -> Result<f64, Failure> {
-        (text.parse::<f64>())
-            .map_err(|_| misused(format!("\"{text}\" is not a number for {what}.")))
+        (text.parse::<f64>().ok().filter(|n| n.is_finite()))
+            .ok_or_else(|| misused(format!("\"{text}\" is not a number for {what}.")))
     };
-    let page = number(page, "the page")? as usize;
-    if page == 0 {
-        return Err(misused("Pages are numbered from 1."));
-    }
+    let page = match page.parse::<usize>() {
+        Ok(0) => return Err(misused("Pages are numbered from 1.")),
+        Ok(page) => page,
+        Err(_) => return Err(misused(format!("\"{page}\" is not a page number."))),
+    };
     let (file, line) = synctex::line_at(pdf, page, number(x, "x")?, number(y, "y")?)?;
     Ok(format!("{}:{line}", file.display()))
 }

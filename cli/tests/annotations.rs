@@ -123,6 +123,16 @@ fn a_missing_or_locked_document_has_its_exit_code() {
     assert!(String::from_utf8_lossy(&ran.stderr).contains("needs a password"));
     assert_eq!(code(&["synctex", "no-such.pdf", "a.tex", "1"]), Some(3));
     assert_eq!(code(&["synctex", "no-such.pdf", "1", "2", "3"]), Some(3));
+    // A page is a whole number, and a place a finite one.
+    let document = moonowl_core::fixture::contents_pdf();
+    for page in ["2.7", "inf", "NaN", "0"] {
+        assert_eq!(
+            code(&["synctex", &document, page, "2", "3"]),
+            Some(2),
+            "{page}"
+        );
+    }
+    assert_eq!(code(&["synctex", &document, "1", "inf", "3"]), Some(2));
 }
 
 /// **Every note another program left is listed**, as the reader's own
