@@ -162,3 +162,34 @@ fn a_signature_can_be_a_picture() {
     assert_eq!(reader.state().notice, "Signed on page 1.");
     assert!(String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).contains("/Multiply"));
 }
+
+/// Escape in the description's card, or the window going, puts the picture
+/// away without placing it.
+#[test]
+fn escape_or_closing_places_no_picture() {
+    let (pdf, file) = document_and_picture("unplaced", image::ImageFormat::Png);
+    let mut reader = Reader::open_with(
+        &pdf,
+        Options {
+            chooses: vec![vec![file.clone()], vec![file]],
+            ..Options::default()
+        },
+    );
+    for close in [false, true] {
+        reader.right_click_on_page(1, (0.3, 0.5));
+        reader.click(".menu.context [data-item='add-picture']");
+        reader.settle();
+        reader.type_text("A black block");
+        match close {
+            false => reader.press("Escape"),
+            true => reader.close_asked(false),
+        }
+        reader.settle();
+        assert!(reader.harness.query(".note-card.editing").is_none());
+        assert!(
+            render::open(&pdf).expect("opens").signatures().is_empty(),
+            "{close}"
+        );
+    }
+    assert_eq!(reader.asks(), [moonowl::app::Ask::Close]);
+}

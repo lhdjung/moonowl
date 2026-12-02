@@ -231,6 +231,8 @@ impl Viewer {
             return true;
         }
         self.drawing = None;
+        // A picture is placed only when the reader says so.
+        self.drop_picture();
         if self.commenting.is_some() && self.commenting != self.refused_comment {
             let idle = self.writing.is_none();
             // `false` when another write is under way; `busy` has said so.

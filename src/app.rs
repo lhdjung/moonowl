@@ -9875,11 +9875,13 @@ fn NoteField(
                         let _ = viewer.write().save_comment();
                     }
                     // Kept, as a press elsewhere keeps it: ⌘Z takes it back.
-                    // "Break the signature?" is above the field, so Escape
-                    // answers it first, as it does everywhere else.
+                    // A picture's description is not: Escape puts the
+                    // picture away unplaced. "Break the signature?" is above
+                    // the field, so Escape answers it first, as it does
+                    // everywhere else.
                     Key::Escape => {
                         event.stop_propagation();
-                        if viewer.write().close_asking() {
+                        if viewer.write().close_asking() || viewer.write().drop_picture() {
                             return;
                         }
                         if viewer.write().save_comment() {

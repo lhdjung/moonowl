@@ -706,6 +706,17 @@ impl Viewer {
         self.commenting = Some(String::new());
     }
 
+    /// Escape in the card, or the document or its window going: a picture
+    /// chosen and not yet placed is not placed. Answers whether there was
+    /// one.
+    pub(super) fn drop_picture(&mut self) -> bool {
+        if !matches!(self.pinning, Some(Pinning::Picture { .. })) {
+            return false;
+        }
+        self.close_comment();
+        true
+    }
+
     /// A sticky note written into the document: a new one with `text`, or a
     /// kept one changed to say it, or taken out when `text` is empty. Words
     /// whose write is refused are put back into the card. With `emptied`,

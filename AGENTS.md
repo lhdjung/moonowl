@@ -525,7 +525,9 @@ the click was, and writes the words as the Sign window's typed line
 (`sign::place_text`), for a form that is only a scan or a flat page.
 "Add a picture here…" asks for a PNG or a JPEG and then, in the sticky
 note's card (`Pinning::Picture`), for a description, which is the stamp's
-`/Contents` and what a screen reader reads out. `sign::place_picture`
+`/Contents` and what a screen reader reads out. Place, or a press
+elsewhere, puts it on the page; Escape, or the document or its window
+going, puts it away unplaced (`Viewer::drop_picture`). `sign::place_picture`
 makes the picture a page as the organiser does and draws that page into a
 `/Stamp` as a form, at three quarters of a point a pixel and at most two
 fifths of the page. Its `/NM` begins `moonowl-picture`, so the Sign window
