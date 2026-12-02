@@ -208,6 +208,9 @@ pub struct Chosen {
     /// its detail (`true`). Emptied when another document is shown. See
     /// [`Chosen::landed`].
     landed: Rc<RefCell<HashSet<(usize, bool)>>>,
+    /// Where to send news each time a page lands, while the reader waits
+    /// for one to. See [`Chosen::tell_landing`].
+    told: Rc<RefCell<Option<(crate::emit::Post, crate::emit::Event)>>>,
 }
 
 impl PartialEq for Chosen {
@@ -225,6 +228,7 @@ impl Chosen {
             holding: Rc::new(Cell::new(false)),
             middle: Arc::new(AtomicUsize::new(0)),
             landed: Rc::new(RefCell::new(HashSet::new())),
+            told: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -264,6 +268,26 @@ impl Chosen {
     pub fn landed(&self, index: usize) -> bool {
         let landed = self.landed.borrow();
         landed.contains(&(index, false)) && landed.contains(&(index, true))
+    }
+
+    /// Send `event` to `post` each time a page lands, until this is called
+    /// with `None`.
+    pub fn tell_landing(&self, told: Option<(crate::emit::Post, crate::emit::Event)>) {
+        *self.told.borrow_mut() = told;
+    }
+
+    /// Page `index` is on screen as the document now stands, drawn whole
+    /// (`detail` false) or in detail.
+    fn land(&self, index: usize, detail: bool) {
+        if !self.landed.borrow_mut().insert((index, detail)) || !self.landed(index) {
+            return;
+        }
+        if let Some((post, event)) = self.told.borrow().as_ref() {
+            post.send(crate::emit::News {
+                event: event.clone(),
+                target: None,
+            });
+        }
     }
 
     pub fn document(&self) -> Arc<dyn PageSource> {
@@ -594,7 +618,7 @@ impl PageWidget {
     /// [`Chosen::landed`].
     fn land(&self, drawn: Option<&Arc<dyn PageSource>>) {
         if !self.plain && drawn.is_some_and(|drawn| Arc::ptr_eq(drawn, &self.chosen.document())) {
-            (self.chosen.landed.borrow_mut()).insert((self.index, self.detail));
+            self.chosen.land(self.index, self.detail);
         }
     }
 
@@ -1469,7 +1493,7 @@ impl Widget for PageWidget {
                 None => {
                     self.let_go();
                     // Nothing in detail: the page drawn whole is all of it.
-                    self.chosen.landed.borrow_mut().insert((self.index, true));
+                    self.chosen.land(self.index, true);
                     return scene;
                 }
             }

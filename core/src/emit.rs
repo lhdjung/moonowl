@@ -58,9 +58,9 @@ pub enum Event {
     SheetTick(u64),
     /// The fingers stopped moving, for the zoom with this token.
     ZoomSettled(u64),
-    /// Time to look whether the pages under the drawing with this token,
-    /// just written into the file, have been drawn again with it. See
-    /// `Viewer::ink_drawn`.
+    /// A page has been drawn again since the drawing with this token was
+    /// written into the file, or it was written long enough ago that its
+    /// strokes go from every page. See `Viewer::ink_drawn`.
     InkDrawn(u64),
     /// The voice has finished the sentence with this token, and whether
     /// it read it or failed. See `Viewer::read_aloud`.

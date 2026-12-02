@@ -132,8 +132,8 @@ pub(super) async fn listen(
                 }
             }
             Event::InkDrawn(token) => {
-                if viewer.write().ink_drawn(token) {
-                    crate::emit::after(super::ink::INK_LOOKS, post.clone(), Event::InkDrawn(token));
+                if viewer.read().ink_waits(token) {
+                    viewer.write().ink_drawn();
                 }
             }
             Event::Spoken(token, read) => viewer.write().spoken(token, read),

@@ -446,7 +446,8 @@ a new draft on disk puts away one not yet written, since its places are on
 the pages that went.
 Until pdfium has drawn it, the strokes are an `<svg>` over the page
 (`Viewer::inked`), taken off each page once the page is on screen with the
-drawing in it (`Chosen::landed`), and off every page after `INK_STAYS`.
+drawing in it (`Chosen::landed`, which sends `Event::InkDrawn` as each page
+lands), and off every page after `INK_STAYS`.
 
 - **pdfium writes it, and the save is a full rewrite** (`FPDF_SaveAsCopy`,
   flags 0). A signed document is the exception: `objects::incremental`
