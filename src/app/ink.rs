@@ -504,6 +504,11 @@ impl Viewer {
             self.notice = "Still reading this document. Try again in a moment.".into();
             return false;
         }
+        // A drawing on its way into the file comes back to the pen if the
+        // write is refused, so no other is begun meanwhile.
+        if self.busy() {
+            return false;
+        }
         // Nothing is kept beside the document, as for a signature: only the
         // file can carry the strokes.
         if !self.standing.into_file {
@@ -646,6 +651,7 @@ impl Viewer {
             let (colour, nib) = (drawing.colour.clone(), drawing.nib);
             drawing.strokes.push((page, vec![[x, y]], colour, nib));
             drawing.running = true;
+            drawing.refused = false;
         }
     }
 
@@ -766,7 +772,7 @@ impl Viewer {
             return false;
         };
         let mut drawings: Vec<crate::markup::Drawn> = Vec::new();
-        for (page, stroke, colour, nib) in drawing.strokes {
+        for (page, stroke, colour, nib) in drawing.strokes.iter().cloned() {
             let alike = |(on, _, by, with): &&mut crate::markup::Drawn| {
                 *on == page && *by == colour && *with == nib
             };
@@ -788,9 +794,15 @@ impl Viewer {
                     viewer.post.clone(),
                     Event::InkDrawn(viewer.inked_until),
                 ),
+                // Only the file can carry the strokes, so the pen comes out
+                // again with them, for Done to try again.
                 Err(refused) => {
                     viewer.inked.clear();
-                    viewer.notice = refused;
+                    viewer.drawing = Some(Drawing {
+                        refused: true,
+                        ..drawing
+                    });
+                    viewer.notice = format!("{refused} The drawing is still on the page.");
                 }
             },
         );

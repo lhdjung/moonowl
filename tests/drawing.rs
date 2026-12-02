@@ -343,6 +343,53 @@ fn the_pen_opens_no_notes() {
     );
 }
 
+/// A drawing the document refuses stays out with the pen, to be written
+/// again, and once refused it does not keep the window open.
+#[test]
+fn a_refused_drawing_stays_on_the_page() {
+    use moonowl::app::Ask;
+    let path = readable("refused");
+    let mut reader = open(&path);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.2, 0.3), (0.6, 0.4));
+    let aside = format!("{path}.aside");
+    std::fs::rename(&path, &aside).expect("moved away");
+    reader.click(".draw-done");
+    assert!(
+        reader.harness.query(".draw-bar").is_some(),
+        "the pen is still out"
+    );
+    assert!(reader.harness.query(".ink polyline").is_some());
+    assert!(
+        reader
+            .state()
+            .notice
+            .ends_with("The drawing is still on the page."),
+        "{}",
+        reader.state().notice
+    );
+
+    std::fs::rename(&aside, &path).expect("moved back");
+    reader.click(".draw-done");
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
+
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.2, 0.6), (0.6, 0.7));
+    std::fs::rename(&path, &aside).expect("moved away");
+    reader.press_chord("mod+w");
+    reader.settle();
+    assert!(
+        reader.asks().is_empty(),
+        "the first close writes the drawing"
+    );
+    assert!(reader.harness.query(".draw-bar").is_some());
+    reader.press_chord("mod+w");
+    reader.settle();
+    assert_eq!(reader.asks(), [Ask::Close], "the second lets it go");
+}
+
 /// Escape puts the pen away too, and writes what was drawn; a pen put away
 /// with nothing drawn writes nothing.
 #[test]

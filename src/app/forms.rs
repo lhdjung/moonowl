@@ -219,10 +219,10 @@ impl Viewer {
     pub(super) fn keeps_typed_words(&mut self) -> bool {
         // A drawing not yet written is written first, as typed words are.
         // Areas boxed to black out are never written into the document, so
-        // they go with it.
-        if (self.drawing.as_ref())
-            .is_some_and(|drawing| !drawing.redact && !drawing.strokes.is_empty())
-        {
+        // they go with it, and so does a drawing the document refused.
+        if (self.drawing.as_ref()).is_some_and(|drawing| {
+            !drawing.redact && !drawing.refused && !drawing.strokes.is_empty()
+        }) {
             self.finish_drawing();
             // Otherwise `busy` has said why the pen is still out.
             if self.drawing.is_none() {

@@ -1793,6 +1793,10 @@ pub struct Drawing {
     /// into a redacted copy rather than the document. See
     /// [`Viewer::begin_redacting`].
     pub redact: bool,
+    /// Whether writing these strokes into the document was refused. The
+    /// reader has been told, so closing the window lets them go rather than
+    /// trying again, until another stroke is drawn.
+    pub refused: bool,
 }
 
 /// How a write went, the file as that write left it, and the document read
