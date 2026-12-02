@@ -475,7 +475,7 @@ fn shrink_pictures(document: &mut Document, longest: f64, limit: usize) -> bool 
         // A JPEG's `/DecodeParms` can say its colours are not to be
         // converted as usual, which would be lost with them.
         let picture = if filters == [b"DCTDecode".to_vec()] && !stream.dict.has(b"DecodeParms") {
-            jpeg_sized(&stream.content, width, height)
+            jpeg_sized(&stream.content, width, height, limit)
         } else if filters.iter().all(|filter| filter == b"FlateDecode") && params_read(stream) {
             let raw = match filters.is_empty() {
                 true => Some(stream.content.clone()),
@@ -2166,13 +2166,21 @@ pub fn signed(document: &Document) -> bool {
 
 /// A JPEG decoded only if its own header gives no more pixels than the
 /// picture's dictionary, which the limits on what is decoded were checked
-/// against. The header can say otherwise, and would be believed.
-fn jpeg_sized(content: &[u8], width: u32, height: u32) -> Option<image::DynamicImage> {
+/// against, and decodes to at most `limit` bytes. The header can say
+/// otherwise, and would be believed: a JPEG whose dictionary says it is
+/// grey can hold three or four colours a pixel.
+fn jpeg_sized(
+    content: &[u8],
+    width: u32,
+    height: u32,
+    limit: usize,
+) -> Option<image::DynamicImage> {
     let mut reader =
         image::ImageReader::with_format(std::io::Cursor::new(content), image::ImageFormat::Jpeg);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(width);
     limits.max_image_height = Some(height);
+    limits.max_alloc = (limits.max_alloc).map(|most| most.min(limit as u64));
     reader.limits(limits);
     reader.decode().ok()
 }
@@ -2217,9 +2225,22 @@ mod tests {
         let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30));
         let encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
         picture.write_with_encoder(encoder).unwrap();
-        assert!(jpeg_sized(&jpeg, 40, 30).is_some());
-        assert!(jpeg_sized(&jpeg, 20, 30).is_none());
-        assert!(jpeg_sized(&jpeg, 40, 15).is_none());
+        assert!(jpeg_sized(&jpeg, 40, 30, 3600).is_some());
+        assert!(jpeg_sized(&jpeg, 20, 30, 3600).is_none());
+        assert!(jpeg_sized(&jpeg, 40, 15, 3600).is_none());
+    }
+
+    /// **A JPEG is decoded only up to the limit at the colours its own
+    /// header gives**, not those its dictionary says: a colour JPEG said
+    /// to be grey would be three times the size the limit was checked at.
+    #[test]
+    fn a_jpeg_is_held_to_the_limit_at_its_own_colours() {
+        let mut jpeg = Vec::new();
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30));
+        let encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        picture.write_with_encoder(encoder).unwrap();
+        assert!(jpeg_sized(&jpeg, 40, 30, 40 * 30).is_none(), "grey's size");
+        assert!(jpeg_sized(&jpeg, 40, 30, 40 * 30 * 3).is_some());
     }
 
     /// Two pictures with the same pixels and palettes that differ only in
