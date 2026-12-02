@@ -63,7 +63,8 @@ pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
         command
     };
     // The words go in on standard input, where nothing reads them as
-    // options.
+    // options. They are written on a thread of their own, since a long
+    // sentence can fill the pipe before the voice begins to read it.
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
@@ -72,7 +73,8 @@ pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
     if let Some(mut input) = child.stdin.take() {
         use std::io::Write;
         if cfg!(any(target_os = "macos", target_os = "windows")) {
-            let _ = input.write_all(words.as_bytes());
+            let words = words.to_owned();
+            std::thread::spawn(move || input.write_all(words.as_bytes()));
         }
     }
     Ok(child)
