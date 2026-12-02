@@ -31,6 +31,8 @@ moonowl annotations list paper.pdf --json
 - Pages are numbered from 1 and written as `3`, `1-4`, `10-` (to the end),
   joined by commas. In JSON, `page` is that number and `label` is the
   number printed on the page, such as `iv`, which is what to cite.
+- `info --json` gives `details` such as `author`, `subject`, `keywords`,
+  `creator`, `producer` and `pdf_version`, each where the document has it.
 - `search` ignores accents, ligatures and case, as the reader's Find does.
   `--match-case` and `--whole-words` narrow it. Finding nothing is not a
   failure: the count is 0.

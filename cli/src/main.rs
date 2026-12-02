@@ -545,11 +545,22 @@ fn info(input: &str) -> Result<Out, Failure> {
         "title": title,
         "pages": pages,
         "page_size": first.map(|size| json!({ "width": size.width, "height": size.height })),
-        // The dates are a program's, as in `annotations list`, and not the
-        // words the Information window shows.
+        // Under the names a program reads, rather than the Information
+        // window's words. The pages, the page size and the dates are given
+        // above and below as numbers and dates.
         "details": (details.into_iter())
-            .filter(|(name, _)| !matches!(name.as_str(), "Created" | "Changed" | "Pages"))
-            .map(|(name, value)| (name, Value::String(value)))
+            .filter_map(|(name, value)| {
+                let key = match name.as_str() {
+                    "Author" => "author",
+                    "Subject" => "subject",
+                    "Keywords" => "keywords",
+                    "Made with" => "creator",
+                    "Written by" => "producer",
+                    "PDF version" => "pdf_version",
+                    _ => return None,
+                };
+                Some((key.to_string(), Value::String(value)))
+            })
             .collect::<serde_json::Map<_, _>>(),
         "created": rfc3339(created),
         "changed": rfc3339(changed),

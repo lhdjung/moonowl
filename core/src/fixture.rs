@@ -861,13 +861,15 @@ pub fn titled_pdf(title: &str) -> String {
     )
 }
 
-/// [`titled_pdf`] with the dates it was made and changed: a
-/// `/CreationDate` that gives its zone and a `/ModDate` that gives none.
+/// [`titled_pdf`] with an author, the programs that made it, and the dates
+/// it was made and changed: a `/CreationDate` that gives its zone and a
+/// `/ModDate` that gives none.
 pub fn dated_pdf() -> String {
     written("moonowl-fixture-dated.pdf", || {
         build_titled(
             "Dated",
-            " /CreationDate (D:20240314093000+01'00') /ModDate (D:20240101120000)",
+            " /Author (A Writer) /Creator (TeX) /Producer (pdfTeX) \
+             /CreationDate (D:20240314093000+01'00') /ModDate (D:20240101120000)",
         )
     })
 }

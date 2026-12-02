@@ -188,9 +188,12 @@ fn info_gives_its_dates_in_rfc_3339() {
     let (info, _) = json(&["info", &moonowl_core::fixture::dated_pdf()]);
     assert_eq!(info["created"], "2024-03-14T09:30:00+01:00", "{info}");
     assert_eq!(info["changed"], "2024-01-01T12:00:00", "{info}");
-    for words in ["Created", "Changed", "Pages"] {
-        assert!(info["details"].get(words).is_none(), "{info}");
-    }
+    assert_eq!(
+        info["details"],
+        serde_json::json!({
+            "author": "A Writer", "creator": "TeX", "producer": "pdfTeX", "pdf_version": "1.7",
+        })
+    );
 }
 
 /// **A link at the name to be written is a file there already**, even
