@@ -34,12 +34,19 @@ const WIDGET: i32 = 20;
 
 /// A copy of the document at `from` written to `to`, with each area in
 /// `areas` blacked out: a page (one-based) and a box on it in the page's
-/// own points, from the top left of the page as it is drawn. Answers how
-/// many pages were redacted. `to` is never written over.
-pub fn copy(from: &str, areas: &[(usize, Rect)], to: &str) -> Result<usize, String> {
-    let read = crate::render::stamp_of(from);
+/// own points, from the top left of the page as it is drawn. `read` is the
+/// stamp of the file the areas were drawn on, and a file that has changed
+/// since is refused. Answers how many pages were redacted. `to` is never
+/// written over.
+pub fn copy(
+    from: &str,
+    read: Option<crate::render::Stamp>,
+    areas: &[(usize, Rect)],
+    to: &str,
+) -> Result<usize, String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
-    // lopdf reads the file again for what its redacted pages drew.
+    // The areas are where the reader drew them on the pages as they were,
+    // and lopdf reads the file again for what its redacted pages drew.
     if crate::render::stamp_of(from) != read {
         return Err(CHANGED.into());
     }

@@ -538,9 +538,12 @@ pub enum Choosing {
     /// `Viewer::sign_with_picture`.
     SignaturePicture,
     /// Where a copy with these areas blacked out is saved: a page
-    /// (one-based) and a box on it in the page's own points. See
-    /// `crate::redact`.
-    SaveRedacted(Vec<(usize, crate::render::Rect)>),
+    /// (one-based) and a box on it in the page's own points, and the stamp
+    /// of the file they were drawn on. See `crate::redact`.
+    SaveRedacted(
+        Vec<(usize, crate::render::Rect)>,
+        Option<crate::render::Stamp>,
+    ),
 }
 
 impl Choosing {

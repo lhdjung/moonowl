@@ -67,7 +67,8 @@ fn a_redacted_word_is_gone_from_the_file_and_the_rest_stays() {
 
     let to = dir.join("redacted.pdf");
     let to = to.to_str().unwrap();
-    let redacted = moonowl::redact::copy(&from, &[(2, area)], to).expect("redacted");
+    let redacted =
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
     assert_eq!(redacted, 1);
 
     let bytes = every_byte(to);
@@ -112,7 +113,13 @@ fn a_copy_is_never_written_over_a_file() {
     std::fs::write(&to, b"keep me").unwrap();
     let from = moonowl::fixture::prose_pdf();
     let area = box_of(&from, 2, "look");
-    assert!(moonowl::redact::copy(&from, &[(2, area)], to.to_str().unwrap()).is_err());
+    assert!(moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, area)],
+        to.to_str().unwrap()
+    )
+    .is_err());
     assert_eq!(std::fs::read(&to).unwrap(), b"keep me");
 }
 
@@ -238,7 +245,7 @@ fn a_shared_dictionary_keeps_no_redacted_picture() {
     assert!(keeps(&from, &picture));
     let to = dir.join("redacted.pdf");
     let to = to.to_str().unwrap();
-    moonowl::redact::copy(&from, &[(2, CORNER)], to).expect("redacted");
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
     assert!(!keeps(to, &picture), "the picture is gone");
     let copy = render::open(to).expect("opens");
     let first: String = copy.text_of(0).chars.iter().collect();
@@ -274,7 +281,7 @@ fn a_handed_down_dictionary_keeps_no_redacted_picture() {
     assert!(keeps(&from, &picture));
     let to = dir.join("redacted.pdf");
     let to = to.to_str().unwrap();
-    moonowl::redact::copy(&from, &[(2, CORNER)], to).expect("redacted");
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
     assert!(!keeps(to, &picture), "the picture is gone");
     let copy = render::open(to).expect("opens");
     let third: String = copy.text_of(2).chars.iter().collect();
@@ -313,8 +320,35 @@ fn a_page_that_cannot_be_read_refuses_the_copy() {
         (document.get_dictionary_mut(pages[2]).unwrap()).set("Contents", content);
     });
     let to = dir.join("redacted.pdf");
-    let refused =
-        moonowl::redact::copy(&from, &[(2, CORNER)], to.to_str().unwrap()).expect_err("refused");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
     assert!(refused.contains("still names a picture"), "{refused}");
+    assert!(!to.exists());
+}
+
+/// A file that changed on disk after the areas were drawn is not copied:
+/// the areas would fall on other words.
+#[test]
+fn a_document_changed_on_disk_is_not_copied() {
+    let dir = scratch("changed");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let shown = render::stamp_of(&from);
+    let area = box_of(&from, 2, "look");
+    std::fs::write(
+        &from,
+        std::fs::read(moonowl::fixture::shared_pdf()).unwrap(),
+    )
+    .unwrap();
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(&from, shown, &[(2, area)], to.to_str().unwrap())
+        .expect_err("refused");
+    assert!(refused.contains("changed on disk"), "{refused}");
     assert!(!to.exists());
 }

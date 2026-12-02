@@ -560,10 +560,12 @@ impl Viewer {
     }
 
     /// "Save redacted copy…": asks where the copy goes. The boxes stay on
-    /// the page until it has been written.
+    /// the page until it has been written. Nothing is copied while a write
+    /// of our own is under way, and the copy is made only from the file as
+    /// it is shown now.
     pub fn save_redacted(&mut self) {
         if !self.drawing.as_ref().is_some_and(|drawing| drawing.redact)
-            || self.refuses_job(Reads::Nothing)
+            || self.refuses_job(Reads::Edition)
         {
             return;
         }
@@ -585,17 +587,27 @@ impl Viewer {
             })
             .collect();
         let suggested = crate::arrange::beside(self.document.path(), "redacted");
+        let read = self.document.stamp();
         self.choose
-            .ask(Choosing::SaveRedacted(areas), Some(suggested));
+            .ask(Choosing::SaveRedacted(areas, read), Some(suggested));
     }
 
-    /// The redacted copy written to `to`, on a thread.
-    pub(super) fn write_redacted(&mut self, areas: Vec<(usize, Rect)>, to: String) {
+    /// The redacted copy written to `to`, on a thread, from the file `read`
+    /// stamps.
+    pub(super) fn write_redacted(
+        &mut self,
+        areas: Vec<(usize, Rect)>,
+        read: Option<crate::render::Stamp>,
+        to: String,
+    ) {
+        if self.refuses_job(Reads::Edition) {
+            return;
+        }
         let from = self.document.path().to_string();
         self.on_thread_without_document(
             {
                 let to = to.clone();
-                move || crate::redact::copy(&from, &areas, &to)
+                move || crate::redact::copy(&from, read, &areas, &to)
             },
             move |viewer, written| match written {
                 Ok(pages) => {

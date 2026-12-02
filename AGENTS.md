@@ -549,7 +549,10 @@ page with two columns is read in whatever order its text was written.
 "Redact…" in the Document menu and a page's right-click is the drawing
 mode with `Drawing::redact` set: a drag boxes an area, shown black over
 the page, and "Save redacted copy…" writes a new file
-(`Choosing::SaveRedacted`). The document is never changed. Each page with
+(`Choosing::SaveRedacted`). The document is never changed, and the copy
+is made only from the file the areas were drawn on: one that has changed
+on disk since is refused, and nothing is copied while a write of our own
+is under way. Each page with
 an area is drawn by pdfium at 300 dpi without its annotations, the areas
 are filled black in the picture, and the picture replaces every object the
 page drew. The page's own words wholly outside the areas go back in as

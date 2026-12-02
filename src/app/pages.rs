@@ -65,7 +65,7 @@ impl Viewer {
             Choosing::ReportFile(side) => self.report_side_chosen(side, first),
             Choosing::PlacePicture(page, at) => self.describe_picture(page, at, first),
             Choosing::SignaturePicture => self.sign_with_picture(first),
-            Choosing::SaveRedacted(areas) => self.write_redacted(areas, first),
+            Choosing::SaveRedacted(areas, read) => self.write_redacted(areas, read, first),
         }
     }
 
