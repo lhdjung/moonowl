@@ -33,7 +33,7 @@ pub fn sentence_from(text: &PageText, from: usize) -> Option<(usize, usize)> {
 pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     #[cfg(target_os = "macos")]
-    let mut command = Command::new("say");
+    let (mut command, words) = (Command::new("say"), &unbracketed(words));
     // ponytail: PowerShell starts and loads System.Speech again for every
     // sentence, which takes a moment each time. One process that lives as
     // long as the reading and is handed each sentence in turn is the
@@ -78,6 +78,20 @@ pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
         }
     }
     Ok(child)
+}
+
+/// `words` with a space between any two opening brackets in a row, since
+/// macOS's `say` obeys what a document puts between `[[` and `]]`, such as
+/// `[[volm 0]]` or `[[slnc 60000]]`.
+pub fn unbracketed(words: &str) -> String {
+    let mut out = String::with_capacity(words.len());
+    for c in words.chars() {
+        if c == '[' && out.ends_with('[') {
+            out.push(' ');
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// Stops speech-dispatcher reading on Linux, where killing `spd-say` leaves

@@ -141,3 +141,11 @@ fn the_voice_says_whether_its_command_read_the_words() {
     voice.say(Some("Not read.".into()), 8).expect("starts");
     assert!(matches!(answer(&post), Event::Spoken(8, false)));
 }
+
+#[test]
+fn say_is_given_no_commands_of_the_document() {
+    assert_eq!(
+        moonowl::speech::unbracketed("Quiet [[volm 0]] now, [[[slnc 60000]]]. See [3]."),
+        "Quiet [ [volm 0]] now, [ [ [slnc 60000]]]. See [3]."
+    );
+}
