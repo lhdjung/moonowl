@@ -1347,21 +1347,27 @@ impl Voice {
         struct Silencer(Reading);
         impl Drop for Silencer {
             fn drop(&mut self) {
-                let held = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
-                if let Some(mut child) = held {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                }
+                silence(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+            }
+        }
+        /// Stops the process reading, and the system's voice with it if it
+        /// was still reading.
+        fn silence(child: Option<std::process::Child>) {
+            let Some(mut child) = child else {
+                return;
+            };
+            let reading = matches!(child.try_wait(), Ok(None));
+            let _ = child.kill();
+            let _ = child.wait();
+            if reading {
+                crate::speech::hush();
             }
         }
         let reading: Reading = Arc::default();
         let silencer = Silencer(reading.clone());
         Voice::new(move |words, token| {
             let mut held = silencer.0.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some(mut child) = held.take() {
-                let _ = child.kill();
-                let _ = child.wait();
-            }
+            silence(held.take());
             let Some(words) = words else {
                 return Ok(());
             };

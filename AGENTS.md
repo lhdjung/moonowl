@@ -545,7 +545,8 @@ being read is painted as the selection is (`Viewer::aloud`, read by
 `selected_areas`) and kept in sight. The voice is a door (`Voice`), which
 the harness replaces with a list of what it was asked to read. Escape, the
 menu item, a new document or a reload that moved pages stops it, and so
-does the window going. The words are pdfium's order on the page, so a
+does the window going. On Linux a stop also cancels speech-dispatcher
+(`speech::hush`), since killing `spd-say` leaves the daemon reading. The words are pdfium's order on the page, so a
 page with two columns is read in whatever order its text was written.
 
 ## Redaction (`redact.rs`)

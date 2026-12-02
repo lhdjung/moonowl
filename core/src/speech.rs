@@ -28,8 +28,8 @@ pub fn sentence_from(text: &PageText, from: usize) -> Option<(usize, usize)> {
     }
 }
 
-/// Starts the system's voice reading `words`. It reads until it ends or
-/// until the process is killed.
+/// Starts the system's voice reading `words`. It reads until it ends, or
+/// until the process is killed and [`hush`] is called.
 pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     #[cfg(target_os = "macos")]
@@ -67,6 +67,27 @@ pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
         }
     }
     Ok(child)
+}
+
+/// Stops speech-dispatcher reading on Linux, where killing `spd-say` leaves
+/// the daemon reading the words it was handed. It waits until the daemon has
+/// stopped, so that the next sentence does not queue behind the old one.
+/// Elsewhere the voice is the process, and killing it is enough.
+///
+/// ponytail: `spd-say -C` cancels what every program has asked
+/// speech-dispatcher to say, a screen reader's too. A connection of our own
+/// over SSIP, which cancels only our messages, is the upgrade.
+pub fn hush() {
+    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+    {
+        use std::process::{Command, Stdio};
+        let _ = Command::new("spd-say")
+            .arg("-C")
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
 }
 
 /// The command [`speak`] runs, for a notice that says it is missing.
