@@ -555,7 +555,9 @@ on disk since is refused, and nothing is copied while a write of our own
 is under way. Each page with
 an area is drawn by pdfium at 300 dpi without its annotations, the areas
 are filled black in the picture, and the picture replaces every object the
-page drew. The page's own words wholly outside the areas go back in as
+page drew. pdfium holds each picture whole until it saves, about 25MB a
+page, so the copy is saved and read again every eight pages
+(`redact::AT_ONCE`), which compresses them. The page's own words wholly outside the areas go back in as
 text that is not drawn, through `ocr::put_words`; a character with no
 size counts by where it begins. Words the crop box hides do not, and
 neither does text that was not drawn, such as a scan's recognised text,

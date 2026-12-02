@@ -455,3 +455,30 @@ fn a_document_lopdf_counts_differently_is_refused() {
     );
     assert!(!to.exists());
 }
+
+/// More pages than are redacted before the copy is saved and read again.
+#[test]
+fn many_pages_are_redacted_in_rounds() {
+    let dir = scratch("rounds");
+    let from = moonowl::fixture::offprint_pdf();
+    let band = Rect {
+        left: 0.0,
+        top: 0.0,
+        width: 612.0,
+        height: 100.0,
+    };
+    let areas: Vec<(usize, Rect)> = (1..=10).map(|page| (page, band)).collect();
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    let redacted =
+        moonowl::redact::copy(&from, render::stamp_of(&from), &areas, to).expect("redacted");
+    assert_eq!(redacted.0, 10);
+    let (was, copy) = (render::open(&from).unwrap(), render::open(to).unwrap());
+    assert_eq!(copy.pages(), 19);
+    assert_eq!(copy.text_of(11).chars, was.text_of(11).chars);
+    let tenth: String = copy.text_of(9).chars.iter().collect();
+    assert!(
+        !tenth.is_empty() && tenth.len() < was.text_of(9).chars.len(),
+        "{tenth:?}"
+    );
+}

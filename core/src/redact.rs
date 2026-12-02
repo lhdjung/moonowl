@@ -29,6 +29,14 @@ const MOST_PIXELS: f64 = 12_000_000.0;
 const CHANGED: &str = "The document changed on disk, so no copy was saved. \
      Check the areas and save again.";
 
+/// How many pages are redacted before the copy is saved and read again.
+/// pdfium holds a page's picture whole until it saves, about 25MB for a
+/// page of A4 at [`DPI`], and compresses it when it saves.
+// ponytail: each round saves the whole copy again, so redacting every page
+// of a long book writes it pages/8 times; keep the pictures compressed as
+// they are made if that is ever slow.
+const AT_ONCE: usize = 8;
+
 /// The `/Subtype` pdfium gives a form field's widget.
 const WIDGET: i32 = 20;
 
@@ -71,7 +79,16 @@ pub fn copy(
     drop(held);
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
     let mut hidden = false;
-    for &page in &pages {
+    for (at, &page) in pages.iter().enumerate() {
+        if at > 0 && at % AT_ONCE == 0 {
+            let _held = crate::pdfium::library();
+            let saved = copy.save_to_bytes();
+            drop(copy);
+            let saved = saved.map_err(|e| format!("the document could not be saved: {e}"))?;
+            copy = pdfium
+                .load_pdf_from_byte_vec(saved, None)
+                .map_err(|e| format!("the redacted copy could not be read again: {e}"))?;
+        }
         let _held = crate::pdfium::library_when_free();
         let (words, left_out) = black_out(&mut copy, page, &on(page))?;
         kept.push((page - 1, words));
