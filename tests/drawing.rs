@@ -70,6 +70,10 @@ fn a_drawing_is_ink_that_reads_back_as_a_mark() {
 
     // Recoloured and with a comment taken off, it keeps its strokes.
     markup::recolour(&path, 1, marks[0].index, "#d53a3a").expect("recoloured");
+    assert!(
+        appearance(&path).0.contains("1 J"),
+        "a drawing recoloured keeps the appearance drawn for it"
+    );
     let again = render::open(&path).expect("reopens").markup();
     assert_eq!(
         (again[0].style, again[0].color.as_str()),
@@ -93,6 +97,43 @@ fn a_drawing_is_ink_that_reads_back_as_a_mark() {
     assert!(render::open(&path).expect("reopens").markup().is_empty());
 }
 
+/// The first drawing's normal appearance, as the file has it: its content,
+/// and whether its resources multiply it into the page.
+fn appearance(path: &str) -> (String, bool) {
+    use lopdf::Object;
+    let file = lopdf::Document::load(path).expect("lopdf reads it");
+    let page = *file.get_pages().get(&1).expect("a first page");
+    let annotations = file.get_dictionary(page).unwrap().get(b"Annots").unwrap();
+    let annotations = file.dereference(annotations).unwrap().1.as_array().unwrap();
+    let ink = (annotations.iter())
+        .map(|at| file.dereference(at).unwrap().1.as_dict().unwrap())
+        .find(|mark| mark.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Ink"))
+        .expect("an /Ink on the page");
+    let normal = ink.get(b"AP").expect("the drawing has an appearance");
+    let normal = file.dereference(normal).unwrap().1.as_dict().unwrap();
+    let stream = file.dereference(normal.get(b"N").unwrap()).unwrap().1;
+    let stream = stream.as_stream().expect("a normal appearance");
+    let content = stream
+        .decompressed_content()
+        .unwrap_or_else(|_| stream.content.clone());
+    let dictionary = |object: &Object| {
+        file.dereference(object)
+            .ok()
+            .and_then(|(_, object)| object.as_dict().ok().cloned())
+    };
+    let multiplies = (stream.dict.get(b"Resources").ok())
+        .and_then(dictionary)
+        .and_then(|resources| resources.get(b"ExtGState").ok().and_then(dictionary))
+        .is_some_and(|states| {
+            states.iter().any(|(_, state)| {
+                dictionary(state).is_some_and(|state| {
+                    state.get(b"BM").and_then(Object::as_name).ok() == Some(b"Multiply")
+                })
+            })
+        });
+    (String::from_utf8_lossy(&content).into_owned(), multiplies)
+}
+
 /// The highlighter is multiplied into the page, so the type under it stays
 /// as dark as it was, and its round ends and corners keep a wide stroke that
 /// doubles back on itself from growing spikes.
@@ -101,40 +142,55 @@ fn the_highlighter_leaves_the_type_under_it_dark() {
     let path = readable("highlighter");
     let size = render::open(&path).expect("opens").size_of(0);
     let (width, line) = (size.width, size.height * LINE);
+    let (wide, high) = (600u32, (600.0 * size.height / size.width) as u32);
+    let draw = || {
+        (render::open(&path).expect("opens"))
+            .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+            .expect("drawn")
+            .bgra
+            .to_vec()
+    };
+    let plain = draw();
     markup::add_drawing(
         &path,
         &[(1, vec![zigzag(size)], "#f7df8b".into(), Nib::Highlighter)],
         "",
     )
     .expect("drawn");
+    let (content, multiplies) = appearance(&path);
+    assert!(
+        content.contains("1 J") && content.contains("1 j"),
+        "the strokes have round ends and corners: {content}"
+    );
+    assert!(multiplies, "the highlighter multiplies");
     let bytes = std::fs::read(&path).expect("the file");
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(text.contains("/Multiply"), "the highlighter multiplies");
-    assert!(text.contains("moonowl-ink-highlighter"));
+    assert!(String::from_utf8_lossy(&bytes).contains("moonowl-ink-highlighter"));
 
-    // Under the stroke, the paper is the highlighter's colour and the type
-    // is still black. pdfium draws in blue, green, red order.
-    let document = render::open(&path).expect("opens");
-    let (wide, high) = (600u32, (600.0 * size.height / size.width) as u32);
-    let drawn = document
-        .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
-        .expect("drawn");
+    // Two points either side of the zigzag's middle are under the stroke all
+    // along it. There, the paper becomes the highlighter's colour and the
+    // type stays as dark as it was. pdfium draws in blue, green, red order.
+    let drawn = draw();
     let scale = wide as f64 / size.width;
     let row = |y: f64| (y * scale) as usize;
     let (left, right) = (
         (width * 0.2 * scale) as usize,
         (width * 0.6 * scale) as usize,
     );
-    let band: Vec<&[u8]> = (row(line - 4.0)..row(line + 4.0))
+    let band: Vec<usize> = (row(line - 2.0)..row(line + 2.0))
         .flat_map(|y| (left..right).map(move |x| (y * wide as usize + x) * 4))
-        .map(|at| &drawn.bgra[at..at + 4])
         .collect();
+    let dark = |p: &[u8]| p[0].max(p[1]).max(p[2]) < 60;
+    let type_under: Vec<usize> = (band.iter().copied())
+        .filter(|&at| dark(&plain[at..at + 4]))
+        .collect();
+    assert!(!type_under.is_empty(), "there is type under the stroke");
     assert!(
-        band.iter().any(|p| p[2] > 200 && p[0] < 180),
+        band.iter()
+            .any(|&at| drawn[at + 2] > 200 && drawn[at] < 180 && !dark(&plain[at..at + 4])),
         "the paper under the stroke is yellow"
     );
     assert!(
-        band.iter().any(|p| p[0].max(p[1]).max(p[2]) < 60),
+        (type_under.iter()).all(|&at| drawn[at..at + 3].iter().max() < Some(&100)),
         "and the type under it is still dark"
     );
 }

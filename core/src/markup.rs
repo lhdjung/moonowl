@@ -743,6 +743,10 @@ fn ink_last(
         if annotation.is_null() {
             return Err("the drawing could not be made".into());
         }
+        // For readers that draw the strokes from the list themselves. Set
+        // first, because pdfium takes out the appearance when the border
+        // changes, and the appearance is the strokes appended below.
+        bindings.FPDFAnnot_SetBorder(annotation, 0.0, 0.0, width);
         let mut drawn = true;
         for stroke in strokes {
             let Some(first) = stroke.first() else {
@@ -774,8 +778,6 @@ fn ink_last(
                 bindings.FPDFAnnot_AddInkStroke(annotation, stroke.as_ptr(), stroke.len() as _)
                     >= 0;
         }
-        // For readers that draw the strokes from the list themselves.
-        bindings.FPDFAnnot_SetBorder(annotation, 0.0, 0.0, width);
         bindings.FPDFPage_CloseAnnot(annotation);
         if !drawn {
             return Err("a stroke of the drawing was refused".into());
