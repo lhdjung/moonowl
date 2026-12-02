@@ -720,6 +720,45 @@ pub fn cyclic_outline_pdf() -> String {
     })
 }
 
+/// One page, and an outline whose two entries at the top level name each
+/// other as the next.
+pub fn looping_outline_pdf() -> String {
+    written("moonowl-fixture-looping-outline.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        pdf.put(
+            page,
+            format!("<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] >>"),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        let outline = pdf.reserve();
+        let (one, two) = (pdf.reserve(), pdf.reserve());
+        for (id, title, next) in [(one, "One", two), (two, "Two", one)] {
+            pdf.put(
+                id,
+                format!(
+                    "<< /Title ({title}) /Parent {outline} 0 R /Next {next} 0 R \
+                     /Dest [{page} 0 R /Fit] >>"
+                ),
+            );
+        }
+        pdf.put(
+            outline,
+            format!("<< /Type /Outlines /Count 2 /First {one} 0 R /Last {two} 0 R >>"),
+        );
+        pdf.put(
+            catalog,
+            format!("<< /Type /Catalog /Pages {tree} 0 R /Outlines {outline} 0 R >>"),
+        );
+        pdf.bytes()
+    })
+}
+
 /// A document of `pages` pages, written where you say, right now.
 ///
 /// **The opposite of everything else in this file**, which is cached and shared

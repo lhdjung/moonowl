@@ -2116,15 +2116,13 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
     let bookmarks = document.bookmarks();
     // `root()` is the *first top-level bookmark*, not a node above them all,
     // so the top level of the outline is that bookmark and its siblings.
-    let mut top = Vec::new();
-    let mut next = bookmarks.root();
-    while let Some(bookmark) = next {
-        next = bookmark.next_sibling();
-        top.push(bookmark);
-        if top.len() >= LIMIT {
-            break;
-        }
-    }
+    // `iter_siblings` leaves out the bookmark it starts from, and keeps a
+    // set of the bookmarks it has visited, so a top level whose entries name
+    // each other as the next is read once.
+    let top: Vec<_> = (bookmarks.root().into_iter())
+        .flat_map(|root| std::iter::once(root.clone()).chain(root.iter_siblings()))
+        .take(LIMIT)
+        .collect();
 
     let mut headings = Vec::new();
     let mut spots = Vec::new();
