@@ -129,7 +129,8 @@ pub enum Event {
     /// or, with `false`, lost the keyboard to another window or app.
     Focused(bool),
     /// The window can be seen again, or, with `false`, cannot: it is
-    /// minimised, covered, or a tab that is not chosen. See
+    /// minimised, covered, or a tab that is not chosen. Windows says only
+    /// when a window is minimised, and Wayland says nothing. See
     /// `Viewer::hide`.
     Seen(bool),
     /// A window that could not be seen for [`HIDDEN_FOR`] gives its pages

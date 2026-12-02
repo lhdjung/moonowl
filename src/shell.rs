@@ -345,6 +345,10 @@ pub struct Shell {
     focus: Option<Box<dyn FnMut(String, bool)>>,
     /// Told when a window can no longer be seen, or can be again.
     seen: Option<Box<dyn FnMut(String, bool)>>,
+    /// The windows that are minimised, on Windows, which says nothing
+    /// about a window being covered.
+    #[cfg(target_os = "windows")]
+    minimised: std::collections::HashSet<WindowId>,
     /// Which windows have drawn at least once.
     ///
     /// **So that a window which comes up with a field already in it gets the
@@ -443,6 +447,8 @@ impl Shell {
             swap: None,
             focus: None,
             seen: None,
+            #[cfg(target_os = "windows")]
+            minimised: std::collections::HashSet::new(),
             painted: std::collections::HashSet::new(),
             ready_early: std::collections::HashSet::new(),
             ui_scales: std::collections::HashMap::new(),
@@ -611,8 +617,10 @@ impl Shell {
     }
 
     /// Told when a window is minimised, covered or a tab not chosen, with
-    /// `false`, and when it can be seen again, with `true`. macOS and
-    /// Windows say so; other systems may never do.
+    /// `false`, and when it can be seen again, with `true`. macOS and X11
+    /// say when a window is covered or minimised, and Windows only when it
+    /// is minimised. Wayland does not tell a window either, so there a
+    /// window keeps its pages.
     pub fn on_seen(&mut self, tell: impl FnMut(String, bool) + 'static) {
         self.seen = Some(Box::new(tell));
     }
@@ -1019,6 +1027,8 @@ impl Shell {
             // still get its first paint.
             self.painted.remove(&window_id);
             self.ui_scales.remove(&window_id);
+            #[cfg(target_os = "windows")]
+            self.minimised.remove(&window_id);
             // The last window going ends the event loop, and a document
             // handed over from now on would be sent to nothing. Left
             // unanswered, the launch that sent it opens it itself.
@@ -1037,6 +1047,30 @@ impl Shell {
         if let WindowEvent::Occluded(hidden) = event {
             if let (Some(tell), Some(label)) = (self.seen.as_mut(), self.labels.get(&window_id)) {
                 tell(label.clone(), !hidden);
+            }
+        }
+        // Windows never says a window is covered, so a minimised window is
+        // the one it can tell. Minimising and restoring both move the window
+        // and change its focus, which is when it is asked.
+        #[cfg(target_os = "windows")]
+        if matches!(
+            event,
+            WindowEvent::Focused(_) | WindowEvent::Moved(_) | WindowEvent::SurfaceResized(_)
+        ) {
+            let minimised = self
+                .inner
+                .windows
+                .get(&window_id)
+                .is_some_and(|view| view.window.is_minimized() == Some(true));
+            let changed = if minimised {
+                self.minimised.insert(window_id)
+            } else {
+                self.minimised.remove(&window_id)
+            };
+            if let (true, Some(tell), Some(label)) =
+                (changed, self.seen.as_mut(), self.labels.get(&window_id))
+            {
+                tell(label.clone(), !minimised);
             }
         }
         if let WindowEvent::Focused(gained) = event {
