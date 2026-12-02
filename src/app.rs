@@ -1330,6 +1330,86 @@ door!(
     Launch(&[String]) -> Result<(), String>
 );
 
+door!(
+    /// The voice that reads aloud: `Some` words to read, which stop whatever
+    /// it was reading, or `None` to stop. When the words have been read it
+    /// sends [`crate::emit::Event::Spoken`] with the token. The answer is
+    /// nothing, or a sentence for the notice line. A harness writes the
+    /// words down instead. See [`Viewer::read_aloud`].
+    Voice(Option<String>, u64) -> Result<(), String>
+);
+
+impl Voice {
+    /// The system's own voice, through [`crate::speech::speak`].
+    pub fn to_the_system(post: crate::emit::Post) -> Self {
+        type Reading = Arc<std::sync::Mutex<Option<std::process::Child>>>;
+        /// Stops the voice when the window goes.
+        struct Silencer(Reading);
+        impl Drop for Silencer {
+            fn drop(&mut self) {
+                let held = self.0.lock().unwrap_or_else(|e| e.into_inner()).take();
+                if let Some(mut child) = held {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let reading: Reading = Arc::default();
+        let silencer = Silencer(reading.clone());
+        Voice::new(move |words, token| {
+            let mut held = silencer.0.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(mut child) = held.take() {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+            let Some(words) = words else {
+                return Ok(());
+            };
+            let child = crate::speech::speak(&words).map_err(|e| {
+                format!(
+                    "Reading aloud needs {}, which could not be started: {e}",
+                    crate::speech::VOICE
+                )
+            })?;
+            let id = child.id();
+            *held = Some(child);
+            let (reading, post) = (reading.clone(), post.clone());
+            // ponytail: polled every 30ms, since the child is shared with
+            // whatever stops it; a pipe that closes when it ends is the
+            // upgrade if the poll ever shows.
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let mut held = reading.lock().unwrap_or_else(|e| e.into_inner());
+                match held.as_mut() {
+                    Some(child) if child.id() == id => match child.try_wait() {
+                        Ok(None) => continue,
+                        _ => {
+                            held.take();
+                            post.send(crate::emit::News {
+                                event: crate::emit::Event::Spoken(token),
+                                target: None,
+                            });
+                            return;
+                        }
+                    },
+                    // Stopped, or reading something else now.
+                    _ => return,
+                }
+            });
+            Ok(())
+        })
+    }
+
+    /// A voice that reads nothing, until the window has its own.
+    pub fn silent() -> Self {
+        Voice::new(|_, _| Ok(()))
+    }
+
+    pub fn say(&self, words: Option<String>, token: u64) -> Result<(), String> {
+        (self.0)(words, token)
+    }
+}
+
 impl Launch {
     pub fn to_the_system() -> Self {
         Launch::new(crate::synctex::launch)
@@ -1583,6 +1663,16 @@ pub struct Locked {
     /// Whether an answer has already been given and refused, which is the
     /// difference between the two sentences over the field.
     pub wrong: bool,
+}
+
+/// The sentence being read aloud: on page `page` (one-based), characters
+/// `from` to `to`, and the token its voice answers with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aloud {
+    pub page: usize,
+    pub from: usize,
+    pub to: usize,
+    pub token: u64,
 }
 
 /// A sticky note being written: a new one where a right-click asked for
@@ -2512,6 +2602,11 @@ pub struct Viewer {
     pub choose: Choose,
     /// How the editor is started for SyncTeX. See [`Launch`].
     pub launch: Launch,
+    /// What reads aloud. See [`Voice`].
+    pub voice: Voice,
+    /// The sentence being read aloud, if one is. See
+    /// [`Viewer::read_aloud`].
+    pub aloud: Option<Aloud>,
     /// Whether the window is one tab of several, and what it last said. The
     /// toolbar's "Close tab" reads the second, which is asked again when the
     /// window comes forward; closing a document asks the window itself.
@@ -2862,6 +2957,8 @@ impl Viewer {
             frame: Frame::unanswered(),
             choose: Choose::unanswered(),
             launch: Launch::to_the_system(),
+            voice: Voice::silent(),
+            aloud: None,
             tabs: Tabs::new(|| false),
             tabbed: false,
             writing: None,
@@ -6049,16 +6146,29 @@ impl Viewer {
             .collect()
     }
 
+    ///
+    /// The sentence being read aloud is painted as the selection is.
     pub fn selected_areas(&self, page: usize) -> Vec<Rect> {
-        let Some(sweep) = self.selection else {
-            return Vec::new();
-        };
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
         };
         if self.layout.box_of(index).is_none() {
             return Vec::new();
         }
+        let sweep = match (self.selection, self.aloud) {
+            (Some(sweep), _) => sweep,
+            (None, Some(aloud)) if aloud.page == page => Selection {
+                anchor: Spot {
+                    page,
+                    index: aloud.from,
+                },
+                head: Spot {
+                    page,
+                    index: aloud.to,
+                },
+            },
+            _ => return Vec::new(),
+        };
         if !sweep.pages().contains(&page) {
             return Vec::new();
         }
@@ -7598,6 +7708,8 @@ pub fn Reader(
         if let Some(launch) = dioxus_core::try_consume_context::<Launch>() {
             viewer.launch = launch;
         }
+        viewer.voice = dioxus_core::try_consume_context::<Voice>()
+            .unwrap_or_else(|| Voice::to_the_system(viewer.post.clone()));
         viewer.restore();
         // An editor that started the app asked for a line of this document.
         viewer.take_forward();
@@ -10701,6 +10813,7 @@ fn answers_over_a_window(action: Action) -> bool {
 }
 
 mod actions;
+mod aloud;
 mod compare;
 pub use compare::{ChangeRow, Comparing, OpenChange};
 mod dialogs;

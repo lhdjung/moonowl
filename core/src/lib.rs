@@ -34,6 +34,7 @@ pub mod report;
 pub mod search;
 pub mod select;
 pub mod sign;
+pub mod speech;
 pub mod stats;
 pub mod store;
 pub mod synctex;

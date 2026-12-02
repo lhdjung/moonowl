@@ -204,6 +204,10 @@ pub(super) fn perform(
             if viewer.write().finish_drawing() {
                 return;
             }
+            // The voice reading aloud.
+            if viewer.write().stop_reading_aloud() {
+                return;
+            }
             // And the password window. Below the rest because a reader inside
             // it is inside a field, so this is only reached when the pointer has
             // taken the keyboard elsewhere. Withdrawing the question is not

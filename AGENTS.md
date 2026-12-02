@@ -109,7 +109,7 @@ src/              the app: the interface, the windows, the keyboard
                   (`perform`), listen.rs (the mailbox), toolbar.rs,
                   dialogs.rs (Details, the report window, Sign, the password), ink.rs,
                   markup.rs, forms.rs, search.rs, synctex.rs, reading.rs (the
-                  reading line), compare.rs, disk.rs, pages.rs (writing page edits),
+                  reading line), aloud.rs (reading aloud), compare.rs, disk.rs, pages.rs (writing page edits),
                   organise.rs (the organiser's Viewer half), focus.rs
                   (the keyboard and the focus after a click) — child
                   modules, so they see the Viewer's private fields
@@ -170,6 +170,7 @@ core/src/         moonowl-core: documents, settings and themes
                   document's text, and the smaller, unlocked and
                   password copies
   sign.rs         a drawn signature as the specification's own /Ink annotation
+  speech.rs       the system's voice, and the sentences it reads
   config.rs       the config directory and `atomic_write`
   stats.rs        counters for what a session costs
   fixture.rs      every test PDF, written in Rust
@@ -526,6 +527,21 @@ fifths of the page. Its `/NM` begins `moonowl-picture`, so the Sign window
 lists it. "Use a picture…" in the Sign window places a picture of a
 signature as a drawn one is, multiplied into the page so that the paper
 it was signed on does not cover the page.
+
+## Reading aloud (`speech.rs`, `app/aloud.rs`)
+
+"Read aloud" in the Document menu reads from the selection, or from the
+top of the page in view, and "Read aloud from here" on a page's
+right-click reads from the start of the sentence clicked. The system's
+speech command reads one sentence at a time (`say` on macOS, `spd-say` on
+Linux, PowerShell's `System.Speech` on Windows, which has not been run
+yet), and the next begins when it ends (`Event::Spoken`). The sentence
+being read is painted as the selection is (`Viewer::aloud`, read by
+`selected_areas`) and kept in sight. The voice is a door (`Voice`), which
+the harness replaces with a list of what it was asked to read. Escape, the
+menu item, a new document or a reload that moved pages stops it, and so
+does the window going. The words are pdfium's order on the page, so a
+page with two columns is read in whatever order its text was written.
 
 ## Recognising text (`ocr.rs`)
 

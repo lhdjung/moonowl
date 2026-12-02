@@ -715,6 +715,7 @@ impl Viewer {
                     "The document changed before the boxes clicked could be written, so they were not.".into();
             }
             self.reading = None;
+            self.stop_reading_aloud();
         }
         // Words typed into a field outlive a change that moved no page, if
         // the field has a name and its page is still there. The write finds
@@ -1155,6 +1156,7 @@ impl Viewer {
         self.selection = None;
         self.sweep_from = None;
         self.reading = None;
+        self.stop_reading_aloud();
         self.filling = None;
         self.clicks_owed.clear();
         self.fields_owed.clear();

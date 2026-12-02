@@ -1,0 +1,89 @@
+//! Reading aloud: the system's voice reads the document a sentence at a
+//! time, from the selection or from where the reader asked, and the
+//! sentence being read is painted as the selection is
+//! (`Viewer::selected_areas`). See `crate::speech`.
+
+use super::*;
+
+impl Viewer {
+    /// "Read aloud" in the Document menu, from the selection or from the
+    /// top of the page in view, and "Read aloud from here" on a page's
+    /// right-click, from the start of the sentence clicked. Chosen again while the voice is
+    /// reading, it stops.
+    pub fn read_aloud(&mut self, here: Option<(usize, (f64, f64))>) {
+        self.close_menu();
+        if self.stop_reading_aloud() || self.empty() {
+            return;
+        }
+        let (page, index) = match (here, self.selection) {
+            (Some((page, on)), _) => {
+                let (x, y) = self.layout.unplace_on(page - 1, on.0, on.1);
+                let text = self.text_on(page);
+                let caret = crate::select::caret_at(&text, x, y);
+                (page, crate::select::sentence_around(&text, caret).0)
+            }
+            (None, Some(sweep)) => {
+                let (from, _) = sweep.span();
+                (from.page, from.index)
+            }
+            (None, None) => (self.page(), 0),
+        };
+        // The sentence being read is painted in the selection's place.
+        self.clear_selection();
+        self.speak_from(page, index);
+    }
+
+    /// Stops the voice. `false` when it was not reading.
+    pub fn stop_reading_aloud(&mut self) -> bool {
+        if self.aloud.take().is_none() {
+            return false;
+        }
+        let _ = self.voice.say(None, 0);
+        true
+    }
+
+    /// The voice has read the sentence with this token: on to the next.
+    pub fn spoken(&mut self, token: u64) {
+        if let Some(aloud) = self.aloud.filter(|aloud| aloud.token == token) {
+            self.speak_from(aloud.page, aloud.to);
+        }
+    }
+
+    /// Reads the first sentence that begins at character `index` of page
+    /// `page` or after it, on that page or a later one, and keeps it in
+    /// sight.
+    ///
+    /// ponytail: pages with no text, such as scans, are read one after
+    /// another on this thread until one has some. A thread is the upgrade
+    /// if a long scanned stretch ever makes the window wait.
+    fn speak_from(&mut self, mut page: usize, mut index: usize) {
+        while page <= self.pages() {
+            let text = self.text_on(page);
+            let Some((from, to)) = crate::speech::sentence_from(&text, index) else {
+                (page, index) = (page + 1, 0);
+                continue;
+            };
+            let words = crate::select::quote_on_one_line(&text, from, to);
+            let token = self.aloud.map_or(1, |aloud| aloud.token + 1);
+            if let Err(said) = self.voice.say(Some(words), token) {
+                self.aloud = None;
+                self.notice = said;
+                return;
+            }
+            self.aloud = Some(Aloud {
+                page,
+                from,
+                to,
+                token,
+            });
+            let band = move |viewer: &Self| {
+                let (rect, _) = crate::select::extent(&text, (from, to))?;
+                Some(viewer.layout.place_on(page - 1, rect))
+            };
+            self.show_on(page, band, 0.9, REVEAL);
+            return;
+        }
+        self.stop_reading_aloud();
+        self.notice = "Read aloud to the end of the document.".into();
+    }
+}

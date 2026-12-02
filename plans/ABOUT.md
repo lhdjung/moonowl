@@ -99,6 +99,8 @@ editor can show the matching place in the PDF.
 - **Sign** with a signature you draw once and reuse, a picture of one you
   signed on paper, or typed text such as a name or a date. A document that was signed digitally keeps its
   signature valid when you highlight in it.
+- **Read aloud** with the system's own voice, a sentence at a time, with
+  the sentence being read highlighted.
 - **Put a picture on a page**, with a description that screen readers
   read out in its place.
 - **Arrange pages**: remove, rotate, reorder, or copy pages; combine several

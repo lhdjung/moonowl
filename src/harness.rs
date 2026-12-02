@@ -348,6 +348,8 @@ pub struct Reader {
     printed: Rc<RefCell<Vec<String>>>,
     /// Every file dialog a page edit opened, with the name it suggested.
     dialogs: Rc<RefCell<Vec<Dialog>>>,
+    /// Every sentence the voice was asked to read aloud, with its token.
+    spoken: Rc<RefCell<Vec<(String, u64)>>>,
     /// Whether only the answers of threads are held, by
     /// [`Reader::while_answering`], and writes and reloads land.
     answers_only: bool,
@@ -679,6 +681,28 @@ impl Reader {
         self.dialogs.borrow().clone()
     }
 
+    /// Every sentence the voice was asked to read aloud, in order.
+    pub fn spoken(&self) -> Vec<String> {
+        self.spoken
+            .borrow()
+            .iter()
+            .map(|(words, _)| words.clone())
+            .collect()
+    }
+
+    /// The voice finishes the sentence it was last asked to read, as the
+    /// system's voice says when it has.
+    pub fn finish_speaking(&mut self) {
+        let Some(&(_, token)) = self.spoken.borrow().last() else {
+            return;
+        };
+        self.post.send(crate::emit::News {
+            event: crate::emit::Event::Spoken(token),
+            target: None,
+        });
+        self.settle();
+    }
+
     /// Everything this reader has asked of the window it does not have.
     pub fn asks(&self) -> Vec<crate::app::Ask> {
         self.asks.borrow().clone()
@@ -831,6 +855,9 @@ impl Reader {
             Rc::new(RefCell::new(options.chooses.iter().cloned().collect()));
         let dialogs: Rc<RefCell<Vec<Dialog>>> = Rc::default();
         let asking_for = dialogs.clone();
+        // …and what the voice was asked to read aloud.
+        let spoken: Rc<RefCell<Vec<(String, u64)>>> = Rc::default();
+        let speaking = spoken.clone();
         let choosing_post = post.clone();
         let desk = options.desk.clone();
         let tabbed = options.tabbed;
@@ -879,6 +906,12 @@ impl Reader {
                         target: None,
                     });
                 }
+            }));
+            provide_context(crate::app::Voice::new(move |words, token| {
+                if let Some(words) = words {
+                    speaking.borrow_mut().push((words, token));
+                }
+                Ok(())
             }));
             provide_context(crate::app::Pick::new(move |opening| {
                 let Some(path) = picking.borrow_mut().pop_front() else {
@@ -939,6 +972,7 @@ impl Reader {
             field_copied,
             printed,
             dialogs,
+            spoken,
             answers_only: false,
         };
         reader.focus_root();

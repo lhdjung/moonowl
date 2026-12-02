@@ -132,6 +132,7 @@ pub(super) async fn listen(
                 }
             }
             Event::InkDrawn(token) => viewer.write().ink_drawn(token),
+            Event::Spoken(token) => viewer.write().spoken(token),
             // The fingers stopped moving. See [`Viewer::settle_zoom`].
             Event::ZoomSettled(token) => {
                 if viewer.read().zoom_token == token {

@@ -30,6 +30,8 @@ pub(super) struct DocumentFacts {
     stopping: Option<Stoppable>,
     /// The picture a right-click was on. See [`Context::figure`].
     figure: Option<(usize, Option<crate::render::Stamp>)>,
+    /// Whether the voice is reading aloud.
+    aloud: bool,
 }
 
 impl DocumentFacts {
@@ -49,6 +51,7 @@ impl DocumentFacts {
             figure: here
                 .and(held.context.as_ref())
                 .and_then(|context| context.figure),
+            aloud: held.aloud.is_some(),
         }
     }
 }
@@ -75,6 +78,7 @@ pub(super) fn document_items(
         encrypted,
         stopping,
         figure,
+        aloud,
     } = facts.clone();
     let recognising = stopping == Some(Stoppable::Recognising);
     rsx! {
@@ -166,6 +170,26 @@ pub(super) fn document_items(
             onclick: move |_| { viewer.write().begin_drawing(); },
             Icon { name: "edit", stroke: ink.clone() }
             span { class: "menu-label", "Draw" }
+        }
+        // The system's voice, a sentence at a time. See
+        // [`Viewer::read_aloud`].
+        button {
+            class: "menu-item",
+            "data-item": "read-aloud",
+            onclick: move |_| {
+                let from = here.and_then(|(page, on)| on.map(|on| (page, on)));
+                viewer.write().read_aloud(from);
+            },
+            Icon { name: "speak", stroke: ink.clone() }
+            span { class: "menu-label",
+                if aloud {
+                    "Stop reading aloud"
+                } else if matches!(here, Some((_, Some(_)))) {
+                    "Read aloud from here"
+                } else {
+                    "Read aloud"
+                }
+            }
         }
         // Printing prints nothing: the document goes to a program that does.
         // See [`Printer`].
@@ -990,11 +1014,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            13.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            14.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            11.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            12.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             2.0,
         ),
     };

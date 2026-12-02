@@ -61,6 +61,9 @@ pub enum Event {
     /// A drawing written into the file has been shown over the page for long
     /// enough, for the drawing with this token. See `Viewer::finish_drawing`.
     InkDrawn(u64),
+    /// The voice has finished the sentence with this token. See
+    /// `Viewer::read_aloud`.
+    Spoken(u64),
     /// The margins a thread measured off the document, and which asking this
     /// answers — see `Viewer::measure_crop`.
     CropMeasured(Option<crate::layout::Crop>, u64),
