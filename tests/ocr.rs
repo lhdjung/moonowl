@@ -765,3 +765,88 @@ fn an_engine_that_panics_fails_only_its_page() {
     assert_eq!(found.failed, 1);
     assert_eq!(calls.load(Ordering::SeqCst), 5);
 }
+
+/// pdfium cannot write on the pages of a document with a page whose
+/// `/Type` is wrong. The menu says so before any page is read, and a copy
+/// asked for anyway is refused, with the document left as it was.
+#[test]
+fn a_document_with_a_mistyped_page_is_not_recognised() {
+    let said = "Page 1 is not marked as a page in the file";
+    let mut reader = Reader::open(&fixture::mistyped_pdf());
+    reader.click(".chip.title");
+    reader.click("[data-item=recognise]");
+    assert!(
+        reader.state().notice.starts_with(said),
+        "{}",
+        reader.state().notice
+    );
+    assert!(reader.dialogs().is_empty());
+
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-mistyped", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("searchable.pdf").to_string_lossy().into_owned();
+    let path = fixture::mistyped_pdf();
+    let word = ocr::Word {
+        text: "Word".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.5,
+            width: 0.1,
+            height: 0.02,
+        },
+    };
+    let refused = ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(1, vec![word])],
+        &copy,
+        false,
+    )
+    .expect_err("refused");
+    assert!(refused.starts_with(said), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
+/// A page the page tree counts but the file does not have is only blank,
+/// not a page with the wrong `/Type`, and does not stop text being
+/// written on the others.
+#[test]
+fn a_missing_page_is_not_taken_for_a_mistyped_one() {
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-missing", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("missing.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let count = document.get_pages().len() as i64;
+    let tree = document
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    (document.get_dictionary_mut(tree).unwrap()).set("Count", count + 1);
+    document.save(&path).unwrap();
+    let opened = render::open(&path).unwrap();
+    assert_eq!(opened.pages() as i64, count + 1);
+    assert_eq!(opened.mistyped(), None);
+    assert_eq!(ocr::refused(&*opened), None);
+    drop(opened);
+    let copy = dir.join("searchable.pdf").to_string_lossy().into_owned();
+    let word = ocr::Word {
+        text: "Word".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.5,
+            width: 0.1,
+            height: 0.02,
+        },
+    };
+    ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(0, vec![word])],
+        &copy,
+        false,
+    )
+    .expect("written");
+}

@@ -836,6 +836,14 @@ pub trait PageSource: Send + Sync {
         None
     }
 
+    /// The first page (zero-based) whose `/Type` in the file is not
+    /// `/Page`, if one is. pdfium shows no such page, and cannot write the
+    /// content of any page in a document that has one. See
+    /// `pdfium::mistyped`.
+    fn mistyped(&self) -> Option<usize> {
+        None
+    }
+
     /// Take the file up again after [`PageSource::release`], for a write
     /// that failed and left nothing new to reopen.
     fn retake(&self) {}

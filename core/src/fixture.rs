@@ -836,6 +836,43 @@ pub fn shared_pdf() -> String {
     })
 }
 
+/// Three pages of one line each, the first with `/Pag` for its `/Type`.
+/// pdfium counts it as a page but will not load it. Each page has a
+/// resource dictionary of its own, written into the page, as many
+/// producers write them.
+pub fn mistyped_pdf() -> String {
+    written("moonowl-fixture-mistyped.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let pages: Vec<usize> = (0..3).map(|_| pdf.reserve()).collect();
+        for (index, &id) in pages.iter().enumerate() {
+            let stream = format!("BT /F1 18 Tf 72 700 Td (Page {}.) Tj ET", index + 1);
+            let content = pdf.add(format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                stream.len(),
+                stream
+            ));
+            let kind = if index == 0 { "Pag" } else { "Page" };
+            pdf.put(
+                id,
+                format!(
+                    "<< /Type /{kind} /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                ),
+            );
+        }
+        let kids: Vec<String> = pages.iter().map(|id| format!("{id} 0 R")).collect();
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 3 /Kids [{}] >>", kids.join(" ")),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// Three plain pages under a title the document gives itself.
 ///
 /// The one shape none of the fixtures above has: an `/Info` dictionary with a

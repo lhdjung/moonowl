@@ -76,6 +76,10 @@ pub fn copy(
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{name} could not be read: {e}"))?;
     let count = copy.pages().len() as usize;
+    if let Some(index) = crate::pdfium::mistyped(&copy) {
+        drop(copy);
+        return Err(crate::pdfium::mistyped_refusal(index));
+    }
     drop(held);
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
     let mut hidden = false;

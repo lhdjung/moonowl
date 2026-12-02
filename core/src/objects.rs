@@ -120,9 +120,9 @@ pub struct Work {
 pub struct Redacted {
     /// The redacted pages, zero-based.
     pub pages: Vec<usize>,
-    /// How many pages pdfium counts. lopdf leaves out a page whose `/Type`
-    /// is wrong, and would then take one page for another, so a document
-    /// it counts differently is refused.
+    /// How many pages pdfium counts. lopdf leaves out a page the page tree
+    /// counts but the file does not have, and would then take one page for
+    /// another, so a document it counts differently is refused.
     pub count: usize,
     /// The document the copy was made from, read again for the pictures
     /// its redacted pages could draw. pdfium keeps every object's number

@@ -447,27 +447,46 @@ fn what_tells_of_a_redacted_page_goes() {
 }
 
 /// A page whose `/Type` is wrong is a page to pdfium and not to lopdf,
-/// which would then take one page for another: the copy is refused.
+/// which would then take one page for another, and pdfium cannot write on
+/// the pages of a document that has one: the copy is refused.
+#[test]
+fn a_document_with_a_mistyped_page_is_refused() {
+    let dir = scratch("mistyped");
+    let from = moonowl::fixture::mistyped_pdf();
+    assert_eq!(render::open(&from).expect("opens").pages(), 3);
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(
+        refused.starts_with("Page 1 is not marked as a page in the file"),
+        "{refused}"
+    );
+    assert!(!to.exists());
+}
+
+/// A page the page tree counts but the file does not have is a page to
+/// pdfium and not to lopdf, which would then take one page for another:
+/// the copy is refused.
 #[test]
 fn a_document_lopdf_counts_differently_is_refused() {
     let dir = scratch("miscounted");
     let from = shared_changed(&dir, |document| {
-        let pages: Vec<_> = document.get_pages().into_values().collect();
-        (document.get_dictionary_mut(pages[0]).unwrap()).set("Type", "Pag");
+        let tree = (document.catalog().unwrap().get(b"Pages"))
+            .and_then(lopdf::Object::as_reference)
+            .unwrap();
+        (document.get_dictionary_mut(tree).unwrap()).set("Count", 4);
     });
-    assert_eq!(render::open(&from).expect("opens").pages(), 3);
+    assert_eq!(render::open(&from).expect("opens").pages(), 4);
     let to = dir.join("redacted.pdf");
-    // All of the page, so that no words are written back.
-    let page = Rect {
-        left: 0.0,
-        top: 0.0,
-        width: 612.0,
-        height: 792.0,
-    };
     let refused = moonowl::redact::copy(
         &from,
         render::stamp_of(&from),
-        &[(2, page)],
+        &[(2, CORNER)],
         to.to_str().unwrap(),
     )
     .expect_err("refused");

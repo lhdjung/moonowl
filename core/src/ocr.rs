@@ -74,21 +74,24 @@ pub fn nothing_found(found: &Found) -> &'static str {
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 
 /// Why no copy of `document` with recognised text can be made, if one
-/// cannot: an encrypted document, or a signed one, whose signature would not
-/// hold in a copy with text written into its pages.
-pub fn refused(document: &dyn PageSource) -> Option<&'static str> {
+/// cannot: an encrypted document, a signed one, whose signature would not
+/// hold in a copy with text written into its pages, or one with a page
+/// whose `/Type` is wrong, whose pages pdfium cannot write on.
+pub fn refused(document: &dyn PageSource) -> Option<String> {
     if document.encrypted() {
         return Some(
-            "This document is encrypted, so a copy of it with recognised text cannot be made.",
+            "This document is encrypted, so a copy of it with recognised text cannot be made."
+                .into(),
         );
     }
     if document.sealed() || document.certified().is_some() {
         return Some(
             "This document is signed, and the signature would not hold in a copy \
-             with text written into its pages.",
+             with text written into its pages."
+                .into(),
         );
     }
-    None
+    document.mistyped().map(crate::pdfium::mistyped_refusal)
 }
 
 /// The words on the pages of `document` that are not text already. A page
@@ -890,6 +893,10 @@ pub fn write(
     let mut copy = pdfium
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{name} could not be read: {e}"))?;
+    if let Some(index) = crate::pdfium::mistyped(&copy) {
+        drop(copy);
+        return Err(crate::pdfium::mistyped_refusal(index));
+    }
     drop(held);
     // pdfium's lock is taken for one page at a time, as for a flattened
     // copy, so that the pages being drawn for the window go between them.
@@ -928,7 +935,8 @@ pub fn write(
 /// The words in `found` written into the pages of `copy`, each as a text
 /// object that is not drawn, stretched over the word. pdfium's lock must
 /// not be held: it is taken here for the fonts and then for one page at a
-/// time.
+/// time. A document with a page whose `/Type` is wrong must be refused
+/// first (`pdfium::mistyped`), since pdfium cannot write on its pages.
 pub(crate) fn put_words(
     copy: &mut pdfium_render::prelude::PdfDocument<'static>,
     found: &[(usize, Vec<Word>)],

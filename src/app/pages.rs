@@ -973,7 +973,7 @@ impl Viewer {
         // Asked of the document, not of `standing`, which says "signed"
         // only of a document it would write into.
         if let Some(refused) = crate::ocr::refused(&*self.document) {
-            self.notice = refused.into();
+            self.notice = refused;
             return;
         }
         let path = self.document.path();

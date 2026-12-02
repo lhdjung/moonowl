@@ -590,7 +590,8 @@ copy lopdf cannot do that for is not saved. A page whose content lopdf
 cannot read keeps all its resources, and if they still reach a picture or
 form a redacted page could draw, found by its object number in the
 document read again, the copy is refused, as it is when lopdf counts
-the pages differently from pdfium (a page whose `/Type` is wrong).
+the pages differently from pdfium (a page the page tree counts but the
+file does not have).
 The copy is read back, and refused if a character lies in an area. The
 document's details and its headings are not looked at. Encrypted and
 signed documents are refused, as for the other copies written whole.
@@ -617,7 +618,12 @@ crate of its own) and the `tesseract` command elsewhere; a box is the
 word's width and its line's height on both. CI installs Tesseract on Linux and sets
 `MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
 Tesseract fails the tests rather than skipping them. A signed document is refused,
-since the text changes its pages.
+since the text changes its pages. So is a document with a page whose
+`/Type` is not `/Page`, here and in redaction: pdfium counts such a page
+but will not load it, and writing the content of any page of that
+document stops the process (`pdfium::mistyped`, found at open as
+`PageSource::mistyped`). Annotations do not rewrite a page's content and
+are written as usual.
 
 ## Page edits (`arrange.rs`, `organiser.rs`, `app/organise.rs`, `app/pages.rs`, `plans/page-edits.md`)
 

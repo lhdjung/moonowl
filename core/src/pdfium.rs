@@ -219,6 +219,9 @@ pub struct Document {
     /// What the signature that certifies the document allows, if one does.
     /// See [`PageSource::certified`].
     certified: Option<u8>,
+    /// The first page whose `/Type` is wrong, if one is. See
+    /// [`PageSource::mistyped`].
+    mistyped: Option<usize>,
     /// Taken before the file is read, so a draft that lands during the read
     /// makes it disagree rather than agree. See [`PageSource::stamp`].
     stamp: Option<crate::render::Stamp>,
@@ -543,13 +546,17 @@ impl Document {
                 instead
             }
         };
-        let sizes: Vec<Size> = (0..pages)
-            .map(|index| {
-                let size = document.pages().page_size(index as PdfPageIndex).ok();
-                Size {
-                    width: side(size.map_or(0.0, |size| size.width().value), 612.0),
-                    height: side(size.map_or(0.0, |size| size.height().value), 792.0),
-                }
+        let measured: Vec<Option<PdfRect>> = (0..pages)
+            .map(|index| document.pages().page_size(index as PdfPageIndex).ok())
+            .collect();
+        // Only a page that cannot be measured can be one whose `/Type` is
+        // wrong, so the others are not asked.
+        let mistyped =
+            (0..pages).find(|&index| measured[index].is_none() && mistyped_at(&document, index));
+        let sizes: Vec<Size> = (measured.iter())
+            .map(|size| Size {
+                width: side(size.map_or(0.0, |size| size.width().value), 612.0),
+                height: side(size.map_or(0.0, |size| size.height().value), 792.0),
             })
             .collect();
         let labels = (0..pages)
@@ -622,6 +629,7 @@ impl Document {
             password: password.map(str::to_string),
             sealed,
             certified,
+            mistyped,
             stamp,
             opened_in: began.elapsed().as_secs_f64() * 1000.0,
             inner: Mutex::new(Open {
@@ -1173,6 +1181,10 @@ impl PageSource for Document {
         self.certified
     }
 
+    fn mistyped(&self) -> Option<usize> {
+        self.mistyped
+    }
+
     fn opened_in(&self) -> f64 {
         self.opened_in
     }
@@ -1441,6 +1453,47 @@ impl PageSource for Document {
 }
 
 const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
+
+/// The first page (zero-based) of `document` whose `/Type` in the file is
+/// something other than `/Page`. pdfium counts such a page but will not
+/// load it, and when it writes the content of any page in that document it
+/// stops the whole process, so no page's content is written into one. The
+/// caller holds pdfium's lock.
+pub(crate) fn mistyped(document: &PdfDocument) -> Option<usize> {
+    let pages = document.pages();
+    (0..pages.len() as usize).find(|&index| {
+        pages.page_size(index as PdfPageIndex).is_err() && mistyped_at(document, index)
+    })
+}
+
+/// Why nothing can be written on the pages of a document whose page
+/// `index` (zero-based) has the wrong `/Type`.
+pub fn mistyped_refusal(index: usize) -> String {
+    format!(
+        "Page {} is not marked as a page in the file, so nothing can be written \
+         on the pages of this document.",
+        index + 1
+    )
+}
+
+/// Whether page `index` of `document`, which pdfium could not measure, is
+/// a page with the wrong `/Type`. pdfium can copy such a page into another
+/// document, where it is given the right one, but it cannot copy a page that
+/// is missing from the file.
+fn mistyped_at(document: &PdfDocument, index: usize) -> bool {
+    let bindings = document.bindings();
+    let index = index as i32;
+    unsafe {
+        let scratch = bindings.FPDF_CreateNewDocument();
+        if scratch.is_null() {
+            return false;
+        }
+        let from = bindings.get_handle_from_document(document);
+        let copied = bindings.FPDF_ImportPagesByIndex(scratch, from, &index, 1, 0);
+        bindings.FPDF_CloseDocument(scratch);
+        bindings.is_true(copied)
+    }
+}
 
 /// A grey bitmap of `width` by `height` pixels, whose rows may be padded,
 /// as RGBA.
