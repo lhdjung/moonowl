@@ -763,7 +763,7 @@ change any object in the file, and does so after pdfium has saved:
 - *The document's details*: Title, Author and Subject in the Information
   window write `/Info` (`objects::write_details`). XMP is left alone.
 - *A PNG made into a page* for the organiser's "Add files…" (`arrange::picture_pdf`),
-  decoded in the other process (`objects::picture`). A JPEG goes in through
+  with its transparency as a soft mask, decoded in the other process (`objects::picture`). A JPEG goes in through
   pdfium as it is, and its EXIF orientation is the image's matrix, so it is
   never decoded or encoded again.
 - *A file the document carries*, saved from the sidebar

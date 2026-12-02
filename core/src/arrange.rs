@@ -698,9 +698,11 @@ pub fn blank_pdf(width: f64, height: f64) -> Result<Vec<u8>, String> {
 }
 
 /// A PNG as a PDF of one page, the size [`picture_page`] gives it. The
-/// picture is drawn onto white, since white paper is what a page has under
-/// it, and upright, as its EXIF says, if it has any. This decodes every
-/// pixel, so [`crate::objects::picture`] runs it in another process.
+/// picture is upright, as its EXIF says, if it has any, and where it is
+/// transparent its alpha is a soft mask, so that what is under it shows:
+/// the paper on a page of its own, and the page under a stamp. This
+/// decodes every pixel, so [`crate::objects::picture`] runs it in another
+/// process.
 pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
     use image::ImageDecoder;
     use lopdf::{dictionary, Document, Object, Stream};
@@ -712,31 +714,42 @@ pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
-    let picture = picture.into_rgba8();
-    let (width, height) = picture.dimensions();
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for pixel in picture.pixels() {
-        let [red, green, blue, alpha] = pixel.0;
-        let over = |channel: u8| {
-            let (channel, alpha) = (u32::from(channel), u32::from(alpha));
-            ((channel * alpha + 255 * (255 - alpha)) / 255) as u8
-        };
-        rgb.extend([over(red), over(green), over(blue)]);
-    }
-    drop(picture);
+    let (width, height) = (picture.width(), picture.height());
+    let alpha = picture.color().has_alpha().then(|| {
+        let alpha: Vec<u8> = picture
+            .to_rgba8()
+            .pixels()
+            .map(|pixel| pixel.0[3])
+            .collect();
+        alpha
+    });
+    let alpha = alpha.filter(|alpha| alpha.iter().any(|&a| a < 255));
+    let rgb = picture.into_rgb8().into_raw();
     let (across, down) = picture_page(width, height);
     let mut document = Document::with_version("1.7");
-    let image = document.add_object(Stream::new(
-        dictionary! {
-            "Type" => "XObject",
-            "Subtype" => "Image",
-            "Width" => i64::from(width),
-            "Height" => i64::from(height),
-            "ColorSpace" => "DeviceRGB",
-            "BitsPerComponent" => 8,
-        },
-        rgb,
-    ));
+    let mut image = dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Image",
+        "Width" => i64::from(width),
+        "Height" => i64::from(height),
+        "ColorSpace" => "DeviceRGB",
+        "BitsPerComponent" => 8,
+    };
+    if let Some(alpha) = alpha {
+        let mask = document.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => i64::from(width),
+                "Height" => i64::from(height),
+                "ColorSpace" => "DeviceGray",
+                "BitsPerComponent" => 8,
+            },
+            alpha,
+        ));
+        image.set("SMask", mask);
+    }
+    let image = document.add_object(Stream::new(image, rgb));
     let content = format!("q {across} 0 0 {down} 0 0 cm /Picture Do Q");
     let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
     let pages = document.new_object_id();

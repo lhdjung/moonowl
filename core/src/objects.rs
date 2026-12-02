@@ -915,9 +915,9 @@ fn apart_with(
     let deadline = patience + std::time::Duration::from_secs((size >> 20) as u64);
     // The work makes a document smaller, or appends a little to one, so
     // a document twice what was sent is nonsense. A picture's page holds
-    // at most its pixels, three bytes each.
+    // at most its pixels, three bytes each and one for its mask.
     let most = match ask {
-        Ask::Picture(pixels) => (*pixels as usize).saturating_mul(3),
+        Ask::Picture(pixels) => (*pixels as usize).saturating_mul(4),
         _ => 2 * size,
     } + (16 << 20);
     let (answered, heard) = std::sync::mpsc::channel();

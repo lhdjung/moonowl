@@ -255,3 +255,42 @@ fn a_picture_fits_the_page_as_it_is_turned() {
     let at = placed[0].at;
     assert!((at.height - 792.0 * 0.4).abs() < 1.0, "{at:?}");
 }
+
+/// Where a picture is transparent, the page under it shows.
+#[test]
+fn the_page_shows_through_a_transparent_picture() {
+    let (pdf, _) = document_and_picture("transparent", image::ImageFormat::Png);
+    let file = scratch("transparent").join("clear.png");
+    image::RgbaImage::from_fn(200, 100, |x, y| {
+        if (60..140).contains(&x) && (30..70).contains(&y) {
+            image::Rgba([0, 0, 0, 255])
+        } else {
+            image::Rgba([255, 255, 255, 0])
+        }
+    })
+    .save(&file)
+    .expect("a picture");
+    // The dark pixels of the text left of where the block goes.
+    let text = |page: &(Vec<u8>, usize)| {
+        (60..105)
+            .flat_map(|x| (60..135).map(move |y| (x, y)))
+            .filter(|&(x, y)| dark_at(page, x as f64, y as f64))
+            .count()
+    };
+    let before = text(&drawn(&pdf));
+    assert!(before > 0, "the fixture has text there");
+    sign::place_picture(
+        &pdf,
+        1,
+        (60.0, 60.0),
+        (1000.0, 1000.0),
+        0,
+        &file.to_string_lossy(),
+        "",
+        false,
+    )
+    .expect("placed");
+    let page = drawn(&pdf);
+    assert_eq!(text(&page), before);
+    assert!(dark_at(&page, 135.0, 97.0), "the block is drawn");
+}
