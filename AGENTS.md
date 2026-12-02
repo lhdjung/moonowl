@@ -570,7 +570,8 @@ structure tree and XMP metadata (`objects::Work::redacted`), and compacts the fi
 copy lopdf cannot do that for is not saved. A page whose content lopdf
 cannot read keeps all its resources, and if they still reach a picture or
 form a redacted page could draw, found by its object number in the
-document read again, the copy is refused.
+document read again, the copy is refused, as it is when lopdf counts
+the pages differently from pdfium (a page whose `/Type` is wrong).
 The copy is read back, and refused if a character lies in an area. The
 document's details and its headings are not looked at. Encrypted and
 signed documents are refused, as for the other copies written whole.

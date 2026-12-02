@@ -120,6 +120,10 @@ pub struct Work {
 pub struct Redacted {
     /// The redacted pages, zero-based.
     pub pages: Vec<usize>,
+    /// How many pages pdfium counts. lopdf leaves out a page whose `/Type`
+    /// is wrong, and would then take one page for another, so a document
+    /// it counts differently is refused.
+    pub count: usize,
     /// The document the copy was made from, read again for the pictures
     /// its redacted pages could draw. pdfium keeps every object's number
     /// when it saves, so these are found in the copy by their numbers.
@@ -243,6 +247,9 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     let Some(original) = original else {
         return unsafe_copy(done);
     };
+    if original.get_pages().len() != asked.count || document.get_pages().len() != asked.count {
+        return unsafe_copy(done);
+    }
     let before: std::collections::HashSet<u32> = {
         let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
         let roots: Vec<Object> = (asked.pages.iter())

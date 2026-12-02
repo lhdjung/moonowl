@@ -67,6 +67,7 @@ pub fn copy(
     let mut copy = pdfium
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{name} could not be read: {e}"))?;
+    let count = copy.pages().len() as usize;
     drop(held);
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
     let mut hidden = false;
@@ -91,6 +92,7 @@ pub fn copy(
     let work = crate::objects::Work {
         redacted: Some(crate::objects::Redacted {
             pages: pages.iter().map(|page| page - 1).collect(),
+            count,
             from: from.into(),
             read,
         }),

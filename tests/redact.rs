@@ -423,3 +423,35 @@ fn what_tells_of_a_redacted_page_goes() {
         assert!(!bytes.contains(gone), "{gone}");
     }
 }
+
+/// A page whose `/Type` is wrong is a page to pdfium and not to lopdf,
+/// which would then take one page for another: the copy is refused.
+#[test]
+fn a_document_lopdf_counts_differently_is_refused() {
+    let dir = scratch("miscounted");
+    let from = shared_changed(&dir, |document| {
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        (document.get_dictionary_mut(pages[0]).unwrap()).set("Type", "Pag");
+    });
+    assert_eq!(render::open(&from).expect("opens").pages(), 3);
+    let to = dir.join("redacted.pdf");
+    // All of the page, so that no words are written back.
+    let page = Rect {
+        left: 0.0,
+        top: 0.0,
+        width: 612.0,
+        height: 792.0,
+    };
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, page)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(
+        refused.starts_with("The redacted copy could not be made safely."),
+        "{refused}"
+    );
+    assert!(!to.exists());
+}
