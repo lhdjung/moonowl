@@ -131,6 +131,7 @@ pub(super) async fn listen(
                     crate::emit::after(STILL_TICK, post.clone(), Event::SheetTick(token));
                 }
             }
+            Event::InkDrawn(token) => viewer.write().ink_drawn(token),
             // The fingers stopped moving. See [`Viewer::settle_zoom`].
             Event::ZoomSettled(token) => {
                 if viewer.read().zoom_token == token {

@@ -1923,6 +1923,28 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    is a target. The crosshair is the whole of what says so once the window has
    closed — that, and the line at the foot of the screen. */
 .root.placing .page { cursor: crosshair; }
+/* The pen's strokes over a page, which a press goes through. */
+.ink { pointer-events: none; }
+/* The pen's bar: along the bottom of the document, in the middle, dressed
+   as the colours offered over a selection are. */
+.draw-line {
+  position: absolute; left: 0; right: 0; bottom: 20px; z-index: 21;
+  display: flex; justify-content: center;
+  pointer-events: none;
+}
+.draw-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 5px;
+  pointer-events: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.14);
+  font-size: 13.5px;
+}
+.draw-swatch {
+  width: 22px; height: 22px; margin: 0 1px; padding: 0;
+  border: 0; border-radius: 11px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);
+}
+.draw-swatch:hover, .draw-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
 
 /* The Information window: what the document says about itself, a row a fact.
 

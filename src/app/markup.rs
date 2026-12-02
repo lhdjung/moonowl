@@ -117,10 +117,13 @@ impl Viewer {
     /// The quotes are read once, with the marks: the folded copy compares,
     /// the plain one is written. Answers how many marks this reading lost.
     pub(super) fn sync_journal(&mut self) -> usize {
+        // A drawing is not journalled: its strokes are only in the file, so
+        // a rebuild that takes it leaves nothing to put back.
         let inside: Vec<(String, String, crate::markup::Mark)> = self
             .markup
             .iter()
             .zip(&self.quotes)
+            .filter(|(mark, _)| mark.style != crate::markup::Style::Ink)
             .map(|(mark, quote)| (mark.color.to_lowercase(), quote.clone(), mark.clone()))
             .collect();
         let mut next = Vec::new();

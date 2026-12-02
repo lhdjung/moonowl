@@ -200,6 +200,10 @@ pub(super) fn perform(
             if viewer.write().put_down() {
                 return;
             }
+            // The pen: Escape puts it away, and what was drawn is written.
+            if viewer.write().finish_drawing() {
+                return;
+            }
             // And the password window. Below the rest because a reader inside
             // it is inside a field, so this is only reached when the pointer has
             // taken the keyboard elsewhere. Withdrawing the question is not
@@ -252,7 +256,12 @@ pub(super) fn perform(
         | Action::TurnPagesRight
         | Action::DuplicatePages => {}
         Action::Copy => copy_selection(viewer, clip),
-        Action::Undo => viewer.write().undo(),
+        // A stroke not yet written is taken back before any write is.
+        Action::Undo => {
+            if !viewer.write().undo_stroke() {
+                viewer.write().undo();
+            }
+        }
         Action::Redo => viewer.write().redo(),
         Action::CopyQuote => copy_quote(viewer, clip),
         // The window's own three, which the page can only ask for. See

@@ -270,7 +270,8 @@ impl Viewer {
     }
 
     /// The pages (one-based) that can hold a highlight after a write: those
-    /// with a mark now, those one is being written on ([`Viewer::marking`]),
+    /// with a mark now, those one is being written on ([`Viewer::marking`]
+    /// and [`Viewer::inked`]),
     /// those `journals` name — for undo, the journal of either side of
     /// the step — and those with a file attached. The reopen after a write reads only these — see
     /// [`MarkupRead::of`].
@@ -281,6 +282,7 @@ impl Viewer {
         let pages: std::collections::BTreeSet<usize> = (self.markup.iter())
             .map(|mark| mark.page)
             .chain(self.marking.iter().map(|(page, ..)| *page))
+            .chain(self.inked.iter().map(|(page, ..)| *page))
             .chain(journals.map(|mark| mark.page as usize))
             // A page with a file attached is read again, or the file would
             // leave the sidebar's list.

@@ -1,4 +1,5 @@
-//! The Viewer's ink: the Sign window, and a signature put on a page.
+//! The Viewer's ink: the Sign window, a signature put on a page, and
+//! drawing on the pages with the pen or the highlighter.
 
 use super::*;
 
@@ -448,4 +449,338 @@ impl Viewer {
             },
         );
     }
+
+    /* ----------------------------------------------------------- drawing */
+
+    /// Take out the pen. While it is out, a drag on a page draws, and the
+    /// strokes are written into the document as one `/Ink` per page when the
+    /// drawing is finished (see [`Viewer::finish_drawing`]). Answers whether
+    /// it is out.
+    pub fn begin_drawing(&mut self) -> bool {
+        self.close_menu();
+        if self.empty() {
+            return false;
+        }
+        if self.drawing.is_some() {
+            return true;
+        }
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return false;
+        }
+        // Nothing is kept beside the document, as for a signature: only the
+        // file can carry the strokes.
+        if !self.standing.into_file {
+            self.notice = format!("{}, so nothing can be drawn on it.", self.standing.refused);
+            return false;
+        }
+        self.selection = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.area = None;
+        self.placing = None;
+        let colours = self.markup_colors();
+        let colour = (self.last_colour.clone())
+            .filter(|colour| colours.contains(colour))
+            .or_else(|| colours.first().cloned())
+            .unwrap_or_else(|| crate::sign::INK.to_string());
+        self.drawing = Some(Drawing {
+            nib: self.last_nib,
+            colour,
+            ..Drawing::default()
+        });
+        true
+    }
+
+    /// The pointer went down on a page while the pen is out: a stroke begins
+    /// there. `on` is in the page box's pixels, as for [`Viewer::begin_area`].
+    pub fn pen_down(&mut self, page: usize, on: (f64, f64)) {
+        let Some(index) = page.checked_sub(1) else {
+            return;
+        };
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        if let Some(drawing) = self.drawing.as_mut() {
+            let (colour, nib) = (drawing.colour.clone(), drawing.nib);
+            drawing.strokes.push((page, vec![[x, y]], colour, nib));
+            drawing.running = true;
+        }
+    }
+
+    /// Whether a stroke is being drawn.
+    pub fn pen_running(&self) -> bool {
+        self.drawing.as_ref().is_some_and(|drawing| drawing.running)
+    }
+
+    /// The pointer moved, in the window's coordinates, while a stroke is
+    /// running. The stroke stays on the page it began on, and stops at its
+    /// edges.
+    pub fn pen_to(&mut self, client: (f64, f64)) {
+        let Some(page) = (self.drawing.as_ref())
+            .filter(|drawing| drawing.running)
+            .and_then(|drawing| drawing.strokes.last())
+            .map(|(page, ..)| *page)
+        else {
+            return;
+        };
+        let index = page - 1;
+        let Some(on) = self.on_page(index, client) else {
+            return;
+        };
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        let size = self.document.size_of(index);
+        let at = [x.clamp(0.0, size.width), y.clamp(0.0, size.height)];
+        let Some((_, stroke, ..)) =
+            (self.drawing.as_mut()).and_then(|drawing| drawing.strokes.last_mut())
+        else {
+            return;
+        };
+        // A point that has not moved says nothing, as on the signature pad.
+        if stroke
+            .last()
+            .is_some_and(|last| (last[0] - at[0]).abs() < 0.5 && (last[1] - at[1]).abs() < 0.5)
+        {
+            return;
+        }
+        stroke.push(at);
+    }
+
+    /// The button came up: the stroke is finished, and the next press begins
+    /// another.
+    pub fn pen_up(&mut self) {
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.running = false;
+        }
+    }
+
+    /// Take back the last stroke of a drawing not yet written. `false` when
+    /// there is none, which lets Undo go on to the last write.
+    pub fn undo_stroke(&mut self) -> bool {
+        (self.drawing.as_mut())
+            .and_then(|drawing| drawing.strokes.pop())
+            .is_some()
+    }
+
+    /// Draw the next strokes with the pen or the highlighter. Remembered for
+    /// the next drawing while the window is open.
+    pub fn choose_nib(&mut self, nib: crate::markup::Nib) {
+        self.last_nib = nib;
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.nib = nib;
+        }
+    }
+
+    /// Draw the next strokes in this colour.
+    pub fn choose_ink(&mut self, colour: &str) {
+        self.last_colour = Some(colour.to_string());
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.colour = colour.to_string();
+        }
+    }
+
+    /// **Put the pen away, and write what was drawn.** The strokes on a page
+    /// in one colour with one nib go in as one `/Ink`, all in one write with
+    /// undo, as a highlight does.
+    /// Answers `false` when the pen was not out, which lets Escape go on to
+    /// the next thing it means.
+    ///
+    /// Until pdfium draws the strokes, they are shown over the page, so the
+    /// drawing does not go and come back while the file is written.
+    pub fn finish_drawing(&mut self) -> bool {
+        let Some(drawing) = self.drawing.as_ref() else {
+            return false;
+        };
+        if drawing.strokes.is_empty() {
+            self.drawing = None;
+            return true;
+        }
+        // The pen stays out, and `busy` has said why.
+        if self.busy() {
+            return true;
+        }
+        let Some(drawing) = self.drawing.take() else {
+            return false;
+        };
+        let mut drawings: Vec<crate::markup::Drawn> = Vec::new();
+        for (page, stroke, colour, nib) in drawing.strokes {
+            let alike = |(on, _, by, with): &&mut crate::markup::Drawn| {
+                *on == page && *by == colour && *with == nib
+            };
+            match drawings.iter_mut().find(alike) {
+                Some((_, strokes, ..)) => strokes.push(stroke),
+                None => drawings.push((page, vec![stroke], colour, nib)),
+            }
+        }
+        self.inked = drawings.clone();
+        self.inked_until += 1;
+        let author = self.author();
+        self.write_step(
+            self.store.journal().to_vec(),
+            move |path| crate::markup::add_drawing(path, &drawings, &author),
+            move |viewer, written| match written {
+                // Nothing said: the drawing on the page is the answer.
+                Ok(()) => crate::emit::after(
+                    INK_STAYS,
+                    viewer.post.clone(),
+                    Event::InkDrawn(viewer.inked_until),
+                ),
+                Err(refused) => {
+                    viewer.inked.clear();
+                    viewer.notice = refused;
+                }
+            },
+        );
+        true
+    }
+
+    /// The timer [`Viewer::finish_drawing`] started has run out: pdfium has
+    /// drawn the strokes by now, so they are no longer shown over the page.
+    pub fn ink_drawn(&mut self, token: u64) {
+        if token == self.inked_until {
+            self.inked.clear();
+        }
+    }
+
+    /// The strokes to show over page `page` (one-based): the drawing being
+    /// made, and one on its way into the file. Each is its colour, its width
+    /// in the page box's pixels, whether it is the highlighter's, and its
+    /// points in the page box's pixels.
+    pub(super) fn ink_on(&self, page: usize) -> Vec<Stroke> {
+        let Some(index) = page.checked_sub(1) else {
+            return Vec::new();
+        };
+        if self.layout.box_of(index).is_none() {
+            return Vec::new();
+        }
+        let point = |x: f64, y: f64| {
+            let placed = self.layout.place_on(
+                index,
+                Rect {
+                    left: x,
+                    top: y,
+                    width: 0.0,
+                    height: 0.0,
+                },
+            );
+            (placed.left, placed.top)
+        };
+        // One point of the page, on screen.
+        let unit = self.layout.place_on(
+            index,
+            Rect {
+                left: 0.0,
+                top: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+        );
+        let scale = unit.width.max(unit.height);
+        let drawing = (self.drawing.iter()).flat_map(|drawing| {
+            (drawing.strokes.iter())
+                .filter(|(on, ..)| *on == page)
+                .map(|(_, stroke, colour, nib)| (stroke, colour, *nib))
+        });
+        let going = (self.inked.iter()).filter(|(on, ..)| *on == page).flat_map(
+            |(_, strokes, colour, nib)| strokes.iter().map(move |stroke| (stroke, colour, *nib)),
+        );
+        going
+            .chain(drawing)
+            .map(|(stroke, colour, nib)| Stroke {
+                colour: colour.clone(),
+                width: nib.width() * scale,
+                highlighter: nib == crate::markup::Nib::Highlighter,
+                points: (stroke.iter()).map(|&[x, y]| point(x, y)).collect(),
+            })
+            .collect()
+    }
+}
+
+/// How long a drawing written into the file is still shown over the page,
+/// so that pdfium has drawn the page again by the time it goes.
+const INK_STAYS: std::time::Duration = std::time::Duration::from_millis(600);
+
+/// A stroke's points as an `<svg>` polyline's. A single point is drawn as a
+/// dot, from a second point a hair away.
+pub(super) fn polyline(points: &[(f64, f64)]) -> String {
+    let mut said: Vec<String> = (points.iter())
+        .map(|(x, y)| format!("{x:.2},{y:.2}"))
+        .collect();
+    if let [(x, y)] = points {
+        said.push(format!("{:.2},{y:.2}", x + 0.01));
+    }
+    said.join(" ")
+}
+
+/// **The pen's bar**, along the bottom of the document while the pen is
+/// out: the pen and the highlighter, the six colours, Undo while there is a
+/// stroke to take back, and Done, which writes the drawing. Escape is Done
+/// too.
+#[component]
+pub(super) fn DrawBar(
+    viewer: Signal<Viewer>,
+    nib: crate::markup::Nib,
+    colour: String,
+    drawn: bool,
+    /// Each colour as written, and as the page shows it.
+    colours: Vec<(String, String)>,
+    ink: String,
+) -> Element {
+    use crate::markup::Nib;
+    rsx! {
+        div { class: "draw-line",
+            div {
+                class: "draw-bar",
+                // A press on the bar is not a stroke on the page under it.
+                onmousedown: move |event| event.stop_propagation(),
+                for (kind, icon, word) in [(Nib::Pen, "edit", "Pen"), (Nib::Highlighter, "highlighter", "Highlighter")] {
+                    button {
+                        key: "{word}",
+                        class: if nib == kind { "chip draw-nib on" } else { "chip draw-nib" },
+                        "data-nib": "{word}",
+                        "aria-pressed": "{nib == kind}",
+                        onclick: move |_| viewer.write().choose_nib(kind),
+                        Icon { name: icon, stroke: ink.clone() }
+                        "{word}"
+                    }
+                }
+                span { class: "markup-divider" }
+                for (written, shown) in colours {
+                    button {
+                        key: "{written}",
+                        class: if written.eq_ignore_ascii_case(&colour) { "draw-swatch on" } else { "draw-swatch" },
+                        "data-colour": "{written}",
+                        "aria-label": "Draw in {written}",
+                        style: "background: {shown};",
+                        onclick: {
+                            let written = written.clone();
+                            move |_| viewer.write().choose_ink(&written)
+                        },
+                    }
+                }
+                span { class: "markup-divider" }
+                if drawn {
+                    button {
+                        class: "chip draw-undo",
+                        onclick: move |_| { viewer.write().undo_stroke(); },
+                        Icon { name: "undo", stroke: ink.clone() }
+                        "Undo"
+                    }
+                }
+                button {
+                    class: "chip draw-done",
+                    onclick: move |_| { viewer.write().finish_drawing(); },
+                    Icon { name: "check", stroke: ink.clone() }
+                    "Done"
+                }
+            }
+        }
+    }
+}
+
+/// One stroke shown over a page. See [`Viewer::ink_on`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub colour: String,
+    pub width: f64,
+    pub highlighter: bool,
+    pub points: Vec<(f64, f64)>,
 }

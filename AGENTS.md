@@ -424,6 +424,21 @@ square are read, listed, recoloured and removed alike (`markup::style_of`).
 A square counts only if its `/NM` begins `moonowl-area`; another program's
 square is a review comment, not one of the reader's marks.
 
+"Draw" in the Document menu and a page's right-click takes out the pen
+(`Viewer::begin_drawing`): while it is out, a drag on a page draws, and a
+bar along the bottom offers the pen, the highlighter, the palette's colours,
+Undo and Done. Nothing is written until Done or Escape, which writes the
+strokes on a page with one colour and nib as one `/Ink` (`markup::add_drawing`), whose
+`/NM` begins `moonowl-ink-pen` or `moonowl-ink-highlighter`; other ink is
+a signature. Its appearance is drawn by us with round ends and corners, and
+the highlighter's multiplied into the page, since pdfium's own appearance
+for ink has mitred corners that spike on a wide stroke; a recolour therefore
+makes it again from its `/InkList` rather than letting pdfium draw it. It is
+read as boxes along its strokes (`markup::ink_runs`), so a click opens it
+only near them. A drawing is never journalled: only the file can carry it.
+Until pdfium has drawn it, the strokes are an `<svg>` over the page
+(`Viewer::inked`, taken off after `INK_STAYS`).
+
 - **pdfium writes it, and the save is a full rewrite** (`FPDF_SaveAsCopy`,
   flags 0). A signed document is the exception: `objects::incremental`
   compares pdfium's save with the file object by object (pdfium keeps every

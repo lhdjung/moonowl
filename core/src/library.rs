@@ -54,6 +54,10 @@ pub enum HighlightStyle {
     /// A box around a figure or a part of a scan, which has no text to
     /// mark.
     Area,
+    /// Strokes drawn by hand with the pen or the highlighter, in an `/Ink`
+    /// annotation. A drawing is never kept in the journal, since only the
+    /// file can carry its strokes.
+    Ink,
 }
 
 /// Coloured markup the reader drew on a passage.

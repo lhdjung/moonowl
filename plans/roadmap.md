@@ -23,11 +23,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Next
 
-- **Drawing.** Freehand drawing (`/Ink`) is the
-  signature canvas in `sign.rs`, used more widely. A highlighter pen
-  belongs with it: the same `/Ink` stroke, wide and translucent, for
-  marking scans and figures by hand rather than with a box. Firefox offers
-  it as a tool of its own.
 - **A picture on the page, and a signature from a picture.** Placing a
   picture uses the code that places a signature in `sign.rs`, and the
   organiser already turns a PNG or JPEG into a page. A scanned signature

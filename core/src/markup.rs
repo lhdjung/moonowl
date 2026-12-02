@@ -26,7 +26,7 @@
 
 use pdfium_render::prelude::{
     PdfColor, PdfDocument, PdfPage, PdfPageAnnotation, PdfPageAnnotationCommon, PdfPageAnnotations,
-    PdfQuadPoints, PdfRect, PdfiumLibraryBindingsAccessor,
+    PdfQuadPoints, PdfRect, PdfiumLibraryBindingsAccessor, FS_POINTF,
 };
 
 pub use crate::library::HighlightStyle as Style;
@@ -500,6 +500,8 @@ pub(crate) fn style_of(annotation: &PdfPageAnnotation) -> Option<Style> {
         {
             Some(Style::Area)
         }
+        // A drawing, but not a signature, which is ink too.
+        PdfPageAnnotation::Ink(_) if Nib::of(annotation).is_some() => Some(Style::Ink),
         _ => None,
     }
 }
@@ -525,6 +527,9 @@ fn create<'a>(
         Style::Area => annotations
             .create_square_annotation()
             .map(PdfPageAnnotation::Square),
+        Style::Ink => annotations
+            .create_ink_annotation()
+            .map(PdfPageAnnotation::Ink),
     }
     .map_err(|e| {
         let mark = match style {
@@ -533,6 +538,7 @@ fn create<'a>(
             Style::Strikeout => "strike-out",
             Style::Squiggly => "squiggly underline",
             Style::Area => "box",
+            Style::Ink => "drawing",
         };
         format!("the {mark} could not be made: {e}")
     })
@@ -586,6 +592,258 @@ fn finish_area(page: &PdfPage) {
     }
 }
 
+/* ------------------------------------------------------------ drawings */
+
+/// How the `/NM` of a drawing begins. The nib follows it, as in
+/// `moonowl-ink-pen-…`. See [`Nib::of`].
+const INK_NAME: &str = "moonowl-ink";
+
+/// What a drawing is made with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Nib {
+    /// A fine line, for writing and circling.
+    #[default]
+    Pen,
+    /// A wide stroke laid under the type, as a highlighter pen marks paper.
+    Highlighter,
+}
+
+impl Nib {
+    /// How wide the stroke is, in points. The pen is as wide as an area's
+    /// border, and the highlighter as tall as a line of ordinary type.
+    pub fn width(self) -> f64 {
+        match self {
+            Nib::Pen => AREA_BORDER as f64,
+            Nib::Highlighter => 12.0,
+        }
+    }
+
+    /// The word for it in a drawing's `/NM`.
+    fn word(self) -> &'static str {
+        match self {
+            Nib::Pen => "pen",
+            Nib::Highlighter => "highlighter",
+        }
+    }
+
+    /// The nib a drawing was made with, read off its `/NM`, or nothing for
+    /// ink that Moonowl did not draw, such as a signature.
+    pub(crate) fn of(annotation: &PdfPageAnnotation) -> Option<Nib> {
+        let name = annotation.name()?;
+        let rest = name.strip_prefix(INK_NAME)?.strip_prefix('-')?;
+        [Nib::Pen, Nib::Highlighter]
+            .into_iter()
+            .find(|nib| rest.starts_with(nib.word()))
+    }
+}
+
+/// One drawing: its page (one-based), its strokes, each a list of points in
+/// the page's own points from the top left, its colour and its nib.
+pub type Drawn = (usize, Vec<Vec<[f64; 2]>>, String, Nib);
+
+/// Put drawings into the document, each as one `/Ink` annotation, all of
+/// them in one save.
+pub fn add_drawing(path: &str, drawings: &[Drawn], author: &str) -> Result<(), String> {
+    if drawings.iter().all(|(_, strokes, ..)| strokes.is_empty()) {
+        return Err("There is nothing drawn to put on the page.".into());
+    }
+    let mut coloured = Vec::with_capacity(drawings.len());
+    for (page, strokes, color, nib) in drawings {
+        let rgb = crate::palette::read_colour(color).ok_or("That is not a colour.")?;
+        coloured.push((*page, strokes, rgb, *nib));
+    }
+    edit(path, |document| {
+        for &(page, strokes, [red, green, blue], nib) in &coloured {
+            if strokes.is_empty() {
+                continue;
+            }
+            let mut page_ref = document
+                .pages()
+                .get(page.saturating_sub(1) as i32)
+                .map_err(|e| format!("page {page}: {e}"))?;
+            let space = Space::of(&page_ref);
+            let up: Vec<Vec<FS_POINTF>> = (strokes.iter())
+                .map(|stroke| {
+                    (stroke.iter())
+                        .map(|&[x, y]| {
+                            let (x, y) = space.point_up(x, y);
+                            FS_POINTF {
+                                x: x as f32,
+                                y: y as f32,
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut annotation = create(page_ref.annotations_mut(), Style::Ink)?;
+            annotation
+                .set_stroke_color(PdfColor::new(red, green, blue, 255))
+                .map_err(|e| format!("the colour was refused: {e}"))?;
+            if !author.is_empty() {
+                let _ = annotation.set_creator(author);
+            }
+            let _ = annotation.set_creation_date(Utc::now());
+            let _ = annotation.set_modification_date(Utc::now());
+            let _ = annotation.set_is_printed(true);
+            annotation
+                .set_bounds(ink_bounds(&up, nib))
+                .map_err(|e| format!("the drawing could not be placed: {e}"))?;
+            drop(annotation);
+            let name = format!(
+                "{INK_NAME}-{}-{}",
+                nib.word(),
+                Utc::now().timestamp_micros()
+            );
+            set_string_values(&page_ref, &[("NM", name)]);
+            ink_last(&page_ref, &up, (red, green, blue), nib)?;
+        }
+        Ok(())
+    })
+}
+
+/// The box around strokes in the page's own space, with half a stroke's
+/// width on every side, since a stroke is drawn centred on its points.
+fn ink_bounds(strokes: &[Vec<FS_POINTF>], nib: Nib) -> PdfRect {
+    let pad = nib.width() as f32 / 2.0 + 1.0;
+    let points = || strokes.iter().flatten();
+    let least = |f: fn(&FS_POINTF) -> f32| points().map(f).fold(f32::MAX, f32::min);
+    let most = |f: fn(&FS_POINTF) -> f32| points().map(f).fold(f32::MIN, f32::max);
+    PdfRect::new_from_values(
+        least(|p| p.y) - pad,
+        least(|p| p.x) - pad,
+        most(|p| p.y) + pad,
+        most(|p| p.x) + pad,
+    )
+}
+
+/// Draw `strokes`, in the page's own space, into the last annotation on the
+/// page, which is a drawing, and list them in its `/InkList`.
+///
+/// **The appearance is drawn here, not left to pdfium.** pdfium draws an
+/// ink annotation with mitred corners, and a wide stroke that doubles back
+/// on itself, as a hand does, then grows spikes many times its width. So
+/// each stroke is a path with round ends and corners, and the highlighter's
+/// is multiplied into the page, as a highlight is, so that the type under it
+/// stays as dark as it was.
+fn ink_last(
+    page: &PdfPage,
+    strokes: &[Vec<FS_POINTF>],
+    (red, green, blue): (u8, u8, u8),
+    nib: Nib,
+) -> Result<(), String> {
+    // FPDF_LINEJOIN_ROUND, FPDF_LINECAP_ROUND and FPDF_FILLMODE_NONE.
+    const ROUND: i32 = 1;
+    const NO_FILL: i32 = 0;
+    let width = nib.width() as f32;
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    unsafe {
+        let count = bindings.FPDFPage_GetAnnotCount(handle);
+        let annotation = bindings.FPDFPage_GetAnnot(handle, count - 1);
+        if annotation.is_null() {
+            return Err("the drawing could not be made".into());
+        }
+        let mut drawn = true;
+        for stroke in strokes {
+            let Some(first) = stroke.first() else {
+                continue;
+            };
+            let path = bindings.FPDFPageObj_CreateNewPath(first.x, first.y);
+            for point in &stroke[1..] {
+                bindings.FPDFPath_LineTo(path, point.x, point.y);
+            }
+            // A path of one point draws nothing, so a dot is given a second
+            // point a hair away, which the round ends make into a dot.
+            if stroke.len() == 1 {
+                bindings.FPDFPath_LineTo(path, first.x + 0.01, first.y);
+            }
+            bindings.FPDFPageObj_SetStrokeColor(path, red.into(), green.into(), blue.into(), 255);
+            bindings.FPDFPageObj_SetStrokeWidth(path, width);
+            bindings.FPDFPath_SetDrawMode(path, NO_FILL, 1);
+            bindings.FPDFPageObj_SetLineJoin(path, ROUND);
+            bindings.FPDFPageObj_SetLineCap(path, ROUND);
+            if nib == Nib::Highlighter {
+                bindings.FPDFPageObj_SetBlendMode(path, "Multiply");
+            }
+            if !bindings.is_true(bindings.FPDFAnnot_AppendObject(annotation, path)) {
+                bindings.FPDFPageObj_Destroy(path);
+                drawn = false;
+                break;
+            }
+            drawn &=
+                bindings.FPDFAnnot_AddInkStroke(annotation, stroke.as_ptr(), stroke.len() as _)
+                    >= 0;
+        }
+        // For readers that draw the strokes from the list themselves.
+        bindings.FPDFAnnot_SetBorder(annotation, 0.0, 0.0, width);
+        bindings.FPDFPage_CloseAnnot(annotation);
+        if !drawn {
+            return Err("a stroke of the drawing was refused".into());
+        }
+    }
+    Ok(())
+}
+
+/// The strokes of the drawing at `index`, in the page's own space, from its
+/// `/InkList`.
+fn ink_list(page: &PdfPage, index: usize) -> Vec<Vec<FS_POINTF>> {
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    unsafe {
+        let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+        if annotation.is_null() {
+            return Vec::new();
+        }
+        let strokes = (0..bindings.FPDFAnnot_GetInkListCount(annotation))
+            .map(|at| {
+                let length =
+                    bindings.FPDFAnnot_GetInkListPath(annotation, at, std::ptr::null_mut(), 0);
+                let mut points = vec![FS_POINTF { x: 0.0, y: 0.0 }; length as usize];
+                bindings.FPDFAnnot_GetInkListPath(annotation, at, points.as_mut_ptr(), length);
+                points
+            })
+            .collect();
+        bindings.FPDFPage_CloseAnnot(annotation);
+        strokes
+    }
+}
+
+/// Where the drawing at `index` is, as small boxes along its strokes, in
+/// the page's own points from the top left. A click finds a drawing only
+/// near its strokes, so a circle drawn round a paragraph leaves the words
+/// inside it to be selected.
+pub(crate) fn ink_runs(page: &PdfPage, index: usize, nib: Nib, space: &Space) -> Vec<Rect> {
+    // A few points at a time, and never thinner than a finger's aim.
+    const POINTS: usize = 6;
+    let pad = (nib.width() / 2.0).max(4.0);
+    ink_list(page, index)
+        .iter()
+        .flat_map(|stroke| {
+            // Each run shares its last point with the next, so a long
+            // segment between them is covered.
+            let step = POINTS - 1;
+            (0..stroke.len().max(1))
+                .step_by(step)
+                .filter_map(move |from| {
+                    let run = &stroke[from..(from + POINTS).min(stroke.len())];
+                    let down: Vec<(f64, f64)> = (run.iter())
+                        .map(|p| space.point_down(p.x as f64, p.y as f64))
+                        .collect();
+                    let least =
+                        |f: fn(&(f64, f64)) -> f64| down.iter().map(f).fold(f64::MAX, f64::min);
+                    let most =
+                        |f: fn(&(f64, f64)) -> f64| down.iter().map(f).fold(f64::MIN, f64::max);
+                    (!down.is_empty()).then(|| Rect {
+                        left: least(|p| p.0) - pad,
+                        top: least(|p| p.1) - pad,
+                        width: most(|p| p.0) - least(|p| p.0) + pad * 2.0,
+                        height: most(|p| p.1) - least(|p| p.1) + pad * 2.0,
+                    })
+                })
+        })
+        .collect()
+}
+
 /// Where a mark of this style puts its colour on the page, for the moment
 /// before pdfium draws it: the runs themselves for a highlight, a line
 /// under or through each run where pdfium draws its own line one point
@@ -620,6 +878,10 @@ pub fn painted(style: Style, quads: &[Rect]) -> Vec<Rect> {
                     ..*quad
                 },
             ],
+            // A drawing's boxes hold paper and type as well as its strokes,
+            // so there is nothing to paint over them. While a drawing is
+            // being written, the app shows the strokes themselves.
+            Style::Ink => Vec::new(),
         })
         .collect()
 }
@@ -1005,9 +1267,10 @@ pub fn set_note(
 /// [`appear`] in the new colour. A recoloured mark is printed, as every
 /// mark the reader makes is.
 pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<(), String> {
-    let [red, green, blue] =
-        crate::palette::legible(crate::palette::read_colour(color).ok_or("That is not a colour.")?);
+    let chosen = crate::palette::read_colour(color).ok_or("That is not a colour.")?;
+    let [red, green, blue] = crate::palette::legible(chosen);
     edit(path, |document| {
+        let number = page;
         let page = document
             .pages()
             .get(page.saturating_sub(1) as i32)
@@ -1015,8 +1278,15 @@ pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<()
         let gone = || "That highlight is no longer there.".to_string();
         // By index, so only a highlight: see [`remove`].
         let old = page.annotations().get(index).map_err(|_| gone())?;
-        style_of(&old).ok_or_else(gone)?;
+        let style = style_of(&old).ok_or_else(gone)?;
         drop(old);
+        // pdfium would draw a drawing again with mitred corners, so it is
+        // made again from its strokes instead. It lies over the type rather
+        // than under it, so its colour is taken as chosen.
+        if style == Style::Ink {
+            drop(page);
+            return remake_on(document, number, index, false, None, Some(chosen)).map(drop);
+        }
         // FPDF_ANNOT_APPEARANCEMODE_NORMAL, FPDFANNOT_COLORTYPE_Color (`/C`)
         // and FPDF_ANNOT_FLAG_PRINT.
         const NORMAL: i32 = 0;
@@ -1085,6 +1355,25 @@ fn remake(
 ) -> Result<usize, String> {
     let mut replies = 0;
     edit(path, |document| {
+        replies = remake_on(document, page, index, unnoted, style, None)?;
+        Ok(())
+    })?;
+    Ok(replies)
+}
+
+/// [`remake`], inside a document already open, and in `colour` rather than
+/// the mark's own where one is given. Answers how many replies were taken
+/// out.
+fn remake_on(
+    document: &mut PdfDocument<'static>,
+    page: usize,
+    index: usize,
+    unnoted: bool,
+    style: Option<Style>,
+    colour: Option<[u8; 3]>,
+) -> Result<usize, String> {
+    let mut replies = 0;
+    {
         let mut page = document
             .pages()
             .get(page.saturating_sub(1) as i32)
@@ -1120,6 +1409,7 @@ fn remake(
         let kept: Vec<(&str, String)> = (keys.iter())
             .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
             .collect();
+        let strokes = ink_list(&page, index);
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
         let old = annotations.get(index).map_err(|_| gone())?;
@@ -1129,6 +1419,12 @@ fn remake(
         if (was == Style::Area) != (style == Style::Area) {
             return Err("A boxed area cannot be changed into a highlight on text, or a highlight into a box.".into());
         }
+        if (was == Style::Ink) != (style == Style::Ink) {
+            return Err("A drawing cannot be changed into another kind of mark.".into());
+        }
+        // A drawing is made again from its strokes, with the nib it was
+        // drawn with.
+        let nib = Nib::of(&old).unwrap_or_default();
         let bounds = old
             .bounds()
             .map_err(|e| format!("the highlight could not be read: {e}"))?;
@@ -1136,7 +1432,9 @@ fn remake(
         let (creator, note) = (old.creator(), old.contents().filter(|_| !unnoted));
         let (made, changed) = (old.creation_date(), old.modification_date());
         let (printed, hidden) = (old.is_printed(), old.is_hidden());
-        let [red, green, blue] = kept_colour.ok_or("the highlight's colour could not be read")?;
+        let [red, green, blue] = colour
+            .or(kept_colour)
+            .ok_or("the highlight's colour could not be read")?;
         let colour = PdfColor::new(red, green, blue, 255);
         let mut new = create(annotations, style)?;
         // `/C`, as in [`mark_one`].
@@ -1183,8 +1481,12 @@ fn remake(
             finish_area(&page);
         }
         set_string_values(&page, &kept);
-        appear(&page, page.annotations().len().saturating_sub(1))
-    })?;
+        if style == Style::Ink {
+            ink_last(&page, &strokes, (red, green, blue), nib)?;
+        } else {
+            appear(&page, page.annotations().len().saturating_sub(1))?;
+        }
+    }
     Ok(replies)
 }
 

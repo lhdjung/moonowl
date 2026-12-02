@@ -150,6 +150,14 @@ pub(super) fn document_items(
                 span { class: "menu-label", "Add a note here…" }
             }
         }
+        // The pen and the highlighter. See [`Viewer::begin_drawing`].
+        button {
+            class: "menu-item",
+            "data-item": "draw",
+            onclick: move |_| { viewer.write().begin_drawing(); },
+            Icon { name: "edit", stroke: ink.clone() }
+            span { class: "menu-label", "Draw" }
+        }
         // Printing prints nothing: the document goes to a program that does.
         // See [`Printer`].
         button {
@@ -561,7 +569,14 @@ impl MarkMenu {
                 .find(|held| held.id == *id)
                 .map(|held| held.style),
         }
-        .filter(|style| *style != crate::markup::Style::Area);
+        // A box and a drawing are not marks on a passage, so they have no
+        // other kinds to become.
+        .filter(|style| {
+            !matches!(
+                style,
+                crate::markup::Style::Area | crate::markup::Style::Ink
+            )
+        });
         let (rows, rules, card) = if comment {
             (4.0, 1.0, 0.0)
         } else {
@@ -966,11 +981,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            11.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            12.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            9.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            10.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             2.0,
         ),
     };

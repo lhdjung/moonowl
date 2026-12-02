@@ -1673,6 +1673,22 @@ pub enum Placing {
     Line(String),
 }
 
+/// Drawing on the pages, while the pen or the highlighter is out. See
+/// [`Viewer::begin_drawing`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    /// The pen or the highlighter, for the next stroke.
+    pub nib: crate::markup::Nib,
+    /// The colour of the next stroke, as written in the highlight palette.
+    pub colour: String,
+    /// Each stroke drawn, with its page (one-based), its points in the
+    /// page's own points from the top left, and its colour and nib. Nothing
+    /// is written until the drawing is finished.
+    pub strokes: Vec<(usize, Vec<[f64; 2]>, String, crate::markup::Nib)>,
+    /// Whether the pointer is down and the last stroke is still being drawn.
+    pub running: bool,
+}
+
 /// How a write went, the file as that write left it, and the document read
 /// again after it.
 type Landed = (
@@ -2268,6 +2284,16 @@ pub struct Viewer {
     pub area: Option<(usize, Rect)>,
     /// Where on the page the box began, while the pointer is still down.
     area_from: Option<(f64, f64)>,
+    /// The pen or the highlighter, while it is out. See
+    /// [`Viewer::begin_drawing`].
+    pub drawing: Option<Drawing>,
+    /// The nib the last drawing was made with, for the next one.
+    last_nib: crate::markup::Nib,
+    /// A finished drawing on its way into the file, and the token of the
+    /// timer that takes it off the page once pdfium has drawn it. See
+    /// [`Viewer::finish_drawing`].
+    inked: Vec<crate::markup::Drawn>,
+    inked_until: u64,
     /// Where the pointer is while sweeping, and the token of the clock that
     /// scrolls the document while it is held past the top or bottom edge.
     sweep_at: (f64, f64),
@@ -2761,6 +2787,10 @@ impl Viewer {
             sweep_from: None,
             area: None,
             area_from: None,
+            drawing: None,
+            last_nib: crate::markup::Nib::Pen,
+            inked: Vec::new(),
+            inked_until: 0,
             sweep_at: (0.0, 0.0),
             sweep_roll: None,
             sweep_rolls: 0,
@@ -4603,6 +4633,10 @@ impl Viewer {
         let &Target::Place { page: to, spot } = target else {
             return;
         };
+        // The pen passes over links without asking where they lead.
+        if self.drawing.is_some() {
+            return;
+        }
         if !self.store.flag("show_link_previews") || to == 0 || to > self.document.pages() {
             return;
         }
@@ -5804,13 +5838,18 @@ impl Viewer {
     fn mark_under(&self, page: usize, x: f64, y: f64) -> Option<(usize, Rect, MarkKey, String)> {
         let index = page.checked_sub(1)?;
         let placed = self.layout.box_of(index)?;
-        // A mark inside a boxed area is the one meant, so areas are asked last.
+        // A mark inside a boxed area is the one meant, so areas are asked
+        // last, and a highlight under a stroke of the pen before the stroke.
         let mut marks: Vec<_> = self
             .markup
             .iter()
             .filter(|mark| mark.page == page)
             .collect();
-        marks.sort_by_key(|mark| mark.style == crate::markup::Style::Area);
+        marks.sort_by_key(|mark| match mark.style {
+            crate::markup::Style::Area => 2,
+            crate::markup::Style::Ink => 1,
+            _ => 0,
+        });
         marks.into_iter().find_map(|mark| {
             mark.quads
                 .iter()
@@ -5875,6 +5914,7 @@ impl Viewer {
             self.drop_sheets();
         }
         self.draw_done();
+        self.pen_up();
         if self.resize_from.is_some() {
             self.finish_resize_sidebar();
         }
@@ -7459,6 +7499,9 @@ struct Placed {
     selected: Vec<Rect>,
     /// The highlight being written, on this page. See [`Viewer::marking`].
     marking: Vec<(Rect, crate::page::Ground, crate::page::Ground)>,
+    /// The strokes of the pen on this page that pdfium has not drawn yet.
+    /// See [`Viewer::ink_on`].
+    ink: Vec<ink::Stroke>,
     /// The reading line, if it is on this page. See
     /// [`Viewer::reading_band`].
     band: Option<Rect>,
@@ -8112,9 +8155,31 @@ pub fn Reader(
     let report_open = held.report_options.is_some();
     let signing = held.signing.is_some();
     let protecting = held.protecting.is_some();
-    // Whether a signature is looking for somewhere to go, which changes what
-    // a click on a page means and what the pointer looks like over one.
-    let placing = held.placing.is_some();
+    // Whether a signature is looking for somewhere to go, or the pen is out,
+    // either of which changes what a click on a page means and what the
+    // pointer looks like over one.
+    let placing = held.placing.is_some() || held.drawing.is_some();
+    // The pen's bar, while the pen is out: the nib, the colour, whether
+    // anything is drawn yet, and the colours as written and as the page
+    // shows them. See [`Viewer::begin_drawing`].
+    let pen = (held.drawing.as_ref()).map(|drawing| {
+        (
+            drawing.nib,
+            drawing.colour.clone(),
+            !drawing.strokes.is_empty(),
+        )
+    });
+    let pen_colours: Vec<(String, String)> = match pen {
+        Some(_) => (held.markup_colors().into_iter())
+            .map(|colour| {
+                let shown = crate::palette::read_colour(&colour)
+                    .map(|rgb| crate::palette::hex(wearing.on_page(rgb)))
+                    .unwrap_or_else(|| colour.clone());
+                (colour, shown)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let peeking = held.peeking();
     let pill_up = held.pill_shown();
     let pill_text = held.pill_text();
@@ -8184,6 +8249,7 @@ pub fn Reader(
                 pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),
                 marking: held.marking_areas(index + 1),
+                ink: held.ink_on(index + 1),
                 band: held.reading_band(index + 1, reading),
                 area: held.area_box(index + 1),
                 swatches: held
@@ -8415,11 +8481,11 @@ pub fn Reader(
             // chrome is gone from the DOM either way, and what is left for
             // CSS is the surround the document sits on.
             class: match (presenting, placing) {
-                // A signature waiting for somewhere to go changes what a click
-                // on the page means, so it changes what the pointer looks like
-                // over one. Nothing else in this reader arms a click, and a
-                // mode with nothing on screen saying so is a mode a reader
-                // discovers by signing something they did not mean to.
+                // A signature waiting for somewhere to go, or the pen, changes
+                // what a click on the page means, so it changes what the
+                // pointer looks like over one. A mode with nothing on screen
+                // saying so is a mode a reader discovers by signing something
+                // they did not mean to.
                 (true, _) => "root presenting",
                 (false, true) => "root placing",
                 (false, false) => "root",
@@ -8590,7 +8656,7 @@ pub fn Reader(
                     viewer.write().steer_still((at.x, at.y));
                     return;
                 }
-                let (resizing, sweeping, drawing, on_bar, carrying, boxing) = {
+                let (resizing, sweeping, drawing, on_bar, carrying, boxing, inking) = {
                     let held = viewer.read();
                     (
                         held.resize_from.is_some(),
@@ -8599,6 +8665,7 @@ pub fn Reader(
                         held.dragging_bar(),
                         held.pressed_on_sheet(),
                         held.boxing(),
+                        held.pen_running(),
                     )
                 };
                 // **A drag with no button down is a release nobody heard.**
@@ -8606,7 +8673,7 @@ pub fn Reader(
                 // over nothing, and Blitz gives that to `<html>`, above this
                 // handler — so the thumb, the sweep or the pen would follow the
                 // pointer for ever after.
-                if (resizing || sweeping || drawing || on_bar || carrying || boxing)
+                if (resizing || sweeping || drawing || on_bar || carrying || boxing || inking)
                     && event.held_buttons().is_empty()
                 {
                     let mut held = viewer.write();
@@ -8636,6 +8703,13 @@ pub fn Reader(
                 if drawing {
                     let at = event.client_coordinates();
                     viewer.write().draw_on_pad((at.x, at.y));
+                    return;
+                }
+                // A stroke of the pen goes on wherever the pointer goes, and
+                // stops at the edge of its page.
+                if inking {
+                    let at = event.client_coordinates();
+                    viewer.write().pen_to((at.x, at.y));
                     return;
                 }
                 if boxing {
@@ -8819,6 +8893,7 @@ pub fn Reader(
                             selected: placed.selected,
                             swatches: placed.swatches,
                             area: placed.area,
+                            ink: placed.ink,
                             commenting: placed.commenting,
                             fields: placed.fields,
                             filling: placed.filling,
@@ -9055,6 +9130,9 @@ pub fn Reader(
                     },
                     div { class: "page-pill", "{pill_text}" }
                 }
+            }
+            if let Some((nib, colour, drawn)) = pen.clone() {
+                ink::DrawBar { viewer, nib, colour, drawn, colours: pen_colours.clone(), ink: ink.clone() }
             }
             // The line the toolbar's own way back is written on, which is
             // why it outlives the toolbar — and presenting's, which is the
@@ -9720,6 +9798,8 @@ fn Page(
     /// The area being boxed on this page, if one is; the swatches then make
     /// a box around it.
     area: Option<Rect>,
+    /// The strokes of the pen on this page that pdfium has not drawn yet.
+    ink: Vec<ink::Stroke>,
     /// The comment being written in whichever popover is on this page.
     commenting: Option<String>,
     /// The form fields on this page, and the text field being typed in.
@@ -9865,6 +9945,12 @@ fn Page(
                     viewer.write().sign_at(index + 1, on);
                     return;
                 }
+                // So does the pen, while it is out. See
+                // [`Viewer::begin_drawing`].
+                if viewer.read().drawing.is_some() {
+                    viewer.write().pen_down(index + 1, on);
+                    return;
+                }
                 // With ⌥ (Alt) held, a drag boxes an area instead of
                 // selecting words.
                 if event.modifiers().alt() {
@@ -9901,6 +9987,31 @@ fn Page(
                 div {
                     class: "area-box",
                     style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
+                }
+            }
+            // The pen's strokes, as the page will show them once pdfium has
+            // drawn them. The highlighter's are see-through here: the page
+            // multiplies them under the type, which an `<svg>` over the page
+            // cannot.
+            if !ink.is_empty() {
+                svg {
+                    class: "ink",
+                    width: "{width}",
+                    height: "{height}",
+                    view_box: "0 0 {width} {height}",
+                    style: "position: absolute; top: 0; left: 0;",
+                    for (at, stroke) in ink.iter().enumerate() {
+                        polyline {
+                            key: "{at}",
+                            points: ink::polyline(&stroke.points),
+                            fill: "none",
+                            stroke: on_page(&stroke.colour),
+                            "stroke-width": "{stroke.width}",
+                            "stroke-opacity": if stroke.highlighter { "0.45" } else { "1" },
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                        }
+                    }
                 }
             }
             for (at, area) in selected.iter().enumerate() {
@@ -10265,7 +10376,9 @@ fn Page(
                             "data-field": "{field.spot.index}",
                             style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
                             onclick: move |_| {
-                                if viewer.read().pressed_to_dismiss {
+                                // A stroke of the pen over a field draws, and
+                                // fills nothing in.
+                                if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                     return;
                                 }
                                 viewer.write().press_field(index + 1, pressed.clone());
@@ -10307,8 +10420,9 @@ fn Page(
                         let away = away.clone();
                         move |_| {
                             // A click that put a menu away is spent on that,
-                            // not on a jump to a cross-reference under it.
-                            if viewer.read().pressed_to_dismiss {
+                            // not on a jump to a cross-reference under it,
+                            // and so is a stroke of the pen.
+                            if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                 return;
                             }
                             // Bound first: in the `if let` the write would

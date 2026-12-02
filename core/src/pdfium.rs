@@ -346,15 +346,20 @@ impl Document {
                 // An area has no runs, so its box is what it marks.
                 let runs: Vec<_> = match style {
                     crate::markup::Style::Area => annotation.bounds().ok().into_iter().collect(),
+                    crate::markup::Style::Ink => Vec::new(),
                     _ => (annotation.attachment_points().iter())
                         .map(|quad| quad.to_rect())
                         .collect(),
                 };
-                let quads: Vec<Rect> = runs
+                let mut quads: Vec<Rect> = runs
                     .iter()
                     .map(|rect| space.down(rect))
                     .filter(|quad| quad.width > 0.0 && quad.height > 0.0)
                     .collect();
+                // A drawing is where its strokes go, in small boxes.
+                if let Some(nib) = crate::markup::Nib::of(&annotation) {
+                    quads = crate::markup::ink_runs(&page, index, nib, &space);
+                }
                 if quads.is_empty() {
                     continue;
                 }
@@ -1071,7 +1076,12 @@ impl PageSource for Document {
                 // this reader writes, listed together because they come off the
                 // page the same way and a reader taking one off does not think
                 // of them as two features.
+                // A drawing of the reader's own is one of their marks, and is
+                // listed with them.
                 let (kind, bounds, by) = match &annotation {
+                    PdfPageAnnotation::Ink(_) if crate::markup::Nib::of(&annotation).is_some() => {
+                        continue
+                    }
                     PdfPageAnnotation::Ink(ink) => (
                         crate::sign::Written::Hand,
                         ink.bounds(),

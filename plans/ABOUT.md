@@ -47,7 +47,8 @@ When you start the app, it reopens what you were reading last. Every setting
 is kept between sessions, and changing one setting never changes another.
 
 **Highlights go into the file.** When you highlight, underline or strike out
-a passage, or box in part of a figure, the mark is written into the PDF
+a passage, box in part of a figure, or draw on a page with the pen or the
+highlighter, the mark is written into the PDF
 itself, in the standard form. Preview, Acrobat, Zotero and other readers show
 it too, and it is still there if you move or email the file. You can add a
 comment to a highlight, change its colour, or undo it. Highlight colours come
