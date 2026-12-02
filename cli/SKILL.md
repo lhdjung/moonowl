@@ -59,7 +59,7 @@ moonowl annotations remove in.pdf clean.pdf
 command in a form moonowl reads (also a page that is not a number), 3 a
 document could not be found or read, 4 a password is needed or wrong, 5 the
 file to be written exists already. A broken pipe, as with `| head`, ends
-the command quietly with 0.
+the command quietly, with the code it would have had.
 
 A locked document opens only for `text`, `search`, `info`, `render` and
 `annotations list`.

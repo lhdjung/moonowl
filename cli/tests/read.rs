@@ -152,6 +152,15 @@ fn failures_have_their_exit_codes() {
     let piped = piped.wait_with_output().unwrap();
     assert_eq!(piped.status.code(), Some(0), "{piped:?}");
     assert!(piped.stderr.is_empty(), "{piped:?}");
+    // A failure keeps its code when nothing reads what it says.
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let failed = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(["text", &missing.to_string_lossy(), "--json"])
+        .stdout(writer)
+        .status()
+        .unwrap();
+    assert_eq!(failed.code(), Some(3));
 }
 
 /// **A closed standard error does not change the exit code**, as behind

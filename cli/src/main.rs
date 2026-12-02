@@ -313,28 +313,16 @@ fn main() -> ExitCode {
 /// Prints what a command said, or why it failed, and answers the exit
 /// code. With `json`, standard output holds one JSON object either way.
 fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
-    match (done, json) {
-        (Ok(Out::Said(said)), false) | (Ok(Out::Data { text: said, .. }), false) => {
-            if !said.is_empty() {
-                put(&format!("{said}\n"));
-            }
-            ExitCode::SUCCESS
-        }
-        (Ok(Out::Said(said)), true) => {
-            put(&format!("{}\n", json!({ "said": said })));
-            ExitCode::SUCCESS
-        }
-        (Ok(Out::Data { json, .. }), true) => {
-            put(&format!("{json}\n"));
-            ExitCode::SUCCESS
-        }
+    let (text, code) = match (done, json) {
+        (Ok(Out::Said(said)), false) | (Ok(Out::Data { text: said, .. }), false) => (said, 0),
+        (Ok(Out::Said(said)), true) => (json!({ "said": said }).to_string(), 0),
+        (Ok(Out::Data { json, .. }), true) => (json.to_string(), 0),
         (Err(Failure { code, said }), true) => {
             let said = match said.is_empty() {
                 true => "This is not a command moonowl knows. Run moonowl --help.".to_string(),
                 false => said,
             };
-            put(&format!("{}\n", json!({ "error": said, "code": code })));
-            ExitCode::from(code)
+            (json!({ "error": said, "code": code }).to_string(), code)
         }
         (Err(Failure { code, said }), false) => {
             // A command given in a form this tool does not read is answered
@@ -347,22 +335,27 @@ fn finish(done: Result<Out, Failure>, json: bool) -> ExitCode {
                 lines.push(USAGE.to_string());
             }
             say(&lines.join("\n\n"));
-            ExitCode::from(code)
+            return ExitCode::from(code);
         }
+    };
+    if !text.is_empty() {
+        put(&format!("{text}\n"), code);
     }
+    ExitCode::from(code)
 }
 
 /// Writes `text` to standard output. When whatever reads it has stopped,
-/// as `head` does, the tool stops too, quietly: `println!` would panic.
-fn put(text: &str) {
+/// as `head` does, the tool stops too, quietly, with the exit code `code`
+/// it would have had: `println!` would panic.
+fn put(text: &str, code: u8) {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
     if let Err(e) = out.write_all(text.as_bytes()).and_then(|()| out.flush()) {
         let code = match e.kind() {
-            std::io::ErrorKind::BrokenPipe => 0,
-            _ => FAILED.into(),
+            std::io::ErrorKind::BrokenPipe => code,
+            _ => code.max(FAILED),
         };
-        std::process::exit(code);
+        std::process::exit(code.into());
     }
 }
 
