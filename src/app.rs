@@ -6175,8 +6175,8 @@ impl Viewer {
             .collect()
     }
 
-    ///
-    /// The sentence being read aloud is painted as the selection is.
+    /// Where the selection lies on page `page` (one-based), placed as the
+    /// page is. The sentence being read aloud is painted as the selection is.
     pub fn selected_areas(&self, page: usize) -> Vec<Rect> {
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
