@@ -1469,20 +1469,26 @@ pub(crate) fn slim_pages(document: &mut lopdf::Document, indices: &[usize]) {
     // Every page has its own now, so what the page tree hands down is used
     // by nobody, and would keep everything it names in the file.
     if every_page {
-        let nodes: Vec<lopdf::ObjectId> = (document.objects.iter())
-            .filter(|(_, object)| {
-                object.as_dict().is_ok_and(|d| {
-                    d.get(b"Type")
-                        .and_then(|t| t.as_name())
-                        .is_ok_and(|t| t == b"Pages")
-                })
+        hand_nothing_down(document);
+    }
+}
+
+/// The resources taken out of every node of the page tree, once every page
+/// has its own.
+pub(crate) fn hand_nothing_down(document: &mut lopdf::Document) {
+    let nodes: Vec<lopdf::ObjectId> = (document.objects.iter())
+        .filter(|(_, object)| {
+            object.as_dict().is_ok_and(|d| {
+                d.get(b"Type")
+                    .and_then(|t| t.as_name())
+                    .is_ok_and(|t| t == b"Pages")
             })
-            .map(|(id, _)| *id)
-            .collect();
-        for node in nodes {
-            if let Ok(dictionary) = document.get_object_mut(node).and_then(|o| o.as_dict_mut()) {
-                dictionary.remove(b"Resources");
-            }
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for node in nodes {
+        if let Ok(dictionary) = document.get_object_mut(node).and_then(|o| o.as_dict_mut()) {
+            dictionary.remove(b"Resources");
         }
     }
 }
@@ -1559,15 +1565,7 @@ pub(crate) fn slimmed(
     page: lopdf::ObjectId,
 ) -> Option<lopdf::Dictionary> {
     use lopdf::Object;
-    // The page's own dictionary, or the nearest one up the page tree.
-    let mut node = document.get_dictionary(page).ok()?;
-    let resources = loop {
-        if let Ok(found) = node.get(b"Resources") {
-            break document.dereference(found).ok()?.1.as_dict().ok()?;
-        }
-        let parent = node.get(b"Parent").and_then(Object::as_reference).ok()?;
-        node = document.get_dictionary(parent).ok()?;
-    };
+    let resources = resources_of(document, page)?;
     // Every content stream has to decode: a filter lopdf does not know hands
     // back the raw bytes, which would read as content that names nothing.
     for stream in document.get_page_contents(page) {
@@ -1703,6 +1701,25 @@ pub(crate) fn slimmed(
         }
     }
     Some(slim)
+}
+
+/// The resource dictionary `page` draws with: its own, or the nearest one
+/// up the page tree. `None` when there is none, or it cannot be read.
+pub(crate) fn resources_of(
+    document: &lopdf::Document,
+    page: lopdf::ObjectId,
+) -> Option<&lopdf::Dictionary> {
+    let mut node = document.get_dictionary(page).ok()?;
+    loop {
+        if let Ok(found) = node.get(b"Resources") {
+            return document.dereference(found).ok()?.1.as_dict().ok();
+        }
+        let parent = node
+            .get(b"Parent")
+            .and_then(lopdf::Object::as_reference)
+            .ok()?;
+        node = document.get_dictionary(parent).ok()?;
+    }
 }
 
 /// Whether drawing `stream`, whose resources are `own`, may look a name up

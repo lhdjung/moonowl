@@ -25,6 +25,10 @@ const DPI: f64 = 300.0;
 /// billions of them.
 const MOST_PIXELS: f64 = 12_000_000.0;
 
+/// Said when the file is not the one the areas were drawn on.
+const CHANGED: &str = "The document changed on disk, so no copy was saved. \
+     Check the areas and save again.";
+
 /// The `/Subtype` pdfium gives a form field's widget.
 const WIDGET: i32 = 20;
 
@@ -33,7 +37,12 @@ const WIDGET: i32 = 20;
 /// own points, from the top left of the page as it is drawn. Answers how
 /// many pages were redacted. `to` is never written over.
 pub fn copy(from: &str, areas: &[(usize, Rect)], to: &str) -> Result<usize, String> {
+    let read = crate::render::stamp_of(from);
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
+    // lopdf reads the file again for what its redacted pages drew.
+    if crate::render::stamp_of(from) != read {
+        return Err(CHANGED.into());
+    }
     let name = crate::store::file_name(from);
     let mut pages: Vec<usize> = areas.iter().map(|(page, _)| *page).collect();
     pages.sort_unstable();
@@ -69,7 +78,11 @@ pub fn copy(from: &str, areas: &[(usize, Rect)], to: &str) -> Result<usize, Stri
     // keeps what the pages no longer use, so the copy is only written if
     // lopdf has taken that out.
     let work = crate::objects::Work {
-        redacted: pages.iter().map(|page| page - 1).collect(),
+        redacted: Some(crate::objects::Redacted {
+            pages: pages.iter().map(|page| page - 1).collect(),
+            from: from.into(),
+            read,
+        }),
         untag: true,
         unrights: true,
         ..Default::default()

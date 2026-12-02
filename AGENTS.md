@@ -555,10 +555,15 @@ are filled black in the picture, and the picture replaces every object the
 page drew. The page's own words wholly outside the areas go back in as
 text that is not drawn, through `ocr::put_words`. Annotations in an area
 are taken out, and a form field in one refuses the copy. lopdf then
-gives each redacted page only the resources its new content uses, takes
-out its thumbnail and the document's structure tree
-(`objects::Work::redacted`), and compacts the file, so nothing the pages
-no longer use stays in it; a copy lopdf cannot do that for is not saved.
+gives every page of the copy only the resources its content uses, and
+the page tree none to hand down, since a dictionary shared with a
+redacted page would keep its picture. It takes out the redacted pages'
+thumbnails and the document's structure tree (`objects::Work::redacted`),
+and compacts the file, so nothing the pages no longer use stays in it; a
+copy lopdf cannot do that for is not saved. A page whose content lopdf
+cannot read keeps all its resources, and if they still reach a picture or
+form a redacted page could draw, found by its object number in the
+document read again, the copy is refused.
 The copy is read back, and refused if a character lies in an area. The
 document's details and its headings are not looked at. Encrypted and
 signed documents are refused, as for the other copies written whole.

@@ -185,3 +185,136 @@ fn redact_boxes_areas_and_saves_a_copy() {
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink").is_none());
 }
+
+/// The picture in `shared_pdf`, as its stream holds it.
+fn shared_picture() -> Vec<u8> {
+    let document = lopdf::Document::load(moonowl::fixture::shared_pdf()).expect("lopdf reads it");
+    let picture = document.objects.values().find_map(|object| {
+        let stream = object.as_stream().ok()?;
+        let image = stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok()? == b"Image";
+        image.then(|| stream.content.clone())
+    });
+    picture.expect("the fixture has a picture")
+}
+
+/// Whether some stream of the file at `path` holds `bytes`.
+fn keeps(path: &str, bytes: &[u8]) -> bool {
+    let document = lopdf::Document::load(path).expect("lopdf reads it");
+    let part = &bytes[..512];
+    document.objects.values().any(|object| {
+        object.as_stream().is_ok_and(|stream| {
+            let content = stream
+                .decompressed_content()
+                .unwrap_or_else(|_| stream.content.clone());
+            content.windows(part.len()).any(|window| window == part)
+        })
+    })
+}
+
+/// `shared_pdf` changed by `change` and written into `dir`.
+fn shared_changed(dir: &std::path::Path, change: impl FnOnce(&mut lopdf::Document)) -> String {
+    let mut document = lopdf::Document::load(moonowl::fixture::shared_pdf()).expect("reads");
+    change(&mut document);
+    let path = dir.join("shared.pdf");
+    document.save(&path).expect("written");
+    path.to_str().unwrap().to_string()
+}
+
+/// A corner of page 2, away from its picture.
+const CORNER: Rect = Rect {
+    left: 400.0,
+    top: 40.0,
+    width: 100.0,
+    height: 40.0,
+};
+
+/// A redacted page's picture goes from the file, even when the page shares
+/// its resource dictionary with pages that do not draw it.
+#[test]
+fn a_shared_dictionary_keeps_no_redacted_picture() {
+    let dir = scratch("shared");
+    let from = moonowl::fixture::shared_pdf();
+    let picture = shared_picture();
+    assert!(keeps(&from, &picture));
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, &[(2, CORNER)], to).expect("redacted");
+    assert!(!keeps(to, &picture), "the picture is gone");
+    let copy = render::open(to).expect("opens");
+    let first: String = copy.text_of(0).chars.iter().collect();
+    assert!(first.contains("Page 1."), "{first:?}");
+}
+
+/// The same when the pages take the dictionary from the page tree.
+#[test]
+fn a_handed_down_dictionary_keeps_no_redacted_picture() {
+    let dir = scratch("handed");
+    let from = shared_changed(&dir, |document| {
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let resources = document
+            .get_dictionary(pages[0])
+            .unwrap()
+            .get(b"Resources")
+            .unwrap()
+            .clone();
+        for page in &pages {
+            document
+                .get_dictionary_mut(*page)
+                .unwrap()
+                .remove(b"Resources");
+        }
+        document
+            .catalog()
+            .and_then(|catalog| catalog.get(b"Pages"))
+            .and_then(|tree| tree.as_reference())
+            .map(|tree| (document.get_dictionary_mut(tree).unwrap()).set("Resources", resources))
+            .expect("a page tree");
+    });
+    let picture = shared_picture();
+    assert!(keeps(&from, &picture));
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, &[(2, CORNER)], to).expect("redacted");
+    assert!(!keeps(to, &picture), "the picture is gone");
+    let copy = render::open(to).expect("opens");
+    let third: String = copy.text_of(2).chars.iter().collect();
+    assert!(third.contains("Page 3."), "{third:?}");
+}
+
+/// A page whose resources cannot be slimmed, which still names the
+/// redacted page's picture, refuses the copy.
+#[test]
+fn a_page_that_cannot_be_read_refuses_the_copy() {
+    let dir = scratch("unread");
+    use lopdf::dictionary;
+    let from = shared_changed(&dir, |document| {
+        // A form with no resources of its own takes the page's names.
+        let drawn = b"BT /F1 12 Tf 72 500 Td (Form) Tj ET".to_vec();
+        let form = document.add_object(lopdf::Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            },
+            drawn,
+        ));
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let shared = (document.get_dictionary(pages[0]).unwrap())
+            .get(b"Resources")
+            .and_then(|r| r.as_reference())
+            .unwrap();
+        let resources = document.get_dictionary_mut(shared).unwrap();
+        let pictures = resources
+            .get_mut(b"XObject")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap();
+        pictures.set("Fm1", form);
+        let content = document.add_object(lopdf::Stream::new(dictionary! {}, b"/Fm1 Do".to_vec()));
+        (document.get_dictionary_mut(pages[2]).unwrap()).set("Contents", content);
+    });
+    let to = dir.join("redacted.pdf");
+    let refused =
+        moonowl::redact::copy(&from, &[(2, CORNER)], to.to_str().unwrap()).expect_err("refused");
+    assert!(refused.contains("still names a picture"), "{refused}");
+    assert!(!to.exists());
+}

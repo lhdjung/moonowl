@@ -105,12 +105,28 @@ pub struct Work {
     /// [`SMALLER_DPI`] are scaled down and written as JPEG
     /// ([`shrink_pictures`]).
     pub shrink: Option<f64>,
-    /// These pages (zero-based) were redacted (`crate::redact`): each keeps
-    /// only the resources its new content uses, and loses its thumbnail and
-    /// anything else it says about what was on it. The structure tree goes,
-    /// since it can quote the words taken out. A page whose resources
-    /// cannot be told for certain is said in [`Done::refused`].
-    pub redacted: Vec<usize>,
+    /// Pages were redacted (`crate::redact`): each loses its thumbnail and
+    /// anything else it says about what was on it, and every page keeps
+    /// only the resources its content uses ([`redacted`]). The structure
+    /// tree goes, since it can quote the words taken out. A copy that could
+    /// still hold what a redacted page drew is refused in
+    /// [`Done::refused`].
+    pub redacted: Option<Redacted>,
+}
+
+/// The pages of a redacted copy, and the document it was made from. See
+/// [`Work::redacted`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Redacted {
+    /// The redacted pages, zero-based.
+    pub pages: Vec<usize>,
+    /// The document the copy was made from, read again for the pictures
+    /// its redacted pages could draw. pdfium keeps every object's number
+    /// when it saves, so these are found in the copy by their numbers.
+    pub from: String,
+    /// The stamp of the file at `from` as the copy was made from it. A
+    /// file that has changed since is not read.
+    pub read: Option<crate::render::Stamp>,
 }
 
 /// What the work found, beside the document it wrote.
@@ -188,8 +204,8 @@ impl Work {
         if self.merge {
             changed |= merge_twins(document);
         }
-        if !self.redacted.is_empty() {
-            redacted(document, &self.redacted, done);
+        if let Some(asked) = &self.redacted {
+            redacted(document, asked, done);
             changed = true;
         }
         // pdfium's save keeps the annotations a copy left out, as objects
@@ -206,29 +222,113 @@ impl Work {
     }
 }
 
-/// The pages at `indices` (zero-based) left with nothing that says what
-/// was on them before they were redacted. See [`Work::redacted`].
-fn redacted(document: &mut Document, indices: &[usize], done: &mut Done) {
+/// The pages `asked` names left with nothing that says what was on them
+/// before they were redacted. See [`Work::redacted`].
+///
+/// Every page of the copy keeps only the resources its content uses, as a
+/// new file's pages do (`arrange::slim_pages`), and the page tree hands
+/// none down. Otherwise a resource dictionary that a redacted page shares
+/// with other pages, as scans often do, would keep its picture in the file.
+/// A page whose content cannot be read keeps a copy of all its resources,
+/// and the copy is refused if they still reach a picture or a form that a
+/// redacted page could draw in the document it was made from.
+fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
+    let unsafe_copy = |done: &mut Done| {
+        done.refused = Some("The redacted copy could not be made safely.".into());
+    };
+    let original = match crate::render::stamp_of(&asked.from) == asked.read {
+        true => Document::load(&asked.from).ok(),
+        false => None,
+    };
+    let Some(original) = original else {
+        return unsafe_copy(done);
+    };
+    let before: std::collections::HashSet<u32> = {
+        let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
+        let roots: Vec<Object> = (asked.pages.iter())
+            .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
+            .flat_map(|resources| drawable(&original, resources))
+            .map(Object::Reference)
+            .collect();
+        let pictures = reached_from(&original, roots.iter().collect());
+        (pictures.into_iter())
+            .filter(|id| {
+                let subtype = (original.get_object(*id))
+                    .and_then(Object::as_stream)
+                    .and_then(|stream| stream.dict.get(b"Subtype"))
+                    .and_then(Object::as_name);
+                matches!(subtype, Ok(b"Image" | b"Form"))
+            })
+            .map(|(number, _)| number)
+            .collect()
+    };
+    drop(original);
+
     let pages: Vec<ObjectId> = document.get_pages().into_values().collect();
-    for &at in indices {
-        let resources = pages
-            .get(at)
-            .and_then(|&page| Some((page, crate::arrange::slimmed(document, page)?)));
-        let Some((page, resources)) = resources else {
-            done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
-            continue;
+    let mut used = Vec::new();
+    for (at, &page) in pages.iter().enumerate() {
+        let redacted = asked.pages.contains(&at);
+        let resources = match crate::arrange::slimmed(document, page) {
+            Some(resources) => {
+                used.extend(
+                    drawable(document, &resources)
+                        .into_iter()
+                        .map(Object::Reference),
+                );
+                resources
+            }
+            None if redacted => {
+                done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
+                return;
+            }
+            None => match crate::arrange::resources_of(document, page) {
+                Some(resources) => resources.clone(),
+                None => continue,
+            },
         };
         if let Ok(page) = document.get_dictionary_mut(page) {
             page.set("Resources", Object::Dictionary(resources));
-            for key in [&b"Thumb"[..], b"Metadata", b"PieceInfo", b"StructParents"] {
-                page.remove(key);
+            if redacted {
+                for key in [&b"Thumb"[..], b"Metadata", b"PieceInfo", b"StructParents"] {
+                    page.remove(key);
+                }
             }
         }
     }
+    crate::arrange::hand_nothing_down(document);
     if let Ok(catalog) = document.catalog_mut() {
         catalog.remove(b"StructTreeRoot");
         catalog.remove(b"MarkInfo");
     }
+    let used = reached_from(document, used.iter().collect());
+    let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    if (kept.iter()).any(|id| !used.contains(id) && before.contains(&id.0)) {
+        done.refused = Some(
+            "A page that could not be read still names a picture from a redacted page, \
+             so the copy could not be made safely."
+                .into(),
+        );
+    }
+}
+
+/// The objects in `resources` that can draw a picture: its forms and
+/// pictures, its patterns, and its graphics states, which can carry a soft
+/// mask.
+fn drawable(document: &Document, resources: &lopdf::Dictionary) -> Vec<ObjectId> {
+    let mut found = Vec::new();
+    for category in [&b"XObject"[..], b"Pattern", b"ExtGState"] {
+        let entries = (resources.get(category))
+            .and_then(|entries| document.dereference(entries))
+            .and_then(|(_, entries)| entries.as_dict());
+        if let Ok(entries) = entries {
+            found.extend(
+                entries
+                    .iter()
+                    .filter_map(|(_, value)| value.as_reference().ok()),
+            );
+        }
+    }
+    found
 }
 
 /// Whether lopdf reads the `/DecodeParms` of `stream`, if it has any. lopdf
@@ -1875,8 +1975,16 @@ fn same_entries(one: &lopdf::Dictionary, other: &lopdf::Dictionary, ignored: &[&
 /// `prune_objects` takes seconds on a long book, because it looks each
 /// reference up in a list.
 fn prune(document: &mut Document) {
+    let reached = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    document.objects.retain(|id, _| reached.contains(id));
+}
+
+/// Every object that can be reached from the objects `waiting`.
+fn reached_from<'a>(
+    document: &'a Document,
+    mut waiting: Vec<&'a Object>,
+) -> std::collections::HashSet<ObjectId> {
     let mut reached = std::collections::HashSet::new();
-    let mut waiting: Vec<&Object> = document.trailer.iter().map(|(_, value)| value).collect();
     while let Some(object) = waiting.pop() {
         match object {
             Object::Reference(id) => {
@@ -1890,7 +1998,7 @@ fn prune(document: &mut Document) {
             _ => {}
         }
     }
-    document.objects.retain(|id, _| reached.contains(id));
+    reached
 }
 
 /// What a stream holds once its filters are undone, if that can be said.
