@@ -646,9 +646,14 @@ impl Viewer {
 
     /// The sticky note being written on page `page`, if there is one: where
     /// its icon is in the page's box, and its words.
-    pub fn pinning_on(&self, page: usize) -> Option<(Rect, String)> {
+    ///
+    /// The last is whether the card is a picture's, whose words are its
+    /// description: the card is then put under the point the picture goes
+    /// at. See [`Viewer::add_picture_at`].
+    pub fn pinning_on(&self, page: usize) -> Option<(Rect, String, bool)> {
         let draft = self.commenting.clone()?;
-        let rect = match self.pinning.as_ref()? {
+        let pinning = self.pinning.as_ref()?;
+        let rect = match pinning {
             Pinning::New { page: on, at } if *on == page => Rect {
                 left: at.0,
                 top: at.1,
@@ -656,9 +661,49 @@ impl Viewer {
                 height: crate::markup::NOTE_SIDE,
             },
             Pinning::Kept { page: on, note } if *on == page => note.rect,
+            Pinning::Picture { page: on, at, .. } if *on == page => Rect {
+                left: at.0,
+                top: at.1,
+                width: 0.0,
+                height: 0.0,
+            },
             _ => return None,
         };
-        Some((self.layout.place_on(page - 1, rect), draft))
+        let picture = matches!(pinning, Pinning::Picture { .. });
+        Some((self.layout.place_on(page - 1, rect), draft, picture))
+    }
+
+    /// "Add a picture here…" on a page's right-click: asks which picture.
+    /// Its top left goes where the click was. See [`Viewer::describe_picture`].
+    pub fn add_picture_at(&mut self, page: usize, on: (f64, f64)) {
+        self.close_menu();
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return;
+        }
+        if !self.standing.into_file {
+            self.notice = format!(
+                "{}, so a picture cannot be put on it.",
+                self.standing.refused
+            );
+            return;
+        }
+        let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        self.choose.ask(Choosing::PlacePicture(page, at), None);
+    }
+
+    /// The picture for "Add a picture here…" has been chosen: the card
+    /// asks for a description of it, which a screen reader reads out in its
+    /// place, and Place puts it on the page.
+    pub fn describe_picture(&mut self, page: usize, at: (f64, f64), file: String) {
+        if !self.save_comment() {
+            return;
+        }
+        self.note_open = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.pinning = Some(Pinning::Picture { page, at, file });
+        self.commenting = Some(String::new());
     }
 
     /// A sticky note written into the document: a new one with `text`, or a
@@ -672,6 +717,15 @@ impl Viewer {
             return;
         }
         let author = self.author();
+        // A picture is at most this large: two fifths of its page each way.
+        let most = match &pinning {
+            Pinning::Picture { page, .. } => {
+                let size = self.document.size_of(page.saturating_sub(1));
+                (size.width * 0.4, size.height * 0.4)
+            }
+            _ => (0.0, 0.0),
+        };
+        let turn = self.layout.rotation;
         let (writing, words) = (pinning.clone(), text.clone());
         let replies = Replies::default();
         let counted = replies.clone();
@@ -681,6 +735,9 @@ impl Viewer {
                 Pinning::New { page, at } => {
                     crate::markup::add_pinned(path, page, at, &text, &author)
                 }
+                Pinning::Picture { page, at, file } => {
+                    crate::sign::place_picture(path, page, at, most, turn, &file, &text, false)
+                }
                 Pinning::Kept { page, note } => {
                     let taken = crate::markup::set_pinned(path, page, &note, &text, &author)?;
                     counted.store(taken, Ordering::Relaxed);
@@ -688,7 +745,12 @@ impl Viewer {
                 }
             },
             move |viewer, written| {
+                let picture = matches!(pinning, Pinning::Picture { .. });
                 let Err(refused) = written else {
+                    // The picture on the page is the answer.
+                    if picture {
+                        return;
+                    }
                     // An edit of this same note, begun during this write,
                     // read the words the note had before it. It is saved
                     // over the words just written, which the note now has.
@@ -724,7 +786,7 @@ impl Viewer {
                 };
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
-                if !words.is_empty() && viewer.commenting.is_none() {
+                if (picture || !words.is_empty()) && viewer.commenting.is_none() {
                     viewer.pinning = Some(pinning);
                     viewer.refused_comment = (!for_now).then(|| words.clone());
                     viewer.commenting = Some(words);
@@ -769,6 +831,9 @@ impl Viewer {
             let writes = match &pinning {
                 Pinning::New { .. } => !note.is_empty(),
                 Pinning::Kept { note: was, .. } => was.text != note,
+                // A picture is placed with no description, if none is
+                // typed.
+                Pinning::Picture { .. } => true,
             };
             self.comment_owed = writes && self.busy();
             if self.comment_owed {

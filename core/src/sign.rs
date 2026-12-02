@@ -187,6 +187,9 @@ pub enum Written {
     /// Type: a date or a line of text, in a `/Stamp`. See [`place_text`] for
     /// why a stamp and not the `/FreeText` the specification has for it.
     Line,
+    /// A picture, in a `/Stamp` whose `/NM` begins with [`PICTURE_NAME`].
+    /// See [`place_picture`].
+    Picture,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -874,6 +877,180 @@ fn text_one(
         .objects_mut()
         .add_text_object(object)
         .map_err(|e| format!("the text was refused: {e}"))?;
+    Ok(())
+}
+
+/* ------------------------------------------------------------ a picture */
+
+/// How the `/NM` of a picture this reader placed begins. See
+/// [`Written::Picture`].
+pub(crate) const PICTURE_NAME: &str = "moonowl-picture";
+
+/// How large a picture's pixel is on the page, in points, before it is made
+/// smaller to fit: a pixel of a screen, at 96 to the inch.
+const PICTURE_PIXEL: f64 = 0.75;
+
+/// **Put a picture on a page**: a PNG or a JPEG, from the file at `file`,
+/// with its top left at `at` in the page's own points, as large as it is at
+/// [`PICTURE_PIXEL`] and no larger than `most`, keeping its shape. `turn`
+/// is how the reader has the page turned, as for [`place_text`], so that
+/// the picture is upright as they see it.
+///
+/// It is a `/Stamp` whose appearance is the picture, which every reader
+/// draws, and `description` is its `/Contents`, which a screen reader reads
+/// out in its place. The picture goes in as the organiser puts one on a
+/// page of its own: a JPEG as it is, and a PNG made into a PDF in another
+/// process. That page is then drawn into the stamp as a form.
+///
+/// With `multiply`, the picture is multiplied into the page, so that the
+/// white paper a signature was photographed on is not drawn over the page.
+#[allow(clippy::too_many_arguments)]
+pub fn place_picture(
+    path: &str,
+    page: usize,
+    at: (f64, f64),
+    most: (f64, f64),
+    turn: u32,
+    file: &str,
+    description: &str,
+    multiply: bool,
+) -> Result<(), String> {
+    let pixels = crate::arrange::picture_pixels(file)?;
+    let picture = crate::arrange::as_pdf(file)?;
+    crate::markup::edit(path, |document| {
+        let shape = Shape {
+            at,
+            most,
+            turn,
+            pixels,
+            multiply,
+        };
+        picture_one(document, page, shape, &picture, description)
+    })
+}
+
+/// Where a picture goes and how large it is. See [`place_picture`].
+struct Shape {
+    at: (f64, f64),
+    most: (f64, f64),
+    turn: u32,
+    /// Its width and height in pixels, as it is shown.
+    pixels: (u32, u32),
+    multiply: bool,
+}
+
+fn picture_one(
+    document: &mut PdfDocument<'static>,
+    page: usize,
+    shape: Shape,
+    picture: &[u8],
+    description: &str,
+) -> Result<(), String> {
+    let Shape {
+        at,
+        most,
+        turn,
+        pixels,
+        multiply,
+    } = shape;
+    let refused = |e: &dyn std::fmt::Display| format!("the picture could not be placed: {e}");
+    let source = crate::pdfium::pdfium()?
+        .load_pdf_from_byte_slice(picture, None)
+        .map_err(|e| refused(&e))?;
+    let (across, down) = {
+        let first = source.pages().get(0).map_err(|e| refused(&e))?;
+        (first.width().value as f64, first.height().value as f64)
+    };
+    // As large as it is, and then smaller to fit, keeping its shape. The
+    // picture's page keeps its shape but not its size, so the size is the
+    // pixels'.
+    let (wide, high) = (
+        pixels.0.max(1) as f64 * PICTURE_PIXEL,
+        pixels.1.max(1) as f64 * PICTURE_PIXEL,
+    );
+    let scale = (most.0 / wide).min(most.1 / high).min(1.0);
+    let (wide, high) = (wide * scale, high * scale);
+
+    let mut page_ref = document
+        .pages()
+        .get(page.saturating_sub(1) as i32)
+        .map_err(|e| format!("page {page}: {e}"))?;
+    let space = crate::markup::Space::of(&page_ref);
+    // The corners as the reader sees the page, in its own points, and then
+    // in the page's own space.
+    let (right, below) = view_axes(turn);
+    let along = |x: f64, y: f64| {
+        space.point_up(
+            at.0 + right.0 * x + below.0 * y,
+            at.1 + right.1 * x + below.1 * y,
+        )
+    };
+    let (top_left, bottom_left, bottom_right) =
+        (along(0.0, 0.0), along(0.0, high), along(wide, high));
+    let corners = [top_left, bottom_left, bottom_right, along(wide, 0.0)];
+    let least = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MAX, f64::min);
+    let most_of = |f: fn(&(f64, f64)) -> f64| corners.iter().map(f).fold(f64::MIN, f64::max);
+    let bounds = PdfRect::new_from_values(
+        least(|p| p.1) as f32,
+        least(|p| p.0) as f32,
+        most_of(|p| p.1) as f32,
+        most_of(|p| p.0) as f32,
+    );
+    let mut annotation = page_ref
+        .annotations_mut()
+        .create_stamp_annotation()
+        .map_err(|e| refused(&e))?;
+    annotation.set_bounds(bounds).map_err(|e| refused(&e))?;
+    if !description.is_empty() {
+        let _ = annotation.set_contents(description);
+    }
+    printed(&mut annotation)?;
+
+    let bindings = page_ref.bindings();
+    let into = bindings.get_handle_from_document(document);
+    let from = bindings.get_handle_from_document(&source);
+    let handle = bindings.get_handle_from_page(&page_ref);
+    let placed = unsafe {
+        let count = bindings.FPDFPage_GetAnnotCount(handle);
+        let stamp = bindings.FPDFPage_GetAnnot(handle, count - 1);
+        if stamp.is_null() {
+            false
+        } else {
+            let name = format!("{PICTURE_NAME}-{}", chrono::Utc::now().timestamp_micros());
+            bindings.FPDFAnnot_SetStringValue_str(stamp, "NM", &name);
+            let xobject = bindings.FPDF_NewXObjectFromPage(into, from, 0);
+            let object = bindings.FPDF_NewFormObjectFromXObject(xobject);
+            bindings.FPDF_CloseXObject(xobject);
+            let placed = !object.is_null() && {
+                // The picture's page, `across` by `down`, onto the three
+                // corners: its bottom left, along its bottom, and up its
+                // left side.
+                let (origin, x, y) = (bottom_left, bottom_right, top_left);
+                bindings.FPDFPageObj_Transform(
+                    object,
+                    (x.0 - origin.0) / across,
+                    (x.1 - origin.1) / across,
+                    (y.0 - origin.0) / down,
+                    (y.1 - origin.1) / down,
+                    origin.0,
+                    origin.1,
+                );
+                if multiply {
+                    bindings.FPDFPageObj_SetBlendMode(object, "Multiply");
+                }
+                let appended = bindings.is_true(bindings.FPDFAnnot_AppendObject(stamp, object));
+                if !appended {
+                    bindings.FPDFPageObj_Destroy(object);
+                }
+                appended
+            };
+            bindings.FPDFPage_CloseAnnot(stamp);
+            placed
+        }
+    };
+    if !placed {
+        return Err("the picture could not be drawn on the page".into());
+    }
     Ok(())
 }
 

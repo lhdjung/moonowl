@@ -634,6 +634,26 @@ fn read_whole_as(path: &str, whole: bool) -> Result<Source, String> {
     }
 }
 
+/// A PNG's or a JPEG's width and height in pixels, as it is shown once its
+/// EXIF has turned it upright. Only the file's headers are read.
+pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
+    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
+    use image::ImageDecoder;
+    let name = crate::store::file_name(path);
+    let unread = |e: &dyn std::fmt::Display| format!("{name} could not be read as a picture: {e}");
+    let mut decoder = image::ImageReader::open(path)
+        .map_err(|e| unread(&e))?
+        .with_guessed_format()
+        .map_err(|e| unread(&e))?
+        .into_decoder()
+        .map_err(|e| unread(&e))?;
+    let (width, height) = decoder.dimensions();
+    Ok(match decoder.orientation() {
+        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) => (height, width),
+        _ => (width, height),
+    })
+}
+
 /// A picture as a PDF of one page, for the organiser to draw and copy. A
 /// PDF is answered as it is.
 pub fn as_pdf(path: &str) -> Result<Vec<u8>, String> {

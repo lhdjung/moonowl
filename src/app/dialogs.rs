@@ -375,6 +375,8 @@ pub(super) fn SignWindow(viewer: Signal<Viewer>) -> Element {
                                                 placed.by.clone()
                                             } else if placed.kind == crate::sign::Written::Hand {
                                                 "Ink".to_string()
+                                            } else if placed.kind == crate::sign::Written::Picture {
+                                                "A picture".to_string()
                                             } else {
                                                 "A stamp".to_string()
                                             }}
@@ -519,6 +521,13 @@ pub(super) fn SignWindow(viewer: Signal<Viewer>) -> Element {
                             class: "chip action",
                             onclick: move |_| viewer.write().clear_pad(),
                             "Clear"
+                        }
+                        // A signature already on paper, photographed or
+                        // scanned, is placed as a picture.
+                        button {
+                            class: "chip action sign-picture",
+                            onclick: move |_| viewer.write().choose_signature_picture(),
+                            "Use a picture…"
                         }
                         button {
                             class: "chip action primary",

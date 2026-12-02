@@ -678,7 +678,10 @@ impl Viewer {
             }
             .filter(|&now| now <= pages)
         };
-        if let Some(Pinning::New { page, .. } | Pinning::Kept { page, .. }) = &mut self.pinning {
+        if let Some(
+            Pinning::New { page, .. } | Pinning::Kept { page, .. } | Pinning::Picture { page, .. },
+        ) = &mut self.pinning
+        {
             match follow(*page) {
                 Some(now) => *page = now,
                 None => self.pinning = None,

@@ -140,6 +140,15 @@ pub(super) fn document_items(
                 Icon { name: "text", stroke: ink.clone() }
                 span { class: "menu-label", "Add text here…" }
             }
+            // A picture where the click was. See
+            // [`Viewer::add_picture_at`].
+            button {
+                class: "menu-item",
+                "data-item": "add-picture",
+                onclick: move |_| viewer.write().add_picture_at(page, on),
+                Icon { name: "picture", stroke: ink.clone() }
+                span { class: "menu-label", "Add a picture here…" }
+            }
             // A sticky note pinned where the click was. See
             // [`Viewer::add_note_at`].
             button {
@@ -981,11 +990,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            12.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            13.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            10.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            11.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
             2.0,
         ),
     };

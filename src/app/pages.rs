@@ -20,7 +20,11 @@ impl Viewer {
         // reader's own has undo.
         let writes = !matches!(
             choosing,
-            Choosing::AddFiles | Choosing::ReportFile(_) | Choosing::SaveParts
+            Choosing::AddFiles
+                | Choosing::ReportFile(_)
+                | Choosing::SaveParts
+                | Choosing::PlacePicture(..)
+                | Choosing::SignaturePicture
         );
         // The window's own document is open by its resolved path, so only
         // the chosen one is resolved.
@@ -59,6 +63,8 @@ impl Viewer {
             Choosing::SaveParts => self.write_parts(first),
             Choosing::SaveReport => self.write_report(first),
             Choosing::ReportFile(side) => self.report_side_chosen(side, first),
+            Choosing::PlacePicture(page, at) => self.describe_picture(page, at, first),
+            Choosing::SignaturePicture => self.sign_with_picture(first),
         }
     }
 

@@ -1598,6 +1598,14 @@ pub enum Pinning {
         page: usize,
         note: crate::render::Note,
     },
+    /// Not a note: the picture in `file`, to go on page `page` with its top
+    /// left at `at`, in the page's own points. The card's words are its
+    /// description. See [`Viewer::add_picture_at`].
+    Picture {
+        page: usize,
+        at: (f64, f64),
+        file: String,
+    },
 }
 
 /// The window that asks for the password a copy is given: the password,
@@ -1671,6 +1679,9 @@ pub enum Placing {
     /// A date or a line of text. Goes in as a `/Stamp` — see
     /// [`crate::sign::place_text`] for why not the annotation named for it.
     Line(String),
+    /// A picture of a signature, from this file. Goes in as a `/Stamp`; see
+    /// [`crate::sign::place_picture`].
+    Picture(String),
 }
 
 /// Drawing on the pages, while the pen or the highlighter is out. See
@@ -7493,7 +7504,7 @@ struct Placed {
     opened: Option<(Rect, crate::render::Note)>,
     /// The sticky note being written on this page: where its icon is, and
     /// its words. See [`Pinning`].
-    pinning: Option<(Rect, String)>,
+    pinning: Option<(Rect, String, bool)>,
     /// What the reader has swept over, on this page, in the same space as the
     /// other two. See [`crate::select`].
     selected: Vec<Rect>,
@@ -9682,6 +9693,10 @@ fn NoteField(
     /// in holds fewer than the window does. See [`MENU_NOTE_LINES`].
     #[props(default)]
     lines: Option<usize>,
+    /// Whether the words are a picture's description, which Place puts on
+    /// the page with them. See [`Viewer::describe_picture`].
+    #[props(default)]
+    picture: bool,
 ) -> Element {
     // As tall as the words it holds, and a line to spare: Edit never shrinks
     // the card. The card's padding and border are the 24, the field's the 14.
@@ -9698,7 +9713,7 @@ fn NoteField(
             class: "note-card-field",
             rows: "{rows}",
             value: "{draft}",
-            "aria-label": "Comment",
+            "aria-label": if picture { "Description" } else { "Comment" },
             "data-keyboard": "comment",
             "data-caret": "end",
             onmounted: move |event| {
@@ -9741,7 +9756,7 @@ fn NoteField(
                 onclick: move |_| {
                     let _ = viewer.write().save_comment();
                 },
-                "Done"
+                if picture { "Place" } else { "Done" }
             }
         }
     }
@@ -9775,8 +9790,9 @@ fn Page(
     underlined: Vec<(Rect, String, crate::render::Note)>,
     /// The note opened on it. See [`Placed::opened`].
     opened: Option<(Rect, crate::render::Note)>,
-    /// The sticky note being written on this page. See [`Placed::pinning`].
-    pinning: Option<(Rect, String)>,
+    /// The sticky note being written on this page, or a picture's
+    /// description. See [`Placed::pinning`].
+    pinning: Option<(Rect, String, bool)>,
     /// The document's own links on this page, in the same space as `hits`.
     ///
     /// A node each, for the reason the highlights are nodes: there is no text
@@ -10340,12 +10356,16 @@ fn Page(
                 }
             }
             // A sticky note being written, under where its icon goes.
-            if let Some((area, draft)) = pinning {
+            if let Some((area, draft, picture)) = pinning {
                 div {
                     class: "note-card editing",
                     style: "position: absolute; top: {area.top + area.height + 8.0}px; left: {area.left.min(width - NOTE_FLOATS).max(0.0)}px; width: {NOTE_FLOATS}px;",
                     onmousedown: move |event| event.stop_propagation(),
-                    NoteField { viewer, draft, width: NOTE_FLOATS }
+                    // A picture's card asks for its description.
+                    if picture {
+                        div { class: "note-card-by", "Describe the picture for readers who cannot see it." }
+                    }
+                    NoteField { viewer, draft, width: NOTE_FLOATS, picture }
                 }
             }
             // **A form's fields, to fill in.** pdfium draws them; these are

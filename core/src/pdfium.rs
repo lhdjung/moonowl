@@ -1087,6 +1087,16 @@ impl PageSource for Document {
                         ink.bounds(),
                         ink.creator().unwrap_or_default(),
                     ),
+                    PdfPageAnnotation::Stamp(stamp)
+                        if (stamp.name())
+                            .is_some_and(|name| name.starts_with(crate::sign::PICTURE_NAME)) =>
+                    {
+                        (
+                            crate::sign::Written::Picture,
+                            stamp.bounds(),
+                            stamp.contents().unwrap_or_default(),
+                        )
+                    }
                     PdfPageAnnotation::Stamp(stamp) => (
                         crate::sign::Written::Line,
                         stamp.bounds(),

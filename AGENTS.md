@@ -517,6 +517,15 @@ the app goes (`Viewer::keeps_typed_words`).
 "Add text here…" in a page's right-click menu opens the same field where
 the click was, and writes the words as the Sign window's typed line
 (`sign::place_text`), for a form that is only a scan or a flat page.
+"Add a picture here…" asks for a PNG or a JPEG and then, in the sticky
+note's card (`Pinning::Picture`), for a description, which is the stamp's
+`/Contents` and what a screen reader reads out. `sign::place_picture`
+makes the picture a page as the organiser does and draws that page into a
+`/Stamp` as a form, at three quarters of a point a pixel and at most two
+fifths of the page. Its `/NM` begins `moonowl-picture`, so the Sign window
+lists it. "Use a picture…" in the Sign window places a picture of a
+signature as a drawn one is, multiplied into the page so that the paper
+it was signed on does not cover the page.
 
 ## Recognising text (`ocr.rs`)
 

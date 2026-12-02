@@ -319,6 +319,9 @@ impl Viewer {
                             format!("Signature removed from page {called}.")
                         }
                         crate::sign::Written::Line => format!("Text removed from page {called}."),
+                        crate::sign::Written::Picture => {
+                            format!("Picture removed from page {called}.")
+                        }
                     }
                 }
                 Err(refused) => viewer.notice = refused,
@@ -333,6 +336,22 @@ impl Viewer {
     pub fn sign_with(&mut self, signature: crate::sign::Signature) {
         self.signing = None;
         self.placing = Some(Placing::Hand(signature));
+        self.notice = "Click on the page where the signature should go.".into();
+        self.place_where_asked();
+    }
+
+    /// "Use a picture…" in the Sign window: asks for a picture of a
+    /// signature, a photograph or a scan of one signed on paper.
+    pub fn choose_signature_picture(&mut self) {
+        self.choose.ask(Choosing::SignaturePicture, None);
+    }
+
+    /// The picture of a signature has been chosen: it is placed as a drawn
+    /// one is, where the next click on a page is. It is multiplied into the
+    /// page, so the paper it was signed on is not drawn over the page.
+    pub fn sign_with_picture(&mut self, file: String) {
+        self.signing = None;
+        self.placing = Some(Placing::Picture(file));
         self.notice = "Click on the page where the signature should go.".into();
         self.place_where_asked();
     }
@@ -374,7 +393,9 @@ impl Viewer {
         if let Some(placing) = self.placing.take() {
             self.notice = match placing {
                 Placing::Line(_) => "Cancelled. The text was not put on the page.",
-                Placing::Hand(_) => "Cancelled. The signature was not put on the page.",
+                Placing::Hand(_) | Placing::Picture(_) => {
+                    "Cancelled. The signature was not put on the page."
+                }
             }
             .into();
             true
@@ -414,9 +435,12 @@ impl Viewer {
         // smaller one: the name is the thing being said, and a date under it
         // is a note about the name.
         let height = match &placing {
-            Placing::Hand(_) => HAND_HEIGHT,
+            Placing::Hand(_) | Placing::Picture(_) => HAND_HEIGHT,
             Placing::Line(_) => crate::sign::LINE_HEIGHT,
         };
+        // A picture of a signature is as tall as a drawn one, and no wider
+        // than the room to the page's right edge.
+        let wide = (self.document.size_of(page - 1).width - x).max(height);
         let at = Rect {
             left: x,
             top: y - height / 2.0,
@@ -425,7 +449,9 @@ impl Viewer {
         };
 
         let done = match &placing {
-            Placing::Hand(_) => format!("Signed on page {}.", self.label(page)),
+            Placing::Hand(_) | Placing::Picture(_) => {
+                format!("Signed on page {}.", self.label(page))
+            }
             Placing::Line(_) => format!("Written on page {}.", self.label(page)),
         };
         self.write_step(
@@ -437,6 +463,16 @@ impl Viewer {
                 Placing::Line(line) => {
                     crate::sign::place_text(path, page, at, 0, line, crate::sign::INK)
                 }
+                Placing::Picture(file) => crate::sign::place_picture(
+                    path,
+                    page,
+                    (at.left, at.top),
+                    (wide, height),
+                    0,
+                    file,
+                    "Signature",
+                    true,
+                ),
             },
             move |viewer, written| match written {
                 Ok(()) => viewer.notice = done,

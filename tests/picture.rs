@@ -1,0 +1,164 @@
+//! A picture put on a page, with a description for screen readers, and a
+//! signature from a picture.
+
+use moonowl::harness::{Options, Reader};
+use moonowl::render;
+use moonowl::sign;
+
+fn scratch(name: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("moonowl-picture-{}-{name}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory to write in");
+    dir
+}
+
+/// A copy of the prose fixture, and a picture beside it: 200 by 100 pixels,
+/// white, with a black block in its middle.
+fn document_and_picture(name: &str, format: image::ImageFormat) -> (String, String) {
+    let dir = scratch(name);
+    let pdf = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &pdf).expect("a copy of the fixture");
+    let picture = image::RgbImage::from_fn(200, 100, |x, y| {
+        if (60..140).contains(&x) && (30..70).contains(&y) {
+            image::Rgb([0, 0, 0])
+        } else {
+            image::Rgb([255, 255, 255])
+        }
+    });
+    let extension = format.extensions_str()[0];
+    let file = dir.join(format!("block.{extension}"));
+    picture.save_with_format(&file, format).expect("a picture");
+    (
+        pdf.to_string_lossy().into_owned(),
+        file.to_string_lossy().into_owned(),
+    )
+}
+
+/// The page drawn at one pixel a point, blue, green, red and alpha.
+fn drawn(path: &str) -> (Vec<u8>, usize) {
+    let document = render::open(path).expect("opens");
+    let size = document.size_of(0);
+    let (wide, high) = (size.width as u32, size.height as u32);
+    let pixels = document
+        .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    (pixels.bgra.to_vec(), wide as usize)
+}
+
+fn dark_at(page: &(Vec<u8>, usize), x: f64, y: f64) -> bool {
+    let at = (y as usize * page.1 + x as usize) * 4;
+    page.0[at..at + 3].iter().all(|&channel| channel < 60)
+}
+
+#[test]
+fn a_picture_goes_on_the_page_at_its_own_size_with_its_description() {
+    for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
+        let (pdf, file) = document_and_picture(&format!("{format:?}"), format);
+        sign::place_picture(
+            &pdf,
+            1,
+            (100.0, 300.0),
+            (1000.0, 1000.0),
+            0,
+            &file,
+            "A black block",
+            false,
+        )
+        .expect("placed");
+
+        let placed = render::open(&pdf).expect("reopens").signatures();
+        assert_eq!(placed.len(), 1, "{format:?}");
+        assert_eq!(placed[0].kind, sign::Written::Picture);
+        assert_eq!(placed[0].by, "A black block", "the description is kept");
+        // 200 by 100 pixels at three quarters of a point each.
+        let at = placed[0].at;
+        assert!(
+            (at.left - 100.0).abs() < 1.0 && (at.top - 300.0).abs() < 1.0,
+            "{at:?}"
+        );
+        assert!(
+            (at.width - 150.0).abs() < 1.0 && (at.height - 75.0).abs() < 1.0,
+            "{at:?}"
+        );
+        // The block is drawn in the middle of it, and the paper around it
+        // is the picture's white.
+        let page = drawn(&pdf);
+        assert!(dark_at(&page, 175.0, 337.0), "{format:?}");
+        assert!(!dark_at(&page, 105.0, 305.0), "{format:?}");
+
+        moonowl::markup::remove(&pdf, 1, placed[0].index).expect("taken off");
+        assert!(render::open(&pdf).expect("reopens").signatures().is_empty());
+    }
+}
+
+/// A picture larger than the room it is given is made smaller, keeping its
+/// shape, and a signature's is multiplied into the page.
+#[test]
+fn a_large_picture_fits_and_a_signature_multiplies() {
+    let (pdf, file) = document_and_picture("fits", image::ImageFormat::Png);
+    sign::place_picture(&pdf, 1, (72.0, 400.0), (60.0, 60.0), 0, &file, "", true).expect("placed");
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    let at = placed[0].at;
+    assert!(
+        (at.width - 60.0).abs() < 1.0 && (at.height - 30.0).abs() < 1.0,
+        "{at:?}"
+    );
+    let bytes = std::fs::read(&pdf).expect("the file");
+    assert!(String::from_utf8_lossy(&bytes).contains("/Multiply"));
+}
+
+/// "Add a picture here…" asks for the picture, then for its description,
+/// and Place puts both on the page. ⌘Z takes it off.
+#[test]
+fn add_a_picture_here_asks_for_a_description() {
+    let (pdf, file) = document_and_picture("menu", image::ImageFormat::Png);
+    let mut reader = Reader::open_with(
+        &pdf,
+        Options {
+            chooses: vec![vec![file]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.3, 0.5));
+    reader.click(".menu.context [data-item='add-picture']");
+    reader.settle();
+    assert!(
+        render::open(&pdf).expect("opens").signatures().is_empty(),
+        "nothing is placed before it is described"
+    );
+    assert!(reader.harness.query(".note-card.editing").is_some());
+    reader.type_text("A black block");
+    reader.click(".note-card-done");
+    reader.settle();
+
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    assert_eq!(placed.len(), 1, "{}", reader.state().notice);
+    assert_eq!(placed[0].by, "A black block");
+    assert!(reader.harness.query(".note-card.editing").is_none());
+
+    reader.press_chord("mod+z");
+    assert!(render::open(&pdf).expect("reopens").signatures().is_empty());
+}
+
+/// "Use a picture…" in the Sign window places a picture of a signature
+/// where "Sign here…" was chosen.
+#[test]
+fn a_signature_can_be_a_picture() {
+    let (pdf, file) = document_and_picture("sign", image::ImageFormat::Jpeg);
+    let mut reader = Reader::open_with(
+        &pdf,
+        Options {
+            chooses: vec![vec![file]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.3, 0.5));
+    reader.click(".menu.context [data-item='sign']");
+    reader.click(".sign-picture");
+    reader.settle();
+
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    assert_eq!(placed.len(), 1, "{}", reader.state().notice);
+    assert_eq!(placed[0].kind, sign::Written::Picture);
+    assert_eq!(reader.state().notice, "Signed on page 1.");
+    assert!(String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).contains("/Multiply"));
+}

@@ -528,6 +528,12 @@ pub enum Choosing {
     /// A file for A (0) or B (1) in the comparison window. See
     /// `Viewer::choose_report_side` in the app.
     ReportFile(usize),
+    /// A picture to put on this page (one-based), with its top left at this
+    /// point in the page's own points. See `Viewer::add_picture_at`.
+    PlacePicture(usize, (f64, f64)),
+    /// A picture of a signature, to be placed as a drawn one is. See
+    /// `Viewer::sign_with_picture`.
+    SignaturePicture,
 }
 
 impl Choosing {
@@ -562,6 +568,9 @@ impl Choosing {
             Choosing::SaveText => &[("Plain text", &["txt"])],
             Choosing::SaveAttachment(..) => &[],
             Choosing::AddFiles => &[("PDF or picture", &["pdf", "jpg", "jpeg", "png"])],
+            Choosing::PlacePicture(..) | Choosing::SignaturePicture => {
+                &[("Picture", &["jpg", "jpeg", "png"])]
+            }
             _ => &[("PDF", &["pdf"])],
         }
     }

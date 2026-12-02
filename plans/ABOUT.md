@@ -96,9 +96,11 @@ editor can show the matching place in the PDF.
 
 - **Fill in forms** (text fields, check boxes and radio buttons), and type
   text anywhere on a page that has no form fields, such as a scanned form.
-- **Sign** with a signature you draw once and reuse, or with typed text such
-  as a name or a date. A document that was signed digitally keeps its
+- **Sign** with a signature you draw once and reuse, a picture of one you
+  signed on paper, or typed text such as a name or a date. A document that was signed digitally keeps its
   signature valid when you highlight in it.
+- **Put a picture on a page**, with a description that screen readers
+  read out in its place.
 - **Arrange pages**: remove, rotate, reorder, or copy pages; combine several
   files, or pictures, into one; split a file into several; split a book at
   each chapter; or lay pages out two to a sheet, or as a booklet, in a new

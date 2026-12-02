@@ -23,13 +23,6 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Next
 
-- **A picture on the page, and a signature from a picture.** Placing a
-  picture uses the code that places a signature in `sign.rs`, and the
-  organiser already turns a PNG or JPEG into a page. A scanned signature
-  is then one more choice in the Sign window. Placing a picture asks for a
-  short description for screen readers, typed by the reader. Firefox
-  writes that description with a language model, which would cost far
-  more than the rest of the binary.
 - **Read aloud**, with the system's own voices (AVSpeechSynthesizer on
   macOS, WinRT on Windows, speech-dispatcher on Linux), and the sentence
   being read painted by the selection shader. It helps with accessibility
