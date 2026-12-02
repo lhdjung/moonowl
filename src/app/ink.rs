@@ -798,11 +798,14 @@ impl Viewer {
             move |path| crate::markup::add_drawing(path, &drawings, &author),
             move |viewer, written| match written {
                 // Nothing said: the drawing on the page is the answer.
-                Ok(()) => crate::emit::after(
-                    INK_STAYS,
-                    viewer.post.clone(),
-                    Event::InkDrawn(viewer.inked_until),
-                ),
+                Ok(()) => {
+                    viewer.inked_by = crate::emit::now() + INK_STAYS;
+                    crate::emit::after(
+                        INK_LOOKS,
+                        viewer.post.clone(),
+                        Event::InkDrawn(viewer.inked_until),
+                    );
+                }
                 // Only the file can carry the strokes, so the pen comes out
                 // again with them, for Done to try again.
                 Err(refused) => {
@@ -818,12 +821,21 @@ impl Viewer {
         true
     }
 
-    /// The timer [`Viewer::finish_drawing`] started has run out: pdfium has
-    /// drawn the strokes by now, so they are no longer shown over the page.
-    pub fn ink_drawn(&mut self, token: u64) {
-        if token == self.inked_until {
+    /// A look at the pages a drawing just written is shown over, from the
+    /// timer [`Viewer::finish_drawing`] started. The strokes over a page go
+    /// once the page is on screen with the drawing in it, and all of them
+    /// after [`INK_STAYS`], as a page scrolled away is not drawn again.
+    /// Answers whether to look again.
+    pub fn ink_drawn(&mut self, token: u64) -> bool {
+        if token != self.inked_until {
+            return false;
+        }
+        if crate::emit::now() >= self.inked_by {
             self.inked.clear();
         }
+        let chosen = &self.chosen;
+        self.inked.retain(|(page, ..)| !chosen.landed(page - 1));
+        !self.inked.is_empty()
     }
 
     /// The strokes to show over page `page` (one-based): the drawing being
@@ -892,9 +904,13 @@ impl Viewer {
     }
 }
 
-/// How long a drawing written into the file is still shown over the page,
-/// so that pdfium has drawn the page again by the time it goes.
-const INK_STAYS: std::time::Duration = std::time::Duration::from_millis(600);
+/// How long a drawing written into the file is shown over its pages at the
+/// most, if a page is not drawn again with it before then.
+const INK_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// How often the pages under a drawing just written are looked at, to see
+/// whether they have been drawn again with it.
+pub(super) const INK_LOOKS: std::time::Duration = std::time::Duration::from_millis(50);
 
 /// A stroke's points as an `<svg>` polyline's. A single point is drawn as a
 /// dot, from a second point a hair away.

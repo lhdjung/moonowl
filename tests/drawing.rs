@@ -265,6 +265,12 @@ fn the_pen_draws_and_done_writes_the_drawing() {
         "the strokes stay on the page until pdfium has drawn them"
     );
     reader.later(1.0);
+    assert!(
+        reader.harness.query(".ink polyline").is_some(),
+        "and the page has not been drawn again yet"
+    );
+    reader.screenshot();
+    reader.later(0.1);
     assert!(reader.harness.query(".ink polyline").is_none());
 
     // A stroke keeps the nib it was drawn with: the pen's and the

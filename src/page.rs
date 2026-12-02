@@ -14,7 +14,7 @@
 //! replacing its own texture cannot do that (see below).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -203,6 +203,11 @@ pub struct Chosen {
     /// The page the reader is on, zero-based, which the render thread draws
     /// nearest to first. Shared with that thread, hence atomic.
     middle: Arc<AtomicUsize>,
+    /// The pages on screen with the document as it stands: each page's index,
+    /// and whether it is the widget that draws the page whole (`false`) or
+    /// its detail (`true`). Emptied when another document is shown. See
+    /// [`Chosen::landed`].
+    landed: Rc<RefCell<HashSet<(usize, bool)>>>,
 }
 
 impl PartialEq for Chosen {
@@ -219,6 +224,7 @@ impl Chosen {
             ramped: Rc::new(RefCell::new(HashMap::new())),
             holding: Rc::new(Cell::new(false)),
             middle: Arc::new(AtomicUsize::new(0)),
+            landed: Rc::new(RefCell::new(HashSet::new())),
         }
     }
 
@@ -245,7 +251,19 @@ impl Chosen {
 
     /// The document every page draws from, replaced on open and on reload.
     pub fn show(&self, document: Arc<dyn PageSource>) {
-        *self.document.borrow_mut() = document;
+        let mut shown = self.document.borrow_mut();
+        if !Arc::ptr_eq(&shown, &document) {
+            self.landed.borrow_mut().clear();
+        }
+        *shown = document;
+    }
+
+    /// Whether page `index` is on screen as the document now stands, both
+    /// drawn whole and in detail. The reader takes what it shows over a page
+    /// while a change is written (a drawing) off once it is.
+    pub fn landed(&self, index: usize) -> bool {
+        let landed = self.landed.borrow();
+        landed.contains(&(index, false)) && landed.contains(&(index, true))
     }
 
     pub fn document(&self) -> Arc<dyn PageSource> {
@@ -549,6 +567,15 @@ impl PageWidget {
         stats::sub(&stats::MOUNTED, 1);
         self.detail = true;
         self
+    }
+
+    /// Say that this page is on screen as the document now stands, if what
+    /// it shows was `drawn` from it. A thumbnail says nothing. See
+    /// [`Chosen::landed`].
+    fn land(&self, drawn: Option<&Arc<dyn PageSource>>) {
+        if !self.plain && drawn.is_some_and(|drawn| Arc::ptr_eq(drawn, &self.chosen.document())) {
+            (self.chosen.landed.borrow_mut()).insert((self.index, self.detail));
+        }
     }
 
     /// The view this part of the page is drawn under: a tighter crop, which
@@ -1412,6 +1439,8 @@ impl Widget for PageWidget {
                 Some(part) => Some(part),
                 None => {
                     self.let_go();
+                    // Nothing in detail: the page drawn whole is all of it.
+                    self.chosen.landed.borrow_mut().insert((self.index, true));
                     return scene;
                 }
             }
@@ -1435,6 +1464,7 @@ impl Widget for PageWidget {
             {
                 return scene;
             }
+            self.land(self.software.as_ref().map(|page| &page.document));
             let Some(page) = self.software.as_ref() else {
                 return scene;
             };
@@ -1479,6 +1509,7 @@ impl Widget for PageWidget {
                 None => return scene,
             }
         } else {
+            self.land(self.drawn_from.as_ref());
             match self.texture.as_ref() {
                 Some(texture) => (texture, self.part, self.drawn_view),
                 None => return scene,

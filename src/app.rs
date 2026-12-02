@@ -2399,11 +2399,12 @@ pub struct Viewer {
     pub drawing: Option<Drawing>,
     /// The nib the last drawing was made with, for the next one.
     last_nib: crate::markup::Nib,
-    /// A finished drawing on its way into the file, and the token of the
-    /// timer that takes it off the page once pdfium has drawn it. See
-    /// [`Viewer::finish_drawing`].
+    /// A finished drawing on its way into the file, the token of the timer
+    /// that takes it off each page once pdfium has drawn the page with it,
+    /// and when it goes from every page. See [`Viewer::ink_drawn`].
     inked: Vec<crate::markup::Drawn>,
     inked_until: u64,
+    inked_by: std::time::Instant,
     /// Where the pointer is while sweeping, and the token of the clock that
     /// scrolls the document while it is held past the top or bottom edge.
     sweep_at: (f64, f64),
@@ -2906,6 +2907,7 @@ impl Viewer {
             last_nib: crate::markup::Nib::Pen,
             inked: Vec::new(),
             inked_until: 0,
+            inked_by: std::time::Instant::now(),
             sweep_at: (0.0, 0.0),
             sweep_roll: None,
             sweep_rolls: 0,
