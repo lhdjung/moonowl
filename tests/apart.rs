@@ -362,6 +362,29 @@ fn copies_are_made_by_the_other_process() {
     );
 }
 
+/// **The other process copies only the draft it was asked of**: a file
+/// changed on disk since it was opened is neither copied nor flattened.
+#[test]
+fn a_file_changed_since_it_was_opened_is_not_copied_by_the_other_process() {
+    use moonowl::export::{Copy, COPY_CHANGED};
+    let dir = apart("changed");
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let path = dir.join("draft.pdf");
+    fixture::draft(&path, 2);
+    let read = render::stamp_of(&path.to_string_lossy());
+    fixture::draft(&path, 3);
+    let from = path.to_string_lossy().into_owned();
+    let clean = Copy::Clean(moonowl::markup::Leaving::ALL);
+    let copied = objects::copy(&from, &at("clean.pdf"), &clean, true, read);
+    assert_eq!(
+        copied.map(|copied| copied.err()),
+        Some(Some(COPY_CHANGED.into()))
+    );
+    let flat = objects::flatten(&from, &at("flat.pdf"), read);
+    assert_eq!(flat.map(|flat| flat.err()), Some(Some(COPY_CHANGED.into())));
+    assert!(!dir.join("clean.pdf").exists() && !dir.join("flat.pdf").exists());
+}
+
 /// A picture on a page is saved by the other process, which keeps the
 /// memory a large picture takes, and not after the file has changed.
 #[test]
