@@ -34,15 +34,24 @@ pub fn speak(words: &str) -> std::io::Result<std::process::Child> {
     use std::process::{Command, Stdio};
     #[cfg(target_os = "macos")]
     let mut command = Command::new("say");
+    // ponytail: PowerShell starts and loads System.Speech again for every
+    // sentence, which takes a moment each time. One process that lives as
+    // long as the reading and is handed each sentence in turn is the
+    // upgrade.
     #[cfg(target_os = "windows")]
     let mut command = {
+        use std::os::windows::process::CommandExt;
         let mut command = Command::new("powershell");
         command.args([
             "-NoProfile",
             "-Command",
-            "Add-Type -AssemblyName System.Speech; \
+            "[Console]::InputEncoding = [Text.Encoding]::UTF8; \
+             Add-Type -AssemblyName System.Speech; \
              (New-Object System.Speech.Synthesis.SpeechSynthesizer).Speak([Console]::In.ReadToEnd())",
         ]);
+        // Otherwise a console window opens for every sentence.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
         command
     };
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
