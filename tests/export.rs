@@ -32,7 +32,10 @@ fn row(page: usize, quote: &str, note: &str, made: Option<&str>, key: MarkKey) -
         color: "#ffd60a".into(),
         quote: quote.into(),
         note: note.into(),
-        made: made.map(|made| chrono::DateTime::parse_from_rfc3339(made).unwrap()),
+        made: made.map(|made| moonowl::markup::PdfDate {
+            at: chrono::DateTime::parse_from_rfc3339(made).unwrap(),
+            zoned: true,
+        }),
         key,
     }
 }
@@ -95,6 +98,23 @@ fn highlights_are_written_as_markdown_text_or_json() {
     );
     assert_eq!(json["highlights"][1]["created"], serde_json::Value::Null);
     assert_eq!(json["highlights"][1]["in_file"], false);
+
+    // A date the document wrote with no zone is given with none, as the
+    // command line gives it.
+    let mut unzoned = rows[0].clone();
+    unzoned.0.made = Some(moonowl::markup::PdfDate {
+        at: chrono::DateTime::parse_from_rfc3339("2026-10-27T12:00:00+05:00").unwrap(),
+        zoned: false,
+    });
+    let json: serde_json::Value = serde_json::from_str(&highlights_as(
+        HighlightFormat::Json,
+        "Paper",
+        "paper.pdf",
+        &[unzoned],
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(json["highlights"][0]["created"], "2026-10-27T12:00:00");
 }
 
 #[test]

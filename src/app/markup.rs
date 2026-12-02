@@ -376,7 +376,7 @@ impl Viewer {
                 color: mark.color.clone(),
                 quote: quote.clone(),
                 note: mark.note.clone(),
-                made: mark.made.map(|made| made.at),
+                made: mark.made,
                 key: MarkKey::InFile(mark.page, mark.index),
             })
             .collect();
@@ -395,7 +395,10 @@ impl Viewer {
                 made: (held.at > 0)
                     .then(|| chrono::DateTime::from_timestamp(held.at, 0))
                     .flatten()
-                    .map(|at| at.with_timezone(&chrono::Local).fixed_offset()),
+                    .map(|at| crate::markup::PdfDate {
+                        at: at.with_timezone(&chrono::Local).fixed_offset(),
+                        zoned: true,
+                    }),
                 key: MarkKey::Beside(held.id.clone()),
             }
         }));
@@ -2275,7 +2278,7 @@ pub fn highlights_as(
                     "page": page,
                     "label": label,
                     "author": note.by,
-                    "created": note.dates[0].or(note.dates[1]).map(|made| made.at.to_rfc3339_opts(chrono::SecondsFormat::Secs, true)),
+                    "created": note.dates[0].or(note.dates[1]).map(|made| made.rfc3339()),
                     "text": note.text,
                 })
             })
@@ -2287,9 +2290,7 @@ pub fn highlights_as(
                 let colour = crate::palette::read_colour(&row.color)
                     .map(crate::palette::hex)
                     .unwrap_or_default();
-                let created = row
-                    .made
-                    .map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                let created = row.made.map(|made| made.rfc3339());
                 serde_json::json!({
                     "page": row.page,
                     "label": label,
@@ -2332,7 +2333,7 @@ pub fn highlights_as(
         // a highlight the file does not have.
         let mut cite = vec![format!("p. {label}")];
         cite.extend(row.made.map(|made| {
-            made.with_timezone(&chrono::Local)
+            (made.at.with_timezone(&chrono::Local))
                 .format("%-d %b %Y")
                 .to_string()
         }));

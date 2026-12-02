@@ -1490,7 +1490,7 @@ pub struct MarkRow {
     /// Its comment, or nothing. See [`crate::markup::Mark::note`].
     pub note: String,
     /// When it was made, if that is known. See [`crate::markup::Mark::made`].
-    pub made: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub made: Option<crate::markup::PdfDate>,
     pub key: MarkKey,
 }
 
