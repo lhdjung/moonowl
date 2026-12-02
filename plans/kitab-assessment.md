@@ -175,11 +175,11 @@ Hiding the app took a window from 280MB to 206MB.
   on those crates, and Kitab's size is a rough guide to the work. Their
   cost to the binary would need measuring.
 - **Read aloud.** Kitab reads with the system's voices, marks the word
-  being read and scrolls with it. It is already under "Next" in
-  `roadmap.md`, by the same design.
+  being read and scrolls with it. Moonowl now reads aloud too, with the
+  system's voice, and marks the sentence being read rather than the word.
 - **Drawing and shapes.** Kitab has pen, highlighter, lines, arrows,
-  rectangles and ellipses. Drawing is under "Next" in `roadmap.md`, and
-  shapes under "Further down".
+  rectangles and ellipses. Moonowl now draws with a pen and a
+  highlighter. Shapes are under "Further down" in `roadmap.md`.
 - **Distribution.** Kitab is in the Microsoft Store, a Homebrew tap, a
   Scoop bucket and Flatpak, and every release lists each file's SHA-256
   sum. A Homebrew cask in a tap of Moonowl's own would be cheap, since the

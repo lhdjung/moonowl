@@ -668,8 +668,8 @@ impl Viewer {
         // A sticky note's words, and the card of a note being read, follow
         // its page when the pages moved, and stay otherwise: a new note has
         // its place still, and one already in the document is found again
-        // by its rectangle (see `markup::set_pinned`), which says so if the
-        // note has gone. If its page went, the note has nowhere to stand.
+        // by its rectangle and its words (see `markup::set_pinned`), which
+        // says so if the note has gone. If its page went, the note has nowhere to stand.
         let pages = self.document.pages();
         let follow = |page: usize| {
             match paged.moved() {

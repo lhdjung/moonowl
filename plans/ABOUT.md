@@ -129,7 +129,6 @@ editor can show the matching place in the PDF.
 - It does not open EPUB, Word or other formats, and it does not convert PDFs
   into them.
 - It does not sync between devices and has no mobile version.
-- It does not read aloud yet.
 
 ## Things to know before you try it
 
