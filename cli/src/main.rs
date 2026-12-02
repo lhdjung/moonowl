@@ -602,11 +602,7 @@ fn combine(out: &str, inputs: &[&str]) -> Result<String, Failure> {
     let mut sheets = Vec::new();
     for input in inputs {
         let pages = open(input)?.pages();
-        sheets.extend((1..=pages).map(|page| arrange::Sheet {
-            from: Some(input.to_string()),
-            page,
-            turn: 0,
-        }));
+        sheets.extend((1..=pages).map(|page| sheet(input, page)));
     }
     write_new(&sheets, out)
 }
@@ -614,15 +610,19 @@ fn combine(out: &str, inputs: &[&str]) -> Result<String, Failure> {
 /// The pages `wanted` names, of the file at `input`, written to `out`.
 fn pages_of(input: &str, wanted: &str, out: &str) -> Result<String, Failure> {
     let count = open(input)?.pages();
-    let sheets: Vec<arrange::Sheet> = page_list(wanted, count)?
-        .into_iter()
-        .map(|page| arrange::Sheet {
-            from: Some(input.to_string()),
-            page,
-            turn: 0,
-        })
+    let sheets: Vec<arrange::Sheet> = (page_list(wanted, count)?.into_iter())
+        .map(|page| sheet(input, page))
         .collect();
     write_new(&sheets, out)
+}
+
+/// Page `page` of `input`, as it is.
+fn sheet(input: &str, page: usize) -> arrange::Sheet {
+    arrange::Sheet {
+        from: Some(input.to_string()),
+        page,
+        turn: 0,
+    }
 }
 
 fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
@@ -690,13 +690,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
             if let Some((_, first, true)) = cuts.get(at + 1) {
                 pages.push(*first);
             }
-            let sheets = (pages.into_iter())
-                .map(|page| arrange::Sheet {
-                    from: Some(input.to_string()),
-                    page,
-                    turn: 0,
-                })
-                .collect();
+            let sheets = pages.into_iter().map(|page| sheet(input, page)).collect();
             let mut title = arrange::file_safe(&chapter.title);
             if title.is_empty() {
                 title = "Chapter".into();
