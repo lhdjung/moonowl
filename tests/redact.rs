@@ -69,7 +69,7 @@ fn a_redacted_word_is_gone_from_the_file_and_the_rest_stays() {
     let to = to.to_str().unwrap();
     let redacted =
         moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
-    assert_eq!(redacted, 1);
+    assert_eq!(redacted, (1, false));
 
     let bytes = every_byte(to);
     assert!(!holds(&bytes, "look"), "the word is nowhere in the file");
@@ -351,4 +351,37 @@ fn a_document_changed_on_disk_is_not_copied() {
         .expect_err("refused");
     assert!(refused.contains("changed on disk"), "{refused}");
     assert!(!to.exists());
+}
+
+/// Only words that are drawn, on the page, and wholly outside the areas
+/// are written back: not a scan's recognised text, which may be offset
+/// from the picture, not what the crop box hides, and not a word with a
+/// character of no size in an area.
+#[test]
+fn only_words_drawn_outside_the_areas_are_written_back() {
+    let dir = scratch("hidden");
+    let from = moonowl::fixture::hidden_text_pdf();
+    // Over the end of "ShownTiny", whose "Tiny" has no height.
+    let area = Rect {
+        left: 140.0,
+        top: 390.0,
+        width: 30.0,
+        height: 20.0,
+    };
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    let redacted =
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert_eq!(redacted, (1, true), "the text that was not drawn is said");
+    let page: String = render::open(to)
+        .expect("opens")
+        .text_of(0)
+        .chars
+        .iter()
+        .collect();
+    assert!(page.contains("Seen words here."), "{page:?}");
+    for gone in ["Hidden", "layer", "Cropped", "away", "Tiny"] {
+        assert!(!page.contains(gone), "{gone} is not written back: {page:?}");
+        assert!(!holds(&every_byte(to), &gone.to_lowercase()), "{gone}");
+    }
 }

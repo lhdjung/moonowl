@@ -36,14 +36,15 @@ const WIDGET: i32 = 20;
 /// `areas` blacked out: a page (one-based) and a box on it in the page's
 /// own points, from the top left of the page as it is drawn. `read` is the
 /// stamp of the file the areas were drawn on, and a file that has changed
-/// since is refused. Answers how many pages were redacted. `to` is never
-/// written over.
+/// since is refused. Answers how many pages were redacted, and whether
+/// text that was not drawn on them, such as a scan's recognised text, was
+/// left out. `to` is never written over.
 pub fn copy(
     from: &str,
     read: Option<crate::render::Stamp>,
     areas: &[(usize, Rect)],
     to: &str,
-) -> Result<usize, String> {
+) -> Result<(usize, bool), String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     // The areas are where the reader drew them on the pages as they were,
     // and lopdf reads the file again for what its redacted pages drew.
@@ -68,9 +69,12 @@ pub fn copy(
         .map_err(|e| format!("{name} could not be read: {e}"))?;
     drop(held);
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
+    let mut hidden = false;
     for &page in &pages {
         let _held = crate::pdfium::library_when_free();
-        kept.push((page - 1, black_out(&mut copy, page, &on(page))?));
+        let (words, left_out) = black_out(&mut copy, page, &on(page))?;
+        kept.push((page - 1, words));
+        hidden |= left_out;
     }
     // The words go back in through the writer "Recognise text…" uses,
     // which takes pdfium's lock itself.
@@ -101,18 +105,19 @@ pub fn copy(
     }
     check(&bytes, areas)?;
     crate::config::atomic_write_new(std::path::Path::new(to), &bytes)?;
-    Ok(pages.len())
+    Ok((pages.len(), hidden))
 }
 
 /// Page `page` (one-based) of `document` drawn as a picture with `areas`
 /// filled in black, in place of everything it drew, and without the
 /// annotations in the areas. Answers the page's words outside the areas,
-/// to be written back as text that is not drawn.
+/// to be written back as text that is not drawn, and whether text that
+/// was not drawn was left out.
 fn black_out(
     document: &mut pdfium_render::prelude::PdfDocument<'static>,
     page: usize,
     areas: &[Rect],
-) -> Result<Vec<Word>, String> {
+) -> Result<(Vec<Word>, bool), String> {
     let failed = |e: &dyn std::fmt::Display| format!("Page {page} could not be redacted: {e}");
     let page_ref = (document.pages().get(page as i32 - 1)).map_err(|e| failed(&e))?;
     let space = crate::markup::Space::of(&page_ref);
@@ -123,8 +128,7 @@ fn black_out(
     if across <= 0.0 || down <= 0.0 {
         return Err(failed(&"it has no size"));
     }
-    let text = crate::pdfium::read_text(&page_ref);
-    let words = words_outside(&text, areas, (across, down));
+    let words = words_outside(&characters(&page_ref), areas, (across, down));
 
     let bindings = page_ref.bindings();
     let handle = bindings.get_handle_from_page(&page_ref);
@@ -250,9 +254,82 @@ fn black_out(
     Ok(words)
 }
 
-/// The words of a page's text that are wholly outside `areas`, each with
-/// its box as fractions of the page, `size` being the page's as drawn.
-fn words_outside(text: &crate::render::PageText, areas: &[Rect], size: (f64, f64)) -> Vec<Word> {
+/// A character of a page's text, as redaction weighs it.
+struct Character {
+    value: char,
+    /// Its box on the page as drawn, which may have no size.
+    at: Rect,
+    /// Where it begins on the page as drawn, if pdfium says.
+    origin: Option<(f64, f64)>,
+    /// Whether it is drawn: not when it is, for example, a scan's
+    /// recognised text.
+    drawn: bool,
+}
+
+impl Character {
+    /// Whether it lies in `area`: its middle, or where it begins if it has
+    /// no size.
+    fn in_area(&self, area: &Rect) -> bool {
+        let inside = |(x, y): (f64, f64)| {
+            x > area.left
+                && x < area.left + area.width
+                && y > area.top
+                && y < area.top + area.height
+        };
+        match self.sized() {
+            true => inside((
+                self.at.left + self.at.width / 2.0,
+                self.at.top + self.at.height / 2.0,
+            )),
+            false => self.origin.is_none_or(inside),
+        }
+    }
+
+    fn sized(&self) -> bool {
+        self.at.width > 0.0 && self.at.height > 0.0
+    }
+}
+
+/// The characters of `page`'s text. The same as `pdfium::read_text`, with
+/// where each begins and whether it is drawn.
+fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
+    use pdfium_render::prelude::PdfPageTextRenderMode::{Invisible, InvisibleClipping};
+    let space = crate::markup::Space::of(page);
+    let Ok(text) = page.text() else {
+        return Vec::new();
+    };
+    let none = Rect {
+        left: 0.0,
+        top: 0.0,
+        width: 0.0,
+        height: 0.0,
+    };
+    (text.chars().iter())
+        .filter_map(|character| {
+            let value = character.unicode_char()?;
+            let at = (character.loose_bounds()).map_or(none, |rect| space.down(&rect));
+            let origin = (character.origin().ok())
+                .map(|(x, y)| space.point_down(x.value as f64, y.value as f64));
+            let drawn = !matches!(
+                character.render_mode(),
+                Ok(Invisible | InvisibleClipping) | Err(_)
+            );
+            Some(Character {
+                value,
+                at,
+                origin,
+                drawn,
+            })
+        })
+        .collect()
+}
+
+/// The words of a page's text that are drawn and wholly outside `areas`
+/// on the page, each with its box as fractions of the page, `size` being
+/// the page's as drawn. Answers too whether a word was left out because it
+/// was not drawn: text that is not drawn, such as a scan's recognised
+/// text, may be offset from the picture and say what an area covers.
+fn words_outside(text: &[Character], areas: &[Rect], size: (f64, f64)) -> (Vec<Word>, bool) {
     let meets = |glyph: &Rect| {
         areas.iter().any(|area| {
             glyph.left < area.left + area.width
@@ -261,7 +338,15 @@ fn words_outside(text: &crate::render::PageText, areas: &[Rect], size: (f64, f64
                 && glyph.top + glyph.height > area.top
         })
     };
+    // What the crop box hides is not in the picture of the page.
+    let on_page = |glyph: &Rect| {
+        glyph.left >= 0.0
+            && glyph.top >= 0.0
+            && glyph.left + glyph.width <= size.0
+            && glyph.top + glyph.height <= size.1
+    };
     let mut words = Vec::new();
+    let mut hidden = false;
     let mut word = String::new();
     let mut bounds: Option<Rect> = None;
     let mut covered = false;
@@ -283,14 +368,16 @@ fn words_outside(text: &crate::render::PageText, areas: &[Rect], size: (f64, f64
         *bounds = None;
         *covered = false;
     };
-    for (at, &character) in text.chars.iter().enumerate() {
-        if crate::select::blank(character) {
+    for character in text {
+        if crate::select::blank(character.value) {
             end(&mut word, &mut bounds, &mut covered);
             continue;
         }
-        let glyph = text.glyph(at);
-        if glyph.width > 0.0 && glyph.height > 0.0 {
-            covered |= meets(&glyph);
+        let glyph = character.at;
+        hidden |= !character.drawn;
+        covered |= !character.drawn;
+        if character.sized() {
+            covered |= meets(&glyph) || !on_page(&glyph);
             bounds = Some(match bounds {
                 None => glyph,
                 Some(was) => {
@@ -303,11 +390,24 @@ fn words_outside(text: &crate::render::PageText, areas: &[Rect], size: (f64, f64
                     }
                 }
             });
+        } else {
+            // A character with no size is placed by where it begins.
+            covered |= match character.origin {
+                Some((x, y)) => {
+                    !on_page(&Rect {
+                        left: x,
+                        top: y,
+                        width: 0.0,
+                        height: 0.0,
+                    }) || areas.iter().any(|area| character.in_area(area))
+                }
+                None => true,
+            };
         }
-        word.push(character);
+        word.push(character.value);
     }
     end(&mut word, &mut bounds, &mut covered);
-    words
+    (words, hidden)
 }
 
 /// The copy read back: no character of any page lies in an area. The words
@@ -324,19 +424,8 @@ fn check(bytes: &[u8], areas: &[(usize, Rect)]) -> Result<(), String> {
             .pages()
             .get(*page as i32 - 1)
             .map_err(|_| failed())?;
-        let text = crate::pdfium::read_text(&page);
-        let inside = (0..text.chars.len()).map(|at| text.glyph(at)).any(|glyph| {
-            let (x, y) = (
-                glyph.left + glyph.width / 2.0,
-                glyph.top + glyph.height / 2.0,
-            );
-            glyph.width > 0.0
-                && x > area.left
-                && x < area.left + area.width
-                && y > area.top
-                && y < area.top + area.height
-        });
-        if inside {
+        let mut characters = characters(&page).into_iter();
+        if characters.any(|c| !crate::select::blank(c.value) && c.in_area(area)) {
             return Err(failed().into());
         }
     }

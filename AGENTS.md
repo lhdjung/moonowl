@@ -556,7 +556,11 @@ is under way. Each page with
 an area is drawn by pdfium at 300 dpi without its annotations, the areas
 are filled black in the picture, and the picture replaces every object the
 page drew. The page's own words wholly outside the areas go back in as
-text that is not drawn, through `ocr::put_words`. Annotations in an area
+text that is not drawn, through `ocr::put_words`; a character with no
+size counts by where it begins. Words the crop box hides do not, and
+neither does text that was not drawn, such as a scan's recognised text,
+which may be offset from the picture: the notice then says "Recognise
+text…" can find it again. Annotations in an area
 are taken out, and a form field in one refuses the copy. lopdf then
 gives every page of the copy only the resources its content uses, and
 the page tree none to hand down, since a dictionary shared with a

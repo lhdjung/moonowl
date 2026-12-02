@@ -610,7 +610,7 @@ impl Viewer {
                 move || crate::redact::copy(&from, read, &areas, &to)
             },
             move |viewer, written| match written {
-                Ok(pages) => {
+                Ok((pages, hidden)) => {
                     if viewer
                         .drawing
                         .as_ref()
@@ -623,10 +623,12 @@ impl Viewer {
                         1 => "1 page".to_string(),
                         pages => format!("{pages} pages"),
                     };
-                    viewer.offer_open(
-                        format!("Saved a copy with {pages} redacted as {name}."),
-                        to.clone(),
-                    );
+                    let mut said = format!("Saved a copy with {pages} redacted as {name}.");
+                    if hidden {
+                        said += " The recognised text of its scanned pages was left out, \
+                                  and “Recognise text…” can find it again.";
+                    }
+                    viewer.offer_open(said, to.clone());
                 }
                 Err(said) => viewer.notice = said,
             },
