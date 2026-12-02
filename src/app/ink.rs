@@ -712,11 +712,15 @@ impl Viewer {
     }
 
     /// Take back the last stroke of a drawing not yet written. `false` when
-    /// there is none, which lets Undo go on to the last write.
+    /// there is none, which lets Undo go on to the last write. A stroke
+    /// taken back while it is being drawn ends there, and the pointer draws
+    /// nothing more until it is pressed again.
     pub fn undo_stroke(&mut self) -> bool {
-        (self.drawing.as_mut())
-            .and_then(|drawing| drawing.strokes.pop())
-            .is_some()
+        let Some(drawing) = self.drawing.as_mut() else {
+            return false;
+        };
+        drawing.running = false;
+        drawing.strokes.pop().is_some()
     }
 
     /// Draw the next strokes with the pen or the highlighter. Remembered for

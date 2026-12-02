@@ -288,6 +288,35 @@ fn the_pen_draws_and_done_writes_the_drawing() {
     assert!(render::open(&path).expect("reopens").markup().is_empty());
 }
 
+/// Undo while a stroke is being drawn takes that stroke back, and the rest
+/// of the drag draws nothing, rather than carrying on the stroke before it.
+#[test]
+fn undo_during_a_stroke_ends_it() {
+    let path = readable("undo-running");
+    let mut reader = open(&path);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.2, 0.3), (0.6, 0.4));
+    let before = reader.attribute_all(".ink polyline", "points");
+    assert_eq!(before.len(), 1);
+
+    let (from, to) = (
+        reader.point_on(1, (0.2, 0.6)),
+        reader.point_on(1, (0.6, 0.7)),
+    );
+    reader.harness.mouse_down_at(from.0, from.1);
+    reader.carry(from.0 + 5.0, from.1 + 5.0);
+    reader.press_chord("mod+z");
+    reader.carry(to.0, to.1);
+    reader.harness.mouse_up_at(to.0, to.1);
+    reader.settle();
+    assert_eq!(
+        reader.attribute_all(".ink polyline", "points"),
+        before,
+        "the first stroke is as it was"
+    );
+}
+
 /// Escape puts the pen away too, and writes what was drawn; a pen put away
 /// with nothing drawn writes nothing.
 #[test]
