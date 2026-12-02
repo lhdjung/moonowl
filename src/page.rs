@@ -552,6 +552,9 @@ struct Software {
     links: Vec<[f32; 4]>,
     /// What is painted through the selection ramp on top of it.
     selected: Vec<([f32; 4], crate::recolor::End, crate::recolor::End)>,
+    /// The copy the selection is painted into, kept so that the next change
+    /// of the selection paints into it again rather than into a new one.
+    painted: Option<Arc<crate::render::Pixels>>,
 }
 
 impl PageWidget {
@@ -1115,6 +1118,7 @@ impl PageWidget {
             plain: pixels,
             links: self.link_areas(&theme, part),
             selected: Vec::new(),
+            painted: None,
         });
         self.part = part;
         let selection = self.runs(&theme, part);
@@ -1148,6 +1152,10 @@ impl PageWidget {
                 colour_is_ink: false,
             })
             .collect();
+        // The image on screen lets go of the copy first, so that it can be
+        // painted into again if nothing else holds it.
+        page.image.data = Blob::new(page.plain.clone());
+        let painted = page.painted.take().and_then(Arc::into_inner);
         // Nothing selected is the page as it was drawn, which is the buffer
         // already in hand — no copy at all rather than a second identical page.
         // See [`Software::plain`].
@@ -1155,10 +1163,13 @@ impl PageWidget {
             Blob::new(page.plain.clone())
         } else {
             // Not a `Vec`: see `Pixels`.
-            let mut pixels = crate::render::Pixels::zeroed(page.plain.len());
+            let mut pixels =
+                painted.unwrap_or_else(|| crate::render::Pixels::zeroed(page.plain.len()));
             pixels.copy_from_slice(&page.plain);
             crate::recolor::duotone_cpu(&mut pixels, width, height, &regions);
-            Blob::new(Arc::new(pixels))
+            let pixels = Arc::new(pixels);
+            page.painted = Some(pixels.clone());
+            Blob::new(pixels)
         };
         page.image = ImageData {
             data,
