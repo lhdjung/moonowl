@@ -54,6 +54,12 @@ fn notes_are_listed_and_taken_out() {
         .success());
     let none = String::from_utf8(run(&["annotations", "list", &bare]).stdout).unwrap();
     assert!(none.ends_with("has no highlights or notes.\n"), "{none}");
+    // Nothing to remove is not a failure, and no copy is saved.
+    let again = dir.join("again.pdf").to_string_lossy().into_owned();
+    let nothing = run(&["annotations", "remove", &bare, &again]);
+    assert!(nothing.status.success(), "{nothing:?}");
+    assert!(String::from_utf8_lossy(&nothing.stdout).contains("nothing to remove"));
+    assert!(!std::path::Path::new(&again).exists());
     // Nothing is written over.
     assert!(!run(&["annotations", "remove", &notes, &out])
         .status

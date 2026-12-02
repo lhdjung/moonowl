@@ -60,12 +60,13 @@ Usage:
   moonowl skill                            Instructions for AI agents such as
                                            Claude Code, as a SKILL.md file.
 
+Options for every command:
+  --                                       Every word after it is a name, even
+                                           one that begins with -.
 Options for every command but ocr:
   --json                                   Print one JSON object, also when the
                                            command fails. With --help, the usage
                                            is {\"usage\": ...}.
-  --                                       Every word after it is a name, even
-                                           one that begins with -.
 Options for text, search, info, render and annotations list:
   --password-env NAME                      Open a locked document with the
                                            password in the environment variable
@@ -76,7 +77,8 @@ No command writes over an existing file.
 
 Exit codes:
   0  The command did what it was asked. A search that finds nothing has
-     still done that.
+     still done that, and so has annotations remove on a document with
+     nothing to remove, which saves no copy.
   1  The command failed, for example on a damaged file or on a page the
      document does not have.
   2  The command was not given in a form this tool reads, for example with
@@ -817,9 +819,9 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
     // code and words, as in every other command.
     open(input)?.release();
     match markup::copy_without(input, out, leaving, true, None).map_err(written)? {
-        0 => Err(
-            format!("{input} has nothing of that kind to take out, so no copy was saved.").into(),
-        ),
+        0 => Ok(format!(
+            "{input} has nothing to remove, so no copy was saved."
+        )),
         count => Ok(format!(
             "Saved a copy without {count} annotation{} as {out}.",
             plural(count)
