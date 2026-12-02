@@ -190,7 +190,7 @@ icons/            generated from the two SVGs by scripts/icons.sh; never edited
 tests/            `cargo test`; one test file per thing the reader does
 examples/         `fixture.rs` from the command line — packaging's smoke document
 plans/            the tour (ARCHITECTURE.md), the overview for readers
-                  (ABOUT.md), the assessments, reviews, todo, and the
+                  (ABOUT.md), the assessments, reviews, and the
                   roadmap of features not yet built
   dormant/        what is finished: the port's PROGRESS.md and Phase 0
                   spikes, the audit
