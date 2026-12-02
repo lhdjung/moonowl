@@ -654,6 +654,43 @@ fn a_refused_comment_returns_to_its_mark_where_it_moved() {
     assert_eq!(noted, [(0, ""), (1, "Worth a second look")]);
 }
 
+/// **A comment opened again during its own write, and left as it was,
+/// keeps the words written.** Its field opened with the words from before
+/// that write, and is not written back over the words that landed.
+#[test]
+fn a_comment_reopened_during_its_write_keeps_the_edit() {
+    let path = readable("comment-reopened");
+    // With the page fitted, the comment has a card beside it.
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            settings: vec![("fit_mode".into(), "page".into())],
+            ..Options::default()
+        },
+    );
+    reader.sweep_page(1, (0.10, LINE), (0.30, LINE));
+    reader.click(".markup-swatch");
+    reader.settle();
+    reader.click_on_page(1, (0.20, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("First");
+    reader.press_chord("mod+enter");
+    reader.settle();
+    reader.click(".note-card-edit");
+    reader.type_text(" and second");
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+enter");
+        reader.click(".note-card-edit");
+        assert_eq!(reader.field(".note-card-field"), "First");
+    });
+    assert_eq!(reader.field(".note-card-field"), "First and second");
+    reader.press_chord("mod+enter");
+    reader.settle();
+    let marks = render::open(&path).expect("reopens").markup();
+    let noted: Vec<_> = marks.iter().map(|mark| mark.note.as_str()).collect();
+    assert_eq!(noted, ["First and second"], "{}", reader.state().notice);
+}
+
 /// **A comment goes onto the mark it was typed on**, while a mark before it
 /// on the page is being made again as another kind of mark. The restyled
 /// mark goes to the end of the page's list, so the mark the comment was

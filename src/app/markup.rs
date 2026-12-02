@@ -946,7 +946,8 @@ impl Viewer {
         note: String,
         typed: Option<(usize, Rect, MarkKey, String)>,
     ) {
-        if self.note_of(page, index) == note || self.busy() {
+        let was = self.note_of(page, index);
+        if was == note || self.busy() {
             return;
         }
         self.mark_open = None;
@@ -967,6 +968,18 @@ impl Viewer {
             },
             move |viewer, written| {
                 let Err(refused) = written else {
+                    // A comment opened on this mark during this write read
+                    // the words it had before. If its field still holds
+                    // them untouched, it holds the words just written, so
+                    // that a press elsewhere does not write the old words
+                    // back.
+                    if let Some(open) = viewer.mark_open.clone() {
+                        let ours = (open.0, open.1, MarkKey::InFile(page, index), String::new());
+                        let ours = viewer.mark_again(ours, seen.clone()).map(|ours| ours.2);
+                        if ours == Some(open.2) && viewer.commenting.as_ref() == Some(&was) {
+                            viewer.commenting = Some(words.clone());
+                        }
+                    }
                     if replies.load(Ordering::Relaxed) > 0 {
                         viewer.say_also_removed("Replies also removed.");
                     }
