@@ -374,6 +374,36 @@ fn a_letter_no_font_has_leaves_out_only_its_word() {
     assert!(bytes.windows(7).any(|w| w == b"/ObjStm"));
 }
 
+/// **A copy with recognised words drops Adobe's usage rights**, since it is
+/// written whole and their signature would not hold in it.
+#[test]
+fn a_recognised_copy_drops_usage_rights() {
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-rights", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = moonowl::fixture::usage_rights_pdf();
+    let copy = dir.join("recognised.pdf").to_string_lossy().into_owned();
+    let word = ocr::Word {
+        text: "Moonowl".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.8,
+            width: 0.2,
+            height: 0.03,
+        },
+    };
+    ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(0, vec![word])],
+        &copy,
+        false,
+    )
+    .expect("written");
+    let bytes = std::fs::read(&copy).unwrap();
+    assert!(!bytes.windows(4).any(|window| window == b"/UR3"));
+    assert!(text(&*render::open(&copy).unwrap(), 0).contains("Moonowl"));
+}
+
 /// **pdfium draws the page for recognising straight into grey**, a quarter
 /// the size of the colour page, and it is the grey of the colour page. The
 /// width is not a multiple of four, so pdfium pads its rows.

@@ -1691,12 +1691,17 @@ fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option
 /// refers to dropped, streams compressed, and the other objects packed into
 /// compressed object streams. pdfium leaves a removed page's objects in the
 /// file and writes every object on its own, so a document it has saved
-/// comes out smaller every time.
+/// comes out smaller every time. The document is written whole, so Adobe's
+/// usage rights no longer hold in it and are taken out, or Adobe Reader
+/// would say it was changed.
 /// When the app is ending, the other process is stopped and the document
 /// is answered as it was.
 pub fn compact(bytes: Vec<u8>) -> Vec<u8> {
-    rework_until(bytes, &Work::default(), true)
-        .map_or_else(|refused| refused.bytes, |(bytes, _)| bytes)
+    let work = Work {
+        unrights: crate::markup::usage_rights(&bytes),
+        ..Default::default()
+    };
+    rework_until(bytes, &work, true).map_or_else(|refused| refused.bytes, |(bytes, _)| bytes)
 }
 
 /// The document in `bytes`, changed by `work` and then compacted. A

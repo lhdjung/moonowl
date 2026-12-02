@@ -607,7 +607,8 @@ the engine on up to four threads at once (`ocr::engines`), each Tesseract
 limited to one thread of its own. On 40 scanned pages that took Tesseract
 from 13 seconds to 4, and Vision, which shares the Neural Engine, from 7
 to 5.4. The copy is then written on another thread, from the file only if it has not changed on disk
-since. The engine is Vision on macOS (through `objc2`, with no
+since, and compacted, which takes Adobe's usage rights out of it, as out
+of every copy written whole. The engine is Vision on macOS (through `objc2`, with no
 crate of its own) and the `tesseract` command elsewhere; a box is the
 word's width and its line's height on both. CI installs Tesseract on Linux and sets
 `MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
