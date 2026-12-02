@@ -500,6 +500,22 @@ fn render_thread(index: usize, middle: Arc<AtomicUsize>, detail: bool, job: Job)
     ready.notify_one();
 }
 
+/// Drops a page's pixels on a thread of their own. Giving 50MB of drawn
+/// pixels back to the system takes about 2ms on an M3 Mac, and up to 6ms,
+/// which is a third of a frame on the thread that paints.
+fn let_go(rendered: Rendered) {
+    static BIN: OnceLock<std::sync::mpsc::Sender<Rendered>> = OnceLock::new();
+    let bin = BIN.get_or_init(|| {
+        let (sender, dropped) = channel::<Rendered>();
+        std::thread::Builder::new()
+            .name("let go".into())
+            .spawn(move || dropped.into_iter().for_each(drop))
+            .expect("a thread to let pixels go on");
+        sender
+    });
+    let _ = bin.send(rendered);
+}
+
 /// A page drawn for a renderer with no GPU behind it.
 ///
 /// Two things want this. The harness builds its scene for `vello_cpu`, where
@@ -1317,6 +1333,7 @@ impl PageWidget {
                 }
             }
         }
+        let_go(rendered);
         self.drawn_from = Some(document);
         self.drawn_links = self.link_areas(&theme, drawn_part);
         self.part = drawn_part;
