@@ -861,7 +861,7 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
 fn ocr_command(args: &[&str]) -> Result<String, Failure> {
     // One of several files, recognised by a copy of this program that
     // `recognise_all` started.
-    if let [ALONE, input, out] = args {
+    if let [ALONE, "--", input, out] = args {
         return recognise(input, out, true);
     }
     let (mut inputs, mut to, mut into, mut skip) = (Vec::new(), None, None, false);
@@ -1098,7 +1098,8 @@ fn recognise_all(jobs: &[(String, String)]) -> Result<String, Failure> {
                     // use the cores between them, so each Tesseract it
                     // starts uses one thread.
                     let ran = std::process::Command::new(&program)
-                        .args(["ocr", ALONE, input, out])
+                        // After `--`, a file named `-h` is not a question.
+                        .args(["ocr", ALONE, "--", input, out])
                         .env("OMP_THREAD_LIMIT", "1")
                         .output();
                     match ran {

@@ -249,3 +249,26 @@ fn a_link_at_the_copys_name_is_a_copy_there() {
     assert!(String::from_utf8_lossy(&ran.stdout).contains("Skipped 1 file"));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A file named like an option is recognised among several**, by the
+/// copy of this program that reads it, and not taken for a question.
+#[test]
+fn a_file_named_like_help_is_recognised() {
+    if !engine() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-ocr-{}-dash", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in ["-h", "a.pdf"] {
+        std::fs::copy(moonowl_core::fixture::scanned_pdf(), dir.join(name)).unwrap();
+    }
+    let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(["ocr", "--", "-h", "a.pdf"])
+        .current_dir(&dir)
+        .output()
+        .unwrap();
+    assert!(ran.status.success(), "{ran:?}");
+    assert!(dir.join("-h-searchable.pdf").exists(), "{ran:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
