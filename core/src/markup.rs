@@ -749,17 +749,26 @@ fn ink_last(
         bindings.FPDFAnnot_SetBorder(annotation, 0.0, 0.0, width);
         let mut drawn = true;
         for stroke in strokes {
-            let Some(first) = stroke.first() else {
+            let Some(&first) = stroke.first() else {
                 continue;
+            };
+            // A path of one point draws nothing, so a dot is given a second
+            // point a hair away, which the round ends make into a dot. The
+            // list has it too, for readers that draw from the list.
+            let dot = [
+                first,
+                FS_POINTF {
+                    x: first.x + 0.01,
+                    ..first
+                },
+            ];
+            let stroke = match stroke.len() {
+                1 => &dot[..],
+                _ => &stroke[..],
             };
             let path = bindings.FPDFPageObj_CreateNewPath(first.x, first.y);
             for point in &stroke[1..] {
                 bindings.FPDFPath_LineTo(path, point.x, point.y);
-            }
-            // A path of one point draws nothing, so a dot is given a second
-            // point a hair away, which the round ends make into a dot.
-            if stroke.len() == 1 {
-                bindings.FPDFPath_LineTo(path, first.x + 0.01, first.y);
             }
             bindings.FPDFPageObj_SetStrokeColor(path, red.into(), green.into(), blue.into(), 255);
             bindings.FPDFPageObj_SetStrokeWidth(path, width);
@@ -1411,7 +1420,11 @@ fn remake_on(
         let kept: Vec<(&str, String)> = (keys.iter())
             .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
             .collect();
-        let strokes = ink_list(&page, index);
+        // A drawing is made again from its strokes.
+        let strokes = match (page.annotations().get(index).ok()).and_then(|old| style_of(&old)) {
+            Some(Style::Ink) => ink_list(&page, index),
+            _ => Vec::new(),
+        };
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
         let old = annotations.get(index).map_err(|_| gone())?;

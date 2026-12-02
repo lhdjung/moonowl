@@ -57,6 +57,11 @@ fn a_drawing_is_ink_that_reads_back_as_a_mark() {
         })
     };
     assert!(covers(width * 0.8, line + 60.0), "the dot is a mark");
+    assert_eq!(
+        appearance(&path).2,
+        [24, 4],
+        "and is listed as two points, so that a reader drawing from the list draws it"
+    );
     assert!(covers(width * 0.3, line), "so is the zigzag");
     assert!(
         !covers(width * 0.5, line + 30.0),
@@ -97,9 +102,10 @@ fn a_drawing_is_ink_that_reads_back_as_a_mark() {
     assert!(render::open(&path).expect("reopens").markup().is_empty());
 }
 
-/// The first drawing's normal appearance, as the file has it: its content,
-/// and whether its resources multiply it into the page.
-fn appearance(path: &str) -> (String, bool) {
+/// The first drawing as the file has it: its normal appearance's content,
+/// whether its resources multiply it into the page, and how many numbers
+/// each stroke has in its `/InkList`.
+fn appearance(path: &str) -> (String, bool, Vec<usize>) {
     use lopdf::Object;
     let file = lopdf::Document::load(path).expect("lopdf reads it");
     let page = *file.get_pages().get(&1).expect("a first page");
@@ -109,6 +115,13 @@ fn appearance(path: &str) -> (String, bool) {
         .map(|at| file.dereference(at).unwrap().1.as_dict().unwrap())
         .find(|mark| mark.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Ink"))
         .expect("an /Ink on the page");
+    let listed = (ink
+        .get(b"InkList")
+        .and_then(Object::as_array)
+        .expect("strokes")
+        .iter())
+    .map(|stroke| stroke.as_array().map_or(0, Vec::len))
+    .collect();
     let normal = ink.get(b"AP").expect("the drawing has an appearance");
     let normal = file.dereference(normal).unwrap().1.as_dict().unwrap();
     let stream = file.dereference(normal.get(b"N").unwrap()).unwrap().1;
@@ -131,7 +144,11 @@ fn appearance(path: &str) -> (String, bool) {
                 })
             })
         });
-    (String::from_utf8_lossy(&content).into_owned(), multiplies)
+    (
+        String::from_utf8_lossy(&content).into_owned(),
+        multiplies,
+        listed,
+    )
 }
 
 /// The highlighter is multiplied into the page, so the type under it stays
@@ -157,7 +174,7 @@ fn the_highlighter_leaves_the_type_under_it_dark() {
         "",
     )
     .expect("drawn");
-    let (content, multiplies) = appearance(&path);
+    let (content, multiplies, _) = appearance(&path);
     assert!(
         content.contains("1 J") && content.contains("1 j"),
         "the strokes have round ends and corners: {content}"
