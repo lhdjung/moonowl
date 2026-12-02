@@ -782,7 +782,11 @@ impl Viewer {
                         }),
                     ) = (&pinning, &mut viewer.pinning)
                     {
-                        if page == on && note.rect == owed.rect && note.text == owed.text {
+                        if page == on
+                            && note.index == owed.index
+                            && note.rect == owed.rect
+                            && note.text == owed.text
+                        {
                             owed.text = words.clone();
                             if viewer.commenting.as_ref() == Some(&note.text) {
                                 viewer.commenting = Some(words.clone());
