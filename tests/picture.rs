@@ -49,6 +49,18 @@ fn dark_at(page: &(Vec<u8>, usize), x: f64, y: f64) -> bool {
     page.0[at..at + 3].iter().all(|&channel| channel < 60)
 }
 
+/// How many dark pixels there are in an area of the page, in points.
+fn dark_in(
+    page: &(Vec<u8>, usize),
+    across: std::ops::Range<u32>,
+    down: std::ops::Range<u32>,
+) -> usize {
+    across
+        .flat_map(|x| down.clone().map(move |y| (x, y)))
+        .filter(|&(x, y)| dark_at(page, x.into(), y.into()))
+        .count()
+}
+
 #[test]
 fn a_picture_goes_on_the_page_at_its_own_size_with_its_description() {
     for format in [image::ImageFormat::Png, image::ImageFormat::Jpeg] {
@@ -91,19 +103,25 @@ fn a_picture_goes_on_the_page_at_its_own_size_with_its_description() {
 }
 
 /// A picture larger than the room it is given is made smaller, keeping its
-/// shape, and a signature's is multiplied into the page.
+/// shape, and a signature's is multiplied into the page: the text under
+/// its white paper shows.
 #[test]
 fn a_large_picture_fits_and_a_signature_multiplies() {
     let (pdf, file) = document_and_picture("fits", image::ImageFormat::Png);
-    sign::place_picture(&pdf, 1, (72.0, 400.0), (60.0, 60.0), 0, &file, "", true).expect("placed");
+    // The text under the left of the picture, beside its black block.
+    let text = |page: &_| dark_in(page, 60..78, 60..90);
+    let before = text(&drawn(&pdf));
+    assert!(before > 0, "the fixture has text there");
+    sign::place_picture(&pdf, 1, (60.0, 60.0), (60.0, 60.0), 0, &file, "", true).expect("placed");
     let placed = render::open(&pdf).expect("reopens").signatures();
     let at = placed[0].at;
     assert!(
         (at.width - 60.0).abs() < 1.0 && (at.height - 30.0).abs() < 1.0,
         "{at:?}"
     );
-    let bytes = std::fs::read(&pdf).expect("the file");
-    assert!(String::from_utf8_lossy(&bytes).contains("/Multiply"));
+    let page = drawn(&pdf);
+    assert_eq!(text(&page), before);
+    assert!(dark_at(&page, 90.0, 75.0), "the block is drawn");
 }
 
 /// "Add a picture here…" asks for the picture, then for its description,
@@ -271,12 +289,7 @@ fn the_page_shows_through_a_transparent_picture() {
     .save(&file)
     .expect("a picture");
     // The dark pixels of the text left of where the block goes.
-    let text = |page: &(Vec<u8>, usize)| {
-        (60..105)
-            .flat_map(|x| (60..135).map(move |y| (x, y)))
-            .filter(|&(x, y)| dark_at(page, x as f64, y as f64))
-            .count()
-    };
+    let text = |page: &_| dark_in(page, 60..105, 60..135);
     let before = text(&drawn(&pdf));
     assert!(before > 0, "the fixture has text there");
     sign::place_picture(
