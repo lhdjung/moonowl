@@ -149,3 +149,21 @@ fn say_is_given_no_commands_of_the_document() {
         "Quiet [ [volm 0]] now, [ [ [slnc 60000]]]. See [3]."
     );
 }
+
+#[test]
+fn a_stopped_reading_does_not_move_the_next_one_on() {
+    let mut reader = reader();
+    reader.right_click_on_page(1, (0.5, 0.05));
+    reader.click(".menu.context [data-item='read-aloud']");
+    reader.press("Escape");
+    reader.right_click_on_page(1, (0.5, 0.05));
+    reader.click(".menu.context [data-item='read-aloud']");
+    assert_eq!(reader.spoken().len(), 2);
+    // The first voice, stopped, answers late.
+    reader.voice_answers(0, true);
+    assert_eq!(
+        reader.spoken().len(),
+        2,
+        "the second reading stays where it is"
+    );
+}

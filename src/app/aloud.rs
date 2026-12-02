@@ -75,7 +75,10 @@ impl Viewer {
                 continue;
             };
             let words = crate::select::quote_on_one_line(&text, from, to);
-            let token = self.aloud.map_or(1, |aloud| aloud.token + 1);
+            // A token is never given twice, so that a voice still answering
+            // for a reading that was stopped is not taken for this one.
+            static TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+            let token = TOKENS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if let Err(said) = self.voice.say(Some(words), token) {
                 self.aloud = None;
                 self.notice = said;
