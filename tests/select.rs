@@ -152,6 +152,24 @@ fn copying_puts_the_words_on_the_clipboard() {
     assert_eq!(reader.state().notice, "Copied.");
 }
 
+/// **What was copied is kept in the order it was copied**, whether a text
+/// field copied it or the reader did, so the last copy is the newest.
+#[test]
+fn copies_from_a_field_and_the_page_are_kept_in_order() {
+    let mut reader = prose();
+    reader.press_chord("mod+f");
+    reader.type_text("needle");
+    reader.press_chord("mod+a");
+    reader.press_chord("mod+c");
+    reader.press("Escape");
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.press_chord("mod+c");
+    assert_eq!(
+        reader.copied(),
+        vec!["needle", "A needle in the first page."]
+    );
+}
+
 #[test]
 fn copying_nothing_says_so_and_copies_nothing() {
     let mut reader = prose();

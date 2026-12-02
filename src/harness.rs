@@ -337,12 +337,12 @@ pub struct Reader {
     /// leaves full screen" are tests rather than things somebody checked once
     /// by hand in a running app.
     asks: Rc<RefCell<Vec<crate::app::Ask>>>,
-    /// Everything this reader has copied, in order. See [`crate::app::Clip`]:
-    /// the real one is the machine's clipboard, and a suite that took it would
-    /// empty the clipboard of whoever is running `cargo test`.
-    copied: Rc<RefCell<Vec<String>>>,
-    /// What a text field copied through the shell. See [`FieldClipboard`].
-    field_copied: Arc<std::sync::Mutex<Vec<String>>>,
+    /// Everything this reader has copied, in order: what the app copied
+    /// (see [`crate::app::Clip`]: the real one is the machine's clipboard,
+    /// and a suite that took it would empty the clipboard of whoever is
+    /// running `cargo test`), and what a text field copied through the
+    /// shell (see [`FieldClipboard`]).
+    copied: Arc<std::sync::Mutex<Vec<String>>>,
     /// Every document this reader handed over to print. See
     /// [`crate::app::Printer`].
     printed: Rc<RefCell<Vec<String>>>,
@@ -728,13 +728,10 @@ impl Reader {
         self.printed.borrow().clone()
     }
 
-    /// Everything this reader has copied: what the app copied, in order —
-    /// see [`crate::app::Clip`] — and then what a text field copied itself.
-    /// Nothing reaches the machine's own clipboard.
+    /// Everything this reader has copied, in order, whether the app copied
+    /// it or a text field did. Nothing reaches the machine's own clipboard.
     pub fn copied(&self) -> Vec<String> {
-        let mut copied = self.copied.borrow().clone();
-        copied.extend(self.field_copied.lock().unwrap().iter().cloned());
-        copied
+        self.copied.lock().unwrap().clone()
     }
 
     /// Whether the pointer is on the screen: whether the root is not wearing
@@ -844,7 +841,7 @@ impl Reader {
         let asked = asks.clone();
         // …and what it copied, for the same reason and with more at stake: a
         // clipboard is somebody's and taking it is worse than adding a window.
-        let copied: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let copied: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let copying = copied.clone();
         // …and what it handed to a program that prints, for the same reason
         // one step further again: a clipboard takes something away, a picker
@@ -892,7 +889,7 @@ impl Reader {
             // the tests.
             provide_context(crate::app::Pointer::new(|_| {}));
             provide_context(crate::app::Clip::new(move |text| {
-                copying.borrow_mut().push(text.to_string());
+                copying.lock().unwrap().push(text.to_string());
                 true
             }));
             provide_context(crate::app::Printer::new(move |path| {
@@ -941,11 +938,10 @@ impl Reader {
 
         // `Harness::from_vdom`, taken apart for the one field it does not
         // offer: the fonts.
-        let field_copied = Arc::new(std::sync::Mutex::new(Vec::new()));
         let mut doc = DioxusDocument::new(
             vdom,
             DocumentConfig {
-                shell_provider: Some(Arc::new(FieldClipboard(field_copied.clone())) as _),
+                shell_provider: Some(Arc::new(FieldClipboard(copied.clone())) as _),
                 viewport: Some(Viewport::new(
                     options.width,
                     options.height,
@@ -976,7 +972,6 @@ impl Reader {
             post,
             asks,
             copied,
-            field_copied,
             printed,
             dialogs,
             spoken,
