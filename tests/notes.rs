@@ -514,6 +514,46 @@ fn a_note_reopened_during_its_write_and_left_keeps_the_edit() {
     assert_eq!(said, ["Kept. First."], "{}", reader.state().notice);
 }
 
+/// **Words refused while another card is open are said**, since the field
+/// they were typed in has gone and the other card keeps its place.
+#[test]
+fn a_note_refused_with_another_card_open_says_its_words() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-unsaid", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    std::fs::copy(fixture::notes_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = fit_page(&path);
+    // Another program writes the file before the watch has said so, and
+    // a new note is begun while the write is under way.
+    let refused = |reader: &mut Reader, typed: &str| {
+        reader.type_text(typed);
+        moonowl::markup::add_pinned(&path, 1, (400.0, 100.0), "Theirs.", "").unwrap();
+        reader.while_writing(|reader| {
+            reader.press_chord("mod+enter");
+            reader.right_click_on_page(1, (0.2, 0.8));
+            reader.click("[data-item=add-note]");
+        });
+        let notice = reader.state().notice;
+        assert!(notice.contains("changed on disk"), "{notice}");
+        assert!(
+            notice.contains("Your words were not written: “")
+                && notice.contains(&format!("{typed}”")),
+            "{notice}"
+        );
+        reader.press("Escape");
+        reader.document_changed(&path);
+    };
+    // A sticky note.
+    reader.click(".note-spot");
+    reader.click(".note-card-edit");
+    refused(&mut reader, " Changed.");
+    // A highlight's comment, in the second card beside the page.
+    reader.click_nth(".note-card-edit", 1);
+    refused(&mut reader, " Also.");
+}
+
 /// **A click on another comment keeps the words still owed.** A note
 /// edited during another write waits for it, and a click on a comment's
 /// card in the meantime does not put the words away.

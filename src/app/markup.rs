@@ -719,7 +719,8 @@ impl Viewer {
 
     /// A sticky note written into the document: a new one with `text`, or a
     /// kept one changed to say it, or taken out when `text` is empty. Words
-    /// whose write is refused are put back into the card. With `emptied`,
+    /// whose write is refused are put back into the card, or said in the
+    /// notice if another card is open by then. With `emptied`,
     /// the reader took its words out rather than choosing Remove, and is
     /// told that the note went with them.
     fn write_pinned(&mut self, pinning: Pinning, text: String, emptied: bool) {
@@ -814,6 +815,8 @@ impl Viewer {
                     viewer
                         .notice
                         .push_str(" Your words are still in the field.");
+                } else {
+                    viewer.say_unwritten(&words);
                 }
             },
         );
@@ -834,7 +837,8 @@ impl Viewer {
     /// field stays up with the words in it, and the notice says why; `false`
     /// then, so that a press elsewhere does not go on to put the mark away
     /// under it. The comment is saved when that write lands. Words whose
-    /// write is refused are put back into the field ([`Viewer::note_markup`]).
+    /// write is refused are put back into the field ([`Viewer::note_markup`]),
+    /// or said in the notice if another field is open by then.
     /// Words refused for good are not written again: the reader was told,
     /// and had the field open to copy them, so the field is put away.
     pub fn save_comment(&mut self) -> bool {
@@ -987,9 +991,10 @@ impl Viewer {
                 };
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
-                if viewer.mark_open.is_none() && viewer.commenting.is_none() {
-                    let typed = typed.and_then(|open| viewer.mark_again(open, seen));
-                    if let Some(open) = typed {
+                let free = viewer.mark_open.is_none() && viewer.commenting.is_none();
+                let typed = typed.filter(|_| free);
+                match typed.and_then(|open| viewer.mark_again(open, seen)) {
+                    Some(open) => {
                         viewer.mark_open = Some(open);
                         viewer.refused_comment = (!for_now).then(|| words.clone());
                         viewer.commenting = Some(words);
@@ -997,9 +1002,20 @@ impl Viewer {
                             .notice
                             .push_str(" Your words are still in the field.");
                     }
+                    None => viewer.say_unwritten(&words),
                 }
             },
         );
+    }
+
+    /// Words whose write was refused, and that have no field to go back
+    /// into because another is open, are said in the notice, so that they
+    /// can still be copied.
+    pub(super) fn say_unwritten(&mut self, words: &str) {
+        if !words.is_empty() {
+            self.notice
+                .push_str(&format!(" Your words were not written: “{words}”"));
+        }
     }
 
     /// The lines, style and colour of the mark at `index` on `page`, by

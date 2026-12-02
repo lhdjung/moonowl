@@ -379,6 +379,8 @@ impl Viewer {
                     viewer
                         .notice
                         .push_str(" Your words are still in the field.");
+                } else {
+                    viewer.say_unwritten(&typed.draft);
                 }
             },
         );
@@ -471,7 +473,9 @@ impl Viewer {
                 if locked {
                     viewer.fields_locked.push((page, spot));
                 }
-                if let Some(typed) = typed.filter(|_| viewer.filling.is_none()) {
+                if let Some(typed) = typed.as_ref().filter(|_| viewer.filling.is_some()) {
+                    viewer.say_unwritten(&typed.draft);
+                } else if let Some(typed) = typed {
                     let for_now = crate::markup::refused_for_now(&viewer.notice);
                     viewer.filling = Some(Filling {
                         refused: (!for_now).then(|| typed.draft.clone()),
