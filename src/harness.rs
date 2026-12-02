@@ -549,7 +549,12 @@ impl Reader {
     /// …twice, with a third draft written after the reload the first began
     /// has read the file and before it lands: the second news arrives while
     /// the reload is in flight, which is the moment it is easiest to drop.
+    ///
+    /// The reload's landing is held until the draft is on the disk. Without
+    /// that, a fast machine finished both reloads before the draft was
+    /// written, and nothing was left to read it.
     pub fn document_changed_during_reload(&mut self, path: &str, draft: impl FnOnce()) {
+        self.hold_writes();
         self.post.send(Self::changed(path));
         self.post.send(Self::changed(path));
         for _ in 0..3 {
@@ -559,6 +564,9 @@ impl Reader {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         draft();
+        for news in self.post.release() {
+            self.post.send(news);
+        }
         self.settle();
     }
 
