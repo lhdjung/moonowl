@@ -339,7 +339,8 @@ pub struct PageWidget {
     /// of the page it shows. The link preview has them; a thumbnail does not.
     own_links: Option<Rc<RefCell<Vec<[f32; 4]>>>>,
     /// Whether this widget draws only what is on screen of the page, at the
-    /// page's full size, over the whole page drawn at [`MAX_PIXELS`]. See
+    /// page's full size, over the whole page drawn at [`MAX_PIXELS`]. It does
+    /// so only for a page larger than [`WHOLE_MOST`]. See
     /// [`PageWidget::detail`].
     detail: bool,
     /// The part of the page the texture holds; `None` is all of it.
@@ -807,14 +808,6 @@ impl PageWidget {
         }
     }
 
-    /// How many pixels this page is drawn at: what the layout asked for, held
-    /// under the ceiling. A page drawn at more pixels than the screen can show
-    /// is bytes nobody reads, and at high zoom on a large page it is a great
-    /// many of them.
-    ///
-    /// **And neither side past `max_side`**: the area says nothing about a
-    /// receipt or a web page saved as one sheet, and a texture wgpu will not
-    /// make is a validation error, which is a panic.
     /// The longest side the device will make a texture with. [`MAX_SIDE`]
     /// without a device, which is the CPU path and the harness.
     fn max_side(&self) -> f64 {
@@ -823,6 +816,14 @@ impl PageWidget {
         })
     }
 
+    /// How many pixels this page is drawn at: what the layout asked for, up
+    /// to [`WHOLE_MOST`], and past that held at [`MAX_PIXELS`]. A page drawn
+    /// at more pixels than the screen can show is bytes nobody reads, and at
+    /// high zoom on a large page it is a great many of them.
+    ///
+    /// **And neither side past `max_side`**: the area says nothing about a
+    /// receipt or a web page saved as one sheet, and a texture wgpu will not
+    /// make is a validation error, which is a panic.
     fn drawn_size(max_side: f64, width: u32, height: u32) -> (u32, u32) {
         let pixels = width as f64 * height as f64;
         let ceiling = if pixels <= WHOLE_MOST {
