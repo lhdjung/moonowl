@@ -497,26 +497,31 @@ impl Viewer {
     /// itself — letting go of a sweep — can stay silent while the key says
     /// something.
     pub fn open_markup(&mut self) -> bool {
-        let Some(sweep) = self.selection.filter(|sweep| !sweep.is_empty()) else {
-            return false;
-        };
         // Where the sweep *ends*, which is where the reader's pointer is: the
         // last rectangle of the range, not the first. That is on the last page
         // the sweep has words on, since a sweep can end at the very start of
         // the next page.
-        let Some((page, area)) = sweep
-            .pages()
-            .rev()
-            .find_map(|page| Some((page, self.selected_areas(page).last().copied()?)))
-        else {
-            return false;
+        let target = |viewer: &Self| {
+            let sweep = viewer.selection.filter(|sweep| !sweep.is_empty())?;
+            sweep
+                .pages()
+                .rev()
+                .find_map(|page| Some((page, viewer.selected_areas(page).last().copied()?)))
         };
+        if target(self).is_none() {
+            return false;
+        }
         // Words typed into a comment or a note are written before the
         // popover takes the field's place. While a write is under way they
-        // are owed, and the field stays.
+        // are owed, and the field stays. A comment written onto the
+        // selection as a new mark takes the selection with it, and then
+        // there is nothing to put the popover over.
         if !self.save_comment() {
             return false;
         }
+        let Some((page, area)) = target(self) else {
+            return false;
+        };
         self.menu = None;
         self.mark_open = None;
         self.close_comment();

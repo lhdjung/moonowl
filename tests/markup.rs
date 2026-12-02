@@ -691,6 +691,49 @@ fn a_comment_reopened_during_its_write_keeps_the_edit() {
     assert_eq!(noted, ["First and second"], "{}", reader.state().notice);
 }
 
+/// **⌘⇧H over a comment typed on a new mark writes it and opens
+/// nothing.** The mark takes the selection with it, so there is nothing
+/// left to put the colours over.
+#[test]
+fn the_key_after_a_comment_on_a_new_mark_opens_nothing() {
+    let path = readable("comment-then-key");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-comment");
+    reader.type_text("Written first");
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+shift+h");
+        assert!(reader.harness.query(".markup-popover").is_none());
+        assert_eq!(reader.state().notice, "");
+    });
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].note, "Written first");
+}
+
+/// **⌘⇧H over a selection that is not on screen says so**, rather than
+/// doing nothing.
+#[test]
+fn the_key_over_a_selection_off_screen_says_so() {
+    let mut reader = Reader::open_with(
+        &readable("selection-off-screen"),
+        Options {
+            settings: vec![("scroll_mode".into(), "paged".into())],
+            ..Options::default()
+        },
+    );
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.press("Escape");
+    reader.press("l");
+    reader.settle();
+    assert_eq!(reader.state().page, 2);
+    reader.press_chord("mod+shift+h");
+    assert_eq!(
+        reader.state().notice,
+        "The selection is not on screen, so it cannot be highlighted from here."
+    );
+}
+
 /// **A comment goes onto the mark it was typed on**, while a mark before it
 /// on the page is being made again as another kind of mark. The restyled
 /// mark goes to the end of the page's list, so the mark the comment was

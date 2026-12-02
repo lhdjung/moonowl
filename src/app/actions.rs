@@ -317,11 +317,14 @@ pub(super) fn perform(
         // and a keystroke that made one silently would be a keystroke nobody
         // could undo.
         Action::Markup => {
-            // With a selection, the popover stays down only while a comment's
-            // words wait for a write to land, which needs no notice.
-            if !viewer.write().open_markup()
-                && viewer.read().selection.is_none_or(|sweep| sweep.is_empty())
-            {
+            let selected = viewer
+                .read()
+                .selection
+                .is_some_and(|sweep| !sweep.is_empty());
+            if viewer.write().open_markup() {
+                return;
+            }
+            if !selected {
                 let held = viewer.read();
                 let nothing = held.text_on(held.page()).is_empty();
                 drop(held);
@@ -330,6 +333,21 @@ pub(super) fn perform(
                 } else {
                     "Select something first, and this highlights it.".into()
                 };
+            } else {
+                // With a selection, the popover also stays down while a
+                // comment's words wait for a write to land, or when they
+                // were written onto the selection as a new mark, and neither
+                // needs a notice. A selection with nothing on screen does.
+                let held = viewer.read();
+                let unseen = (held.selection).is_some_and(|sweep| {
+                    (sweep.pages()).all(|page| held.selected_areas(page).is_empty())
+                });
+                drop(held);
+                if unseen {
+                    viewer.write().notice =
+                        "The selection is not on screen, so it cannot be highlighted from here."
+                            .into();
+                }
             }
         }
         // One page across and back to the pair the reader chose last, not
