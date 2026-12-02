@@ -41,6 +41,9 @@ moonowl annotations list paper.pdf --json
   are RFC 3339, or `null` when the document gives none that can be read.
   A date with no offset, such as `2024-01-01T12:00:00`, is as the
   document wrote it, and its time zone is not known.
+- `annotations list --json` gives each mark's `kind`: `highlight`,
+  `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
+  `drawing` (a drawing's `quote` is `null`) or `note`.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
 - For a locked PDF, put the password in an environment variable and name

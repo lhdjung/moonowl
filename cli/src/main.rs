@@ -40,7 +40,8 @@ Usage:
       --skip-existing                      Pass over files that have a copy
                                            already, as after new scans are added
                                            to a folder.
-  moonowl annotations list IN.pdf          Every highlight with its words and
+  moonowl annotations list IN.pdf          Every highlight, underline, strike-out
+                                           and drawing with its words and
                                            comment, and every sticky note, by
                                            page.
   moonowl annotations remove IN.pdf OUT.pdf
@@ -728,7 +729,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     Ok(said)
 }
 
-/// Every highlight in `input`, with the words under it and its comment,
+/// Every mark in `input`, with the words under it and its comment,
 /// and then every note another program left, each under its page.
 fn list_annotations(input: &str) -> Result<Out, Failure> {
     let document = open(input)?;
@@ -742,21 +743,39 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
     });
     let (mut out, mut listed) = (Vec::new(), Vec::new());
     for mark in &marks {
-        let quote = markup::quote_under(&document.text_of(mark.page - 1), &mark.quads);
+        use markup::Style;
+        let kind = match mark.style {
+            Style::Highlight => "highlight",
+            Style::Underline => "underline",
+            Style::Strikeout => "strikeout",
+            Style::Squiggly => "squiggly",
+            Style::Area => "area",
+            Style::Ink => "drawing",
+        };
+        // A drawing is strokes, and the words they cross are not the words
+        // it marks.
+        let quote = (mark.style != Style::Ink)
+            .then(|| markup::quote_under(&document.text_of(mark.page - 1), &mark.quads));
         let made = mark
             .made
             .map(|made| made.at.format("%-d %b %Y").to_string());
         let page = label(&labels, mark.page);
-        let mut cite = vec![format!("p. {page}"), mark.color.clone()];
+        let mut cite = vec![format!("p. {page}")];
+        if mark.style != Style::Highlight {
+            cite.push(kind.to_string());
+        }
+        cite.push(mark.color.clone());
         cite.extend(made.clone());
-        let mut block = format!("{}\n“{quote}”", cite.join(" · "));
+        let mut block = cite.join(" · ");
+        if let Some(quote) = &quote {
+            block += &format!("\n“{quote}”");
+        }
         if !mark.note.is_empty() {
             block += &format!("\n{}", mark.note);
         }
         out.push(block);
-        // The same fields as the reader's own JSON export.
         listed.push(json!({
-            "kind": "highlight", "page": mark.page, "label": page, "color": mark.color,
+            "kind": kind, "page": mark.page, "label": page, "color": mark.color,
             "created": rfc3339(mark.made), "quote": quote, "comment": mark.note,
         }));
     }

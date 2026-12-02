@@ -221,3 +221,39 @@ fn json_is_always_one_object() {
         assert_eq!(said["code"], 2, "{said}");
     }
 }
+
+/// **Each mark is listed as the kind it is**, and a drawing has no quote,
+/// since the words its strokes cross are not words it marks.
+#[test]
+fn each_mark_is_listed_as_its_kind() {
+    use moonowl_core::markup;
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-kinds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kinds.pdf").to_string_lossy().into_owned();
+    std::fs::copy(moonowl_core::fixture::prose_pdf(), &path).unwrap();
+    let line = moonowl_core::render::Rect {
+        left: 72.0,
+        top: 72.0,
+        width: 200.0,
+        height: 14.0,
+    };
+    let underline = markup::Style::Underline;
+    markup::add_noted(&path, &[(1, vec![line])], "#ff0000", underline, "", "").unwrap();
+    let strokes = vec![vec![[100.0, 300.0], [200.0, 320.0]]];
+    markup::add_drawing(
+        &path,
+        &[(2, strokes, "#3a7bd5".into(), markup::Nib::Pen)],
+        "",
+    )
+    .unwrap();
+    let listed = run(&["annotations", "list", &path, "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let kinds: Vec<(&str, bool)> = (listed["annotations"].as_array().unwrap().iter())
+        .map(|mark| (mark["kind"].as_str().unwrap(), mark["quote"].is_string()))
+        .collect();
+    assert_eq!(kinds, [("underline", true), ("drawing", false)], "{listed}");
+    let text = String::from_utf8(run(&["annotations", "list", &path]).stdout).unwrap();
+    assert!(text.starts_with("p. 1 · underline · #ff0000"), "{text}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
