@@ -288,17 +288,28 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         };
         if let Ok(page) = document.get_dictionary_mut(page) {
             page.set("Resources", Object::Dictionary(resources));
+            // A page's associated files and its actions can carry what was
+            // on it as well as its thumbnail can.
             if redacted {
-                for key in [&b"Thumb"[..], b"Metadata", b"PieceInfo", b"StructParents"] {
+                for key in [
+                    &b"Thumb"[..],
+                    b"Metadata",
+                    b"PieceInfo",
+                    b"StructParents",
+                    b"AF",
+                    b"AA",
+                ] {
                     page.remove(key);
                 }
             }
         }
     }
     crate::arrange::hand_nothing_down(document);
+    // The document's XMP can hold a picture of its first page.
     if let Ok(catalog) = document.catalog_mut() {
         catalog.remove(b"StructTreeRoot");
         catalog.remove(b"MarkInfo");
+        catalog.remove(b"Metadata");
     }
     let used = reached_from(document, used.iter().collect());
     let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());

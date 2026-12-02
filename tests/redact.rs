@@ -385,3 +385,41 @@ fn only_words_drawn_outside_the_areas_are_written_back() {
         assert!(!holds(&every_byte(to), &gone.to_lowercase()), "{gone}");
     }
 }
+
+/// A redacted page loses its associated files and actions, and the
+/// document its XMP, which can hold a picture of the first page.
+#[test]
+fn what_tells_of_a_redacted_page_goes() {
+    use lopdf::dictionary;
+    let dir = scratch("tells");
+    let from = shared_changed(&dir, |document| {
+        let xmp = document.add_object(lopdf::Stream::new(
+            dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+            b"<x:xmpmeta><xmp:Thumbnails>thumbnailsecret</xmp:Thumbnails></x:xmpmeta>".to_vec(),
+        ));
+        document.catalog_mut().unwrap().set("Metadata", xmp);
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let page = document.get_dictionary_mut(pages[1]).unwrap();
+        page.set(
+            "AF",
+            vec![dictionary! { "Type" => "Filespec", "F" => lopdf::Object::string_literal("afsecret.txt") }.into()],
+        );
+        page.set(
+            "AA",
+            dictionary! { "O" => dictionary! { "S" => "JavaScript", "JS" => lopdf::Object::string_literal("aasecret") } },
+        );
+    });
+    let bytes = every_byte(&from);
+    assert!(
+        bytes.contains("thumbnailsecret")
+            && bytes.contains("afsecret")
+            && bytes.contains("aasecret")
+    );
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
+    let bytes = every_byte(to);
+    for gone in ["thumbnailsecret", "afsecret", "aasecret"] {
+        assert!(!bytes.contains(gone), "{gone}");
+    }
+}
