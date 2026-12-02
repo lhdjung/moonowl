@@ -1163,7 +1163,6 @@ impl Viewer {
         // click in this one, with nothing on screen saying it was armed.
         self.placing = None;
         self.note_open = None;
-        self.pinning = None;
         self.selection = None;
         self.sweep_from = None;
         self.reading = None;

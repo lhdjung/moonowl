@@ -10471,10 +10471,8 @@ fn Page(
                                 let at = event.client_coordinates();
                                 let mut held = viewer.write();
                                 // A comment being written is kept by a
-                                // press elsewhere, this one too.
-                                if !held.save_comment() {
-                                    return;
-                                }
+                                // press elsewhere, this one too: both save
+                                // it first.
                                 if held.open_note_menu(index + 1, rect, (at.x, at.y)) {
                                     held.comment_menu = false;
                                 } else {

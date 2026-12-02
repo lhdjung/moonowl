@@ -50,13 +50,7 @@ pub(super) struct Bar {
     actual_100: bool,
     reading_line: bool,
     theme_name: String,
-    /// Each theme's name, the two colours its swatch is drawn in, whether it
-    /// is one the reader wrote, whether its page is light, and whether it
-    /// leaves the page as printed. Read through
-    /// `palette` rather than handed raw to CSS: a swatch that shows a colour
-    /// the renderer cannot read is the one place meant to show what you are
-    /// about to get lying about it.
-    theme_rows: Vec<(String, String, String, bool, bool, bool)>,
+    theme_rows: Vec<ThemeRow>,
     theme_index: usize,
     worn_built_in: bool,
     dark_now: bool,
@@ -105,6 +99,24 @@ pub(super) struct Bar {
     document: Option<super::menus::DocumentFacts>,
 }
 
+/// A theme as the Theme menu lists it. Its two colours are read through
+/// `palette` rather than handed raw to CSS: a swatch that shows a colour the
+/// renderer cannot read is the one place meant to show what you are about
+/// to get lying about it.
+#[derive(Clone, Debug, PartialEq)]
+struct ThemeRow {
+    name: String,
+    /// The colours its swatch is drawn in.
+    ink: String,
+    paper: String,
+    /// Whether the reader wrote it.
+    yours: bool,
+    /// Whether its page is light.
+    light: bool,
+    /// Whether it leaves the page as printed.
+    printed: bool,
+}
+
 /// What the bar shows that changes seldom — the Theme menu's rows, drawn
 /// from every theme's colours, and sixteen chords looked up in the keymap —
 /// read again only when the themes or the keys are replaced, which
@@ -112,7 +124,7 @@ pub(super) struct Bar {
 /// write of the viewer, so a scroll frame; this does not.
 #[derive(Clone, Debug, PartialEq)]
 struct Seldom {
-    theme_rows: Vec<(String, String, String, bool, bool, bool)>,
+    theme_rows: Vec<ThemeRow>,
     keys: [String; 16],
 }
 
@@ -130,14 +142,14 @@ impl Seldom {
                     } else {
                         [255, 255, 255]
                     };
-                    (
-                        theme.name.clone(),
-                        crate::palette::hex(ink),
-                        crate::palette::hex(paper),
-                        !theme.built_in,
-                        crate::palette::shows_light(theme),
-                        !theme.recolor,
-                    )
+                    ThemeRow {
+                        name: theme.name.clone(),
+                        ink: crate::palette::hex(ink),
+                        paper: crate::palette::hex(paper),
+                        yours: !theme.built_in,
+                        light: crate::palette::shows_light(theme),
+                        printed: !theme.recolor,
+                    }
                 })
                 .collect(),
             keys: [
@@ -1069,7 +1081,7 @@ pub(super) fn Toolbar(
                             div { class: "theme-list",
                                 {
                                     let ink_on = ink_on.clone();
-                                    let row = move |(index, (name, ink, paper, _, _, printed)): (usize, (String, String, String, bool, bool, bool))| {
+                                    let row = move |(index, ThemeRow { name, ink, paper, printed, .. }): (usize, ThemeRow)| {
                                         let worn = index == theme_index;
                                         rsx! {
                                             button {
@@ -1101,9 +1113,9 @@ pub(super) fn Toolbar(
                                         }
                                     };
                                     let (yours, shipped): (Vec<_>, Vec<_>) =
-                                        theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.3);
+                                        theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.yours);
                                     let (light, dark): (Vec<_>, Vec<_>) =
-                                        shipped.into_iter().partition(|(_, theme)| theme.4);
+                                        shipped.into_iter().partition(|(_, theme)| theme.light);
                                     rsx! {
                                         if !yours.is_empty() {
                                             div { class: "menu-section", "Your themes" }
