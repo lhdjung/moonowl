@@ -280,8 +280,7 @@ impl Worker {
 
     /// Connects, and starts speech-dispatcher if nothing listens yet, as
     /// speech-dispatcher's own library does. Only a sentence to read
-    /// connects, so it is started at most once each time the reader asks to
-    /// read. Then it names the connection and asks to hear when a message
+    /// connects, so it is started at most once for each sentence asked for. Then it names the connection and asks to hear when a message
     /// ends or is cancelled.
     fn connect(&mut self) -> Option<Line> {
         let stream = UnixStream::connect(&self.address).ok().or_else(|| {
@@ -357,10 +356,11 @@ fn listen(stream: UnixStream, number: u64, replies: Sender<Reply>, jobs: Sender<
         let Ok(text) = text else { break };
         let text = text.trim_end_matches('\r');
         let code = text.get(..3).and_then(|code| code.parse::<u16>().ok());
-        let (Some(code), Some(&after)) = (code, text.as_bytes().get(3)) else {
+        let (Some(code), Some(&after), Some(rest)) = (code, text.as_bytes().get(3), text.get(4..))
+        else {
             break;
         };
-        lines.push(text[4..].to_owned());
+        lines.push(rest.to_owned());
         if after != b' ' {
             continue;
         }
@@ -523,8 +523,9 @@ mod tests {
                 "A line.\r\n..hidden\r\n...two\r\n.\r\n",
                 "a line that begins with a dot is given another"
             );
-            // Another message's end, and the beginning of ours, are not its end.
-            fake.send("702-20\r\n702-3\r\n702 END\r\n");
+            // Another message's cancellation, and the beginning of ours, are
+            // not its end. Were the first taken for it, it would end unread.
+            fake.send("703-20\r\n703-3\r\n703 CANCELED\r\n");
             fake.send("701-21\r\n701-3\r\n701 BEGIN\r\n");
             fake.send("702-21\r\n702-3\r\n702 END\r\n");
             fake.closed();
@@ -547,15 +548,20 @@ mod tests {
             fake.spoken("4");
             fake.expect("CANCEL self", "210 OK CANCELED\r\n");
             fake.send("703-4\r\n703-3\r\n703 CANCELED\r\n");
+            fake.spoken("5");
+            fake.send("702-5\r\n702-3\r\n702 END\r\n");
             fake.closed();
         });
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
         speaker.say(Some("Read.".into()), 1).unwrap();
         speaker.say(None, 0).unwrap();
+        speaker.say(Some("Again.".into()), 2).unwrap();
+        // The message stopped is not news: the first is the next one's end.
+        assert!(matches!(answer(&post), Event::Spoken(2, Ok(()))));
         drop(speaker);
         fake.join().unwrap();
-        assert!(post.take().is_none(), "a message stopped is not news");
+        assert!(post.take().is_none());
     }
 
     #[test]
