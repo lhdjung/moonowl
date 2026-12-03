@@ -594,7 +594,8 @@ the page, and "Save redacted copy…" writes a new file
 is made only from the file the areas were drawn on: one that has changed
 on disk since is refused, and nothing is copied while a write of our own
 is under way. Each page with
-an area is drawn by pdfium at 300 dpi without its annotations, the areas
+an area is drawn by pdfium at 300 dpi (less for a page larger than
+`redact::MOST_PIXELS` allows) without its annotations, the areas
 are filled black in the picture, and the picture replaces every object the
 page drew. pdfium holds each picture whole until it saves, about 25MB a
 page, so the copy is saved and read again every eight pages

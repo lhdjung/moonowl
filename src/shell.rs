@@ -1052,12 +1052,10 @@ impl Shell {
         }
         // Windows never says a window is covered, so a minimised window is
         // the one it can tell. Minimising and restoring both move the window
-        // and change its focus, which is when it is asked.
+        // and change its focus, which is when it is asked. winit says nothing
+        // of the size a minimised window reports.
         #[cfg(target_os = "windows")]
-        if matches!(
-            event,
-            WindowEvent::Focused(_) | WindowEvent::Moved(_) | WindowEvent::SurfaceResized(_)
-        ) {
+        if matches!(event, WindowEvent::Focused(_) | WindowEvent::Moved(_)) {
             let minimised = self
                 .inner
                 .windows
