@@ -1914,7 +1914,7 @@ impl MarkupRead {
             .iter()
             .map(|mark| {
                 let text = document.text_of(mark.page.saturating_sub(1));
-                crate::markup::quote_under(&text, &mark.quads)
+                crate::markup::quote_of(&text, mark).unwrap_or_default()
             })
             .collect();
         let path = document.path();
@@ -4181,7 +4181,7 @@ impl Viewer {
                 .markup
                 .iter()
                 .find(|mark| mark.page == *page && mark.index == *index)
-                .map(|mark| crate::markup::quote_under(&self.text_on(*page), &mark.quads))
+                .and_then(|mark| crate::markup::quote_of(&self.text_on(*page), mark))
                 .unwrap_or_default(),
             MarkKey::Beside(id) => self
                 .store

@@ -2279,6 +2279,12 @@ fn fill_in_place(target: &std::path::Path, body: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
+/// The words `mark` marks, read off `text`, its page's. A drawing marks
+/// none: the words its strokes cross are not the words it marks.
+pub fn quote_of(text: &PageText, mark: &Mark) -> Option<String> {
+    (mark.style != Style::Ink).then(|| quote_under(text, &mark.quads))
+}
+
 /// The words under a mark, read off the page rather than out of the file.
 ///
 /// A character belongs to a run when its middle is inside it, which is the

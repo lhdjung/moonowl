@@ -755,10 +755,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
             Style::Area => "area",
             Style::Ink => "drawing",
         };
-        // A drawing is strokes, and the words they cross are not the words
-        // it marks.
-        let quote = (mark.style != Style::Ink)
-            .then(|| markup::quote_under(&document.text_of(mark.page - 1), &mark.quads));
+        let quote = markup::quote_of(&document.text_of(mark.page - 1), mark);
         let made = mark
             .made
             .map(|made| made.local().format("%-d %b %Y").to_string());

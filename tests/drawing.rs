@@ -507,3 +507,20 @@ fn a_drawing_goes_with_the_document_put_down() {
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink polyline").is_none());
 }
+
+/// A drawing is listed by its page, not by scraps of the words its stroke
+/// crosses, which are not the words it marks.
+#[test]
+fn a_drawing_is_listed_by_its_page() {
+    let path = readable("listed");
+    let mut reader = open(&path);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.05, LINE as f32), (0.6, LINE as f32));
+    reader.click(".draw-done");
+    reader.settle();
+    reader.press_chord("mod+b");
+    reader.click("[data-tab=\"contents\"]");
+    let row = reader.harness.text_content(".markup-row .mark-go");
+    assert!(row.trim().starts_with("Page 1"), "{row:?}");
+}
