@@ -1405,6 +1405,9 @@ impl Voice {
                         Ok(None) => continue,
                         ended => {
                             held.take();
+                            // Let go before telling, since the news may
+                            // start the next sentence, which takes the lock.
+                            drop(held);
                             let read = match ended {
                                 Ok(Some(status)) if status.success() => Ok(()),
                                 _ => Err(String::new()),
