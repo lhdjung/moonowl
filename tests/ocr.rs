@@ -400,7 +400,14 @@ fn a_recognised_copy_drops_usage_rights() {
     )
     .expect("written");
     let bytes = std::fs::read(&copy).unwrap();
-    assert!(!bytes.windows(4).any(|window| window == b"/UR3"));
+    // Read through lopdf, since the catalog can be packed into a
+    // compressed object stream, where its bytes do not show.
+    let read = lopdf::Document::load_mem(&bytes).expect("lopdf reads the copy");
+    let catalog = read.catalog().expect("a catalog");
+    assert!(
+        catalog.get(b"Perms").is_err(),
+        "the usage rights are still in"
+    );
     assert!(text(&*render::open(&copy).unwrap(), 0).contains("Moonowl"));
 }
 

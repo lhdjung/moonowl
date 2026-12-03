@@ -1500,11 +1500,24 @@ fn a_password_too_long_is_refused() {
 #[test]
 fn an_unlocked_copy_drops_usage_rights() {
     let (dir, _) = draft_in("unlocked-rights");
-    let document = render::open(&moonowl::fixture::usage_rights_pdf()).unwrap();
+    let source = moonowl::fixture::usage_rights_pdf();
+    let given = lopdf::Document::load(&source).expect("lopdf reads the fixture");
+    assert!(
+        given.catalog().unwrap().get(b"Perms").is_ok(),
+        "the fixture has usage rights"
+    );
+    let document = render::open(&source).unwrap();
     let to = dir.join("unlocked.pdf").to_string_lossy().into_owned();
     moonowl::export::unlocked(&*document, &to).expect("an unlocked copy");
     let bytes = std::fs::read(&to).unwrap();
-    assert!(!bytes.windows(4).any(|window| window == b"/UR3"));
+    // Read through lopdf, since the catalog can be packed into a
+    // compressed object stream, where its bytes do not show.
+    let read = lopdf::Document::load_mem(&bytes).expect("lopdf reads the copy");
+    let catalog = read.catalog().expect("a catalog");
+    assert!(
+        catalog.get(b"Perms").is_err(),
+        "the usage rights are still in"
+    );
     assert!(render::open(&to).is_ok());
 }
 
