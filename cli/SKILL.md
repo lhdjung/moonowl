@@ -48,7 +48,8 @@ moonowl annotations list paper.pdf --json
   `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
   `drawing` (a drawing's `quote` is `null`), `note` or `text box`.
   `annotations remove --highlights` takes out every kind but `note` and
-  `text box`, and `--notes` those two. A note or text box has
+  `text box`, and any note that replies to a mark it takes out, and
+  `--notes` those two. A note or text box has
   `created` and `changed`, and the text output shows when it was last
   changed.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable

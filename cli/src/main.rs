@@ -40,9 +40,10 @@ Usage:
       --skip-existing                      Pass over files that have a copy
                                            already, as after new scans are added
                                            to a folder.
-  moonowl annotations list IN.pdf          Every highlight, underline, strike-out
-                                           and drawing with its words and
-                                           comment, and every sticky note, by
+  moonowl annotations list IN.pdf          Every highlight, underline, strike-out,
+                                           boxed area and drawing with its words
+                                           and comment, and every sticky note,
+                                           text box and note on a shape, by
                                            page.
   moonowl annotations remove IN.pdf OUT.pdf
                                            Save a copy without highlights, notes

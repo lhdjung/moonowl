@@ -177,7 +177,9 @@ fn every_note_another_program_left_is_listed() {
         &clean,
     ]);
     assert!(removed.status.success(), "{removed:?}");
-    let left = String::from_utf8(run(&["annotations", "list", &clean]).stdout).unwrap();
+    let left = run(&["annotations", "list", &clean]);
+    assert!(left.status.success(), "the copy is written: {left:?}");
+    let left = String::from_utf8(left.stdout).unwrap();
     assert!(!left.contains("Theirs."), "{left}");
 }
 
@@ -313,4 +315,16 @@ fn a_text_box_is_listed() {
         .filter_map(|listed| listed["text"].as_str())
         .collect();
     assert_eq!(boxes, ["Jane Doe"], "{listed}");
+    let clean = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&[
+        "annotations",
+        "remove",
+        "--notes",
+        path.to_str().unwrap(),
+        &clean,
+    ]);
+    assert!(removed.status.success(), "{removed:?}");
+    let left = run(&["annotations", "list", &clean]);
+    assert!(left.status.success(), "the copy is written: {left:?}");
+    assert!(!String::from_utf8(left.stdout).unwrap().contains("Jane Doe"));
 }
