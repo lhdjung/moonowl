@@ -411,3 +411,49 @@ fn a_picture_for_a_document_that_changed_is_not_placed() {
     }
     assert!(render::open(&pdf).expect("opens").signatures().is_empty());
 }
+
+/// A picture of a signature shorter than a drawn hand still has the middle
+/// of its left edge where the page was clicked, and on a view turned a
+/// quarter it is upright as the reader sees it.
+#[test]
+fn a_small_signature_picture_is_centred_and_upright() {
+    let (pdf, _) = document_and_picture("small-sign", image::ImageFormat::Png);
+    let small = scratch("small-sign").join("small.png");
+    image::RgbImage::from_pixel(60, 20, image::Rgb([0, 0, 0]))
+        .save(&small)
+        .expect("a picture");
+    let small = small.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &pdf,
+        Options {
+            chooses: vec![vec![small.clone()], vec![small]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.3, 0.5));
+    reader.click(".menu.context [data-item='sign']");
+    reader.click(".sign-picture");
+    reader.settle();
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    assert_eq!(placed.len(), 1, "{}", reader.state().notice);
+    let size = render::open(&pdf).expect("reopens").size_of(0);
+    let (x, y) = (size.width * 0.3, size.height * 0.5);
+    let at = placed[0].at;
+    assert!(at.height < 20.0, "{at:?} is as small as the picture");
+    assert!(
+        (at.left - x).abs() < 2.0 && (at.top + at.height / 2.0 - y).abs() < 2.0,
+        "{at:?} is not at ({x}, {y})"
+    );
+
+    reader.click(".chip.rotate-right");
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='sign']");
+    reader.click(".sign-picture");
+    reader.settle();
+    let placed = render::open(&pdf).expect("reopens").signatures();
+    assert_eq!(placed.len(), 2, "{}", reader.state().notice);
+    assert!(
+        (placed.iter()).any(|placed| placed.at.height > placed.at.width * 2.0),
+        "{placed:?}: the second runs down the page"
+    );
+}

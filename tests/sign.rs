@@ -200,6 +200,7 @@ fn a_signature_dropped_on_a_page_is_ink_in_the_file() {
             width: 0.0,
             height: 48.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -227,7 +228,7 @@ fn a_signature_and_its_date_are_printed() {
         width: 0.0,
         height: 40.0,
     };
-    sign::place(file, 1, at(400.0), &scrawl().trimmed(), sign::INK).expect("signed");
+    sign::place(file, 1, at(400.0), 0, &scrawl().trimmed(), sign::INK).expect("signed");
     sign::place_text(file, 1, at(500.0), 0, "14 March 2024", sign::INK).expect("dated");
 
     let bytes = String::from_utf8_lossy(&std::fs::read(&path).expect("the file")).into_owned();
@@ -260,7 +261,7 @@ fn a_signature_lists_its_strokes() {
         height: 40.0,
     };
     let signature = scrawl().trimmed();
-    sign::place(file, 1, at, &signature, sign::INK).expect("signed");
+    sign::place(file, 1, at, 0, &signature, sign::INK).expect("signed");
     let bytes = String::from_utf8_lossy(&std::fs::read(&path).expect("the file")).into_owned();
     let list = bytes
         .split("/InkList")
@@ -335,7 +336,7 @@ fn the_signature_lands_where_it_was_dropped() {
         width: 0.0,
         height: 48.0,
     };
-    sign::place(file, 1, wanted, &scrawl().trimmed(), sign::INK).expect("written");
+    sign::place(file, 1, wanted, 0, &scrawl().trimmed(), sign::INK).expect("written");
 
     let again = render::open(file).expect("reopened");
     let landed = again.signatures()[0].at;
@@ -379,6 +380,7 @@ fn a_signature_can_be_taken_off_again() {
             width: 0.0,
             height: 40.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -414,6 +416,7 @@ fn a_second_signature_joins_the_first() {
                 width: 0.0,
                 height: 40.0,
             },
+            0,
             &mark,
             sign::INK,
         )
@@ -1017,6 +1020,7 @@ fn a_signature_and_a_date_sit_side_by_side() {
             width: 0.0,
             height: 40.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -1108,7 +1112,7 @@ fn ink_on_a_signed_document_leaves_the_signed_bytes_alone() {
         width: 0.0,
         height: 40.0,
     };
-    sign::place(file, 1, at, &scrawl().trimmed(), sign::INK).expect("signed");
+    sign::place(file, 1, at, 0, &scrawl().trimmed(), sign::INK).expect("signed");
     let after = std::fs::read(file).expect("read");
     assert!(
         after.starts_with(&before),

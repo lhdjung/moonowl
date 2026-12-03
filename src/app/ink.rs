@@ -447,15 +447,28 @@ impl Viewer {
             Placing::Hand(_) | Placing::Picture(_) => HAND_HEIGHT,
             Placing::Line(_) => crate::sign::LINE_HEIGHT,
         };
-        // A picture of a signature is as tall as a drawn one, and no wider
-        // than the room to the page's right edge.
-        let wide = (self.document.size_of(page - 1).width - x).max(height);
+        // Upright as the reader has the page turned, with the middle of its
+        // left edge, as they see it, at the point.
+        let turn = self.layout.rotation;
+        let (_, down) = crate::sign::view_axes(turn);
+        let top_left = move |high: f64| (x - down.0 * high / 2.0, y - down.1 * high / 2.0);
+        let (left, top) = top_left(height);
         let at = Rect {
-            left: x,
-            top: y - height / 2.0,
+            left,
+            top,
             width: 0.0,
             height,
         };
+        // A picture of a signature is no taller than a drawn one, and no
+        // wider than the room to the page's right edge as the reader sees it.
+        let size = self.document.size_of(page - 1);
+        let room = match turn {
+            90 => y,
+            180 => x,
+            270 => size.height - y,
+            _ => size.width - x,
+        };
+        let most = (room.max(height), height);
 
         let done = match &placing {
             Placing::Hand(_) | Placing::Picture(_) => {
@@ -467,21 +480,18 @@ impl Viewer {
             self.store.journal().to_vec(),
             move |path| match &placing {
                 Placing::Hand(signature) => {
-                    crate::sign::place(path, page, at, signature, crate::sign::INK)
+                    crate::sign::place(path, page, at, turn, signature, crate::sign::INK)
                 }
                 Placing::Line(line) => {
-                    crate::sign::place_text(path, page, at, 0, line, crate::sign::INK)
+                    crate::sign::place_text(path, page, at, turn, line, crate::sign::INK)
                 }
-                Placing::Picture(file) => crate::sign::place_picture(
-                    path,
-                    page,
-                    (at.left, at.top),
-                    (wide, height),
-                    0,
-                    file,
-                    "Signature",
-                    true,
-                ),
+                // A picture smaller than a drawn hand is centred on the
+                // point too.
+                Placing::Picture(file) => {
+                    let (_, high) = crate::sign::picture_fits(file, most)?;
+                    let at = top_left(high);
+                    crate::sign::place_picture(path, page, at, most, turn, file, "Signature", true)
+                }
             },
             move |viewer, written| match written {
                 Ok(()) => viewer.notice = done,

@@ -552,6 +552,7 @@ pub fn place(
     path: &str,
     page: usize,
     at: Rect,
+    turn: u32,
     signature: &Signature,
     ink: &str,
 ) -> Result<(), String> {
@@ -560,7 +561,7 @@ pub fn place(
     }
     let [red, green, blue] = crate::palette::read_colour(ink).ok_or("That is not a colour.")?;
     crate::markup::edit(path, |document| {
-        ink_one(document, page, at, signature, (red, green, blue))
+        ink_one(document, page, at, turn, signature, (red, green, blue))
     })
 }
 
@@ -569,6 +570,7 @@ fn ink_one(
     document: &mut PdfDocument<'static>,
     page: usize,
     at: Rect,
+    turn: u32,
     signature: &Signature,
     (red, green, blue): (u8, u8, u8),
 ) -> Result<(), String> {
@@ -600,8 +602,18 @@ fn ink_one(
     //
     // Through [`crate::markup::Space`], a point at a time, so a hand put on a
     // page the file turns is the right way up on the page as it is looked at.
+    // On a view the reader has turned, it reads across the page as they see
+    // it, from the top left of `at` as they see it, as a line of text does.
+    let (right, down) = view_axes(turn);
+    let along = |x: f64, y: f64| {
+        (
+            at.left + right.0 * x + down.0 * y,
+            at.top + right.1 * x + down.1 * y,
+        )
+    };
     let onto = |point: &[f64; 2]| {
-        let (x, y) = space.point_up(at.left + point[0] * height, at.top + point[1] * height);
+        let (x, y) = along(point[0] * height, point[1] * height);
+        let (x, y) = space.point_up(x, y);
         (x as f32, y as f32)
     };
 
@@ -658,7 +670,7 @@ fn ink_one(
     // An annotation with no bounds is not drawn — the same rule the highlight
     // path found, in the same words.
     annotation
-        .set_bounds(box_of(&at, width, &space))
+        .set_bounds(box_of(along, height, width, &space))
         .map_err(|e| format!("the signature could not be placed: {e}"))?;
     let _ = annotation.set_creator(&signature.name);
     printed(&mut annotation)?;
@@ -701,6 +713,17 @@ fn ink_one(
 /// it is a note about the name.
 pub const LINE_HEIGHT: f64 = 11.0;
 
+/// The directions, in the page as it is drawn, of right and of down in a
+/// view turned clockwise by `turn` degrees.
+pub fn view_axes(turn: u32) -> ((f64, f64), (f64, f64)) {
+    match turn {
+        90 => ((0.0, -1.0), (1.0, 0.0)),
+        180 => ((-1.0, 0.0), (0.0, -1.0)),
+        270 => ((0.0, 1.0), (-1.0, 0.0)),
+        _ => ((1.0, 0.0), (0.0, 1.0)),
+    }
+}
+
 /// Put a line of text on a page — a date, a place, a name in type, whatever
 /// the form under a signature is asking for.
 ///
@@ -716,17 +739,6 @@ pub const LINE_HEIGHT: f64 = 11.0;
 /// object, which every reader draws because there is nothing to generate. It
 /// is in Helvetica, or in a system font put into the file when the line has
 /// letters Helvetica lacks.
-/// The directions, in the page as it is drawn, of right and of down in a
-/// view turned clockwise by `turn` degrees.
-pub fn view_axes(turn: u32) -> ((f64, f64), (f64, f64)) {
-    match turn {
-        90 => ((0.0, -1.0), (1.0, 0.0)),
-        180 => ((-1.0, 0.0), (0.0, -1.0)),
-        270 => ((0.0, 1.0), (-1.0, 0.0)),
-        _ => ((1.0, 0.0), (0.0, 1.0)),
-    }
-}
-
 pub fn place_text(
     path: &str,
     page: usize,
@@ -921,6 +933,12 @@ pub fn place_picture(
         };
         picture_one(document, page, shape, &picture, description)
     })
+}
+
+/// How large the picture at `file` is put on a page by [`place_picture`]
+/// with `most` for its largest, in points, as the reader sees it.
+pub fn picture_fits(file: &str, most: (f64, f64)) -> Result<(f64, f64), String> {
+    Ok(picture_size(crate::arrange::picture_pixels(file)?, most))
 }
 
 /// How large a picture of `pixels` is on the page, in points: as large as
@@ -1399,13 +1417,19 @@ fn printed(annotation: &mut impl PdfPageAnnotationCommon) -> Result<(), String> 
 /// of itself outside the rectangle, and a viewer that clips an annotation to
 /// its `/Rect` — which is what the specification asks for — shaves the edge of
 /// somebody's name.
-fn box_of(at: &Rect, width: f64, space: &crate::markup::Space) -> PdfRect {
-    let pad = (at.height.max(1.0) * NIB as f64).max(THINNEST as f64);
+fn box_of(
+    along: impl Fn(f64, f64) -> (f64, f64),
+    height: f64,
+    width: f64,
+    space: &crate::markup::Space,
+) -> PdfRect {
+    let pad = (height * NIB as f64).max(THINNEST as f64);
+    let (one, two) = (along(-pad, -pad), along(width + pad, height + pad));
     space.up(&Rect {
-        left: at.left - pad,
-        top: at.top - pad,
-        width: width + pad * 2.0,
-        height: at.height + pad * 2.0,
+        left: one.0.min(two.0),
+        top: one.1.min(two.1),
+        width: (one.0 - two.0).abs(),
+        height: (one.1 - two.1).abs(),
     })
 }
 
