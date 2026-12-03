@@ -1294,3 +1294,49 @@ fn a_popup_goes_with_its_parent_alone() {
     });
     assert!(popup_left, "a popup that names another annotation stays");
 }
+
+/// **Only a sticky note, a text box or a shape with words is a note**: a
+/// file attached to the page says what it is, and a clean copy keeps it,
+/// with the words it carries; a line with a comment is a note, and goes.
+#[test]
+fn an_attached_file_is_not_a_note() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-attached-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("attached.pdf");
+    let mut file = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let rect = || vec![100.into(), 100.into(), 120.into(), 120.into()];
+    let attached = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "FileAttachment", "Rect" => rect(),
+        "Contents" => Object::string_literal("The data behind table 2"),
+        "FS" => dictionary! { "Type" => "Filespec", "F" => Object::string_literal("data.csv") },
+    });
+    let line = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Line", "Rect" => rect(),
+        "L" => vec![100.into(), 100.into(), 120.into(), 120.into()],
+        "Contents" => Object::string_literal("Too long"),
+    });
+    let page = *file.get_pages().get(&1).unwrap();
+    (file.get_dictionary_mut(page).unwrap()).set(
+        "Annots",
+        vec![Object::Reference(attached), Object::Reference(line)],
+    );
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Too long"]);
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    assert_eq!(
+        moonowl::markup::copy_without(&path, &copy, moonowl::markup::Leaving::ALL, true, None),
+        Ok(1),
+        "only the line"
+    );
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let kept = (copy.objects.values()).any(|object| {
+        object.as_dict().is_ok_and(|entries| {
+            entries.get(b"Subtype").and_then(|kind| kind.as_name()).ok() == Some(b"FileAttachment")
+        })
+    });
+    assert!(kept, "the attached file stays");
+}
