@@ -236,8 +236,9 @@ impl Work {
 /// For the same reason, every form, pattern, soft mask and Type3 font that
 /// is drawn keeps only the resources its own content uses.
 /// A page whose content cannot be read keeps a copy of all its resources,
-/// and the copy is refused if they still reach a picture or a form that a
-/// redacted page could draw in the document it was made from.
+/// and the copy is refused if they still reach a picture, a form or a
+/// tiling pattern that a redacted page could draw in the document it was
+/// made from.
 fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     let unsafe_copy = |done: &mut Done| {
         done.refused = Some("The redacted copy could not be made safely.".into());
@@ -264,11 +265,14 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         let pictures = reached_from(&original, roots.iter().collect());
         (pictures.into_iter())
             .filter(|id| {
-                let subtype = (original.get_object(*id))
-                    .and_then(Object::as_stream)
-                    .and_then(|stream| stream.dict.get(b"Subtype"))
-                    .and_then(Object::as_name);
-                matches!(subtype, Ok(b"Image" | b"Form"))
+                let Ok(stream) = original.get_object(*id).and_then(Object::as_stream) else {
+                    return false;
+                };
+                // A picture, a form, or a tiling pattern, which draws as a
+                // form does.
+                let subtype = stream.dict.get(b"Subtype").and_then(Object::as_name);
+                let tiled = stream.dict.get(b"PatternType").and_then(Object::as_i64);
+                matches!(subtype, Ok(b"Image" | b"Form")) || matches!(tiled, Ok(1))
             })
             .map(|(number, _)| number)
             .collect()

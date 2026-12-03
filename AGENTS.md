@@ -620,8 +620,8 @@ dictionary as its own. It takes out the redacted pages'
 thumbnails, metadata, associated files and actions, and the document's
 structure tree and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
 copy lopdf cannot do that for is not saved. A page whose content lopdf
-cannot read keeps all its resources, and if they still reach a picture or
-form a redacted page could draw, found by its object number in the
+cannot read keeps all its resources, and if they still reach a picture,
+form or tiling pattern a redacted page could draw, found by its object number in the
 document read again, the copy is refused, as it is when lopdf counts
 the pages differently from pdfium (a page the page tree counts but the
 file does not have).
