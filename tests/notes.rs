@@ -1340,3 +1340,39 @@ fn an_attached_file_is_not_a_note() {
     });
     assert!(kept, "the attached file stays");
 }
+
+/// **Words put back into the card while the button is still down stay
+/// there**: the press writes them, the write is refused before the
+/// release, and the release does not close the card they went back to,
+/// since the write landing ended the press's sweep.
+#[cfg(unix)]
+#[test]
+fn words_refused_during_a_click_stay_in_the_card() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-click", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=add-note]");
+    reader.type_text("Look at the figure.");
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o555)).expect("locked");
+    let (x, y) = reader.point_on(1, (0.2, 0.8));
+    reader.harness.mouse_down_at(x, y);
+    reader.settle();
+    reader.harness.mouse_up_at(x, y);
+    reader.settle();
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).expect("unlocked");
+    let notice = reader.state().notice;
+    assert!(
+        notice.ends_with("Your words are still in the field."),
+        "{notice}"
+    );
+    assert!(
+        reader.harness.query(".note-card.editing").is_some(),
+        "{notice}"
+    );
+}
