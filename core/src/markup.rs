@@ -1049,12 +1049,6 @@ pub(crate) fn shown_date(raw: &str) -> Option<PdfDate> {
     })
 }
 
-/// A date carried from one mark to its remake. One with no zone is common
-/// (`D:20240101120000`) and taken as UTC, so its digits go back as they came.
-fn carried(raw: &str) -> Option<DateTime<FixedOffset>> {
-    read_date(raw).or_else(|| Some(naive(&digits_of(raw))?.and_utc().fixed_offset()))
-}
-
 /// Take one highlight out of the document, by where it sits.
 ///
 /// **The whole of what the app needed a backup file, a detached document, a
@@ -1493,11 +1487,13 @@ fn remake_on(
             );
         }
         let kept_colour = colour_of(&page, index);
-        // What other programs name the mark by and file it under, and the
-        // comment as styled text, as Acrobat shows it, while it stays.
+        // What other programs name the mark by and file it under, the
+        // comment as styled text, as Acrobat shows it, while it stays, and
+        // the dates exactly as the document wrote them, since pdfium-render
+        // would write a date with no zone back as one in UTC.
         let keys: &[&str] = match unnoted {
-            true => &["NM", "Subj"],
-            false => &["NM", "Subj", "RC"],
+            true => &["NM", "Subj", "CreationDate"],
+            false => &["NM", "Subj", "RC", "CreationDate", "M"],
         };
         let kept: Vec<(&str, String)> = (keys.iter())
             .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
@@ -1527,7 +1523,6 @@ fn remake_on(
             .map_err(|e| format!("the highlight could not be read: {e}"))?;
         let quads: Vec<PdfQuadPoints> = old.attachment_points().iter().collect();
         let (creator, note) = (old.creator(), old.contents().filter(|_| !unnoted));
-        let (made, changed) = (old.creation_date(), old.modification_date());
         let (printed, hidden) = (old.is_printed(), old.is_hidden());
         let [red, green, blue] = colour
             .or(kept_colour)
@@ -1551,13 +1546,8 @@ fn remake_on(
         if let Some(note) = note.filter(|note| !note.is_empty()) {
             let _ = new.set_contents(&note);
         }
-        if let Some(at) = made.as_deref().and_then(carried) {
-            let _ = new.set_creation_date(at.with_timezone(&Utc));
-        }
         if unnoted || style != was {
             let _ = new.set_modification_date(Utc::now());
-        } else if let Some(at) = changed.as_deref().and_then(carried) {
-            let _ = new.set_modification_date(at.with_timezone(&Utc));
         }
         new.set_bounds(bounds)
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
@@ -1570,7 +1560,11 @@ fn remake_on(
         // A subject that only names the kind, as Acrobat's "Highlight"
         // and "Cross-Out" do, would name the old kind.
         let kept: Vec<(&str, String)> = (kept.into_iter())
-            .filter(|(key, value)| style == was || *key != "Subj" || !names_a_kind(value))
+            .filter(|(key, value)| match *key {
+                "Subj" => style == was || !names_a_kind(value),
+                "M" => style == was,
+                _ => true,
+            })
             .collect();
         // The new mark is still the last on the page. A box is given its
         // border and a name of its own first, and then the name it had.
@@ -2972,14 +2966,6 @@ mod dates {
         assert_eq!(when("D:202609282109"), "28 Sep 2026, 21:09");
         assert_eq!(when("D:20260928"), "28 Sep 2026");
         assert_eq!(when("last Tuesday"), "last Tuesday");
-        assert_eq!(
-            carried("D:20240101120000")
-                .unwrap()
-                .with_timezone(&Utc)
-                .to_rfc3339(),
-            "2024-01-01T12:00:00+00:00",
-            "a date with no zone is carried, not dropped",
-        );
         let shown = shown_date("D:20240101120000").unwrap();
         assert_eq!(shown.rfc3339(), "2024-01-01T12:00:00");
         assert_eq!(shown_date("D:2024"), None, "a year is not a day");

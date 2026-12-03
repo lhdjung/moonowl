@@ -3346,6 +3346,8 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
         ("RC", "<body><p>A note.</p></body>"),
+        ("CreationDate", "D:20240131"),
+        ("M", "D:20240201120000"),
     ] {
         mark.set(key, lopdf::Object::string_literal(value));
     }
@@ -3362,10 +3364,15 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
         ("RC", "<body><p>A note.</p></body>"),
+        // The day it was made stays the day written, with no time or zone
+        // added.
+        ("CreationDate", "D:20240131"),
     ] {
         let kept = lopdf::decode_text_string(mark.get(key.as_bytes()).unwrap()).unwrap();
         assert_eq!(kept, value, "{key}");
     }
+    let changed = lopdf::decode_text_string(mark.get(b"M").unwrap()).unwrap();
+    assert_ne!(changed, "D:20240201120000", "a new kind is a change");
 
     // A subject that only names the old kind, as Acrobat writes one, goes.
     let mut file = lopdf::Document::load(&path).unwrap();
