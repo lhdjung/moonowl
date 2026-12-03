@@ -43,9 +43,9 @@ moonowl annotations list paper.pdf --json
   document wrote it, and its time zone is not known.
 - `annotations list --json` gives each mark's `kind`: `highlight`,
   `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
-  `drawing` (a drawing's `quote` is `null`) or `note`. `annotations
-  remove --highlights` takes out every kind but `note`, and `--notes`
-  every `note`, and text boxes too. A note has
+  `drawing` (a drawing's `quote` is `null`), `note` or `text box`.
+  `annotations remove --highlights` takes out every kind but `note` and
+  `text box`, and `--notes` those two. A note or text box has
   `created` and `changed`, and the text output shows when it was last
   changed.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable

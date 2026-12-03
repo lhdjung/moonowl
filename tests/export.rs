@@ -301,6 +301,7 @@ fn the_json_export_dates_a_note_as_a_highlight() {
         text: "Check this.".into(),
         index: 0,
         pinned: true,
+        boxed: false,
     };
     let written = highlights_as(
         HighlightFormat::Json,

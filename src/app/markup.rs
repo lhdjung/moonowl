@@ -454,12 +454,12 @@ impl Viewer {
                 let to = to.clone();
                 move || {
                     // Only notes of their own: a highlight's comment is in
-                    // its row.
+                    // its row, and a text box says its words on the page.
                     let notes: Vec<(crate::render::Note, usize, String)> = (0..document.pages())
                         .flat_map(|index| {
                             let label = labels.get(index).cloned().unwrap_or_default();
                             (document.notes_of(index).into_iter())
-                                .filter(|note| !note.marked)
+                                .filter(|note| !note.marked && !note.boxed)
                                 .map(move |note| (note, index + 1, label.clone()))
                         })
                         .collect();

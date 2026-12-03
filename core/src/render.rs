@@ -277,6 +277,10 @@ pub struct Note {
     /// Whether it is a sticky note (`/Text`), which the reader can edit and
     /// remove. See [`crate::markup::set_pinned`].
     pub pinned: bool,
+    /// Whether it is a text box (`/FreeText`), whose words are on the page
+    /// already, so that the reader shows no card for it. A list of what a
+    /// clean copy leaves out names it.
+    pub boxed: bool,
 }
 
 /// A field of a form, which the reader can fill in.

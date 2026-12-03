@@ -832,11 +832,10 @@ impl PageSource for Document {
         self.learn(index, space);
         let mut notes = Vec::new();
         for (at, annotation) in annotations_of(&page) {
-            // A mark's comment, and every note but a text box, which says
-            // its words on the page already.
-            let note = crate::markup::is_note(&annotation)
-                && !matches!(annotation, PdfPageAnnotation::FreeText(_));
-            if !note && crate::markup::style_of(&annotation).is_none() {
+            // A mark's comment, and every note.
+            if !crate::markup::is_note(&annotation)
+                && crate::markup::style_of(&annotation).is_none()
+            {
                 continue;
             }
             let text = annotation.contents().unwrap_or_default().trim().to_string();
@@ -874,6 +873,7 @@ impl PageSource for Document {
                 text,
                 index: at,
                 pinned: matches!(annotation, PdfPageAnnotation::Text(_)),
+                boxed: matches!(annotation, PdfPageAnnotation::FreeText(_)),
             });
         }
         notes

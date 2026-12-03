@@ -285,3 +285,32 @@ fn each_mark_is_listed_as_its_kind() {
     assert!(left.ends_with("has no highlights or notes.\n"), "{left}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A text box is listed as one**, since a copy without notes leaves it
+/// out too: a form filled in with a text tool would otherwise lose its
+/// words with nothing listed.
+#[test]
+fn a_text_box_is_listed() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-box-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut file = lopdf::Document::load(moonowl_core::fixture::prose_pdf()).unwrap();
+    let boxed = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "FreeText",
+        "Rect" => vec![100.into(), 100.into(), 300.into(), 130.into()],
+        "DA" => Object::string_literal("/Helv 12 Tf 0 g"),
+        "Contents" => Object::string_literal("Jane Doe"),
+    });
+    let page = *file.get_pages().get(&1).unwrap();
+    (file.get_dictionary_mut(page).unwrap()).set("Annots", vec![Object::Reference(boxed)]);
+    let path = dir.join("filled.pdf");
+    file.save(&path).unwrap();
+    let listed = run(&["annotations", "list", path.to_str().unwrap(), "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let boxes: Vec<&str> = (listed["annotations"].as_array().unwrap().iter())
+        .filter(|listed| listed["kind"] == "text box")
+        .filter_map(|listed| listed["text"].as_str())
+        .collect();
+    assert_eq!(boxes, ["Jane Doe"], "{listed}");
+}

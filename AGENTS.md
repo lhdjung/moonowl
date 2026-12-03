@@ -499,7 +499,8 @@ lands), and off every page after `INK_STAYS`.
 - **A clean copy** ("Clean copy" under Export, `markup::copy_without`) is
   a copy for sharing without the reader's marks and the notes in the
   document (sticky notes, text boxes, and words another program left on a
-  shape, `markup::is_note`, which the sidebar and the CLI list by too),
+  shape, `markup::is_note`, which the CLI lists by too, and the sidebar
+  but for text boxes, whose words are on the page),
   with their popups and replies. Links, form fields,
   drawn and typed signatures and every other annotation stay. It is
   always written whole, into a new file, since an appended copy keeps the

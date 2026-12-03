@@ -797,7 +797,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
                 .collect();
             out.push(format!("{}\n{}", cite.join(" · "), note.text));
             listed.push(json!({
-                "kind": "note", "page": index + 1, "label": page, "author": (!note.by.is_empty()).then_some(&note.by),
+                "kind": if note.boxed { "text box" } else { "note" }, "page": index + 1, "label": page, "author": (!note.by.is_empty()).then_some(&note.by),
                 "created": rfc3339(note.dates[0]), "changed": rfc3339(note.dates[1]),
                 "text": note.text,
             }));

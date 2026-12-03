@@ -4701,7 +4701,10 @@ impl Viewer {
                 let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     (
                         document.links_of(index),
-                        document.notes_of(index),
+                        // A text box says its words on the page already.
+                        (document.notes_of(index).into_iter())
+                            .filter(|note| !note.boxed)
+                            .collect(),
                         document.text_of(index),
                         document.fields_of(index),
                         document.pictures_of(index),
@@ -8458,6 +8461,7 @@ pub fn Reader(
                     text: draft.clone(),
                     index: 0,
                     pinned: false,
+                    boxed: false,
                 },
             ));
         }
