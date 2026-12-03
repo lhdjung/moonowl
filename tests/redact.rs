@@ -148,6 +148,48 @@ fn a_page_sharing_the_content_of_a_redacted_page_keeps_it() {
     assert!(!second.contains("look"), "{second:?}");
 }
 
+/// A content stream pdfium makes nothing of is not rewritten, and would
+/// stay on the redacted page as it was: the copy is refused if it draws.
+#[test]
+fn a_page_with_content_pdfium_does_not_draw_refuses_the_copy() {
+    let dir = scratch("undrawn");
+    let mut document = lopdf::Document::load(moonowl::fixture::prose_pdf()).expect("reads");
+    let second = document.get_pages()[&2];
+    let content = (document.get_dictionary(second).unwrap())
+        .get(b"Contents")
+        .unwrap()
+        .clone();
+    // A picture the page has no resource for, which pdfium leaves out.
+    let undrawn = document.add_object(lopdf::Stream::new(
+        lopdf::Dictionary::new(),
+        b"q 100 0 0 100 72 72 cm /Gone Do Q".to_vec(),
+    ));
+    (document.get_dictionary_mut(second).unwrap())
+        .set("Contents", vec![content, lopdf::Object::Reference(undrawn)]);
+    let from = dir.join("undrawn.pdf");
+    document.save(&from).expect("written");
+    let from = from.to_str().unwrap().to_string();
+    let area = box_of(&from, 2, "look");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    let refused = moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to)
+        .expect_err("refused");
+    assert!(
+        refused.contains("Page 2 could not be redacted safely"),
+        "{refused}"
+    );
+    assert!(!std::path::Path::new(to).exists());
+    // Content that only sets the state of the drawing is no reason to refuse.
+    (document
+        .get_object_mut(undrawn)
+        .unwrap()
+        .as_stream_mut()
+        .unwrap())
+    .set_plain_content(b"q 1 0 0 1 0 0 cm Q".to_vec());
+    document.save(&from).expect("written");
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
+}
+
 #[test]
 fn a_copy_is_never_written_over_a_file() {
     let dir = scratch("over");

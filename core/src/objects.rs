@@ -235,6 +235,9 @@ impl Work {
 /// with other pages, as scans often do, would keep its picture in the file.
 /// For the same reason, every form, pattern, soft mask and Type3 font that
 /// is drawn keeps only the resources its own content uses.
+/// A redacted page that still has a content stream as it was, which
+/// draws, is refused: pdfium made nothing of it, so it is not in the
+/// picture that took the page's place.
 /// A page whose content cannot be read keeps a copy of all its resources,
 /// and the copy is refused if they still reach a picture, a form or a
 /// tiling pattern that a redacted page could draw in the document it was
@@ -277,12 +280,45 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
             .map(|(number, _)| number)
             .collect()
     };
+    // pdfium rewrites only the content streams it took page objects out
+    // of, so one it made nothing of, such as one it could not parse, stays
+    // on a redacted page as it was, only compressed. One that draws, or
+    // that cannot be read, is refused.
+    let untouched: std::collections::HashMap<ObjectId, Option<Vec<u8>>> = {
+        let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
+        (asked.pages.iter())
+            .filter_map(|&at| pages.get(at))
+            .flat_map(|&page| original.get_page_contents(page))
+            .filter_map(|id| {
+                Some((
+                    id,
+                    content_of(original.get_object(id).ok()?.as_stream().ok()?),
+                ))
+            })
+            .filter(|(_, content)| content.as_ref().is_none_or(|content| draws(content)))
+            .collect()
+    };
     drop(original);
 
     let pages: Vec<ObjectId> = document.get_pages().into_values().collect();
     let mut used = Vec::new();
     for (at, &page) in pages.iter().enumerate() {
         let redacted = asked.pages.contains(&at);
+        // A stream that cannot be read is taken to be as it was.
+        let kept_as_it_was = |id: ObjectId| {
+            let now = (document.get_object(id).ok())
+                .and_then(|stream| content_of(stream.as_stream().ok()?));
+            (untouched.get(&id)).is_some_and(|was| was.is_none() || now.is_none() || now == *was)
+        };
+        if redacted
+            && document
+                .get_page_contents(page)
+                .into_iter()
+                .any(kept_as_it_was)
+        {
+            done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
+            return;
+        }
         let resources = match crate::arrange::slimmed(document, page) {
             Some(resources) => {
                 used.extend(drawable(document, &resources));
@@ -413,6 +449,37 @@ fn drawn_from(document: &mut Document, roots: Vec<Object>) -> std::collections::
         }
     }
     reached
+}
+
+/// Whether page content can draw anything: whether it shows text, draws
+/// a picture, a form, a shading or an inline picture, or paints a path.
+/// Content lopdf cannot read is taken to draw.
+fn draws(content: &[u8]) -> bool {
+    let Ok(content) = lopdf::content::Content::decode(content) else {
+        return true;
+    };
+    (content.operations.iter()).any(|operation| {
+        matches!(
+            operation.operator.as_str(),
+            "Tj" | "TJ"
+                | "'"
+                | "\""
+                | "Do"
+                | "sh"
+                | "BI"
+                | "ID"
+                | "EI"
+                | "S"
+                | "s"
+                | "f"
+                | "F"
+                | "f*"
+                | "B"
+                | "B*"
+                | "b"
+                | "b*"
+        )
+    })
 }
 
 fn is_type3(font: &lopdf::Dictionary) -> bool {

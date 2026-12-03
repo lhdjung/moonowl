@@ -624,7 +624,10 @@ cannot read keeps all its resources, and if they still reach a picture,
 form or tiling pattern a redacted page could draw, found by its object number in the
 document read again, the copy is refused, as it is when lopdf counts
 the pages differently from pdfium (a page the page tree counts but the
-file does not have).
+file does not have). pdfium rewrites only the content streams it took
+something out of, so a redacted page that still has a stream it made
+nothing of, such as one it could not parse, refuses the copy if that
+stream draws anything.
 The copy is read back, and refused if a character lies in an area or an
 annotation is drawn over one. What is outside the pages' content is left
 as it was: the headings, the document's details, the words of comments
