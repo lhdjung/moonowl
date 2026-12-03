@@ -377,6 +377,7 @@ impl Viewer {
                 quote: quote.clone(),
                 note: mark.note.clone(),
                 made: mark.made,
+                style: mark.style,
                 key: MarkKey::InFile(mark.page, mark.index),
             })
             .collect();
@@ -400,6 +401,7 @@ impl Viewer {
                         zoned: true,
                         timed: true,
                     }),
+                style: held.style,
                 key: MarkKey::Beside(held.id.clone()),
             }
         }));
@@ -2291,9 +2293,11 @@ impl HighlightFormat {
 }
 
 /// The rows of the Highlights panel, each with its page's label, as a file.
-/// Every format gives each highlight's quote, page, date, comment, and
-/// whether it is only in Moonowl. JSON also gives its colour, which is of
-/// use to a program but not to a person reading the notes.
+/// Every format gives each mark's quote, page, date, comment, its kind if
+/// it is not a highlight, and whether it is only in Moonowl. JSON gives the
+/// kind of every mark, with the names the command line uses, and its
+/// colour, which is of use to a program but not to a person reading the
+/// notes.
 pub fn highlights_as(
     format: HighlightFormat,
     title: &str,
@@ -2322,6 +2326,7 @@ pub fn highlights_as(
                     .unwrap_or_default();
                 let created = row.made.map(|made| made.rfc3339());
                 serde_json::json!({
+                    "kind": row.style.kind(),
                     "page": row.page,
                     "label": label,
                     "quote": row.quote,
@@ -2359,9 +2364,13 @@ pub fn highlights_as(
         format!("{title}\n")
     };
     for (row, label) in rows {
-        // The page, the date in the reader's own time zone, and a word for
-        // a highlight the file does not have.
+        // The page, the kind of mark if it is not a highlight, the date in
+        // the reader's own time zone, and a word for a mark the file does
+        // not have.
         let mut cite = vec![format!("p. {label}")];
+        if row.style != crate::markup::Style::Highlight {
+            cite.push(row.style.kind().into());
+        }
         cite.extend(
             row.made
                 .map(|made| made.local().format("%-d %b %Y").to_string()),

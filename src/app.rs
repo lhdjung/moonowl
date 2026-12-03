@@ -1500,6 +1500,8 @@ pub struct MarkRow {
     pub note: String,
     /// When it was made, if that is known. See [`crate::markup::Mark::made`].
     pub made: Option<crate::markup::PdfDate>,
+    /// A highlight, another text markup, an area or a drawing.
+    pub style: crate::markup::Style,
     pub key: MarkKey,
 }
 

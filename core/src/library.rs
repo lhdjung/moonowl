@@ -60,6 +60,20 @@ pub enum HighlightStyle {
     Ink,
 }
 
+impl HighlightStyle {
+    /// The word for this kind of mark in an export and on the command line.
+    pub fn kind(self) -> &'static str {
+        match self {
+            HighlightStyle::Highlight => "highlight",
+            HighlightStyle::Underline => "underline",
+            HighlightStyle::Strikeout => "strikeout",
+            HighlightStyle::Squiggly => "squiggly",
+            HighlightStyle::Area => "area",
+            HighlightStyle::Ink => "drawing",
+        }
+    }
+}
+
 /// Coloured markup the reader drew on a passage.
 ///
 /// This is the journal, not the store — the annotation itself lives in the

@@ -748,14 +748,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
     let (mut out, mut listed) = (Vec::new(), Vec::new());
     for mark in &marks {
         use markup::Style;
-        let kind = match mark.style {
-            Style::Highlight => "highlight",
-            Style::Underline => "underline",
-            Style::Strikeout => "strikeout",
-            Style::Squiggly => "squiggly",
-            Style::Area => "area",
-            Style::Ink => "drawing",
-        };
+        let kind = mark.style.kind();
         let quote = markup::quote_of(&document.text_of(mark.page - 1), mark);
         let made = mark
             .made

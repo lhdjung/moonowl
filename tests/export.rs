@@ -37,6 +37,7 @@ fn row(page: usize, quote: &str, note: &str, made: Option<&str>, key: MarkKey) -
             zoned: true,
             timed: true,
         }),
+        style: markup::Style::Highlight,
         key,
     }
 }
@@ -59,6 +60,13 @@ fn highlights_are_written_as_markdown_text_or_json() {
             row(5, "in a haystack", "", None, MarkKey::Beside("x".into())),
             "5".to_string(),
         ),
+        (
+            MarkRow {
+                style: markup::Style::Area,
+                ..row(6, "", "The figure", None, MarkKey::InFile(6, 1))
+            },
+            "6".to_string(),
+        ),
     ];
     // The date in the reader's own time zone, which the test cannot fix.
     let day = chrono::DateTime::parse_from_rfc3339(made)
@@ -70,14 +78,16 @@ fn highlights_are_written_as_markdown_text_or_json() {
         highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "# Paper\n\n> A needle\n>\n> — p. iii · {day}\n\nLook this up.\n\n\
-             > in a haystack\n>\n> — p. 5 · only in Moonowl\n"
+             > in a haystack\n>\n> — p. 5 · only in Moonowl\n\n\
+             p. 6 · area\n\nThe figure\n"
         )
     );
     assert_eq!(
         highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "Paper\n\n“A needle” — p. iii · {day}\nLook this up.\n\n\
-             “in a haystack” — p. 5 · only in Moonowl\n"
+             “in a haystack” — p. 5 · only in Moonowl\n\n\
+             p. 6 · area\nThe figure\n"
         )
     );
     let json: serde_json::Value = serde_json::from_str(&highlights_as(
@@ -93,12 +103,14 @@ fn highlights_are_written_as_markdown_text_or_json() {
     assert_eq!(
         json["highlights"][0],
         serde_json::json!({
-            "page": 3, "label": "iii", "quote": "A needle", "comment": "Look this up.",
+            "kind": "highlight", "page": 3, "label": "iii", "quote": "A needle",
+            "comment": "Look this up.",
             "created": made, "color": "#ffd60a", "in_file": true,
         })
     );
     assert_eq!(json["highlights"][1]["created"], serde_json::Value::Null);
     assert_eq!(json["highlights"][1]["in_file"], false);
+    assert_eq!(json["highlights"][2]["kind"], "area");
 
     // A date the document wrote with no zone is given with none, as the
     // command line gives it.
