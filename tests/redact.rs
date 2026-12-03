@@ -106,6 +106,36 @@ fn a_redacted_word_is_gone_from_the_file_and_the_rest_stays() {
     );
 }
 
+/// A note in an area is taken out of the file even where an action names
+/// it, as one that hides it when the document opens does.
+#[test]
+fn a_note_an_action_names_goes_with_its_area() {
+    let dir = scratch("named-note");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let area = box_of(&from, 2, "look");
+    moonowl::markup::add_pinned(&from, 2, (area.left, area.top), "closer", "Reader")
+        .expect("a note");
+    let mut document = lopdf::Document::load(&from).expect("reads");
+    let second = document.get_pages()[&2];
+    let note = (document.get_dictionary(second).unwrap())
+        .get(b"Annots")
+        .and_then(|listed| document.dereference(listed))
+        .and_then(|(_, listed)| listed.as_array())
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let hide = lopdf::dictionary! { "S" => "Hide", "T" => note };
+    document.catalog_mut().unwrap().set("OpenAction", hide);
+    document.save(&from).expect("written");
+
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
+    assert!(!holds(&every_byte(to), "closer"));
+}
+
 /// A page that shares its content stream with a redacted page keeps its
 /// words: only the redacted page's content is written anew.
 #[test]

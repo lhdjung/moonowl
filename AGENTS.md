@@ -509,7 +509,8 @@ lands), and off every page after `INK_STAYS`.
   refused, and usage rights are taken out where lopdf can read the copy.
   pdfium's save keeps the annotations left out as objects nothing refers
   to, and a tagged document names each one in its structure tree, so lopdf
-  takes both out, and a copy it cannot write is not made at all.
+  takes both out, and an action that names one (a `/Hide` action, say)
+  stops naming it, and a copy it cannot write is not made at all.
   `Leaving` chooses highlights,
   notes or both; the menu offers both.
 

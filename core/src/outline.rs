@@ -510,14 +510,54 @@ fn forget_fields(document: &mut Document, removed: &HashSet<ObjectId>) {
 /// has any more, so that nothing in it keeps one in the file: a tagged
 /// document's annotations are each named in it. Replies and popups whose
 /// annotation no page has any more are taken off their pages first (see
-/// [`forget_replies`]). Answers how many replies were taken off.
+/// [`forget_replies`]), and actions stop naming them
+/// ([`forget_named`]). Answers how many replies were taken off.
 pub(crate) fn forget_annotations(document: &mut Document) -> usize {
     let replies = forget_replies(document);
     let gone = annotations_gone(document);
     if !gone.is_empty() {
         forget_structure(document, &HashSet::new(), &gone);
+        forget_named(document, &gone);
     }
     replies
+}
+
+/// Actions anywhere in `document` stop naming the annotations in `gone`:
+/// a `/Hide` action's `/T`, a `/Rendition` action's `/AN` and a `/Movie`
+/// action's `/Annotation`. Otherwise an annotation taken off its page
+/// stays in the file, with its words and its appearance.
+fn forget_named(document: &mut Document, gone: &HashSet<ObjectId>) {
+    fn visit(object: &mut Object, gone: &HashSet<ObjectId>) {
+        let entries = match object {
+            Object::Dictionary(entries) => entries,
+            Object::Stream(stream) => &mut stream.dict,
+            Object::Array(items) => return items.iter_mut().for_each(|item| visit(item, gone)),
+            _ => return,
+        };
+        let key: Option<&[u8]> = match entries.get(b"S").and_then(Object::as_name) {
+            Ok(b"Hide") => Some(b"T"),
+            Ok(b"Rendition") => Some(b"AN"),
+            Ok(b"Movie") => Some(b"Annotation"),
+            _ => None,
+        };
+        let names_gone = |item: &Object| item.as_reference().is_ok_and(|id| gone.contains(&id));
+        if let Some(key) = key {
+            if entries.get(key).is_ok_and(names_gone) {
+                entries.remove(key);
+            } else if let Ok(Object::Array(items)) = entries.get_mut(key) {
+                items.retain(|item| !names_gone(item));
+            }
+        }
+        entries.iter_mut().for_each(|(_, value)| visit(value, gone));
+    }
+    document
+        .trailer
+        .iter_mut()
+        .for_each(|(_, value)| visit(value, gone));
+    document
+        .objects
+        .values_mut()
+        .for_each(|object| visit(object, gone));
 }
 
 /// The annotations in `document` that no page has in its `/Annots`. pdfium
