@@ -38,8 +38,9 @@ enum Job {
     Heard(u64, u16, String),
     /// Connection `.0` has closed.
     Gone(u64),
-    /// The speaker has been dropped.
-    Close,
+    /// The speaker has been dropped. The worker answers on the sender once
+    /// it has cancelled what was being read.
+    Close(Sender<()>),
 }
 
 impl Speaker {
@@ -83,10 +84,20 @@ impl Speaker {
     }
 }
 
+/// The longest a speaker being dropped waits for speech-dispatcher to
+/// cancel what it was reading.
+const CLOSE_WITHIN: Duration = Duration::from_secs(1);
+
 impl Drop for Speaker {
+    /// Waits, briefly, for the cancel to be sent: speech-dispatcher goes on
+    /// reading a closed connection's messages, and a quitting app may be
+    /// gone before the worker would otherwise get to it.
     fn drop(&mut self) {
         if let Some(worker) = self.worker.get() {
-            let _ = worker.send(Job::Close);
+            let (closed, waiting) = channel();
+            if worker.send(Job::Close(closed)).is_ok() {
+                let _ = waiting.recv_timeout(CLOSE_WITHIN);
+            }
         }
     }
 }
@@ -171,7 +182,7 @@ impl Worker {
                         self.hang_up();
                     }
                 }
-                Job::Close => {
+                Job::Close(closed) => {
                     // Each is asked only of a connection still open, so
                     // that closing never connects.
                     for command in ["CANCEL self\r\n", "QUIT\r\n"] {
@@ -181,6 +192,7 @@ impl Worker {
                     }
                     self.reading = None;
                     self.hang_up();
+                    let _ = closed.send(());
                     return;
                 }
             }
