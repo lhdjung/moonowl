@@ -226,6 +226,13 @@ fn escape_or_closing_places_no_picture() {
 fn a_picture_stays_on_a_turned_page_and_upright() {
     let (pdf, file) = document_and_picture("turned", image::ImageFormat::Png);
     std::fs::copy(moonowl::fixture::turned_pdf(90), &pdf).expect("a copy of the fixture");
+    // A mark in the picture's top left corner, so that a picture turned
+    // over or mirrored is told from one upright.
+    let mut picture = image::open(&file).expect("reads").to_rgb8();
+    for (x, y) in (0..40).flat_map(|x| (0..20).map(move |y| (x, y))) {
+        picture.put_pixel(x, y, image::Rgb([0, 0, 0]));
+    }
+    picture.save(&file).expect("a picture");
     let size = render::open(&pdf).expect("opens").size_of(0);
     sign::place_picture(
         &pdf,
@@ -251,6 +258,16 @@ fn a_picture_stays_on_a_turned_page_and_upright() {
     let (x, y) = (at.left + 75.0, at.top + 37.5);
     assert!(dark_at(&page, x - 25.0, y) && dark_at(&page, x + 25.0, y));
     assert!(!dark_at(&page, x, y - 25.0) && !dark_at(&page, x, y + 25.0));
+    let (right, bottom) = (at.left + at.width, at.top + at.height);
+    assert!(
+        dark_at(&page, at.left + 10.0, at.top + 5.0),
+        "the mark is top left"
+    );
+    assert!(!dark_at(&page, right - 10.0, at.top + 5.0), "not mirrored");
+    assert!(
+        !dark_at(&page, at.left + 10.0, bottom - 5.0),
+        "not upside down"
+    );
 }
 
 /// With the view turned a quarter, a picture is at most two fifths of the
@@ -419,9 +436,13 @@ fn a_picture_for_a_document_that_changed_is_not_placed() {
 fn a_small_signature_picture_is_centred_and_upright() {
     let (pdf, _) = document_and_picture("small-sign", image::ImageFormat::Png);
     let small = scratch("small-sign").join("small.png");
-    image::RgbImage::from_pixel(60, 20, image::Rgb([0, 0, 0]))
-        .save(&small)
-        .expect("a picture");
+    // Black in its left third only, so that which way it runs shows.
+    image::RgbImage::from_fn(60, 20, |x, _| match x < 20 {
+        true => image::Rgb([0, 0, 0]),
+        false => image::Rgb([255, 255, 255]),
+    })
+    .save(&small)
+    .expect("a picture");
     let small = small.to_string_lossy().into_owned();
     let mut reader = Reader::open_with(
         &pdf,
@@ -444,6 +465,10 @@ fn a_small_signature_picture_is_centred_and_upright() {
         (at.left - x).abs() < 2.0 && (at.top + at.height / 2.0 - y).abs() < 2.0,
         "{at:?} is not at ({x}, {y})"
     );
+    let page = drawn(&pdf);
+    let middle = at.top + at.height / 2.0;
+    assert!(dark_at(&page, at.left + at.width / 6.0, middle), "{at:?}");
+    assert!(!dark_at(&page, at.left + at.width * 5.0 / 6.0, middle));
 
     reader.click(".chip.rotate-right");
     reader.right_click_on_page(1, (0.5, 0.5));
@@ -452,9 +477,21 @@ fn a_small_signature_picture_is_centred_and_upright() {
     reader.settle();
     let placed = render::open(&pdf).expect("reopens").signatures();
     assert_eq!(placed.len(), 2, "{}", reader.state().notice);
+    let down = (placed.iter())
+        .find(|placed| placed.at.height > placed.at.width * 2.0)
+        .unwrap_or_else(|| panic!("{placed:?}: the second runs down the page"))
+        .at;
+    // The view is turned right, so the reader's left is the page's foot:
+    // the picture begins at the bottom and runs up the page.
+    let page = drawn(&pdf);
+    let middle = down.left + down.width / 2.0;
     assert!(
-        (placed.iter()).any(|placed| placed.at.height > placed.at.width * 2.0),
-        "{placed:?}: the second runs down the page"
+        dark_at(&page, middle, down.top + down.height * 5.0 / 6.0),
+        "{down:?}"
+    );
+    assert!(
+        !dark_at(&page, middle, down.top + down.height / 6.0),
+        "{down:?}"
     );
 }
 
