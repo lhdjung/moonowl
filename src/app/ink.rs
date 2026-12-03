@@ -801,6 +801,7 @@ impl Viewer {
         self.inked = drawings.clone();
         self.inked_until += 1;
         let author = self.author();
+        let drawn_on = self.document.stamp();
         self.write_step(
             self.store.journal().to_vec(),
             move |path| crate::markup::add_drawing(path, &drawings, &author),
@@ -811,6 +812,13 @@ impl Viewer {
                     viewer.inked_by = crate::emit::now() + INK_STAYS;
                     crate::emit::after(INK_STAYS, viewer.post.clone(), event.clone());
                     (viewer.chosen).tell_landing(Some((viewer.post.clone(), event)));
+                }
+                // A new draft on disk, read in before this answer: the
+                // strokes are places on the pages of the one that has gone,
+                // so they go too.
+                Err(_) if viewer.document.stamp() != drawn_on => {
+                    viewer.inked.clear();
+                    viewer.notice = "The document changed on disk, so what was drawn and not yet written was put away.".into();
                 }
                 // Only the file can carry the strokes, so the pen comes out
                 // again with them, for Done to try again.
