@@ -812,6 +812,20 @@ impl Viewer {
                             }
                         }
                     }
+                    // So does a card opened on it during this write, as a
+                    // click on its icon while its words were edited opens
+                    // one.
+                    if let (Pinning::Kept { page, note }, Some((on, open))) =
+                        (&pinning, &mut viewer.note_open)
+                    {
+                        if page == on
+                            && note.index == open.index
+                            && note.rect == open.rect
+                            && note.text == open.text
+                        {
+                            open.text = words.clone();
+                        }
+                    }
                     let replied = replies.load(Ordering::Relaxed) > 0;
                     let said = match (emptied && words.is_empty(), replied) {
                         (false, false) => return,

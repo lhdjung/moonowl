@@ -486,6 +486,33 @@ fn a_note_edited_twice_during_its_write_keeps_the_second_words() {
     assert_eq!(said, ["Kept. Second."], "{}", reader.state().notice);
 }
 
+/// **A click on a note's own icon while its words are being edited** saves
+/// them, and the card goes on showing the note with the words that landed.
+#[test]
+fn a_click_on_the_note_being_edited_shows_the_words_saved() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-own-icon", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    moonowl::markup::add_pinned(&path, 1, (300.0, 300.0), "Kept.", "").unwrap();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.click(".note-spot");
+    reader.click(".note-card-edit");
+    reader.type_text(" First.");
+    reader.click(".note-spot");
+    reader.settle();
+    let said: Vec<String> = notes_in(&path).into_iter().map(|(text, _)| text).collect();
+    assert_eq!(said, ["Kept. First."], "{}", reader.state().notice);
+    assert_eq!(
+        reader.text_all(".note-card-text"),
+        ["Kept. First."],
+        "{}",
+        reader.state().notice
+    );
+}
+
 /// **A note opened again during its own write, and left as it was, keeps
 /// the first edit.** Its field opened with the words from before that
 /// write, and is not written back over the words that landed.
