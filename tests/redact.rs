@@ -69,7 +69,7 @@ fn a_redacted_word_is_gone_from_the_file_and_the_rest_stays() {
     let to = to.to_str().unwrap();
     let redacted =
         moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
-    assert_eq!(redacted, (1, false));
+    assert_eq!((redacted.pages, redacted.hidden), (1, false));
 
     let bytes = every_byte(to);
     assert!(!holds(&bytes, "look"), "the word is nowhere in the file");
@@ -394,7 +394,11 @@ fn only_words_drawn_outside_the_areas_are_written_back() {
     let to = to.to_str().unwrap();
     let redacted =
         moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
-    assert_eq!(redacted, (1, true), "the text that was not drawn is said");
+    assert_eq!(
+        (redacted.pages, redacted.hidden),
+        (1, true),
+        "the text that was not drawn is said"
+    );
     let page: String = render::open(to)
         .expect("opens")
         .text_of(0)
@@ -406,6 +410,95 @@ fn only_words_drawn_outside_the_areas_are_written_back() {
         assert!(!page.contains(gone), "{gone} is not written back: {page:?}");
         assert!(!holds(&every_byte(to), &gone.to_lowercase()), "{gone}");
     }
+}
+
+/// **On a turned page out of a box that does not begin at 0,0**, the
+/// area, the picture and the annotations taken out are all where the
+/// reader drew the area.
+#[test]
+fn a_turned_and_cropped_page_is_redacted_where_it_was_boxed() {
+    let dir = scratch("turned");
+    let from = dir.join("turned.pdf");
+    std::fs::copy(moonowl::fixture::turned_pdf(90), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let area = box_of(&from, 1, "Turned");
+    moonowl::markup::add_pinned(&from, 1, (area.left, area.top), "beside it", "Reader")
+        .expect("a note");
+    assert_eq!(render::open(&from).unwrap().notes_of(0).len(), 1);
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    let copy = render::open(to).expect("opens");
+    assert!(copy.notes_of(0).is_empty(), "the note in the area went");
+    assert!(!holds(&every_byte(to), "turned"));
+    let size = copy.size_of(0);
+    let (wide, high) = (size.width as u32, size.height as u32);
+    let drawn = copy
+        .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    let pixel = |x: f64, y: f64| {
+        let at = (y as usize * wide as usize + x as usize) * 4;
+        drawn.bgra[at..at + 3].to_vec()
+    };
+    let middle = (area.left + area.width / 2.0, area.top + area.height / 2.0);
+    assert_eq!(pixel(middle.0, middle.1), [0, 0, 0], "{area:?} in {size:?}");
+    assert_eq!(
+        pixel(middle.0, area.top + area.height + 40.0),
+        [255, 255, 255]
+    );
+}
+
+/// **Text a picture covers is not written back**, even drawn in the
+/// ordinary way: that is how many scanners write the words they recognise,
+/// and those may be offset from the picture.
+#[test]
+fn text_under_a_picture_is_not_written_back() {
+    let dir = scratch("covered");
+    let from = moonowl::fixture::covered_text_pdf();
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, CORNER)], to)
+        .expect("redacted");
+    assert!(redacted.hidden, "the text left out is said");
+    let page: String = render::open(to)
+        .expect("opens")
+        .text_of(0)
+        .chars
+        .iter()
+        .collect();
+    assert!(page.contains("Over nothing"), "{page:?}");
+    assert!(!page.contains("scan"), "{page:?}");
+}
+
+/// **The copy says what it keeps outside its pages**, any of which can
+/// repeat what was blacked out: here headings, and comments.
+#[test]
+fn a_redacted_copy_says_what_it_keeps() {
+    let dir = scratch("kept");
+    let contents = moonowl::fixture::contents_pdf();
+    let to = dir.join("headings.pdf");
+    let to = to.to_str().unwrap();
+    let redacted =
+        moonowl::redact::copy(&contents, render::stamp_of(&contents), &[(1, CORNER)], to)
+            .expect("redacted");
+    assert!(
+        redacted.kept.contains(&"its headings".to_string()),
+        "{redacted:?}"
+    );
+
+    let notes = moonowl::fixture::notes_pdf();
+    let to = dir.join("notes.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&notes, render::stamp_of(&notes), &[(1, CORNER)], to)
+        .expect("redacted");
+    assert!(
+        redacted.kept.iter().any(|kept| kept.contains("comment")),
+        "{redacted:?}"
+    );
+    assert!(
+        !redacted.kept.contains(&"its headings".to_string()),
+        "{redacted:?}"
+    );
 }
 
 /// A redacted page loses its associated files and actions, and the
@@ -513,10 +606,16 @@ fn many_pages_are_redacted_in_rounds() {
     let to = to.to_str().unwrap();
     let redacted =
         moonowl::redact::copy(&from, render::stamp_of(&from), &areas, to).expect("redacted");
-    assert_eq!(redacted.0, 10);
+    assert_eq!(redacted.pages, 10);
     let (was, copy) = (render::open(&from).unwrap(), render::open(to).unwrap());
     assert_eq!(copy.pages(), 19);
     assert_eq!(copy.text_of(11).chars, was.text_of(11).chars);
+    // A page from the first round, read again with the rest.
+    let first: String = copy.text_of(0).chars.iter().collect();
+    assert!(
+        !first.is_empty() && first.len() < was.text_of(0).chars.len(),
+        "{first:?}"
+    );
     let tenth: String = copy.text_of(9).chars.iter().collect();
     assert!(
         !tenth.is_empty() && tenth.len() < was.text_of(9).chars.len(),

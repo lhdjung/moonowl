@@ -632,7 +632,11 @@ impl Viewer {
                 move || crate::redact::copy(&from, read, &areas, &to)
             },
             move |viewer, written| match written {
-                Ok((pages, hidden)) => {
+                Ok(crate::redact::Redacted {
+                    pages,
+                    hidden,
+                    kept,
+                }) => {
                     if viewer
                         .drawing
                         .as_ref()
@@ -649,6 +653,16 @@ impl Viewer {
                     if hidden {
                         said += " The recognised text of its scanned pages was left out, \
                                   and “Recognise text…” can find it again.";
+                    }
+                    if let Some(last) = kept.last() {
+                        let listed = match &kept[..kept.len() - 1] {
+                            [] => last.clone(),
+                            rest => format!("{} and {last}", rest.join(", ")),
+                        };
+                        said += &format!(
+                            " The copy still has {listed}, as they were. Check that none \
+                             of them says what was blacked out."
+                        );
                     }
                     viewer.offer_open(said, to.clone());
                 }

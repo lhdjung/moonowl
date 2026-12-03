@@ -977,6 +977,41 @@ pub fn hidden_text_pdf() -> String {
     })
 }
 
+/// One page with a line of type drawn in the ordinary way and covered by a
+/// picture, as a scan covers the text recognised on it, and a line with
+/// nothing over it.
+pub fn covered_text_pdf() -> String {
+    written("moonowl-fixture-covered-text.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let picture = pdf.add(
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Length 1 >>\nstream\nw\nendstream",
+        );
+        let stream = "BT /F1 18 Tf 72 500 Td (Under the scan) Tj ET\n\
+                      q 300 0 0 40 60 490 cm /Im1 Do Q\n\
+                      BT /F1 18 Tf 72 300 Td (Over nothing) Tj ET";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            stream.len(),
+            stream
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 {font} 0 R >> /XObject << /Im1 {picture} 0 R >> >> \
+             /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// Four pages in two branches of the page tree, each page taking its
 /// resources, its box and its turn from its branch: "One" and "Two" are
 /// upright letters in Helvetica, and "Three" and "Four" are small pages in

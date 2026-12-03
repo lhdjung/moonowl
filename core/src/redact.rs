@@ -12,7 +12,10 @@
 //! area are taken out, and a form field in one is refused. The pages lose
 //! their thumbnails, and the document its structure tree, which can quote
 //! the words taken out (`objects::Work::redacted`). What is not on a page,
-//! such as the document's details and its headings, is left as it is.
+//! such as the document's details and its headings, is left as it is, and
+//! so are the comments outside the areas; the reader is told which of
+//! these the copy has ([`Redacted::kept`]), since any of them can repeat
+//! what was blacked out, and only the reader can tell.
 
 use crate::ocr::Word;
 use crate::render::Rect;
@@ -40,19 +43,30 @@ const AT_ONCE: usize = 8;
 /// The `/Subtype` pdfium gives a form field's widget.
 const WIDGET: i32 = 20;
 
+/// What a redacted copy is.
+#[derive(Debug, PartialEq)]
+pub struct Redacted {
+    /// How many pages were redacted.
+    pub pages: usize,
+    /// Whether text on them that was not drawn, or that a picture covered,
+    /// such as a scan's recognised text, was left out.
+    pub hidden: bool,
+    /// What the copy still has outside its pages' content, as it was, in
+    /// words: "its headings", "3 comments".
+    pub kept: Vec<String>,
+}
+
 /// A copy of the document at `from` written to `to`, with each area in
 /// `areas` blacked out: a page (one-based) and a box on it in the page's
 /// own points, from the top left of the page as it is drawn. `read` is the
 /// stamp of the file the areas were drawn on, and a file that has changed
-/// since is refused. Answers how many pages were redacted, and whether
-/// text that was not drawn on them, such as a scan's recognised text, was
-/// left out. `to` is never written over.
+/// since is refused. `to` is never written over.
 pub fn copy(
     from: &str,
     read: Option<crate::render::Stamp>,
     areas: &[(usize, Rect)],
     to: &str,
-) -> Result<(usize, bool), String> {
+) -> Result<Redacted, String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     // The areas are where the reader drew them on the pages as they were,
     // and lopdf reads the file again for what its redacted pages drew.
@@ -118,6 +132,7 @@ pub fn copy(
         close(copy);
         return Err(refused);
     }
+    let left = still_in(&copy);
     let held = crate::pdfium::library();
     let saved = copy.save_to_bytes();
     drop(copy);
@@ -145,7 +160,67 @@ pub fn copy(
     }
     check(&bytes, areas)?;
     crate::config::atomic_write_new(std::path::Path::new(to), &bytes)?;
-    Ok((pages.len(), hidden))
+    Ok(Redacted {
+        pages: pages.len(),
+        hidden,
+        kept: left,
+    })
+}
+
+/// What `document` has outside its pages' content that redaction leaves as
+/// it was, and that can say what an area covered: its headings, its
+/// details, the words of its comments and notes, its form fields and the
+/// files it carries. Read a page at a time, yielding pdfium's lock to the
+/// pages being drawn.
+fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<String> {
+    use pdfium_render::prelude::{
+        PdfDocumentMetadataTagType as Tag, PdfPageAnnotation, PdfPageAnnotationCommon,
+    };
+    let held = crate::pdfium::library();
+    let mut kept = Vec::new();
+    if document.bookmarks().root().is_some() {
+        kept.push("its headings".to_string());
+    }
+    let detailed = [Tag::Title, Tag::Author, Tag::Subject, Tag::Keywords]
+        .into_iter()
+        .any(|tag| {
+            (document.metadata().get(tag)).is_some_and(|tag| !tag.value().trim().is_empty())
+        });
+    if detailed {
+        kept.push("its details, such as its title".to_string());
+    }
+    let carried = document.attachments().len() as usize;
+    drop(held);
+    let (mut comments, mut fields) = (0, false);
+    for index in 0..document.pages().len() {
+        let _held = crate::pdfium::library_when_free();
+        let Ok(page) = document.pages().get(index) else {
+            continue;
+        };
+        for annotation in page.annotations().iter() {
+            match annotation {
+                PdfPageAnnotation::Widget(_) | PdfPageAnnotation::XfaWidget(_) => fields = true,
+                // A popup shows the words of the annotation it belongs to.
+                PdfPageAnnotation::Popup(_) => {}
+                _ if !annotation.contents().unwrap_or_default().trim().is_empty() => comments += 1,
+                _ => {}
+            }
+        }
+    }
+    let counted = |count: usize, one: &str, many: &str| match count {
+        1 => format!("1 {one}"),
+        count => format!("{count} {many}"),
+    };
+    if comments > 0 {
+        kept.push(counted(comments, "comment or note", "comments and notes"));
+    }
+    if fields {
+        kept.push("its form fields".to_string());
+    }
+    if carried > 0 {
+        kept.push(counted(carried, "attached file", "attached files"));
+    }
+    kept
 }
 
 /// Page `page` (one-based) of `document` drawn as a picture with `areas`
@@ -168,8 +243,21 @@ fn black_out(
     if across <= 0.0 || down <= 0.0 {
         return Err(failed(&"it has no size"));
     }
-    let words = words_outside(&characters(&page_ref), areas, (across, down));
+    let words = words_outside(
+        &characters(&page_ref, &pictures(&page_ref)),
+        areas,
+        (across, down),
+    );
 
+    // Annotations where they are drawn: a sticky note keeps its icon
+    // upright on a turned page, so its rectangle in the file is not where
+    // it is seen.
+    let seen_in: std::collections::HashSet<i32> = (page_ref.annotations().iter().enumerate())
+        .filter(|(_, annotation)| {
+            (space.drawn(annotation)).is_some_and(|at| areas.iter().any(|area| overlap(&at, area)))
+        })
+        .map(|(at, _)| at as i32)
+        .collect();
     let bindings = page_ref.bindings();
     let handle = bindings.get_handle_from_page(&page_ref);
     let into = bindings.get_handle_from_document(document);
@@ -215,7 +303,7 @@ fn black_out(
             );
             let meets =
                 |(x0, y0, x1, y1): &(f64, f64, f64, f64)| l < *x1 && r > *x0 && b < *y1 && t > *y0;
-            if !read || !raised.iter().any(meets) {
+            if !(read && raised.iter().any(meets)) && !seen_in.contains(&at) {
                 continue;
             }
             if widget {
@@ -330,9 +418,34 @@ impl Character {
     }
 }
 
+/// Where `page` draws a picture, on the page as drawn: each picture's box,
+/// and the box of each form that draws one.
+fn pictures(page: &pdfium_render::prelude::PdfPage) -> Vec<Rect> {
+    use pdfium_render::prelude::{PdfPageObjectCommon, PdfPageObjectsCommon};
+    let space = crate::markup::Space::of(page);
+    (page.objects().iter())
+        .filter(draws_picture)
+        .filter_map(|object| Some(space.down(&object.bounds().ok()?.to_rect())))
+        .collect()
+}
+
+fn draws_picture(object: &pdfium_render::prelude::PdfPageObject) -> bool {
+    use pdfium_render::prelude::PdfPageObjectType;
+    match object.object_type() {
+        PdfPageObjectType::Image => true,
+        PdfPageObjectType::XObjectForm => (object.as_x_object_form_object())
+            .is_some_and(|form| form.iter().any(|inner| draws_picture(&inner))),
+        _ => false,
+    }
+}
+
 /// The characters of `page`'s text. The same as `pdfium::read_text`, with
-/// where each begins and whether it is drawn.
-fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
+/// where each begins and whether it is drawn. Text under a picture counts
+/// as not drawn, whatever its render mode: a scan's recognised text is
+/// often drawn in the ordinary way and covered by the scan, and may be
+/// offset from it, so a word whose picture is under an area may have its
+/// text just outside it. `pictures` are where the page draws pictures.
+fn characters(page: &pdfium_render::prelude::PdfPage, pictures: &[Rect]) -> Vec<Character> {
     use pdfium_render::prelude::PdfPageTextRenderMode::{Invisible, InvisibleClipping};
     let space = crate::markup::Space::of(page);
     let Ok(text) = page.text() else {
@@ -350,16 +463,18 @@ fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
             let at = (character.loose_bounds()).map_or(none, |rect| space.down(&rect));
             let origin = (character.origin().ok())
                 .map(|(x, y)| space.point_down(x.value as f64, y.value as f64));
-            let drawn = !matches!(
+            let shown = !matches!(
                 character.render_mode(),
                 Ok(Invisible | InvisibleClipping) | Err(_)
             );
-            Some(Character {
+            let mut character = Character {
                 value,
                 at,
                 origin,
-                drawn,
-            })
+                drawn: shown,
+            };
+            character.drawn &= !pictures.iter().any(|picture| character.in_area(picture));
+            Some(character)
         })
         .collect()
 }
@@ -370,14 +485,7 @@ fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
 /// was not drawn: text that is not drawn, such as a scan's recognised
 /// text, may be offset from the picture and say what an area covers.
 fn words_outside(text: &[Character], areas: &[Rect], size: (f64, f64)) -> (Vec<Word>, bool) {
-    let meets = |glyph: &Rect| {
-        areas.iter().any(|area| {
-            glyph.left < area.left + area.width
-                && glyph.left + glyph.width > area.left
-                && glyph.top < area.top + area.height
-                && glyph.top + glyph.height > area.top
-        })
-    };
+    let meets = |glyph: &Rect| areas.iter().any(|area| overlap(glyph, area));
     // What the crop box hides is not in the picture of the page.
     let on_page = |glyph: &Rect| {
         glyph.left >= 0.0
@@ -450,9 +558,10 @@ fn words_outside(text: &[Character], areas: &[Rect], size: (f64, f64)) -> (Vec<W
     (words, hidden)
 }
 
-/// The copy read back: no character of any page lies in an area. The words
-/// written back are the page's own, outside the areas, so one found inside
-/// one means the copy is not what it should be.
+/// The copy read back: no character of any page lies in an area, and no
+/// annotation is drawn over one. The words written back are the page's
+/// own, outside the areas, so one found inside one means the copy is not
+/// what it should be.
 fn check(bytes: &[u8], areas: &[(usize, Rect)]) -> Result<(), String> {
     let failed = || "The redacted copy did not read back as it should, so it was not saved.";
     let _held = crate::pdfium::library();
@@ -464,10 +573,24 @@ fn check(bytes: &[u8], areas: &[(usize, Rect)]) -> Result<(), String> {
             .pages()
             .get(*page as i32 - 1)
             .map_err(|_| failed())?;
-        let mut characters = characters(&page).into_iter();
+        let mut characters = characters(&page, &[]).into_iter();
         if characters.any(|c| !crate::select::blank(c.value) && c.in_area(area)) {
+            return Err(failed().into());
+        }
+        let space = crate::markup::Space::of(&page);
+        let over = (page.annotations().iter())
+            .any(|annotation| (space.drawn(&annotation)).is_some_and(|at| overlap(&at, area)));
+        if over {
             return Err(failed().into());
         }
     }
     Ok(())
+}
+
+/// Whether two boxes share any of their area.
+fn overlap(one: &Rect, other: &Rect) -> bool {
+    one.left < other.left + other.width
+        && one.left + one.width > other.left
+        && one.top < other.top + other.height
+        && one.top + one.height > other.top
 }

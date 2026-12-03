@@ -595,10 +595,12 @@ page, so the copy is saved and read again every eight pages
 (`redact::AT_ONCE`), which compresses them. The page's own words wholly outside the areas go back in as
 text that is not drawn, through `ocr::put_words`; a character with no
 size counts by where it begins. Words the crop box hides do not, and
-neither does text that was not drawn, such as a scan's recognised text,
-which may be offset from the picture: the notice then says "Recognise
-text…" can find it again. Annotations in an area
-are taken out, and a form field in one refuses the copy. lopdf then
+neither does text that was not drawn or that a picture covers, such as a
+scan's recognised text, which may be offset from the picture: the notice
+then says "Recognise text…" can find it again. Annotations in an area,
+by where they are drawn as well as by their rectangle in the file (a
+sticky note stays upright on a turned page), are taken out, and a form
+field in one refuses the copy. lopdf then
 gives every page of the copy only the resources its content uses, and
 the page tree none to hand down, since a dictionary shared with a
 redacted page would keep its picture. It takes out the redacted pages'
@@ -610,8 +612,12 @@ form a redacted page could draw, found by its object number in the
 document read again, the copy is refused, as it is when lopdf counts
 the pages differently from pdfium (a page the page tree counts but the
 file does not have).
-The copy is read back, and refused if a character lies in an area. The
-document's details and its headings are not looked at. Encrypted and
+The copy is read back, and refused if a character lies in an area or an
+annotation is drawn over one. What is outside the pages' content is left
+as it was: the headings, the document's details, the words of comments
+and notes outside the areas, form fields and attached files. Any of them
+can repeat what was blacked out and only the reader can tell, so the
+notice names those the copy has (`redact::Redacted::kept`). Encrypted and
 signed documents are refused, as for the other copies written whole.
 
 ## Recognising text (`ocr.rs`)
