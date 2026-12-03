@@ -381,8 +381,8 @@ fn copy_bytes(from: &str, copy: &Copy, limit: usize) -> Result<Option<(Vec<u8>, 
                 )?;
             drop(bytes);
             // Opened with the password before it is written, to make sure
-            // it can be.
-            match opens(&made, Some(password), *pages)? {
+            // it can be, and not without it, to make sure it is locked.
+            match opens(&made, Some(password), *pages)? && !opens(&made, None, *pages)? {
                 true => Ok(Some((made, 0))),
                 false => Err("The copy with a password could not be made.".into()),
             }
