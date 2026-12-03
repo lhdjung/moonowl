@@ -414,38 +414,50 @@ fn only_words_drawn_outside_the_areas_are_written_back() {
 
 /// **On a turned page out of a box that does not begin at 0,0**, the
 /// area, the picture and the annotations taken out are all where the
-/// reader drew the area.
+/// reader drew the area, whichever way the file turns the page.
 #[test]
 fn a_turned_and_cropped_page_is_redacted_where_it_was_boxed() {
-    let dir = scratch("turned");
-    let from = dir.join("turned.pdf");
-    std::fs::copy(moonowl::fixture::turned_pdf(90), &from).expect("a copy");
-    let from = from.to_str().unwrap().to_string();
-    let area = box_of(&from, 1, "Turned");
-    moonowl::markup::add_pinned(&from, 1, (area.left, area.top), "beside it", "Reader")
-        .expect("a note");
-    assert_eq!(render::open(&from).unwrap().notes_of(0).len(), 1);
-    let to = dir.join("redacted.pdf");
-    let to = to.to_str().unwrap();
-    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
-    let copy = render::open(to).expect("opens");
-    assert!(copy.notes_of(0).is_empty(), "the note in the area went");
-    assert!(!holds(&every_byte(to), "turned"));
-    let size = copy.size_of(0);
-    let (wide, high) = (size.width as u32, size.height as u32);
-    let drawn = copy
-        .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
-        .expect("drawn");
-    let pixel = |x: f64, y: f64| {
-        let at = (y as usize * wide as usize + x as usize) * 4;
-        drawn.bgra[at..at + 3].to_vec()
-    };
-    let middle = (area.left + area.width / 2.0, area.top + area.height / 2.0);
-    assert_eq!(pixel(middle.0, middle.1), [0, 0, 0], "{area:?} in {size:?}");
-    assert_eq!(
-        pixel(middle.0, area.top + area.height + 40.0),
-        [255, 255, 255]
-    );
+    for turn in [90, 180, 270] {
+        let dir = scratch(&format!("turned-{turn}"));
+        let from = dir.join("turned.pdf");
+        std::fs::copy(moonowl::fixture::turned_pdf(turn), &from).expect("a copy");
+        let from = from.to_str().unwrap().to_string();
+        let area = box_of(&from, 1, "Turned");
+        moonowl::markup::add_pinned(&from, 1, (area.left, area.top), "beside it", "Reader")
+            .expect("a note");
+        assert_eq!(render::open(&from).unwrap().notes_of(0).len(), 1);
+        let to = dir.join("redacted.pdf");
+        let to = to.to_str().unwrap();
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+        let copy = render::open(to).expect("opens");
+        assert!(
+            copy.notes_of(0).is_empty(),
+            "the note in the area went at {turn}"
+        );
+        assert!(!holds(&every_byte(to), "turned"), "at {turn}");
+        let size = copy.size_of(0);
+        let (wide, high) = (size.width as u32, size.height as u32);
+        let drawn = copy
+            .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+            .expect("drawn");
+        let pixel = |x: f64, y: f64| {
+            let at = (y as usize * wide as usize + x as usize) * 4;
+            drawn.bgra[at..at + 3].to_vec()
+        };
+        let middle = (area.left + area.width / 2.0, area.top + area.height / 2.0);
+        assert_eq!(
+            pixel(middle.0, middle.1),
+            [0, 0, 0],
+            "{area:?} in {size:?} at {turn}"
+        );
+        // Beside the area, on whichever side of it the page has room.
+        let below = area.top + area.height + 40.0;
+        let beside = match below < size.height {
+            true => (middle.0, below),
+            false => (middle.0, area.top - 40.0),
+        };
+        assert_eq!(pixel(beside.0, beside.1), [255, 255, 255], "at {turn}");
+    }
 }
 
 /// **Text that cannot be seen is not written back**, even drawn in the
@@ -626,6 +638,17 @@ fn many_pages_are_redacted_in_rounds() {
         !tenth.is_empty() && tenth.len() < was.text_of(9).chars.len(),
         "{tenth:?}"
     );
+    // And what is left of each page is only what was outside the band.
+    for page in [0, 9] {
+        let text = copy.text_of(page);
+        for at in 0..text.chars.len() {
+            let glyph = text.glyph(at);
+            if glyph.width > 0.0 && glyph.height > 0.0 {
+                let middle = glyph.top + glyph.height / 2.0;
+                assert!(middle > band.height, "{:?} on page {page}", text.chars[at]);
+            }
+        }
+    }
 }
 
 /// `shared_pdf` with a form whose resources are the dictionary the pages
