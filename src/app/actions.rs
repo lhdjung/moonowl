@@ -184,6 +184,11 @@ pub(super) fn perform(
             if viewer.write().close_report_options() {
                 return;
             }
+            // The window for a copy with a password, which is the same kind
+            // of window. Its fields answer Escape themselves.
+            if viewer.write().stop_protecting() {
+                return;
+            }
             // The Sign window, then a signature looking for somewhere to go.
             // Two states and the reader is in one of them: the window is over
             // the page, so Escape means the window; and a signature waiting to
@@ -193,6 +198,14 @@ pub(super) fn perform(
                 return;
             }
             if viewer.write().put_down() {
+                return;
+            }
+            // The pen: Escape puts it away, and what was drawn is written.
+            if viewer.write().finish_drawing() {
+                return;
+            }
+            // The voice reading aloud.
+            if viewer.write().stop_reading_aloud() {
                 return;
             }
             // And the password window. Below the rest because a reader inside
@@ -247,7 +260,12 @@ pub(super) fn perform(
         | Action::TurnPagesRight
         | Action::DuplicatePages => {}
         Action::Copy => copy_selection(viewer, clip),
-        Action::Undo => viewer.write().undo(),
+        // A stroke not yet written is taken back before any write is.
+        Action::Undo => {
+            if !viewer.write().undo_stroke() {
+                viewer.write().undo();
+            }
+        }
         Action::Redo => viewer.write().redo(),
         Action::CopyQuote => copy_quote(viewer, clip),
         // The window's own three, which the page can only ask for. See
@@ -299,7 +317,14 @@ pub(super) fn perform(
         // and a keystroke that made one silently would be a keystroke nobody
         // could undo.
         Action::Markup => {
-            if !viewer.write().open_markup() {
+            let selected = viewer
+                .read()
+                .selection
+                .is_some_and(|sweep| !sweep.is_empty());
+            if viewer.write().open_markup() {
+                return;
+            }
+            if !selected {
                 let held = viewer.read();
                 let nothing = held.text_on(held.page()).is_empty();
                 drop(held);
@@ -308,6 +333,21 @@ pub(super) fn perform(
                 } else {
                     "Select something first, and this highlights it.".into()
                 };
+            } else {
+                // With a selection, the popover also stays down while a
+                // comment's words wait for a write to land, or when they
+                // were written onto the selection as a new mark, and neither
+                // needs a notice. A selection with nothing on screen does.
+                let held = viewer.read();
+                let unseen = (held.selection).is_some_and(|sweep| {
+                    (sweep.pages()).all(|page| held.selected_areas(page).is_empty())
+                });
+                drop(held);
+                if unseen {
+                    viewer.write().notice =
+                        "The selection is not on screen, so it cannot be highlighted from here."
+                            .into();
+                }
             }
         }
         // One page across and back to the pair the reader chose last, not

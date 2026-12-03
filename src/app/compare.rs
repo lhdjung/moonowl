@@ -767,6 +767,7 @@ impl Viewer {
                         changes,
                         colours,
                         to: to.clone(),
+                        new: false,
                     })?;
                     // The save itself cannot be stopped, so a report saved
                     // after Stop is taken away again, as the menu promised.

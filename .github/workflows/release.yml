@@ -1,6 +1,6 @@
 # The switch. Run this from the Actions tab — "Release", "Run workflow", type
 # the version — and it does the whole of what a release is: it checks the tree,
-# writes the version into the two files that carry it, tags the commit, builds
+# writes the version into the three crates and Cargo.lock, tags the commit, builds
 # an installer for each platform, hangs them off a draft release, and publishes
 # that release once every platform has actually produced something.
 #
@@ -122,26 +122,32 @@ jobs:
             exit 0
           fi
 
-          # The version lived in five files under Tauri and lives in two now:
-          # `Cargo.toml`, which the bundler reads, and `Cargo.lock`, which
-          # cargo rewrites from it whether or not the change was committed.
-          # Both are written here so the commit this tags is coherent.
+          # The version is in the workspace's `Cargo.toml`, which every crate
+          # takes it from and which the bundler and `env!("CARGO_PKG_VERSION")`
+          # read (the core puts it on a comparison report), and in
+          # `Cargo.lock`, which cargo rewrites from it whether or not the
+          # change was committed. Both are written here so the commit this
+          # tags is coherent, and a pattern that finds nothing fails the run.
           python3 - "$VERSION" <<'PY'
           import re, sys
           version = sys.argv[1]
           toml = open("Cargo.toml").read()
-          open("Cargo.toml", "w").write(
-              re.sub(r'^version = ".*"$', f'version = "{version}"', toml, count=1, flags=re.M)
+          toml, found = re.subn(
+              r'^(\[workspace\.package\]\nversion = )".*"$',
+              lambda m: m.group(1) + f'"{version}"',
+              toml,
+              flags=re.M,
           )
+          assert found == 1, "Cargo.toml has no [workspace.package] version"
+          open("Cargo.toml", "w").write(toml)
           lock = open("Cargo.lock").read()
-          open("Cargo.lock", "w").write(
-              re.sub(
-                  r'(\[\[package\]\]\nname = "moonowl"\nversion = )".*"',
-                  lambda m: m.group(1) + f'"{version}"',
-                  lock,
-                  count=1,
-              )
+          lock, found = re.subn(
+              r'(\[\[package\]\]\nname = "moonowl(?:-core|-cli)?"\nversion = )".*"',
+              lambda m: m.group(1) + f'"{version}"',
+              lock,
           )
+          assert found == 3, f"Cargo.lock names {found} of the three crates"
+          open("Cargo.lock", "w").write(lock)
           PY
 
           git config user.name "github-actions[bot]"

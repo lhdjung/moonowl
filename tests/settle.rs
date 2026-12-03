@@ -65,3 +65,40 @@ fn the_stationary_scroll_against_an_edge_does_not_render() {
         after - before
     );
 }
+
+/// **A drawing written waits for its page without rendering.** Its strokes
+/// stay over the page until the page is drawn with the drawing in it, and
+/// the reader is told when that happens rather than looking.
+#[test]
+fn a_drawing_written_waits_for_its_page_without_rendering() {
+    let _turn = ONE_AT_A_TIME.lock();
+    let dir = std::env::temp_dir().join(format!("moonowl-settle-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).expect("a directory to write in");
+    let path = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &path).expect("a copy of the fixture");
+    let mut reader = Reader::open_with(&path.to_string_lossy(), options());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.2, 0.6), (0.5, 0.7));
+    reader.click(".draw-done");
+    reader.settle();
+    let before = stats::get(&stats::RENDERS);
+    reader.later(1.0);
+    let after = stats::get(&stats::RENDERS);
+    assert!(
+        reader.harness.query(".ink polyline").is_some(),
+        "the strokes wait for the page"
+    );
+    assert_eq!(
+        before,
+        after,
+        "the reader rendered {} times while they waited",
+        after - before
+    );
+    reader.screenshot();
+    reader.later(0.1);
+    assert!(
+        reader.harness.query(".ink polyline").is_none(),
+        "and go when it is drawn"
+    );
+}

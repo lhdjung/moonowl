@@ -430,6 +430,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    a little quieter than the label, because the note beside a row is meant to
    be read. */
 .menu-key { flex: 0 0 auto; color: var(--note); }
+/* A word about the item rather than a chord, such as "As printed" beside a
+   theme that does not recolour. Smaller and fainter than the item's name, so
+   that it reads as a remark on the name and not as a second name. The two
+   share a baseline: centred, the smaller type would sit a pixel or two above
+   the line of the name. The name is the tallest thing in the row, so lining
+   it up by its baseline leaves it where centring put it. */
+.menu-aside { flex: 0 0 auto; color: var(--faint); font-size: 12px; align-self: baseline; }
+.theme-list .menu-label { align-self: baseline; }
 .menu-rule { height: 1px; margin: 5px 8px; background: var(--line); }
 /* A row of a menu that holds a control rather than a choice: the label
    carries the weight and the control sits at the end of it. */
@@ -455,7 +463,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .menu-item.two-lines { align-items: flex-start; }
 .menu-item.two-lines > .icon { margin-top: 2px; }
 /* Under the label, past the symbol: 16px and the row's gap of 10. */
-.menu-export-formats { display: flex; gap: 6px; margin-top: 5px; margin-left: 26px; }
+.menu-export-formats { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; margin-left: 26px; }
 /* `--note` and the row's own size: the note differs from the label by weight
    rather than size, and fading or shrinking it makes it unreadable. */
 .menu-row-note { color: var(--note); white-space: nowrap; }
@@ -802,10 +810,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .note-card-field:focus { outline: none; }
 .form-field:focus { outline: none; }
 /* Never squeezed out of a long card: the words give way instead. */
-.note-card-actions { display: flex; justify-content: flex-end; margin-top: 6px; flex-shrink: 0; }
+.note-card-actions { display: flex; justify-content: flex-end; gap: 6px; margin-top: 6px; flex-shrink: 0; }
 /* Edit, small: the card is the comment, not a form. And Done the same size,
    in the same place, so nothing but the box moves when it is edited. */
-.chip.action.note-card-edit, .chip.action.note-card-done { height: 24px; line-height: 22px; padding: 0 10px; font-size: 12.5px; }
+.chip.action.note-card-edit, .chip.action.note-card-remove, .chip.action.note-card-done { height: 24px; line-height: 22px; padding: 0 10px; font-size: 12.5px; }
 
 /* Words can be swept, so the pointer says so over a page — and says the other
    thing over a link, which is the rule above winning by coming after it. */
@@ -1830,11 +1838,15 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ask-body { padding: 16px 20px 18px; display: flex; flex-direction: column; gap: 12px; }
 .ask-body .pane-lede { margin: 0; }
 /* The field holds the password and does not show it: the ink is taken away,
-   the caret is given a colour of its own so that it is still there, and the
-   bullets are a span over the top. See the field in `app.rs` for why it is
+   from selected text too, which is otherwise painted again in the selection's
+   ink, the caret is given a colour of its own so that it is still there, and
+   the bullets are a span over the top. See the field in `app.rs` for why it is
    this way round and not the obvious one. */
 .ask-field-wrap { position: relative; display: block; }
-.ask-field { width: 100%; height: 32px; color: transparent; caret-color: var(--text); }
+.ask-field {
+  width: 100%; height: 32px; color: transparent; caret-color: var(--text);
+  --selection-color: transparent;
+}
 /* 9px is the field's 8px of padding and its 1px of border, so a bullet stands
    where the character it stands for would have. */
 .ask-bullets {
@@ -1915,6 +1927,30 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    is a target. The crosshair is the whole of what says so once the window has
    closed — that, and the line at the foot of the screen. */
 .root.placing .page { cursor: crosshair; }
+/* The pen's strokes over a page, which a press goes through. */
+.ink { pointer-events: none; }
+/* The pen's bar: along the bottom of the document, in the middle, dressed
+   as the colours offered over a selection are. */
+.draw-line {
+  position: absolute; left: 0; right: 0; bottom: 20px; z-index: 21;
+  display: flex; justify-content: center;
+  pointer-events: none;
+}
+.draw-bar {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 5px;
+  pointer-events: auto;
+  background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+  box-shadow: 0 6px 24px rgba(0,0,0,0.14);
+  font-size: 13.5px;
+}
+.draw-swatch {
+  width: 22px; height: 22px; margin: 0 1px; padding: 0;
+  border: 0; border-radius: 11px;
+  box-shadow: inset 0 0 0 1px rgba(0,0,0,0.12);
+}
+.draw-swatch:hover, .draw-swatch.on { box-shadow: 0 0 0 2px var(--surface), 0 0 0 4px var(--accent); }
+/* What the redaction bar says it is for, before its buttons. */
+.draw-hint { padding: 0 10px; color: var(--quiet); }
 
 /* The Information window: what the document says about itself, a row a fact.
 

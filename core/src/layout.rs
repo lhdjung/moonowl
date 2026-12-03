@@ -50,7 +50,7 @@ pub enum Spread {
 ///
 /// **The brief calls continuous a strong default that can only ever change if
 /// the reader explicitly opts into it**, and that is why there is no action for
-/// this in [`crate::keymap`] and no chip in the toolbar: it is a line in
+/// this in the app's keymap and no chip in the toolbar: it is a line in
 /// `settings.toml` and nothing else. A key that turns continuous scrolling off
 /// by accident is the failure the brief names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -136,6 +136,17 @@ pub const MOUNTED_MOST: usize = 256;
 /// Past it the page is stretched, and what is on screen is drawn sharp over
 /// it — see `PageWidget::detail` in the app.
 pub const MAX_PIXELS: f64 = 12_000_000.0;
+
+/// The largest page that is drawn whole at its full size, past
+/// [`MAX_PIXELS`]. A page a little over the ceiling, such as a page fitted to
+/// the width of a maximized window on a 14-inch Retina screen at 12.7 million
+/// pixels, would otherwise be drawn whole at the ceiling and again, sharp,
+/// where it is on screen: 48MB and 27MB, where drawing it whole at full size
+/// takes 51MB. Up to this size, drawing the pages whole takes no more memory
+/// than the ceiling and the sharp parts do, and it draws each page once. At
+/// this size, with three pages mounted, it is about even: 192MB whole, against
+/// 144MB at the ceiling and about 45MB for the sharp parts.
+pub const WHOLE_MOST: f64 = 16_000_000.0;
 
 /// PDF points to CSS pixels, so that "100%" is the size a browser shows a
 /// page at.

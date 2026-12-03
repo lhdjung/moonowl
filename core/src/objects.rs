@@ -1,7 +1,9 @@
 //! The document's own objects, read and written through lopdf, for what
-//! pdfium cannot write: an incremental update, a smaller file, and the
-//! document's details. A PNG is made into a page here too, because decoding
-//! it takes as much memory as lopdf does.
+//! pdfium cannot write: an incremental update, a smaller file, a copy with
+//! a password, and the document's details. A PNG is made into a page here
+//! too, because decoding it takes as much memory as lopdf does. This is
+//! also the app's second process ([`APART`]), which makes the copies
+//! Export writes whole and saves pictures and attached files.
 //!
 //! pdfium does the editing and saves the whole document. What happens here
 //! comes after, on pdfium's bytes, and every function falls back to those
@@ -95,6 +97,40 @@ pub struct Work {
     pub unrights: bool,
     /// Objects that are the same are written once (`merge_twins`).
     pub merge: bool,
+    /// Annotations that no page has any more leave the structure tree
+    /// (`outline::forget_annotations`) and the file, for a copy that leaves
+    /// them out. The document is then always written.
+    pub untag: bool,
+    /// Pictures larger than a page this long, in points, at
+    /// [`SMALLER_DPI`] are scaled down and written as JPEG
+    /// ([`shrink_pictures`]).
+    pub shrink: Option<f64>,
+    /// Pages were redacted (`crate::redact`): each loses its thumbnail and
+    /// anything else it says about what was on it, and every page keeps
+    /// only the resources its content uses ([`redacted`]). The structure
+    /// tree goes, since it can quote the words taken out. A copy that could
+    /// still hold what a redacted page drew is refused in
+    /// [`Done::refused`].
+    pub redacted: Option<Redacted>,
+}
+
+/// The pages of a redacted copy, and the document it was made from. See
+/// [`Work::redacted`].
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Redacted {
+    /// The redacted pages, zero-based.
+    pub pages: Vec<usize>,
+    /// How many pages pdfium counts. lopdf leaves out a page the page tree
+    /// counts but the file does not have, and would then take one page for
+    /// another, so a document it counts differently is refused.
+    pub count: usize,
+    /// The document the copy was made from, read again for the pictures
+    /// its redacted pages could draw. pdfium keeps every object's number
+    /// when it saves, so these are found in the copy by their numbers.
+    pub from: String,
+    /// The stamp of the file at `from` as the copy was made from it. A
+    /// file that has changed since is not read.
+    pub read: Option<crate::render::Stamp>,
 }
 
 /// What the work found, beside the document it wrote.
@@ -111,11 +147,16 @@ pub struct Done {
     pub ordered: bool,
     /// Why the pages could not be numbered as asked, if they could not.
     pub refused: Option<String>,
+    /// How many replies to annotations taken out before were taken out
+    /// too, where pdfium could not follow them ([`Work::untag`]).
+    pub replies: usize,
 }
 
 impl Work {
     /// Do the work on `document`. Answers whether anything was changed.
-    fn apply(&self, document: &mut Document, done: &mut Done) -> bool {
+    /// `limit` is the most bytes a picture may take decoded, as it is for
+    /// the document in [`rework_here`].
+    fn apply(&self, document: &mut Document, done: &mut Done, limit: usize) -> bool {
         done.signed = signed(document);
         let mut changed = false;
         // First, since everything after it counts pages in their new order.
@@ -156,22 +197,336 @@ impl Work {
             set_details(document, details);
             changed = true;
         }
-        if self.unform {
-            if let Ok(catalog) = document.catalog_mut() {
+        if let Ok(catalog) = document.catalog_mut() {
+            if self.unform {
                 changed |= catalog.remove(b"AcroForm").is_some();
-                changed |= catalog.remove(b"Perms").is_some();
             }
-        }
-        if self.unrights {
-            if let Ok(catalog) = document.catalog_mut() {
+            if self.unform || self.unrights {
                 changed |= catalog.remove(b"Perms").is_some();
             }
         }
         if self.merge {
             changed |= merge_twins(document);
         }
+        if let Some(asked) = &self.redacted {
+            redacted(document, asked, done);
+            changed = true;
+        }
+        // pdfium's save keeps the annotations a copy left out, as objects
+        // that nothing refers to. Only this write drops them, so the
+        // document counts as changed and is always written.
+        if self.untag {
+            done.replies = crate::outline::forget_annotations(document);
+            changed = true;
+        }
+        if let Some(longest) = self.shrink {
+            changed |= shrink_pictures(document, longest, limit);
+        }
         changed
     }
+}
+
+/// The pages `asked` names left with nothing that says what was on them
+/// before they were redacted. See [`Work::redacted`].
+///
+/// Every page of the copy keeps only the resources its content uses, as a
+/// new file's pages do (`arrange::slim_pages`), and the page tree hands
+/// none down. Otherwise a resource dictionary that a redacted page shares
+/// with other pages, as scans often do, would keep its picture in the file.
+/// A page whose content cannot be read keeps a copy of all its resources,
+/// and the copy is refused if they still reach a picture or a form that a
+/// redacted page could draw in the document it was made from.
+fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
+    let unsafe_copy = |done: &mut Done| {
+        done.refused = Some("The redacted copy could not be made safely.".into());
+    };
+    // Read first and compared after, so that a file replaced while it is
+    // read is not taken for the one the areas were drawn on.
+    let original = Document::load(&asked.from).ok();
+    if crate::render::stamp_of(&asked.from) != asked.read {
+        done.refused = Some("The document changed on disk. Check the areas and save again.".into());
+        return;
+    }
+    let Some(original) = original else {
+        return unsafe_copy(done);
+    };
+    if original.get_pages().len() != asked.count || document.get_pages().len() != asked.count {
+        return unsafe_copy(done);
+    }
+    let before: std::collections::HashSet<u32> = {
+        let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
+        let roots: Vec<Object> = (asked.pages.iter())
+            .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
+            .flat_map(|resources| drawable(&original, resources))
+            .map(Object::Reference)
+            .collect();
+        let pictures = reached_from(&original, roots.iter().collect());
+        (pictures.into_iter())
+            .filter(|id| {
+                let subtype = (original.get_object(*id))
+                    .and_then(Object::as_stream)
+                    .and_then(|stream| stream.dict.get(b"Subtype"))
+                    .and_then(Object::as_name);
+                matches!(subtype, Ok(b"Image" | b"Form"))
+            })
+            .map(|(number, _)| number)
+            .collect()
+    };
+    drop(original);
+
+    let pages: Vec<ObjectId> = document.get_pages().into_values().collect();
+    let mut used = Vec::new();
+    for (at, &page) in pages.iter().enumerate() {
+        let redacted = asked.pages.contains(&at);
+        let resources = match crate::arrange::slimmed(document, page) {
+            Some(resources) => {
+                used.extend(
+                    drawable(document, &resources)
+                        .into_iter()
+                        .map(Object::Reference),
+                );
+                resources
+            }
+            None if redacted => {
+                done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
+                return;
+            }
+            None => match crate::arrange::resources_of(document, page) {
+                Some(resources) => resources.clone(),
+                None => continue,
+            },
+        };
+        if let Ok(page) = document.get_dictionary_mut(page) {
+            page.set("Resources", Object::Dictionary(resources));
+            // A page's associated files and its actions can carry what was
+            // on it as well as its thumbnail can.
+            if redacted {
+                for key in [
+                    &b"Thumb"[..],
+                    b"Metadata",
+                    b"PieceInfo",
+                    b"StructParents",
+                    b"AF",
+                    b"AA",
+                ] {
+                    page.remove(key);
+                }
+            }
+        }
+    }
+    crate::arrange::hand_nothing_down(document);
+    // The document's XMP can hold a picture of its first page.
+    if let Ok(catalog) = document.catalog_mut() {
+        catalog.remove(b"StructTreeRoot");
+        catalog.remove(b"MarkInfo");
+        catalog.remove(b"Metadata");
+    }
+    let used = reached_from(document, used.iter().collect());
+    let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    if (kept.iter()).any(|id| !used.contains(id) && before.contains(&id.0)) {
+        done.refused = Some(
+            "A page that could not be read still names a picture from a redacted page, \
+             so the copy could not be made safely."
+                .into(),
+        );
+    }
+}
+
+/// The objects in `resources` that can draw a picture: its forms and
+/// pictures, its patterns, and its graphics states, which can carry a soft
+/// mask.
+fn drawable(document: &Document, resources: &lopdf::Dictionary) -> Vec<ObjectId> {
+    let mut found = Vec::new();
+    for category in [&b"XObject"[..], b"Pattern", b"ExtGState"] {
+        let entries = (resources.get(category))
+            .and_then(|entries| document.dereference(entries))
+            .and_then(|(_, entries)| entries.as_dict());
+        if let Ok(entries) = entries {
+            found.extend(
+                entries
+                    .iter()
+                    .filter_map(|(_, value)| value.as_reference().ok()),
+            );
+        }
+    }
+    found
+}
+
+/// Whether lopdf reads the `/DecodeParms` of `stream`, if it has any. lopdf
+/// undoes a predictor only where the parameters are written in place, in
+/// the stream's dictionary or in an array there, with every value written
+/// out rather than kept in an object of its own. Otherwise it hands back
+/// rows still under the predictor, or undoes it with the wrong number of
+/// colours. A TIFF predictor leaves the rows as long as the picture's, so
+/// they cannot be told from its pixels.
+fn params_read(stream: &lopdf::Stream) -> bool {
+    let in_place = |params: &Object| match params {
+        Object::Dictionary(params) => {
+            (params.iter()).all(|(_, value)| !matches!(value, Object::Reference(_)))
+        }
+        Object::Null => true,
+        _ => false,
+    };
+    match stream.dict.get(b"DecodeParms") {
+        Err(_) => true,
+        Ok(Object::Array(params)) => params.iter().all(in_place),
+        Ok(params) => in_place(params),
+    }
+}
+
+/// The resolution "Save a smaller copy…" brings a picture down to, which
+/// is enough to read a scan on screen and to print it plainly.
+pub const SMALLER_DPI: f64 = 150.0;
+
+/// Every picture in `document` whose longer side has more pixels than a
+/// page `longest` points long at [`SMALLER_DPI`], scaled down to that and
+/// written as a JPEG, where that makes it smaller. Answers whether any
+/// picture was changed.
+///
+/// Only 8-bit grey and colour pictures without a mask are changed, stored
+/// as JPEG or with Flate. Anything else, such as a black-and-white scan, a
+/// picture with transparency or one in CMYK, is left as it is.
+// ponytail: the cap is the longest page, not the size each picture is
+// drawn at, so a large figure drawn small keeps its pixels. Read the
+// content streams' matrices if that leaves files too large.
+fn shrink_pictures(document: &mut Document, longest: f64, limit: usize) -> bool {
+    use image::{DynamicImage, GrayImage, RgbImage};
+    let most = (longest * SMALLER_DPI / 72.0).round().max(1.0) as u32;
+    // The colour spaces each picture is in, read before the pictures are
+    // borrowed for writing.
+    let channels: std::collections::HashMap<ObjectId, u8> = (document.objects.iter())
+        .filter_map(|(id, object)| {
+            let dict = &object.as_stream().ok()?.dict;
+            (dict.get(b"Subtype").and_then(Object::as_name).ok()? == b"Image").then_some(())?;
+            let space = match dict.get(b"ColorSpace").ok()? {
+                Object::Reference(id) => document.get_object(*id).ok()?,
+                space => space,
+            };
+            let channels = match space {
+                Object::Name(name) if name == b"DeviceGray" => 1,
+                Object::Name(name) if name == b"DeviceRGB" => 3,
+                Object::Array(items) if items.first()?.as_name().ok()? == b"ICCBased" => {
+                    let profile = document.dereference(items.get(1)?).ok()?.1;
+                    match profile
+                        .as_stream()
+                        .ok()?
+                        .dict
+                        .get(b"N")
+                        .ok()?
+                        .as_i64()
+                        .ok()?
+                    {
+                        1 => 1,
+                        3 => 3,
+                        _ => return None,
+                    }
+                }
+                _ => return None,
+            };
+            Some((*id, channels))
+        })
+        .collect();
+    // A picture that is another's mask stays as it is: a soft mask must keep
+    // its picture's size where the picture has a `/Matte`, and JPEG would
+    // blur the edge of what it lets through.
+    let masks: std::collections::HashSet<ObjectId> = (document.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .flat_map(|stream| [b"SMask".as_slice(), b"Mask"].map(|key| stream.dict.get(key)))
+        .filter_map(|mask| mask.ok()?.as_reference().ok())
+        .collect();
+    let mut changed = false;
+    for (id, channels) in channels {
+        if masks.contains(&id) {
+            continue;
+        }
+        let Some(Object::Stream(stream)) = document.objects.get_mut(&id) else {
+            continue;
+        };
+        let number = |key: &[u8]| stream.dict.get(key).and_then(Object::as_i64).ok();
+        let masked = [b"SMask".as_slice(), b"Mask", b"Decode"]
+            .iter()
+            .any(|key| stream.dict.has(key))
+            || stream.dict.get(b"ImageMask").and_then(Object::as_bool).ok() == Some(true);
+        let (Some(width), Some(height), Some(8)) = (
+            number(b"Width"),
+            number(b"Height"),
+            number(b"BitsPerComponent"),
+        ) else {
+            continue;
+        };
+        let (Ok(width), Ok(height)) = (u32::try_from(width), u32::try_from(height)) else {
+            continue;
+        };
+        // Decoded whole, a picture past this would take gigabytes. In the
+        // app's own process, which keeps the memory it has used, a picture
+        // is decoded only up to `limit` bytes.
+        let bytes = u64::from(width) * u64::from(height) * u64::from(channels);
+        if masked
+            || width.max(height) <= most
+            || u64::from(width) * u64::from(height) > 100_000_000
+            || bytes > limit as u64
+        {
+            continue;
+        }
+        let filters: Vec<Vec<u8>> = match stream.dict.get(b"Filter") {
+            Ok(Object::Name(name)) => vec![name.clone()],
+            Ok(Object::Array(names)) => (names.iter())
+                .filter_map(|name| name.as_name().ok().map(<[u8]>::to_vec))
+                .collect(),
+            _ => Vec::new(),
+        };
+        // A JPEG's `/DecodeParms` can say its colours are not to be
+        // converted as usual, which would be lost with them.
+        let picture = if filters == [b"DCTDecode".to_vec()] && !stream.dict.has(b"DecodeParms") {
+            jpeg_sized(&stream.content, width, height, limit)
+        } else if filters.iter().all(|filter| filter == b"FlateDecode") && params_read(stream) {
+            let raw = match filters.is_empty() {
+                true => Some(stream.content.clone()),
+                // A small stream can inflate to far more than the picture
+                // says it holds. The extra byte a row is for a predictor.
+                false => (stream.decompressed_content_with_limit(
+                    height as usize * (width as usize * channels as usize + 1),
+                ))
+                .ok(),
+            };
+            // Rows still under a PNG predictor are longer than the picture,
+            // and such a picture is left alone too.
+            let size = height as usize * width as usize * channels as usize;
+            raw.filter(|raw| raw.len() == size)
+                .and_then(|raw| match channels {
+                    1 => GrayImage::from_raw(width, height, raw).map(DynamicImage::ImageLuma8),
+                    _ => RgbImage::from_raw(width, height, raw).map(DynamicImage::ImageRgb8),
+                })
+        } else {
+            None
+        };
+        // A JPEG in CMYK, one whose channels do not match its colour space,
+        // or one of another size than the picture says, is left alone.
+        let picture =
+            picture.filter(|picture| (picture.width(), picture.height()) == (width, height));
+        let picture = match picture {
+            Some(picture @ DynamicImage::ImageLuma8(_)) if channels == 1 => picture,
+            Some(picture @ DynamicImage::ImageRgb8(_)) if channels == 3 => picture,
+            _ => continue,
+        };
+        let scale = f64::from(most) / f64::from(width.max(height));
+        let across = (f64::from(width) * scale).round().max(1.0) as u32;
+        let down = (f64::from(height) * scale).round().max(1.0) as u32;
+        let picture = picture.resize_exact(across, down, image::imageops::FilterType::Triangle);
+        let Some(jpeg) = as_jpeg(&picture).filter(|jpeg| jpeg.len() < stream.content.len()) else {
+            continue;
+        };
+        stream
+            .dict
+            .set("Filter", Object::Name(b"DCTDecode".to_vec()));
+        stream.dict.remove(b"DecodeParms");
+        stream.dict.set("Width", i64::from(across));
+        stream.dict.set("Height", i64::from(down));
+        stream.set_content(jpeg);
+        stream.allows_compression = false;
+        changed = true;
+    }
+    changed
 }
 
 /// Every object that is the same as another, such as a font or a picture,
@@ -316,18 +671,47 @@ enum Ask {
     Rework(Box<Work>),
     /// [`incremental`], followed by the original and the written document.
     Incremental(Update),
-    /// [`picture`], followed by the PNG. The number is how many pixels it
-    /// has, which bounds the document that comes back.
-    Picture(u64),
+    /// [`picture`], followed by the picture. The first number is how many
+    /// pixels it has, which bounds the document that comes back, and the
+    /// second the most pixels it keeps along its longer side.
+    Picture(u64, u32),
     /// [`save_attachment`]. Nothing follows, since the other process reads
     /// the document from the disk itself.
     Attachment(Attachment),
     /// [`flatten`] of the document at `from`, which the other process
     /// reads from the disk itself, and writes to `to`.
-    Flatten { from: String, to: String },
+    Flatten {
+        from: String,
+        to: String,
+        read: Option<crate::render::Stamp>,
+    },
     /// [`report`], which the other process reads both files for and writes
     /// itself.
     Report(Box<crate::report::Asked>),
+    /// [`copy`] of the document at `from`, which the other process reads
+    /// from the disk itself, and writes to `to`, over nothing with `new`.
+    Copy {
+        from: String,
+        to: String,
+        copy: crate::export::Copy,
+        new: bool,
+        read: Option<crate::render::Stamp>,
+    },
+    /// [`figure`]: picture `at` on page `index` of the document at `from`,
+    /// which the other process reads from the disk itself if it is still
+    /// the draft `stamp` names, and writes to `to` as a PNG.
+    Figure(Figure),
+}
+
+/// A picture on a page, to be saved as a PNG. See [`figure`].
+#[derive(Serialize, Deserialize)]
+struct Figure {
+    from: String,
+    password: Option<String>,
+    stamp: Option<crate::render::Stamp>,
+    index: usize,
+    at: usize,
+    to: String,
 }
 
 impl Ask {
@@ -337,7 +721,9 @@ impl Ask {
             Ask::Attachment(asked) => Some(&asked.to),
             Ask::Flatten { to, .. } => Some(to),
             Ask::Report(asked) => Some(&asked.to),
-            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(_) => None,
+            Ask::Copy { to, .. } => Some(to),
+            Ask::Figure(asked) => Some(&asked.to),
+            Ask::Rework(_) | Ask::Incremental(_) | Ask::Picture(..) => None,
         }
     }
 }
@@ -387,6 +773,9 @@ enum Answer {
     /// A comparison report, written where it was asked to go, and what it
     /// came out without.
     Reported(crate::report::Lacking),
+    /// A copy, written where it was asked to go, or `None` when there was
+    /// nothing to write.
+    Copied(Option<crate::export::Copied>),
 }
 
 /// Write `bytes` with their length before them.
@@ -439,7 +828,22 @@ fn apart_until(ask: &Ask, documents: &[&[u8]], quits: bool) -> Option<Option<(An
     let size = |path: &str| std::fs::metadata(path).map_or(0, |file| file.len());
     let (read, more) = match ask {
         Ask::Attachment(asked) => (size(&asked.from), UNPACKING),
-        Ask::Flatten { from, .. } => (size(from), std::time::Duration::ZERO),
+        // A smaller copy decodes, scales and writes again most of what is
+        // in the file, which is mostly pictures.
+        Ask::Copy {
+            from,
+            copy: crate::export::Copy::Smaller(_),
+            ..
+        } => {
+            let read = size(from);
+            (
+                read,
+                SHRINKING_MB * u32::try_from(read >> 20).unwrap_or(u32::MAX),
+            )
+        }
+        Ask::Flatten { from, .. } | Ask::Copy { from, .. } => {
+            (size(from), std::time::Duration::ZERO)
+        }
         Ask::Report(asked) => {
             let pages: std::collections::HashSet<(bool, usize)> = (asked.changes.iter())
                 .flat_map(|change| {
@@ -474,6 +878,12 @@ const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 /// that writes 20MB a second.
 const UNPACKING: std::time::Duration = std::time::Duration::from_secs(50);
 
+/// How long a smaller copy is given for each megabyte of the document,
+/// beside the second every megabyte gets. A scan's pictures of 100KB each
+/// take about 120ms apiece to decode, scale and write as JPEG on a laptop,
+/// so this leaves room for a machine three times slower.
+const SHRINKING_MB: std::time::Duration = std::time::Duration::from_secs(3);
+
 /// How long a report is given for each page it draws. A page of plain
 /// text takes about 5ms in a release build, so this leaves room for pages
 /// with many pictures and for a slower machine.
@@ -507,9 +917,9 @@ fn apart_with(
     let deadline = patience + std::time::Duration::from_secs((size >> 20) as u64);
     // The work makes a document smaller, or appends a little to one, so
     // a document twice what was sent is nonsense. A picture's page holds
-    // at most its pixels, three bytes each.
+    // at most its pixels, three bytes each and one for its mask.
     let most = match ask {
-        Ask::Picture(pixels) => (*pixels as usize).saturating_mul(3),
+        Ask::Picture(pixels, _) => (*pixels as usize).saturating_mul(4),
         _ => 2 * size,
     } + (16 << 20);
     let (answered, heard) = std::sync::mpsc::channel();
@@ -532,6 +942,7 @@ fn apart_with(
                     }
                     Answer::Flattened(_)
                     | Answer::Reported(_)
+                    | Answer::Copied(_)
                     | Answer::Saved
                     | Answer::Declined
                     | Answer::Certified
@@ -594,7 +1005,7 @@ fn apart_with(
     let wrote = |answer: &(Answer, Vec<u8>)| {
         matches!(
             answer.0,
-            Answer::Flattened(_) | Answer::Reported(_) | Answer::Saved
+            Answer::Flattened(_) | Answer::Reported(_) | Answer::Copied(Some(_)) | Answer::Saved
         )
     };
     Some(answer.filter(|answer| ended || wrote(answer)))
@@ -621,19 +1032,47 @@ pub fn serve() -> std::io::Result<()> {
                 Err(Unwritten::Failed | Unwritten::Stopped) => (Answer::Declined, Vec::new()),
             }
         }
-        Ask::Picture(_) => match crate::arrange::picture_pdf(&receive(&mut input, usize::MAX)?) {
-            Some(bytes) => (Answer::Made, bytes),
-            None => (Answer::Declined, Vec::new()),
-        },
+        Ask::Picture(_, longest) => {
+            match crate::arrange::picture_pdf(&receive(&mut input, usize::MAX)?, longest) {
+                Some(bytes) => (Answer::Made, bytes),
+                None => (Answer::Declined, Vec::new()),
+            }
+        }
         Ask::Attachment(asked) => (attachment_here(&asked), Vec::new()),
-        Ask::Flatten { from, to } => {
-            let made = crate::export::flatten_at(&from, |bytes, work| {
+        Ask::Flatten { from, to, read } => {
+            let made = crate::export::flatten_at(&from, read, |bytes, work| {
                 rework_here(bytes, work, usize::MAX)
             });
             match made.and_then(|(bytes, flat)| {
                 crate::atomic_write(std::path::Path::new(&to), &bytes).map(|()| flat)
             }) {
                 Ok(flat) => (Answer::Flattened(flat), Vec::new()),
+                Err(why) => (Answer::Unwritten(why), Vec::new()),
+            }
+        }
+        Ask::Copy {
+            from,
+            to,
+            copy,
+            new,
+            read,
+        } => match crate::export::copy_here(&from, &to, &copy, new, read, usize::MAX) {
+            Ok(copied) => (Answer::Copied(copied), Vec::new()),
+            Err(why) => (Answer::Unwritten(why), Vec::new()),
+        },
+        Ask::Figure(asked) => {
+            let document = crate::render::open_with(&asked.from, asked.password.as_deref());
+            let saved = match document {
+                Err(_) => Err("The picture could not be read.".to_string()),
+                Ok(_) if crate::render::stamp_of(&asked.from) != asked.stamp => {
+                    Err(crate::export::FIGURE_CHANGED.to_string())
+                }
+                Ok(document) => {
+                    crate::export::save_figure_here(&*document, asked.index, asked.at, &asked.to)
+                }
+            };
+            match saved {
+                Ok(()) => (Answer::Saved, Vec::new()),
                 Err(why) => (Answer::Unwritten(why), Vec::new()),
             }
         }
@@ -653,19 +1092,121 @@ pub fn serve() -> std::io::Result<()> {
     output.flush()
 }
 
-/// A PNG of `pixels` pixels as a PDF of one page
-/// ([`crate::arrange::picture_pdf`]). Decoding the picture takes memory the
-/// app would keep, so it is done in the other process. Done in this
-/// process, a picture is refused as too large when its pixels take more
-/// than [`LIMIT`].
-pub fn picture(png: &[u8], pixels: u64) -> Result<Vec<u8>, Why> {
-    match apart(&Ask::Picture(pixels), &[png]) {
+/// A PNG or a JPEG of `pixels` pixels as a PDF of one page, at most
+/// `longest` pixels along its longer side ([`crate::arrange::picture_pdf`]).
+/// Decoding the picture takes memory the app would keep, so it is done in
+/// the other process. Done in this process, a picture is refused as too
+/// large when its pixels take more than [`LIMIT`].
+pub fn picture(bytes: &[u8], pixels: u64, longest: u32) -> Result<Vec<u8>, Why> {
+    match apart(&Ask::Picture(pixels, longest), &[bytes]) {
         Some(Some((Answer::Made, bytes))) => Ok(bytes),
         Some(Some(_)) => Err(Why::Unreadable),
         Some(None) => Err(Why::Stopped),
         None if pixels.saturating_mul(4) > LIMIT as u64 => Err(Why::TooLarge),
-        None => crate::arrange::picture_pdf(png).ok_or(Why::Unreadable),
+        None => crate::arrange::picture_pdf(bytes, longest).ok_or(Why::Unreadable),
     }
+}
+
+/// A picture as a JPEG, at the quality "Smaller copy" writes.
+pub(crate) fn as_jpeg(picture: &image::DynamicImage) -> Option<Vec<u8>> {
+    let mut jpeg = Vec::new();
+    let encoder = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 75);
+    picture.write_with_encoder(encoder).ok()?;
+    Some(jpeg)
+}
+
+/// The document in `bytes` encrypted under `password` with AES-256, as
+/// the standard security handler's revision 6 does it. The password opens
+/// it and allows everything.
+fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
+    use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
+    use lopdf::{EncryptionState, EncryptionVersion, Permissions};
+    let mut document = Document::load_mem(bytes).ok()?;
+    // lopdf leaves out an object it cannot read, and the copy would be
+    // written without it.
+    if document.is_encrypted() || !read_whole(&document) {
+        return None;
+    }
+    let was = Shape::of(&document);
+    // The copy is written whole, so Adobe's usage rights no longer hold in
+    // it. A signed or certified document is refused before this.
+    if let Ok(catalog) = document.catalog_mut() {
+        catalog.remove(b"Perms");
+    }
+    // AES-256 is Adobe's extension level 8 to PDF 1.7, as ISO 32000-1's
+    // readers are told in the catalog.
+    // The document's other extensions are kept, and so is a higher level
+    // of Adobe's.
+    let adbe = lopdf::dictionary! { "BaseVersion" => Object::Name(b"1.7".to_vec()), "ExtensionLevel" => 8 };
+    let deref = |object: &Object| -> Option<lopdf::Dictionary> {
+        document.dereference(object).ok()?.1.as_dict().ok().cloned()
+    };
+    let mut extensions = (document.catalog().ok())
+        .and_then(|catalog| catalog.get(b"Extensions").ok())
+        .and_then(deref)
+        .unwrap_or_default();
+    let level = (extensions.get(b"ADBE").ok())
+        .and_then(deref)
+        .and_then(|adbe| adbe.get(b"ExtensionLevel").and_then(Object::as_i64).ok());
+    if level.is_none_or(|level| level < 8) {
+        extensions.set("ADBE", adbe);
+    }
+    if let Ok(catalog) = document.catalog_mut() {
+        catalog.set("Extensions", extensions);
+    }
+    if document.version.as_str() < "1.7" {
+        document.version = "1.7".into();
+    }
+    let mut key = [0; 32];
+    getrandom::fill(&mut key).ok()?;
+    // A file has an identifier of its own, which a reader may ask for once
+    // it is encrypted.
+    if !document.trailer.has(b"ID") {
+        let mut id = [0; 16];
+        getrandom::fill(&mut id).ok()?;
+        let id = Object::String(id.to_vec(), lopdf::StringFormat::Hexadecimal);
+        document.trailer.set("ID", vec![id.clone(), id]);
+    }
+    let filter: std::sync::Arc<dyn CryptFilter> = std::sync::Arc::new(Aes256CryptFilter);
+    let state = EncryptionState::try_from(EncryptionVersion::V5 {
+        encrypt_metadata: true,
+        crypt_filters: [(b"StdCF".to_vec(), filter)].into(),
+        file_encryption_key: &key,
+        stream_filter: b"StdCF".to_vec(),
+        string_filter: b"StdCF".to_vec(),
+        owner_password: password,
+        user_password: password,
+        permissions: Permissions::all(),
+    })
+    .ok()?;
+    // What the copy must read back as once decrypted.
+    let plain = document.objects.clone();
+    document.encrypt(&state).ok()?;
+    // Without object streams, whose objects are encrypted once each before
+    // they are packed.
+    let mut written = Vec::new();
+    document.save_to(&mut written).ok()?;
+    reads_back(&written, password, &plain, &was).then_some(written)
+}
+
+/// Whether the encrypted `written`, read back with `password` as every
+/// result of lopdf's is, decrypts to the objects in `plain`, in the shape
+/// `was`.
+fn reads_back(
+    written: &[u8],
+    password: &str,
+    plain: &std::collections::BTreeMap<lopdf::ObjectId, Object>,
+    was: &Shape,
+) -> bool {
+    let options = lopdf::LoadOptions::with_password(password);
+    let Ok(read) = Document::load_mem_with_options(written, options) else {
+        return false;
+    };
+    read.xref_recovery.is_none()
+        && Shape::of(&read).holds(was)
+        && (plain.iter())
+            .filter(|(_, object)| !layout(object))
+            .all(|(id, object)| read.objects.get(id).is_some_and(|got| same(got, object)))
 }
 
 /// Write the file the document at `from` carries at `index`, named `name`,
@@ -715,16 +1256,97 @@ pub fn save_attachment(
 /// is no other process, so that the copy is made here instead. A process
 /// that failed or took too long is not tried again here, since a document
 /// that ended pdfium in the other process would end the app.
-pub fn flatten(from: &str, to: &str) -> Option<Result<crate::export::Flat, String>> {
+pub fn flatten(
+    from: &str,
+    to: &str,
+    read: Option<crate::render::Stamp>,
+) -> Option<Result<crate::export::Flat, String>> {
     let asked = Ask::Flatten {
         from: from.into(),
         to: to.into(),
+        read,
     };
     Some(match apart_until(&asked, &[], true)? {
         Some((Answer::Flattened(flat), _)) => Ok(flat),
         Some((Answer::Unwritten(why), _)) => Err(why),
         _ => Err("The flattened copy could not be made.".into()),
     })
+}
+
+/// [`crate::export::save_figure`] in the other process, which reads the
+/// document from the disk and writes the PNG, so that the memory a large
+/// picture takes is not kept by this one. Answers `None` when there is no
+/// other process, so that the picture is saved here instead.
+pub fn figure(
+    document: &dyn crate::render::PageSource,
+    index: usize,
+    at: usize,
+    to: &str,
+) -> Option<Result<(), String>> {
+    let asked = Ask::Figure(Figure {
+        from: document.path().into(),
+        password: document.password().map(str::to_string),
+        stamp: document.stamp(),
+        index,
+        at,
+        to: to.into(),
+    });
+    Some(match apart_until(&asked, &[], true)? {
+        Some((Answer::Saved, _)) => Ok(()),
+        Some((Answer::Unwritten(why), _)) => Err(why),
+        _ => Err("The picture could not be saved.".into()),
+    })
+}
+
+/// [`crate::export::write_copy`] in the other process, which reads the
+/// document from the disk and writes the copy. Answers `None` when there
+/// is no other process, so that the copy is made here instead. A process
+/// that failed or took too long is not tried again here.
+pub fn copy(
+    from: &str,
+    to: &str,
+    copy: &crate::export::Copy,
+    new: bool,
+    read: Option<crate::render::Stamp>,
+) -> Option<Result<Option<crate::export::Copied>, String>> {
+    let asked = Ask::Copy {
+        from: from.into(),
+        to: to.into(),
+        copy: copy.clone(),
+        new,
+        read,
+    };
+    Some(match apart_until(&asked, &[], true)? {
+        Some((Answer::Copied(copied), _)) => Ok(copied),
+        Some((Answer::Unwritten(why), _)) => Err(why),
+        _ => Err("The copy could not be made.".into()),
+    })
+}
+
+/// [`rework`] in this process, on a document of at most `limit` bytes, for
+/// a copy that [`crate::export::copy_here`] makes. In the other process
+/// there is no limit; in the app's own, it is [`LIMIT`].
+pub(crate) fn rework_within(
+    bytes: Vec<u8>,
+    work: &Work,
+    limit: usize,
+) -> Result<(Vec<u8>, Done), Refused> {
+    rework_here(bytes, work, limit).map_err(|bytes| Refused {
+        why: match bytes.len() > limit {
+            true => Why::TooLarge,
+            false => Why::Unreadable,
+        },
+        bytes,
+    })
+}
+
+/// A copy of a document of at most `limit` bytes with `password`, made in
+/// this process. See [`rework_within`].
+pub(crate) fn encrypt_within(bytes: &[u8], password: &str, limit: usize) -> Result<Vec<u8>, Why> {
+    match bytes.len() > limit {
+        true => Err(Why::TooLarge),
+        false => encrypt_here(bytes, password).ok_or(Why::Unreadable),
+    }
 }
 
 /// [`crate::report::save`] in the other process, which reads both files
@@ -1090,12 +1712,17 @@ fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option
 /// refers to dropped, streams compressed, and the other objects packed into
 /// compressed object streams. pdfium leaves a removed page's objects in the
 /// file and writes every object on its own, so a document it has saved
-/// comes out smaller every time.
+/// comes out smaller every time. The document is written whole, so Adobe's
+/// usage rights no longer hold in it and are taken out, or Adobe Reader
+/// would say it was changed.
 /// When the app is ending, the other process is stopped and the document
 /// is answered as it was.
 pub fn compact(bytes: Vec<u8>) -> Vec<u8> {
-    rework_until(bytes, &Work::default(), true)
-        .map_or_else(|refused| refused.bytes, |(bytes, _)| bytes)
+    let work = Work {
+        unrights: crate::markup::usage_rights(&bytes),
+        ..Default::default()
+    };
+    rework_until(bytes, &work, true).map_or_else(|refused| refused.bytes, |(bytes, _)| bytes)
 }
 
 /// The document in `bytes`, changed by `work` and then compacted. A
@@ -1123,13 +1750,7 @@ fn rework_until(bytes: Vec<u8>, work: &Work, quits: bool) -> Result<(Vec<u8>, Do
             bytes,
             why: Why::Stopped,
         }),
-        None => rework_here(bytes, work, LIMIT).map_err(|bytes| Refused {
-            why: match bytes.len() > LIMIT {
-                true => Why::TooLarge,
-                false => Why::Unreadable,
-            },
-            bytes,
-        }),
+        None => rework_within(bytes, work, LIMIT),
     }
 }
 
@@ -1162,7 +1783,7 @@ fn rework_here(bytes: Vec<u8>, work: &Work, limit: usize) -> Result<(Vec<u8>, Do
         Ok(mut document) if !document.was_encrypted() && read_whole(&document) => {
             let was = Shape::of(&document);
             let mut done = Done::default();
-            let changed = work.apply(&mut document, &mut done);
+            let changed = work.apply(&mut document, &mut done, limit);
             if !work.order.is_empty() && !done.ordered {
                 return Err(bytes);
             }
@@ -1407,8 +2028,16 @@ fn same_entries(one: &lopdf::Dictionary, other: &lopdf::Dictionary, ignored: &[&
 /// `prune_objects` takes seconds on a long book, because it looks each
 /// reference up in a list.
 fn prune(document: &mut Document) {
+    let reached = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    document.objects.retain(|id, _| reached.contains(id));
+}
+
+/// Every object that can be reached from the objects `waiting`.
+fn reached_from<'a>(
+    document: &'a Document,
+    mut waiting: Vec<&'a Object>,
+) -> std::collections::HashSet<ObjectId> {
     let mut reached = std::collections::HashSet::new();
-    let mut waiting: Vec<&Object> = document.trailer.iter().map(|(_, value)| value).collect();
     while let Some(object) = waiting.pop() {
         match object {
             Object::Reference(id) => {
@@ -1422,7 +2051,7 @@ fn prune(document: &mut Document) {
             _ => {}
         }
     }
-    document.objects.retain(|id, _| reached.contains(id));
+    reached
 }
 
 /// What a stream holds once its filters are undone, if that can be said.
@@ -1538,10 +2167,84 @@ pub fn signed(document: &Document) -> bool {
     })
 }
 
+/// A JPEG decoded only if its own header gives no more pixels than the
+/// picture's dictionary, which the limits on what is decoded were checked
+/// against, and decodes to at most `limit` bytes. The header can say
+/// otherwise, and would be believed: a JPEG whose dictionary says it is
+/// grey can hold three or four colours a pixel.
+fn jpeg_sized(
+    content: &[u8],
+    width: u32,
+    height: u32,
+    limit: usize,
+) -> Option<image::DynamicImage> {
+    let mut reader =
+        image::ImageReader::with_format(std::io::Cursor::new(content), image::ImageFormat::Jpeg);
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(width);
+    limits.max_image_height = Some(height);
+    limits.max_alloc = (limits.max_alloc).map(|most| most.min(limit as u64));
+    reader.limits(limits);
+    reader.decode().ok()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
+
+    /// **A copy with a password is read back decrypted**, and refused when
+    /// what it decrypts to is not the document. One byte of a stream's
+    /// ciphertext is changed here, which leaves the file's shape as it was.
+    #[test]
+    fn a_password_copy_that_decrypts_to_something_else_is_refused() {
+        let bytes = std::fs::read(crate::fixture::prose_pdf()).unwrap();
+        let written = encrypt_here(&bytes, "sesame").expect("a copy with a password");
+        let read =
+            Document::load_mem_with_options(&written, lopdf::LoadOptions::with_password("sesame"))
+                .unwrap();
+        let was = Shape::of(&read);
+        assert!(reads_back(&written, "sesame", &read.objects, &was));
+        // The first byte after the first `stream` keyword, which is in the
+        // stream's initialisation vector, so the rest still decrypts.
+        let at = (written.windows(7))
+            .enumerate()
+            .find(|(at, window)| *window == b"stream\n" && &written[at - 3..*at] != b"end")
+            .map(|(at, _)| at + 7)
+            .unwrap();
+        let mut changed = written.clone();
+        changed[at] ^= 0x01;
+        let shaped =
+            Document::load_mem_with_options(&changed, lopdf::LoadOptions::with_password("sesame"))
+                .is_ok_and(|read| read.xref_recovery.is_none() && Shape::of(&read).holds(&was));
+        assert!(shaped, "the shape alone does not tell");
+        assert!(!reads_back(&changed, "sesame", &read.objects, &was));
+    }
+
+    /// A JPEG larger than its dictionary says is not decoded at all.
+    #[test]
+    fn a_jpeg_past_its_stated_size_is_not_decoded() {
+        let mut jpeg = Vec::new();
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30));
+        let encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        picture.write_with_encoder(encoder).unwrap();
+        assert!(jpeg_sized(&jpeg, 40, 30, 3600).is_some());
+        assert!(jpeg_sized(&jpeg, 20, 30, 3600).is_none());
+        assert!(jpeg_sized(&jpeg, 40, 15, 3600).is_none());
+    }
+
+    /// **A JPEG is decoded only up to the limit at the colours its own
+    /// header gives**, not those its dictionary says: a colour JPEG said
+    /// to be grey would be three times the size the limit was checked at.
+    #[test]
+    fn a_jpeg_is_held_to_the_limit_at_its_own_colours() {
+        let mut jpeg = Vec::new();
+        let picture = image::DynamicImage::ImageRgb8(image::RgbImage::new(40, 30));
+        let encoder = image::codecs::jpeg::JpegEncoder::new(&mut jpeg);
+        picture.write_with_encoder(encoder).unwrap();
+        assert!(jpeg_sized(&jpeg, 40, 30, 40 * 30).is_none(), "grey's size");
+        assert!(jpeg_sized(&jpeg, 40, 30, 40 * 30 * 3).is_some());
+    }
 
     /// Two pictures with the same pixels and palettes that differ only in
     /// bytes that are not UTF-8 stay two pictures, and two that are the

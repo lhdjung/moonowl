@@ -12,7 +12,7 @@ command -v cargo-about >/dev/null 2>&1 || cargo install cargo-about --version 0.
 # The crates' licence notices, which the bundle ships.
 mkdir -p licenses
 cargo about generate --locked about.hbs -o licenses/rust-crates.txt
-cargo build --release
+cargo build --release -p moonowl
 
 case "$(uname -s)" in
 Darwin)
@@ -26,6 +26,9 @@ Darwin)
 Linux)
     # cargo-packager 0.11 cannot make an .rpm (bundle.yml converts the .deb
     # with alien); off apt, the AppImage runs anywhere.
+    # A bundle an earlier version left would be installed beside, or
+    # instead of, the one built now, since each carries its version in its name.
+    rm -f target/release/*.deb target/release/*.AppImage
     if command -v apt >/dev/null 2>&1; then
         cargo packager --release --formats deb
         sudo apt install -y ./target/release/*.deb
@@ -33,8 +36,11 @@ Linux)
         sh scripts/appimage.sh
         cargo packager --release --formats appimage
         mkdir -p "$HOME/.local/bin"
-        cp target/release/*.AppImage "$HOME/.local/bin/Moonowl"
-        chmod +x "$HOME/.local/bin/Moonowl"
+        # Copied beside its place and then moved into it, since a running
+        # AppImage cannot be written over.
+        cp target/release/*.AppImage "$HOME/.local/bin/Moonowl.new"
+        chmod +x "$HOME/.local/bin/Moonowl.new"
+        mv -f "$HOME/.local/bin/Moonowl.new" "$HOME/.local/bin/Moonowl"
         echo "Installed ~/.local/bin/Moonowl — run 'Moonowl' if that is on your PATH."
     fi
     ;;

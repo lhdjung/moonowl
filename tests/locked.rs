@@ -148,6 +148,32 @@ fn the_field_shows_bullets_and_not_the_password() {
     );
 }
 
+/// **A password selected in its field is not shown either**: selected text
+/// is painted again in the selection's ink, which the field takes away too.
+/// Two passwords of digits, which are all as wide as each other, are then
+/// painted alike. A copy is refused, and ⌘C does not reach the reader's own
+/// Copy.
+#[test]
+fn a_selected_password_is_not_shown() {
+    let field = |typed: &str| {
+        let mut reader = Reader::locked(&fixture::locked_pdf());
+        reader.type_text(typed);
+        reader.press_chord("mod+a");
+        reader.press_chord("mod+c");
+        assert!(reader.copied().is_empty(), "the password was copied");
+        let rect = reader.harness.layout_rect(".ask-field");
+        let shot = reader.screenshot();
+        let mut pixels = Vec::new();
+        for y in rect.y as u32..(rect.y + rect.height) as u32 {
+            for x in rect.x as u32..(rect.x + rect.width) as u32 {
+                pixels.push(shot.at(x, y));
+            }
+        }
+        pixels
+    };
+    assert!(field("111111") == field("888888"), "the digits are painted");
+}
+
 /// "Not now" withdraws the question and leaves the reader with what they had.
 ///
 /// **Declining is not answering with an empty password**: a reader on their
@@ -317,4 +343,155 @@ fn a_file_that_is_not_a_pdf_is_said_plainly() {
     let name = path.file_name().unwrap().to_string_lossy().to_string();
     assert_eq!(said, format!("{name} is not a PDF, or it is damaged."));
     let _ = std::fs::remove_file(&path);
+}
+
+/// **An unlocked copy opens with no password**, and is not encrypted at
+/// all: a document under an owner password alone loses its restrictions
+/// too.
+#[test]
+fn an_unlocked_copy_opens_without_a_password() {
+    let dir = std::env::temp_dir().join(format!("moonowl-unlocked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (from, password) in [
+        (fixture::locked_pdf(), Some(LOCKED_PASSWORD)),
+        (fixture::restricted_pdf(), None),
+    ] {
+        let document = moonowl::render::open_with(&from, password).unwrap();
+        let to = dir.join("unlocked.pdf").to_string_lossy().into_owned();
+        moonowl::export::unlocked(&*document, &to).expect("an unlocked copy");
+        let copy = moonowl::render::open(&to).expect("the copy opens with no password");
+        assert_eq!(copy.pages(), 3);
+        assert!(!copy.encrypted(), "{from}: the copy is not encrypted");
+    }
+}
+
+/// **A copy with a password opens only with it**, and an encrypted
+/// document's copy takes the new password instead of the old one.
+#[test]
+fn a_copy_with_a_password_opens_only_with_it() {
+    let dir = std::env::temp_dir().join(format!("moonowl-protected-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for (from, password) in [
+        (fixture::prose_pdf(), None),
+        (fixture::locked_pdf(), Some(LOCKED_PASSWORD)),
+    ] {
+        let document = moonowl::render::open_with(&from, password).unwrap();
+        let to = dir.join("protected.pdf").to_string_lossy().into_owned();
+        moonowl::export::protected(&*document, "sesame", &to).expect("a copy with a password");
+        assert_eq!(
+            moonowl::render::open(&to).err(),
+            Some(moonowl::render::Refusal::Locked)
+        );
+        let copy = moonowl::render::open_with(&to, Some("sesame")).expect("the password opens it");
+        if let Some(old) = password {
+            assert_eq!(
+                moonowl::render::open_with(&to, Some(old)).err(),
+                Some(moonowl::render::Refusal::Locked),
+                "the old password no longer opens it"
+            );
+        }
+        assert_eq!(copy.pages(), document.pages());
+        assert_eq!(copy.text_of(0).chars, document.text_of(0).chars, "{from}");
+        // AES-256 is Adobe's extension level 8 to PDF 1.7.
+        let file = lopdf::Document::load_with_password(&to, "sesame").unwrap();
+        assert!(file.version.as_str() >= "1.7");
+        let level = (file.catalog().unwrap().get_deref(b"Extensions", &file))
+            .and_then(|extensions| extensions.as_dict()?.get_deref(b"ADBE", &file))
+            .and_then(|adbe| adbe.as_dict()?.get(b"ExtensionLevel")?.as_i64());
+        assert_eq!(level.ok(), Some(8), "{from}");
+    }
+}
+
+/// **A copy with a password keeps the document's other extensions**, and
+/// a higher level of Adobe's, wherever the catalog keeps them.
+#[test]
+fn a_copy_with_a_password_keeps_other_extensions() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-extensions-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let from = dir.join("extended.pdf");
+    let mut file = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let extensions = file.add_object(dictionary! {
+        "ADBE" => dictionary! { "BaseVersion" => Object::Name(b"1.7".to_vec()), "ExtensionLevel" => 11 },
+        "ISO_" => dictionary! { "BaseVersion" => Object::Name(b"2.0".to_vec()), "ExtensionLevel" => 32001 },
+    });
+    file.catalog_mut().unwrap().set("Extensions", extensions);
+    file.save(&from).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    let document = moonowl::render::open(&from).unwrap();
+    let to = dir
+        .join("extended-protected.pdf")
+        .to_string_lossy()
+        .into_owned();
+    moonowl::export::protected(&*document, "sesame", &to).unwrap();
+    let file = lopdf::Document::load_with_password(&to, "sesame").unwrap();
+    let extensions = file
+        .catalog()
+        .unwrap()
+        .get_deref(b"Extensions", &file)
+        .unwrap();
+    let extensions = extensions.as_dict().unwrap();
+    assert!(extensions.has(b"ISO_"));
+    let level = (extensions.get_deref(b"ADBE", &file))
+        .and_then(|adbe| adbe.as_dict()?.get(b"ExtensionLevel")?.as_i64());
+    assert_eq!(level.ok(), Some(11));
+}
+
+/// **The password is typed twice** in the window, and a copy is saved
+/// only when the two are the same.
+#[test]
+fn the_window_asks_for_the_password_twice() {
+    use moonowl::app::Choosing;
+    use moonowl::emit::Password;
+    use moonowl::harness::Options;
+    let dir = std::env::temp_dir().join(format!("moonowl-protect-window-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("with password.pdf").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.title");
+    reader.click("[data-item=save-protected]");
+    reader.type_text("sesame");
+    reader.click_nth(".ask-field", 1);
+    reader.type_text("sesam");
+    reader.click("[data-item=protect]");
+    assert!(reader.dialogs().is_empty(), "no copy yet");
+    assert!(reader
+        .harness
+        .text_content(".ask-window")
+        .contains("The two passwords are not the same."));
+    reader.click_nth(".ask-field", 1);
+    reader.type_text("sesame");
+    reader.press("Enter");
+    reader.settle();
+    let (asked, _) = reader.dialogs().pop().expect("a save dialog");
+    assert_eq!(asked, Choosing::SaveProtected(Password("sesame".into())));
+    assert!(reader.harness.query(".ask-window").is_none());
+    assert_eq!(
+        reader.state().notice,
+        "Saved a copy that opens with the password as with password.pdf."
+    );
+    assert!(moonowl::render::open_with(&to, Some("sesame")).is_ok());
+}
+
+/// **A copy's passwords are never printed**, in a log or a failed test.
+#[test]
+fn a_copy_prints_no_password() {
+    use moonowl::export::Copy;
+    let printed = format!(
+        "{:?} {:?}",
+        Copy::Protected {
+            encrypted: true,
+            opened: Some("old secret".into()),
+            password: "new secret".into(),
+            pages: 1,
+        },
+        Copy::Unlocked(Some("old secret".into()))
+    );
+    assert!(!printed.contains("secret"), "{printed}");
 }

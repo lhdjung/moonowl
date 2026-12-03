@@ -109,6 +109,9 @@ pub struct Recolorer {
     /// The second pass: the parts of a page painted through a ramp of their
     /// own. See `regions.wgsl`.
     regions: wgpu::ComputePipeline,
+    /// How many uploads a thread is polling the device for, or 0 when no
+    /// thread is. See [`Recolorer::free_uploads`].
+    polling: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 thread_local! {
@@ -131,7 +134,10 @@ thread_local! {
     /// **Weak**, because the pages hold the pipeline and this only finds it:
     /// a strong one here would keep a closed window's device, adapter and both
     /// pipelines alive for the rest of the process, since closing a window
-    /// does not reach `destroy_surfaces`.
+    /// does not reach `destroy_surfaces`. A window put away (`Viewer::hide`)
+    /// lets go of every page and so of its pipelines, and builds them again
+    /// when it is shown: that takes about 1ms on an M3 Mac, against 300ms the
+    /// first time a process builds them.
     static SHARED: std::cell::RefCell<Vec<(wgpu::Instance, std::rc::Weak<Recolorer>)>> =
         const { std::cell::RefCell::new(Vec::new()) };
 }
@@ -199,6 +205,7 @@ impl Recolorer {
             device,
             pipeline,
             regions,
+            polling: Default::default(),
         }
     }
 
@@ -320,6 +327,50 @@ impl Recolorer {
         // 144MB idle without it, 169MB with, and the same 177-228MB of
         // graphics memory mid-scroll either way.
         drop(source);
+        self.free_uploads();
+    }
+
+    /// **The page's upload is freed soon after the GPU has read it.**
+    /// `write_texture` copies the pixels into a buffer of wgpu's own, as large
+    /// as the page, and wgpu frees that buffer only when the device is next
+    /// polled after the GPU is done with it. Nothing in the app polls, and a
+    /// submission polls only what had finished before it, so a window that
+    /// goes still after a page arrives kept the last page's upload: 52MB for a
+    /// page at a maximized window's size.
+    ///
+    /// One thread per device polls until no submission is left in flight,
+    /// or for at most five seconds after the last upload it was told of. It
+    /// never waits on the GPU through wgpu, since a waiting poll holds the
+    /// device's fence, and the window's next `submit` would wait for it.
+    /// Instead it sleeps and polls without waiting, which holds the fence
+    /// only for a moment.
+    fn free_uploads(&self) {
+        use std::sync::atomic::Ordering;
+        if self.polling.fetch_add(1, Ordering::AcqRel) > 0 {
+            return;
+        }
+        let (device, polling) = (self.device.device.clone(), self.polling.clone());
+        std::thread::spawn(move || {
+            let empty = || {
+                (device.poll(wgpu::PollType::Poll)).map_or(true, |status| status.is_queue_empty())
+            };
+            let mut seen = 1;
+            loop {
+                // At most five seconds, as long as a GPU could take over a page.
+                for _ in 0..250 {
+                    std::thread::sleep(std::time::Duration::from_millis(20));
+                    if empty() {
+                        break;
+                    }
+                }
+                // An upload that came meanwhile found this thread polling
+                // and started none of its own, so it is polled for here.
+                match polling.compare_exchange(seen, 0, Ordering::AcqRel, Ordering::Acquire) {
+                    Ok(_) => return,
+                    Err(now) => seen = now,
+                }
+            }
+        });
     }
 
     /// Run the ramp from the page as drawn onto the page as shown.

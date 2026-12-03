@@ -60,20 +60,51 @@ pub struct Found {
     pub failed: usize,
 }
 
+/// Why `found` holds no words, where it holds none: the document has no
+/// scanned pages, so its text is all there already, or the scanned pages it
+/// has gave no words.
+pub fn nothing_found(found: &Found) -> &'static str {
+    match found.pages.is_empty() {
+        true => "This document has no scanned pages, so its text can already be searched.",
+        false => "No text was found on this document's scanned pages.",
+    }
+}
+
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 
-/// The words on the pages of `document` that are not text already. A page is recognised if it has no text, or if
-/// pictures cover some of it: a scan with a line stamped on it, a scan
-/// recognised only in part, or a page of type with a scanned table in it.
-/// Only the words where the page has no text of its own are kept. A page
-/// of text is read only where its pictures are, and a page without text
-/// whole. A page that was read and where nothing new was found is listed
-/// with no words. A page the engine fails on, for example by taking too
-/// long, or that cannot be drawn, is counted and left out, so that one page
-/// does not cost the rest.
-/// The pages are drawn one at a time, between the pages drawn for the
-/// window. Recognising ends early when `stop` is set.
+/// Why no copy of `document` with recognised text can be made, if one
+/// cannot: an encrypted document, a signed one, whose signature would not
+/// hold in a copy with text written into its pages, or one with a page
+/// whose `/Type` is wrong, whose pages pdfium cannot write on.
+pub fn refused(document: &dyn PageSource) -> Option<String> {
+    if document.encrypted() {
+        return Some(
+            "This document is encrypted, so a copy of it with recognised text cannot be made."
+                .into(),
+        );
+    }
+    if document.sealed() || document.certified().is_some() {
+        return Some(
+            "This document is signed, and the signature would not hold in a copy \
+             with text written into its pages."
+                .into(),
+        );
+    }
+    document.mistyped().map(crate::pdfium::mistyped_refusal)
+}
+
+/// The words on the pages of `document` that are not text already. A page
+/// is recognised if it has no text, or if pictures cover some of it: a scan
+/// with a line stamped on it, a scan recognised only in part, or a page of
+/// type with a scanned table in it. Only the words where the page has no
+/// text of its own are kept. A page of text is read only where its pictures
+/// are, and a page without text whole. A page that was read and where
+/// nothing new was found is listed with no words. A page the engine fails
+/// on, for example by taking too long, or that cannot be drawn, is counted
+/// and left out, so that one page does not cost the rest. The pages are
+/// drawn one at a time, between the pages drawn for the window.
+/// Recognising ends early when `stop` is set.
 pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
     recognise_with(document, stop, words_in)
 }
@@ -100,6 +131,15 @@ fn recognise_on(
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
+    // The copy is written as a mark is, with the whole file in memory
+    // several times over, so it is held to the same limit.
+    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
+    if size > crate::markup::IN_FILE_LIMIT {
+        return Err(
+            "This document is very large, so a copy of it with recognised text cannot be made."
+                .into(),
+        );
+    }
     // Whether the reader stopped, or the app is ending. This is asked
     // before every part of a page and once more at the end, so that a stop
     // during the last page saves no copy either.
@@ -118,27 +158,51 @@ fn recognise_on(
     // takes it, so at most one picture more than there are threads exists
     // at a time.
     let mut read: Vec<Read> = Vec::new();
-    let mut pages: Vec<(usize, crate::render::PageText, crate::layout::Size)> = Vec::new();
+    // Each page's letters that lie over its pictures, since only a word
+    // found there can lie over text. The rest of its text is let go.
+    let mut pages: Vec<(usize, Vec<crate::render::Cell>, crate::layout::Size)> = Vec::new();
     let mut failures: std::collections::BTreeMap<usize, String> = Default::default();
     let missing = AtomicBool::new(false);
+    // The pages a part has failed on, whose other parts are then not read.
+    let failed = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let gave_up = |page: usize| {
+        let failed = failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.contains(&page)
+    };
     let (give, take) = std::sync::mpsc::sync_channel::<Job>(0);
     let take = std::sync::Mutex::new(take);
     std::thread::scope(|scope| -> Result<(), String> {
         let (answer, answers) = std::sync::mpsc::channel::<Read>();
         for _ in 0..threads.max(1) {
-            let (take, answer, engine, halted, missing) =
-                (&take, answer.clone(), &engine, &halted, &missing);
+            let (take, answer, engine, halted, missing, failed, gave_up) = (
+                &take,
+                answer.clone(),
+                &engine,
+                &halted,
+                &missing,
+                &failed,
+                &gave_up,
+            );
             scope.spawn(move || loop {
                 let job = take.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok(job) = job else {
                     break;
                 };
-                if halted().is_err() || missing.load(Ordering::Relaxed) {
+                if halted().is_err() || missing.load(Ordering::Relaxed) || gave_up(job.page) {
                     continue;
                 }
-                let words = engine(&job.grey, job.width, job.height, job.dpi, stop);
-                if words.as_ref().is_err_and(|said| engine_missing(said)) {
-                    missing.store(true, Ordering::Relaxed);
+                // A thread that ended here would leave the pages still to
+                // be given waiting for it for ever.
+                let words = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    engine(&job.grey, job.width, job.height, job.dpi, stop)
+                }))
+                .unwrap_or_else(|_| Err("The text on the page could not be recognised.".into()));
+                if let Err(said) = &words {
+                    missing.fetch_or(engine_missing(said), Ordering::Relaxed);
+                    failed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(job.page);
                 }
                 let _ = answer.send(Read {
                     page: job.page,
@@ -175,9 +239,30 @@ fn recognise_on(
                         parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size)
                     }
                 };
-                pages.push((index, text, size));
+                let over = |cell: &crate::render::Cell, part: &Crop| {
+                    let (left, top) = (part.x * size.width, part.y * size.height);
+                    let (right, bottom) = (
+                        left + part.width * size.width,
+                        top + part.height * size.height,
+                    );
+                    f64::from(cell.left) < right
+                        && f64::from(cell.left + cell.width) > left
+                        && f64::from(cell.top) < bottom
+                        && f64::from(cell.top + cell.height) > top
+                };
+                let letters = (text.chars.iter().zip(&text.boxes))
+                    .filter(|(c, cell)| {
+                        !c.is_whitespace() && parts.iter().any(|part| over(cell, part))
+                    })
+                    .map(|(_, cell)| *cell)
+                    .collect();
+                drop(text);
+                pages.push((index, letters, size));
                 for (order, part) in parts.into_iter().enumerate() {
                     halted()?;
+                    if gave_up(index) {
+                        continue 'pages;
+                    }
                     let (across, down) = (part.width * size.width, part.height * size.height);
                     let scale = (DPI / 72.0).min((MOST_PIXELS / (across * down)).sqrt());
                     let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
@@ -217,11 +302,11 @@ fn recognise_on(
         read = answers.iter().collect();
         drawn
     })?;
-    // Without an engine, no page can be read.
-    if let Some(said) = (read.iter()).find_map(|read| read.words.as_ref().err()) {
-        if engine_missing(said) {
-            return Err(said.clone());
-        }
+    // Without an engine, no page can be read. The pages the threads passed
+    // over once that was known were not read either.
+    let mut errors = read.iter().filter_map(|read| read.words.as_ref().err());
+    if let Some(said) = errors.find(|said| engine_missing(said)) {
+        return Err(said.clone());
     }
     halted()?;
     read.sort_by_key(|read| (read.page, read.order));
@@ -278,7 +363,7 @@ struct Job {
     /// order of its parts.
     order: usize,
     part: Crop,
-    grey: Vec<u8>,
+    grey: crate::render::Pixels,
     width: u32,
     height: u32,
     dpi: f64,
@@ -296,9 +381,8 @@ struct Read {
 /// cores, so that the window keeps one, and at most four.
 ///
 /// ponytail: four, because each part waiting or being read is a picture of
-/// up to `MOST_PIXELS` bytes, and macOS keeps a freed block that size. If a
-/// machine with many cores reads scans slowly, raise it and measure the
-/// memory.
+/// up to `MOST_PIXELS` bytes held at once. If a machine with many cores
+/// reads scans slowly, raise it and measure the memory.
 fn engines() -> usize {
     std::thread::available_parallelism()
         .map_or(1, |cores| cores.get().saturating_sub(1))
@@ -377,14 +461,14 @@ fn parts_of(mut boxes: Vec<Rect>, size: crate::layout::Size) -> Vec<Crop> {
 /// box is seldom exactly where the letters are, and one shifted by half a
 /// letter misses every letter's middle, but it still covers much of them.
 /// Both are measured on the page as it is drawn, from its top left.
-fn over_text(word: &Word, text: &crate::render::PageText, size: crate::layout::Size) -> bool {
+fn over_text(word: &Word, letters: &[crate::render::Cell], size: crate::layout::Size) -> bool {
     let left = word.at.left * size.width;
     let top = word.at.top * size.height;
     let (right, bottom) = (
         left + word.at.width * size.width,
         top + word.at.height * size.height,
     );
-    let covered: f64 = (text.boxes.iter())
+    let covered: f64 = (letters.iter())
         .map(|cell| {
             let (x0, y0) = (f64::from(cell.left), f64::from(cell.top));
             let (x1, y1) = (x0 + f64::from(cell.width), y0 + f64::from(cell.height));
@@ -589,10 +673,11 @@ pub fn tesseract_at(
     if !status.success() {
         return Err("Tesseract could not read the page.".into());
     }
-    let stdout = answer
-        .and_then(|reading| reading.join().ok())
+    // An answer that could not be read is a page that failed, not a page
+    // with no words on it.
+    let stdout = (answer.and_then(|reading| reading.join().ok()))
         .and_then(Result::ok)
-        .unwrap_or_default();
+        .ok_or("Tesseract's answer could not be read.")?;
     Ok(read_table(
         &String::from_utf8_lossy(&stdout),
         f64::from(width),
@@ -781,12 +866,15 @@ fn vision(grey: &[u8], width: u32, height: u32, dpi: f64) -> Result<Vec<Word>, S
 
 /// The document at `from` written to `to` with the recognised words in it,
 /// each as a text object that is not drawn, stretched over the word in the
-/// picture. `read` is the stamp of the draft the words were found on.
+/// picture. `read` is the stamp of the draft the words were found on. With
+/// `new`, a file at `to` is never written over, even one that appears there
+/// while the copy is made.
 pub fn write(
     from: &str,
     read: Option<crate::render::Stamp>,
     found: &[(usize, Vec<Word>)],
     to: &str,
+    new: bool,
 ) -> Result<(), String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     // The words are placed on the pages they were found on, and a compiler
@@ -799,44 +887,21 @@ pub fn write(
                 .into(),
         );
     }
-    let (chosen, fonts) = fonts_for(found);
     let name = crate::store::file_name(from);
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
     let mut copy = pdfium
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{name} could not be read: {e}"))?;
+    if let Some(index) = crate::pdfium::mistyped(&copy) {
+        drop(copy);
+        return Err(crate::pdfium::mistyped_refusal(index));
+    }
     drop(held);
     // pdfium's lock is taken for one page at a time, as for a flattened
     // copy, so that the pages being drawn for the window go between them.
     let mut write = || -> Result<Vec<u8>, String> {
-        let failed = |e: pdfium_render::prelude::PdfiumError| {
-            format!("The fonts for the recognised text could not be loaded: {e}")
-        };
-        let held = crate::pdfium::library();
-        let helvetica = copy.fonts_mut().helvetica();
-        let mut loaded = std::collections::HashMap::new();
-        for (at, bytes) in &fonts {
-            let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
-            loaded.insert(*at, font.map_err(failed)?);
-        }
-        drop(held);
-        for ((index, words), chosen) in found.iter().zip(&chosen) {
-            if words.is_empty() {
-                continue;
-            }
-            if GIVE_UP.load(Ordering::Relaxed) {
-                return Err(GIVEN_UP.into());
-            }
-            let words: Vec<_> = (words.iter().zip(chosen))
-                .filter_map(|(word, chosen)| match (*chosen)? {
-                    None => Some((word, helvetica)),
-                    Some(at) => Some((word, loaded[&at])),
-                })
-                .collect();
-            let _held = crate::pdfium::library_when_free();
-            write_page(&mut copy, *index, words)?;
-        }
+        put_words(&mut copy, found)?;
         // Quitting waits for this thread, and saving and compacting a large
         // scan takes a while.
         if GIVE_UP.load(Ordering::Relaxed) {
@@ -855,13 +920,59 @@ pub fn write(
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
+    // Where lopdf cannot compact it, the copy keeps Adobe's usage rights,
+    // as copies other free tools write do. Adobe Reader then turns off the
+    // features they gave, and the recognised text is worth more than them.
     let bytes = crate::objects::compact(made);
     // Compacting is given up on when the app is ending, and no copy is
     // written then.
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
-    crate::atomic_write(std::path::Path::new(to), &bytes)
+    match new {
+        true => crate::config::atomic_write_new(std::path::Path::new(to), &bytes),
+        false => crate::atomic_write(std::path::Path::new(to), &bytes),
+    }
+}
+
+/// The words in `found` written into the pages of `copy`, each as a text
+/// object that is not drawn, stretched over the word. pdfium's lock must
+/// not be held: it is taken here for the fonts and then for one page at a
+/// time. A document with a page whose `/Type` is wrong must be refused
+/// first (`pdfium::mistyped`), since pdfium cannot write on its pages.
+pub(crate) fn put_words(
+    copy: &mut pdfium_render::prelude::PdfDocument<'static>,
+    found: &[(usize, Vec<Word>)],
+) -> Result<(), String> {
+    let (chosen, fonts) = fonts_for(found);
+    let failed = |e: pdfium_render::prelude::PdfiumError| {
+        format!("The fonts for the recognised text could not be loaded: {e}")
+    };
+    let held = crate::pdfium::library();
+    let helvetica = copy.fonts_mut().helvetica();
+    let mut loaded = std::collections::HashMap::new();
+    for (at, bytes) in &fonts {
+        let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
+        loaded.insert(*at, font.map_err(failed)?);
+    }
+    drop(held);
+    for ((index, words), chosen) in found.iter().zip(&chosen) {
+        if words.is_empty() {
+            continue;
+        }
+        if GIVE_UP.load(Ordering::Relaxed) {
+            return Err(GIVEN_UP.into());
+        }
+        let words: Vec<_> = (words.iter().zip(chosen))
+            .filter_map(|(word, chosen)| match (*chosen)? {
+                None => Some((word, helvetica)),
+                Some(at) => Some((word, loaded[&at])),
+            })
+            .collect();
+        let _held = crate::pdfium::library_when_free();
+        write_page(copy, *index, words)?;
+    }
+    Ok(())
 }
 
 /// The font of each recognised word, chosen before pdfium's lock is taken,
@@ -1065,10 +1176,7 @@ mod tests {
             width: 10.0,
             height: 20.0,
         };
-        let text = crate::render::PageText {
-            chars: vec!['O', 'w', 'l'],
-            boxes: vec![cell(100.0), cell(110.0), cell(120.0)],
-        };
+        let text = [cell(100.0), cell(110.0), cell(120.0)];
         let size = crate::layout::Size {
             width: 1000.0,
             height: 1000.0,
@@ -1151,7 +1259,7 @@ mod tests {
             },
         };
         let found = vec![(0, vec![word("Moonowl", 0.1), word(a, 0.4), word(b, 0.7)])];
-        write(&path, crate::render::stamp_of(&path), &found, &path).expect("written");
+        write(&path, crate::render::stamp_of(&path), &found, &path, false).expect("written");
         let document = crate::render::open(&path).unwrap();
         let text = document.text_of(0);
         let text: String = text.chars.iter().collect();

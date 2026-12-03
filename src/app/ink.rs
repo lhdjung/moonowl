@@ -1,4 +1,5 @@
-//! The Viewer's ink: the Sign window, and a signature put on a page.
+//! The Viewer's ink: the Sign window, a signature put on a page, and
+//! drawing on the pages with the pen or the highlighter.
 
 use super::*;
 
@@ -310,7 +311,7 @@ impl Viewer {
         let called = self.label(page);
         self.write_step(
             self.store.journal().to_vec(),
-            move |path| crate::markup::remove(path, page, index),
+            move |path| crate::markup::remove(path, page, index).map(drop),
             move |viewer, taken| match taken {
                 Ok(()) => {
                     viewer.notice = match kind {
@@ -318,6 +319,9 @@ impl Viewer {
                             format!("Signature removed from page {called}.")
                         }
                         crate::sign::Written::Line => format!("Text removed from page {called}."),
+                        crate::sign::Written::Picture => {
+                            format!("Picture removed from page {called}.")
+                        }
                     }
                 }
                 Err(refused) => viewer.notice = refused,
@@ -332,6 +336,22 @@ impl Viewer {
     pub fn sign_with(&mut self, signature: crate::sign::Signature) {
         self.signing = None;
         self.placing = Some(Placing::Hand(signature));
+        self.notice = "Click on the page where the signature should go.".into();
+        self.place_where_asked();
+    }
+
+    /// "Use a picture…" in the Sign window: asks for a picture of a
+    /// signature, a photograph or a scan of one signed on paper.
+    pub fn choose_signature_picture(&mut self) {
+        self.choose.ask(Choosing::SignaturePicture, None);
+    }
+
+    /// The picture of a signature has been chosen: it is placed as a drawn
+    /// one is, where the next click on a page is. It is multiplied into the
+    /// page, so the paper it was signed on is not drawn over the page.
+    pub fn sign_with_picture(&mut self, file: String) {
+        self.signing = None;
+        self.placing = Some(Placing::Picture(file));
         self.notice = "Click on the page where the signature should go.".into();
         self.place_where_asked();
     }
@@ -373,7 +393,9 @@ impl Viewer {
         if let Some(placing) = self.placing.take() {
             self.notice = match placing {
                 Placing::Line(_) => "Cancelled. The text was not put on the page.",
-                Placing::Hand(_) => "Cancelled. The signature was not put on the page.",
+                Placing::Hand(_) | Placing::Picture(_) => {
+                    "Cancelled. The signature was not put on the page."
+                }
             }
             .into();
             true
@@ -406,6 +428,14 @@ impl Viewer {
         if self.placing.is_none() || self.busy() {
             return;
         }
+        // The Sign window stays open through a reload, which can take the
+        // page away.
+        if page == 0 || page > self.document.pages() {
+            self.placing = None;
+            self.notice =
+                format!("Page {page} is no longer in the document, so nothing was signed.");
+            return;
+        }
         let Some(placing) = self.placing.take() else {
             return;
         };
@@ -413,9 +443,12 @@ impl Viewer {
         // smaller one: the name is the thing being said, and a date under it
         // is a note about the name.
         let height = match &placing {
-            Placing::Hand(_) => HAND_HEIGHT,
+            Placing::Hand(_) | Placing::Picture(_) => HAND_HEIGHT,
             Placing::Line(_) => crate::sign::LINE_HEIGHT,
         };
+        // A picture of a signature is as tall as a drawn one, and no wider
+        // than the room to the page's right edge.
+        let wide = (self.document.size_of(page - 1).width - x).max(height);
         let at = Rect {
             left: x,
             top: y - height / 2.0,
@@ -424,7 +457,9 @@ impl Viewer {
         };
 
         let done = match &placing {
-            Placing::Hand(_) => format!("Signed on page {}.", self.label(page)),
+            Placing::Hand(_) | Placing::Picture(_) => {
+                format!("Signed on page {}.", self.label(page))
+            }
             Placing::Line(_) => format!("Written on page {}.", self.label(page)),
         };
         self.write_step(
@@ -436,6 +471,16 @@ impl Viewer {
                 Placing::Line(line) => {
                     crate::sign::place_text(path, page, at, 0, line, crate::sign::INK)
                 }
+                Placing::Picture(file) => crate::sign::place_picture(
+                    path,
+                    page,
+                    (at.left, at.top),
+                    (wide, height),
+                    0,
+                    file,
+                    "Signature",
+                    true,
+                ),
             },
             move |viewer, written| match written {
                 Ok(()) => viewer.notice = done,
@@ -448,4 +493,576 @@ impl Viewer {
             },
         );
     }
+
+    /* ----------------------------------------------------------- drawing */
+
+    /// Take out the pen. While it is out, a drag on a page draws, and the
+    /// strokes are written into the document as one `/Ink` per page when the
+    /// drawing is finished (see [`Viewer::finish_drawing`]). Answers whether
+    /// it is out.
+    pub fn begin_drawing(&mut self) -> bool {
+        self.close_menu();
+        if self.empty() {
+            return false;
+        }
+        if self.drawing.as_ref().is_some_and(|drawing| !drawing.redact) {
+            return true;
+        }
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return false;
+        }
+        // A drawing on its way into the file comes back to the pen if the
+        // write is refused, so no other is begun meanwhile.
+        if self.busy() {
+            return false;
+        }
+        // Nothing is kept beside the document, as for a signature: only the
+        // file can carry the strokes.
+        if !self.standing.into_file {
+            self.notice = format!("{}, so nothing can be drawn on it.", self.standing.refused);
+            return false;
+        }
+        // Boxes to black out are put away.
+        self.finish_drawing();
+        self.selection = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.area = None;
+        self.placing = None;
+        let colours = self.markup_colors();
+        let colour = (self.last_colour.clone())
+            .filter(|colour| colours.contains(colour))
+            .or_else(|| colours.first().cloned())
+            .unwrap_or_else(|| crate::sign::INK.to_string());
+        self.drawing = Some(Drawing {
+            nib: self.last_nib,
+            colour,
+            ..Drawing::default()
+        });
+        true
+    }
+
+    /// "Redact…": a drag on a page then boxes an area to black out, and
+    /// "Save redacted copy…" writes a copy with the areas blacked out. The
+    /// document itself is not changed. See [`crate::redact`].
+    pub fn begin_redacting(&mut self) -> bool {
+        self.close_menu();
+        if self.empty() {
+            return false;
+        }
+        if self.document.encrypted() {
+            self.notice = "This document is encrypted, so a redacted copy cannot be made.".into();
+            return false;
+        }
+        if self.refuses_signed("a redacted copy") || self.busy() {
+            return false;
+        }
+        // Strokes drawn with the pen are written first, and the areas are
+        // boxed once they have been.
+        if (self.drawing.as_ref())
+            .is_some_and(|drawing| !drawing.redact && !drawing.strokes.is_empty())
+        {
+            self.finish_drawing();
+            self.notice = "Writing the drawing. Try again in a moment.".into();
+            return false;
+        }
+        self.drawing = None;
+        self.selection = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.area = None;
+        self.placing = None;
+        self.drawing = Some(Drawing {
+            colour: "#000000".into(),
+            redact: true,
+            ..Drawing::default()
+        });
+        true
+    }
+
+    /// "Save redacted copy…": asks where the copy goes. The boxes stay on
+    /// the page until it has been written. Nothing is copied while a write
+    /// of our own is under way, and the copy is made only from the file as
+    /// it is shown now.
+    pub fn save_redacted(&mut self) {
+        if !self.drawing.as_ref().is_some_and(|drawing| drawing.redact)
+            || self.refuses_job(Reads::Edition)
+        {
+            return;
+        }
+        let Some(drawing) = self.drawing.as_ref() else {
+            return;
+        };
+        let areas: Vec<(usize, Rect)> = (drawing.strokes.iter())
+            .filter_map(|(page, corners, ..)| match corners[..] {
+                [[x0, y0], [x1, y1]] => Some((
+                    *page,
+                    Rect {
+                        left: x0.min(x1),
+                        top: y0.min(y1),
+                        width: (x1 - x0).abs(),
+                        height: (y1 - y0).abs(),
+                    },
+                )),
+                _ => None,
+            })
+            .collect();
+        let suggested = crate::arrange::beside(self.document.path(), "redacted");
+        let read = self.document.stamp();
+        self.choose
+            .ask(Choosing::SaveRedacted(areas, read), Some(suggested));
+    }
+
+    /// The redacted copy written to `to`, on a thread, from the file `read`
+    /// stamps.
+    pub(super) fn write_redacted(
+        &mut self,
+        areas: Vec<(usize, Rect)>,
+        read: Option<crate::render::Stamp>,
+        to: String,
+    ) {
+        if self.refuses_job(Reads::Edition) {
+            return;
+        }
+        let from = self.document.path().to_string();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::redact::copy(&from, read, &areas, &to)
+            },
+            move |viewer, written| match written {
+                Ok(crate::redact::Redacted {
+                    pages,
+                    hidden,
+                    kept,
+                }) => {
+                    if viewer
+                        .drawing
+                        .as_ref()
+                        .is_some_and(|drawing| drawing.redact)
+                    {
+                        viewer.drawing = None;
+                    }
+                    let name = crate::store::file_name(&to);
+                    let pages = match pages {
+                        1 => "1 page".to_string(),
+                        pages => format!("{pages} pages"),
+                    };
+                    let mut said = format!("Saved a copy with {pages} redacted as {name}.");
+                    if hidden {
+                        said += " The recognised text of its scanned pages was left out, \
+                                  and “Recognise text…” can find it again.";
+                    }
+                    if let Some(last) = kept.last() {
+                        let listed = match &kept[..kept.len() - 1] {
+                            [] => last.clone(),
+                            rest => format!("{} and {last}", rest.join(", ")),
+                        };
+                        said += &format!(
+                            " The copy still has {listed}, as they were. Check that none \
+                             of them says what was blacked out."
+                        );
+                    }
+                    viewer.offer_open(said, to.clone());
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
+    /// The pointer went down on a page while the pen is out: a stroke begins
+    /// there. `on` is in the page box's pixels, as for [`Viewer::begin_area`].
+    pub fn pen_down(&mut self, page: usize, on: (f64, f64)) {
+        let Some(index) = page.checked_sub(1) else {
+            return;
+        };
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        if let Some(drawing) = self.drawing.as_mut() {
+            let (colour, nib) = (drawing.colour.clone(), drawing.nib);
+            drawing.strokes.push((page, vec![[x, y]], colour, nib));
+            drawing.running = true;
+            drawing.refused = false;
+        }
+    }
+
+    /// Whether a stroke is being drawn.
+    pub fn pen_running(&self) -> bool {
+        self.drawing.as_ref().is_some_and(|drawing| drawing.running)
+    }
+
+    /// The pointer moved, in the window's coordinates, while a stroke is
+    /// running. The stroke stays on the page it began on, and stops at its
+    /// edges.
+    pub fn pen_to(&mut self, client: (f64, f64)) {
+        let Some(page) = (self.drawing.as_ref())
+            .filter(|drawing| drawing.running)
+            .and_then(|drawing| drawing.strokes.last())
+            .map(|(page, ..)| *page)
+        else {
+            return;
+        };
+        let index = page - 1;
+        let Some(on) = self.on_page(index, client) else {
+            return;
+        };
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        let size = self.document.size_of(index);
+        let at = [x.clamp(0.0, size.width), y.clamp(0.0, size.height)];
+        let redact = self.drawing.as_ref().is_some_and(|drawing| drawing.redact);
+        let Some((_, stroke, ..)) =
+            (self.drawing.as_mut()).and_then(|drawing| drawing.strokes.last_mut())
+        else {
+            return;
+        };
+        // A box to black out keeps only its first corner and its last.
+        if redact {
+            stroke.truncate(1);
+            stroke.push(at);
+            return;
+        }
+        // A point that has not moved says nothing, as on the signature pad.
+        if stroke
+            .last()
+            .is_some_and(|last| (last[0] - at[0]).abs() < 0.5 && (last[1] - at[1]).abs() < 0.5)
+        {
+            return;
+        }
+        stroke.push(at);
+    }
+
+    /// The button came up: the stroke is finished, and the next press begins
+    /// another.
+    pub fn pen_up(&mut self) {
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.running = false;
+            // A click is not a box to black out.
+            if drawing.redact
+                && (drawing.strokes.last()).is_some_and(|(_, corners, ..)| match corners[..] {
+                    [[x0, y0], [x1, y1]] => (x1 - x0).abs() < 2.0 || (y1 - y0).abs() < 2.0,
+                    _ => true,
+                })
+            {
+                drawing.strokes.pop();
+            }
+        }
+    }
+
+    /// Take back the last stroke of a drawing not yet written. `false` when
+    /// there is none, which lets Undo go on to the last write. A stroke
+    /// taken back while it is being drawn ends there, and the pointer draws
+    /// nothing more until it is pressed again.
+    pub fn undo_stroke(&mut self) -> bool {
+        let Some(drawing) = self.drawing.as_mut() else {
+            return false;
+        };
+        drawing.running = false;
+        drawing.strokes.pop().is_some()
+    }
+
+    /// Draw the next strokes with the pen or the highlighter. Remembered for
+    /// the next drawing while the window is open.
+    pub fn choose_nib(&mut self, nib: crate::markup::Nib) {
+        self.last_nib = nib;
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.nib = nib;
+        }
+    }
+
+    /// Draw the next strokes in this colour.
+    pub fn choose_ink(&mut self, colour: &str) {
+        self.last_colour = Some(colour.to_string());
+        if let Some(drawing) = self.drawing.as_mut() {
+            drawing.colour = colour.to_string();
+        }
+    }
+
+    /// **Put the pen away, and write what was drawn.** The strokes on a page
+    /// in one colour with one nib go in as one `/Ink`, all in one write with
+    /// undo, as a highlight does.
+    /// Answers `false` when the pen was not out, which lets Escape go on to
+    /// the next thing it means.
+    ///
+    /// Until pdfium draws the strokes, they are shown over the page, so the
+    /// drawing does not go and come back while the file is written.
+    pub fn finish_drawing(&mut self) -> bool {
+        let Some(drawing) = self.drawing.as_ref() else {
+            return false;
+        };
+        // Redaction writes nothing into the document: putting it away
+        // puts the boxes away.
+        if drawing.strokes.is_empty() || drawing.redact {
+            self.drawing = None;
+            return true;
+        }
+        // The pen stays out, and `busy` has said why.
+        if self.busy() {
+            return true;
+        }
+        let Some(drawing) = self.drawing.take() else {
+            return false;
+        };
+        let mut drawings: Vec<crate::markup::Drawn> = Vec::new();
+        for (page, stroke, colour, nib) in drawing.strokes.iter().cloned() {
+            let alike = |(on, _, by, with): &&mut crate::markup::Drawn| {
+                *on == page && *by == colour && *with == nib
+            };
+            match drawings.iter_mut().find(alike) {
+                Some((_, strokes, ..)) => strokes.push(stroke),
+                None => drawings.push((page, vec![stroke], colour, nib)),
+            }
+        }
+        self.inked = drawings.clone();
+        self.inked_until += 1;
+        let author = self.author();
+        let drawn_on = self.document.stamp();
+        self.write_step(
+            self.store.journal().to_vec(),
+            move |path| crate::markup::add_drawing(path, &drawings, &author),
+            move |viewer, written| match written {
+                // Nothing said: the drawing on the page is the answer.
+                Ok(()) => {
+                    let event = Event::InkDrawn(viewer.inked_until);
+                    viewer.inked_by = crate::emit::now() + INK_STAYS;
+                    crate::emit::after(INK_STAYS, viewer.post.clone(), event.clone());
+                    (viewer.chosen).tell_landing(Some((viewer.post.clone(), event)));
+                }
+                // A new draft on disk, read in before this answer: the
+                // strokes are places on the pages of the one that has gone,
+                // so they go too.
+                Err(_) if viewer.document.stamp() != drawn_on => {
+                    viewer.inked.clear();
+                    viewer.notice = "The document changed on disk, so what was drawn and not yet written was put away.".into();
+                }
+                // Only the file can carry the strokes, so the pen comes out
+                // again with them, for Done to try again.
+                Err(refused) => {
+                    viewer.inked.clear();
+                    viewer.drawing = Some(Drawing {
+                        refused: true,
+                        ..drawing
+                    });
+                    viewer.notice = format!("{refused} The drawing is still on the page.");
+                }
+            },
+        );
+        true
+    }
+
+    /// Whether a drawing just written, with this token, is still shown over
+    /// a page.
+    pub(super) fn ink_waits(&self, token: u64) -> bool {
+        token == self.inked_until && !self.inked.is_empty()
+    }
+
+    /// A page has been drawn from the document as it now stands, or
+    /// [`INK_STAYS`] has passed since a drawing was written. The strokes
+    /// over a page go once the page is on screen with the drawing in it, and
+    /// all of them after [`INK_STAYS`], as a page scrolled away is not drawn
+    /// again.
+    pub fn ink_drawn(&mut self) {
+        if crate::emit::now() >= self.inked_by {
+            self.inked.clear();
+        }
+        let chosen = &self.chosen;
+        self.inked.retain(|(page, ..)| !chosen.landed(page - 1));
+        if self.inked.is_empty() {
+            self.chosen.tell_landing(None);
+        }
+    }
+
+    /// The strokes to show over page `page` (one-based): the drawing being
+    /// made, and one on its way into the file. Each is its colour, its width
+    /// in the page box's pixels, whether it is the highlighter's, and its
+    /// points in the page box's pixels.
+    pub(super) fn ink_on(&self, page: usize) -> Vec<Stroke> {
+        let Some(index) = page.checked_sub(1) else {
+            return Vec::new();
+        };
+        if self.layout.box_of(index).is_none() {
+            return Vec::new();
+        }
+        let point = |x: f64, y: f64| {
+            let placed = self.layout.place_on(
+                index,
+                Rect {
+                    left: x,
+                    top: y,
+                    width: 0.0,
+                    height: 0.0,
+                },
+            );
+            (placed.left, placed.top)
+        };
+        // One point of the page, on screen.
+        let unit = self.layout.place_on(
+            index,
+            Rect {
+                left: 0.0,
+                top: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+        );
+        let scale = unit.width.max(unit.height);
+        let redact = self.drawing.as_ref().is_some_and(|drawing| drawing.redact);
+        let drawing = (self.drawing.iter()).flat_map(|drawing| {
+            (drawing.strokes.iter())
+                .filter(|(on, ..)| *on == page)
+                .map(|(_, stroke, colour, nib)| (stroke, colour, *nib, redact))
+        });
+        let going = (self.inked.iter()).filter(|(on, ..)| *on == page).flat_map(
+            |(_, strokes, colour, nib)| {
+                strokes
+                    .iter()
+                    .map(move |stroke| (stroke, colour, *nib, false))
+            },
+        );
+        going
+            .chain(drawing)
+            .map(|(stroke, colour, nib, filled)| Stroke {
+                colour: colour.clone(),
+                width: nib.width() * scale,
+                highlighter: nib == crate::markup::Nib::Highlighter,
+                filled,
+                points: match (filled, stroke.as_slice()) {
+                    // A box to black out, from corner to corner.
+                    (true, &[[x0, y0], .., [x1, y1]]) => {
+                        vec![point(x0, y0), point(x1, y0), point(x1, y1), point(x0, y1)]
+                    }
+                    _ => (stroke.iter()).map(|&[x, y]| point(x, y)).collect(),
+                },
+            })
+            .collect()
+    }
+}
+
+/// How long a drawing written into the file is shown over its pages at the
+/// most, if a page is not drawn again with it before then.
+const INK_STAYS: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// A stroke's points as an `<svg>` polyline's. A single point is drawn as a
+/// dot, from a second point a hair away.
+pub(super) fn polyline(points: &[(f64, f64)]) -> String {
+    let mut said: Vec<String> = (points.iter())
+        .map(|(x, y)| format!("{x:.2},{y:.2}"))
+        .collect();
+    if let [(x, y)] = points {
+        said.push(format!("{:.2},{y:.2}", x + 0.01));
+    }
+    said.join(" ")
+}
+
+/// **The pen's bar**, along the bottom of the document while the pen is
+/// out: the pen and the highlighter, the six colours, Undo while there is a
+/// stroke to take back, and Done, which writes the drawing. Escape is Done
+/// too.
+#[component]
+pub(super) fn DrawBar(
+    viewer: Signal<Viewer>,
+    nib: crate::markup::Nib,
+    colour: String,
+    drawn: bool,
+    /// Whether the boxes are areas to black out. See
+    /// [`Viewer::begin_redacting`].
+    redact: bool,
+    /// Each colour as written, and as the page shows it.
+    colours: Vec<(String, String)>,
+    ink: String,
+) -> Element {
+    use crate::markup::Nib;
+    if redact {
+        return rsx! {
+            div { class: "draw-line",
+                div {
+                    class: "draw-bar",
+                    onmousedown: move |event| event.stop_propagation(),
+                    span { class: "draw-hint", "Drag over what to black out." }
+                    span { class: "markup-divider" }
+                    if drawn {
+                        button {
+                            class: "chip draw-undo",
+                            onclick: move |_| { viewer.write().undo_stroke(); },
+                            Icon { name: "undo", stroke: ink.clone() }
+                            "Undo"
+                        }
+                    }
+                    button {
+                        class: "chip draw-cancel",
+                        onclick: move |_| { viewer.write().finish_drawing(); },
+                        Icon { name: "close", stroke: ink.clone() }
+                        "Cancel"
+                    }
+                    if drawn {
+                        button {
+                            class: "chip action primary draw-redact",
+                            onclick: move |_| viewer.write().save_redacted(),
+                            "Save redacted copy…"
+                        }
+                    }
+                }
+            }
+        };
+    }
+    rsx! {
+        div { class: "draw-line",
+            div {
+                class: "draw-bar",
+                // A press on the bar is not a stroke on the page under it.
+                onmousedown: move |event| event.stop_propagation(),
+                for (kind, icon, word) in [(Nib::Pen, "edit", "Pen"), (Nib::Highlighter, "highlighter", "Highlighter")] {
+                    button {
+                        key: "{word}",
+                        class: if nib == kind { "chip draw-nib on" } else { "chip draw-nib" },
+                        "data-nib": "{word}",
+                        "aria-pressed": "{nib == kind}",
+                        onclick: move |_| viewer.write().choose_nib(kind),
+                        Icon { name: icon, stroke: ink.clone() }
+                        "{word}"
+                    }
+                }
+                span { class: "markup-divider" }
+                for (written, shown) in colours {
+                    button {
+                        key: "{written}",
+                        class: if written.eq_ignore_ascii_case(&colour) { "draw-swatch on" } else { "draw-swatch" },
+                        "data-colour": "{written}",
+                        "aria-label": "Draw in {written}",
+                        style: "background: {shown};",
+                        onclick: {
+                            let written = written.clone();
+                            move |_| viewer.write().choose_ink(&written)
+                        },
+                    }
+                }
+                span { class: "markup-divider" }
+                if drawn {
+                    button {
+                        class: "chip draw-undo",
+                        onclick: move |_| { viewer.write().undo_stroke(); },
+                        Icon { name: "undo", stroke: ink.clone() }
+                        "Undo"
+                    }
+                }
+                button {
+                    class: "chip draw-done",
+                    onclick: move |_| { viewer.write().finish_drawing(); },
+                    Icon { name: "check", stroke: ink.clone() }
+                    "Done"
+                }
+            }
+        }
+    }
+}
+
+/// One stroke shown over a page. See [`Viewer::ink_on`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct Stroke {
+    pub colour: String,
+    pub width: f64,
+    pub highlighter: bool,
+    /// A box to black out, filled, rather than a line. See
+    /// [`Drawing::redact`].
+    pub filled: bool,
+    pub points: Vec<(f64, f64)>,
 }

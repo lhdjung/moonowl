@@ -1013,12 +1013,40 @@ fn openable(url: &str) -> Option<String> {
     }
 }
 
+/// Where "Look up" sends a word: the system's dictionary on macOS, and a
+/// web search for its meaning elsewhere.
+fn look_up_address(word: &str) -> String {
+    let encoded: String = (word.bytes())
+        .map(|byte| match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' => {
+                (byte as char).to_string()
+            }
+            _ => format!("%{byte:02X}"),
+        })
+        .collect();
+    if cfg!(target_os = "macos") {
+        format!("dict://{encoded}")
+    } else {
+        format!("https://duckduckgo.com/?q=define+{encoded}")
+    }
+}
+
 impl Away {
     /// The default: hand the address to the system, if it is one this app
-    /// opens at all. See [`crate::nav::opens`].
+    /// opens at all. See [`crate::nav::opens`]. A dictionary address is
+    /// the app's own, from "Look up", and goes to Dictionary.
     pub fn to_the_system() -> Self {
         Away::new(|url| {
-            if crate::nav::opens(url) {
+            if cfg!(target_os = "macos") && url.starts_with("dict://") {
+                match std::process::Command::new("open").arg(url).spawn() {
+                    // Waited for, so that it does not stay behind as a
+                    // process that has ended until the app does.
+                    Ok(mut child) => {
+                        std::thread::spawn(move || child.wait());
+                    }
+                    Err(err) => eprintln!("could not look up {url}: {err}"),
+                }
+            } else if crate::nav::opens(url) {
                 if let Err(err) = webbrowser::open(url) {
                     eprintln!("could not open {url}: {err}");
                 }
@@ -1302,6 +1330,107 @@ door!(
     Launch(&[String]) -> Result<(), String>
 );
 
+door!(
+    /// The voice that reads aloud: `Some` words to read, which stop whatever
+    /// it was reading, or `None` to stop. When the words have been read, or
+    /// the voice has failed to read them, it sends
+    /// [`crate::emit::Event::Spoken`] with the token. The answer is
+    /// nothing, or a sentence for the notice line. A harness writes the
+    /// words down instead. See [`Viewer::read_aloud`].
+    Voice(Option<String>, u64) -> Result<(), String>
+);
+
+impl Voice {
+    /// The system's own voice: on macOS and Windows the command
+    /// [`crate::speech::speak`] starts, and elsewhere speech-dispatcher,
+    /// through a [`crate::speech::Speaker`] that the voice owns, so that the
+    /// window going closes the connection and cancels what it was reading.
+    pub fn to_the_system(post: crate::emit::Post) -> Self {
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        return Voice::speaking(post, crate::speech::speak);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let speaker = crate::speech::Speaker::new(post);
+            Voice::new(move |words, token| speaker.say(words, token))
+        }
+    }
+
+    /// A voice that reads through `speak`, which starts a process that
+    /// reads the words it is given. The words have been read when the
+    /// process ends well.
+    pub fn speaking(
+        post: crate::emit::Post,
+        speak: fn(&str) -> std::io::Result<std::process::Child>,
+    ) -> Self {
+        type Reading = Arc<std::sync::Mutex<Option<std::process::Child>>>;
+        /// Stops the voice when the window goes.
+        struct Silencer(Reading);
+        impl Drop for Silencer {
+            fn drop(&mut self) {
+                silence(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
+            }
+        }
+        /// Stops the process reading, which is the voice.
+        fn silence(child: Option<std::process::Child>) {
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
+            }
+        }
+        let reading: Reading = Arc::default();
+        let silencer = Silencer(reading.clone());
+        Voice::new(move |words, token| {
+            let mut held = silencer.0.lock().unwrap_or_else(|e| e.into_inner());
+            silence(held.take());
+            let Some(words) = words else {
+                return Ok(());
+            };
+            let child = speak(&words).map_err(|e| {
+                format!(
+                    "Reading aloud needs {}, which could not be started: {e}",
+                    crate::speech::VOICE
+                )
+            })?;
+            let id = child.id();
+            *held = Some(child);
+            let (reading, post) = (reading.clone(), post.clone());
+            // ponytail: polled every 30ms, since the child is shared with
+            // whatever stops it; a pipe that closes when it ends is the
+            // upgrade if the poll ever shows.
+            std::thread::spawn(move || loop {
+                std::thread::sleep(std::time::Duration::from_millis(30));
+                let mut held = reading.lock().unwrap_or_else(|e| e.into_inner());
+                match held.as_mut() {
+                    Some(child) if child.id() == id => match child.try_wait() {
+                        Ok(None) => continue,
+                        ended => {
+                            held.take();
+                            let read = matches!(ended, Ok(Some(status)) if status.success());
+                            post.send(crate::emit::News {
+                                event: crate::emit::Event::Spoken(token, read),
+                                target: None,
+                            });
+                            return;
+                        }
+                    },
+                    // Stopped, or reading something else now.
+                    _ => return,
+                }
+            });
+            Ok(())
+        })
+    }
+
+    /// A voice that reads nothing, until the window has its own.
+    pub fn silent() -> Self {
+        Voice::new(|_, _| Ok(()))
+    }
+
+    pub fn say(&self, words: Option<String>, token: u64) -> Result<(), String> {
+        (self.0)(words, token)
+    }
+}
+
 impl Launch {
     pub fn to_the_system() -> Self {
         Launch::new(crate::synctex::launch)
@@ -1364,7 +1493,7 @@ pub struct MarkRow {
     /// Its comment, or nothing. See [`crate::markup::Mark::note`].
     pub note: String,
     /// When it was made, if that is known. See [`crate::markup::Mark::made`].
-    pub made: Option<chrono::DateTime<chrono::FixedOffset>>,
+    pub made: Option<crate::markup::PdfDate>,
     pub key: MarkKey,
 }
 
@@ -1520,6 +1649,11 @@ pub struct Context {
     /// Where on that page, in its box's space, when it was on one.
     pub on: Option<(f64, f64)>,
     pub over: Over,
+    /// The picture under it, as [`crate::render::PageSource::pictures_of`]
+    /// lists that page's: the smallest one, where they overlap. It comes
+    /// with the stamp of the document it was found in, since the same place
+    /// in the list is another picture once the file has changed.
+    pub figure: Option<(usize, Option<crate::render::Stamp>)>,
 }
 
 /// What a right-click landed on, most particular first: a selection is
@@ -1550,6 +1684,58 @@ pub struct Locked {
     /// Whether an answer has already been given and refused, which is the
     /// difference between the two sentences over the field.
     pub wrong: bool,
+}
+
+/// The sentence being read aloud: on page `page` (one-based), characters
+/// `from` to `to`, and the token its voice answers with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Aloud {
+    pub page: usize,
+    pub from: usize,
+    pub to: usize,
+    pub token: u64,
+}
+
+/// A sticky note being written: a new one where a right-click asked for
+/// it, or one already in the document. Its words are
+/// [`Viewer::commenting`]. See [`Viewer::add_note_at`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum Pinning {
+    /// On page `page` (one-based), with its icon's top left at `at`, in
+    /// the page's own points.
+    New { page: usize, at: (f64, f64) },
+    /// The note on page `page`, as it was read.
+    Kept {
+        page: usize,
+        note: crate::render::Note,
+    },
+    /// Not a note: the picture in `file`, to go on page `page` with its top
+    /// left at `at`, in the page's own points. The card's words are its
+    /// description. See [`Viewer::add_picture_at`].
+    Picture {
+        page: usize,
+        at: (f64, f64),
+        file: String,
+    },
+}
+
+/// The window that asks for the password a copy is given: the password,
+/// typed twice, and whether the two were not the same when Save was
+/// pressed. The password is never printed, as [`crate::emit::Password`]
+/// is not.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Protecting {
+    pub typed: String,
+    pub again: String,
+    pub differ: bool,
+}
+
+impl std::fmt::Debug for Protecting {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (f.debug_struct("Protecting"))
+            .field("differ", &self.differ)
+            .finish_non_exhaustive()
+    }
 }
 
 /// The Sign window: what is drawn on the pad, and what it will be called.
@@ -1604,6 +1790,34 @@ pub enum Placing {
     /// A date or a line of text. Goes in as a `/Stamp` — see
     /// [`crate::sign::place_text`] for why not the annotation named for it.
     Line(String),
+    /// A picture of a signature, from this file. Goes in as a `/Stamp`; see
+    /// [`crate::sign::place_picture`].
+    Picture(String),
+}
+
+/// Drawing on the pages, while the pen or the highlighter is out. See
+/// [`Viewer::begin_drawing`].
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Drawing {
+    /// The pen or the highlighter, for the next stroke.
+    pub nib: crate::markup::Nib,
+    /// The colour of the next stroke, as written in the highlight palette.
+    pub colour: String,
+    /// Each stroke drawn, with its page (one-based), its points in the
+    /// page's own points from the top left, and its colour and nib. Nothing
+    /// is written until the drawing is finished.
+    pub strokes: Vec<(usize, Vec<[f64; 2]>, String, crate::markup::Nib)>,
+    /// Whether the pointer is down and the last stroke is still being drawn.
+    pub running: bool,
+    /// Whether this is redaction rather than drawing: each stroke is then a
+    /// box to black out, from its first point to its last, and the boxes go
+    /// into a redacted copy rather than the document. See
+    /// [`Viewer::begin_redacting`].
+    pub redact: bool,
+    /// Whether writing these strokes into the document was refused. The
+    /// reader has been told, so closing the window lets them go rather than
+    /// trying again, until another stroke is drawn.
+    pub refused: bool,
 }
 
 /// How a write went, the file as that write left it, and the document read
@@ -2016,12 +2230,17 @@ pub struct Viewer {
     notes: RefCell<HashMap<usize, Rc<Vec<crate::render::Note>>>>,
     /// Each page's form fields, read with its notes.
     fields: RefCell<HashMap<usize, Rc<Vec<crate::render::Field>>>>,
+    /// Each page's pictures and their areas, read with its notes, for a
+    /// right-click on one. See [`Viewer::figure_at`].
+    pictures: RefCell<HashMap<usize, Rc<Pictures>>>,
     /// Links and notes being read off the thread that draws. See
     /// [`Viewer::links_on`].
     annotations: Arc<Mutex<Annotations>>,
     /// The note the reader has opened, if any. See the note window in
     /// [`Reader`].
     pub note_open: Option<(usize, crate::render::Note)>,
+    /// The sticky note being written, if one is. See [`Pinning`].
+    pub pinning: Option<Pinning>,
     /// Whether the window that edits the six highlight colours is up. See
     /// [`crate::prefs::MarkupColours`].
     pub colours_open: bool,
@@ -2057,6 +2276,9 @@ pub struct Viewer {
     /// The Sign window, when it is up. See [`Signing`], and [`crate::sign`]
     /// for what the word does and does not mean here.
     pub signing: Option<Signing>,
+    /// The window asking for a copy's password, while it is up. See
+    /// [`Viewer::begin_protecting`].
+    pub protecting: Option<Protecting>,
     /// A signature chosen and waiting for somewhere to go. See [`Placing`].
     pub placing: Option<Placing>,
     /// The text of the pages the pointer has touched, and where every
@@ -2193,6 +2415,17 @@ pub struct Viewer {
     pub area: Option<(usize, Rect)>,
     /// Where on the page the box began, while the pointer is still down.
     area_from: Option<(f64, f64)>,
+    /// The pen or the highlighter, while it is out. See
+    /// [`Viewer::begin_drawing`].
+    pub drawing: Option<Drawing>,
+    /// The nib the last drawing was made with, for the next one.
+    last_nib: crate::markup::Nib,
+    /// A finished drawing on its way into the file, the token of the timer
+    /// that takes it off each page once pdfium has drawn the page with it,
+    /// and when it goes from every page. See [`Viewer::ink_drawn`].
+    inked: Vec<crate::markup::Drawn>,
+    inked_until: u64,
+    inked_by: std::time::Instant,
     /// Where the pointer is while sweeping, and the token of the clock that
     /// scrolls the document while it is held past the top or bottom edge.
     sweep_at: (f64, f64),
@@ -2265,6 +2498,12 @@ pub struct Viewer {
     /// How many times the pointer has come to rest on a link. Each rest arms
     /// a timer that shows the card only if no later rest has begun.
     glance_rests: u64,
+    /// How many times the window has been hidden, and whether it is hidden
+    /// now. See [`Viewer::hide`].
+    hidden: (u64, bool),
+    /// Whether the window has given its pages back, which a window does
+    /// that has been hidden for [`crate::emit::HIDDEN_FOR`].
+    pub put_away: bool,
     /// How many times the pointer has left a link or its card.
     glance_leaves: u64,
     /// Whether the reader is typing a page number into the field in the
@@ -2394,6 +2633,11 @@ pub struct Viewer {
     pub choose: Choose,
     /// How the editor is started for SyncTeX. See [`Launch`].
     pub launch: Launch,
+    /// What reads aloud. See [`Voice`].
+    pub voice: Voice,
+    /// The sentence being read aloud, if one is. See
+    /// [`Viewer::read_aloud`].
+    pub aloud: Option<Aloud>,
     /// Whether the window is one tab of several, and what it last said. The
     /// toolbar's "Close tab" reads the second, which is asked again when the
     /// window comes forward; closing a document asks the window itself.
@@ -2595,6 +2839,7 @@ impl Viewer {
             tab_before_results: None,
             offered_results: false,
             note_open: None,
+            pinning: None,
             colours_open: false,
             palette_draft: None,
             palette_from: None,
@@ -2606,6 +2851,7 @@ impl Viewer {
             editing_from: None,
             refused_on_close: None,
             signing: None,
+            protecting: None,
             placing: None,
             turned_at: None,
             pill_up: false,
@@ -2647,6 +2893,7 @@ impl Viewer {
             links: RefCell::new(HashMap::new()),
             notes: RefCell::new(HashMap::new()),
             fields: RefCell::new(HashMap::new()),
+            pictures: RefCell::new(HashMap::new()),
             annotations: Default::default(),
             texts: RefCell::new(Vec::new()),
             reading_bands: RefCell::new(Vec::new()),
@@ -2677,6 +2924,11 @@ impl Viewer {
             sweep_from: None,
             area: None,
             area_from: None,
+            drawing: None,
+            last_nib: crate::markup::Nib::Pen,
+            inked: Vec::new(),
+            inked_until: 0,
+            inked_by: std::time::Instant::now(),
             sweep_at: (0.0, 0.0),
             sweep_roll: None,
             sweep_rolls: 0,
@@ -2702,6 +2954,8 @@ impl Viewer {
             comparing: None,
             report_options: None,
             glance_rests: 0,
+            hidden: (0, false),
+            put_away: false,
             glance_leaves: 0,
             typing_page: false,
             page_typed: String::new(),
@@ -2735,6 +2989,8 @@ impl Viewer {
             frame: Frame::unanswered(),
             choose: Choose::unanswered(),
             launch: Launch::to_the_system(),
+            voice: Voice::silent(),
+            aloud: None,
             tabs: Tabs::new(|| false),
             tabbed: false,
             writing: None,
@@ -3826,17 +4082,51 @@ impl Viewer {
         // right-clicked to be copied is a search still going.
         self.markup_at = None;
         self.menu = Some(Menu::Context);
-        self.context = Some(Context { at, page, on, over });
+        let figure =
+            (on.and_then(|on| self.figure_at(page, on))).map(|at| (at, self.document.stamp()));
+        self.context = Some(Context {
+            at,
+            page,
+            on,
+            over,
+            figure,
+        });
+    }
+
+    /// The picture at `on` in page `page`'s box, if there is one. See
+    /// [`Context::figure`]. The pictures are read with the page's links and
+    /// notes, off the thread that draws; only a page whose read has not
+    /// landed yet is read here, and only if pdfium is free.
+    fn figure_at(&self, page: usize, on: (f64, f64)) -> Option<usize> {
+        let index = page.checked_sub(1)?;
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        let inside = |rect: &Rect| {
+            (rect.left..=rect.left + rect.width).contains(&x)
+                && (rect.top..=rect.top + rect.height).contains(&y)
+        };
+        // What the thread has read already is taken first, as for the text.
+        self.take_annotations(index);
+        let kept = self.pictures.borrow().get(&index).cloned();
+        let pictures = kept.or_else(|| Some(Rc::new(self.document.try_pictures_of(index)?)))?;
+        (pictures.iter().enumerate())
+            .filter(|(_, (rect, _))| inside(rect))
+            .min_by(|(_, (_, a)), (_, (_, b))| a.total_cmp(b))
+            .map(|(at, _)| at)
     }
 
     /// **A comment has a menu of its own**, over its card, which a click and
     /// a right-click on the card both open: what can be done to the words,
     /// and the colours of the passage they are on. `rect` names the comment
     /// as [`Viewer::note_under`] does; `at` is the pointer, in the window.
+    /// Nothing opens while a comment being written waits for another write
+    /// to land, since opening a menu would put its words away.
     pub fn open_note_menu(&mut self, page: usize, rect: Rect, at: (f64, f64)) -> bool {
         let Some((key, colour)) = self.mark_of_note(page, rect) else {
             return false;
         };
+        if !self.save_comment() {
+            return false;
+        }
         if self.typing_page {
             self.cancel_page();
         }
@@ -3940,7 +4230,7 @@ impl Viewer {
     pub fn open_mark(&mut self, page: usize, area: Rect, key: MarkKey, colour: String) {
         self.close_menu();
         self.markup_at = None;
-        self.commenting = None;
+        self.close_comment();
         self.comment_menu = false;
         self.mark_open = Some((page, area, key, colour));
     }
@@ -4316,12 +4606,13 @@ impl Viewer {
             .unwrap_or_else(|e| e.into_inner())
             .arrived
             .remove(&index);
-        let Some((links, notes, text, fields)) = arrived else {
+        let Some((links, notes, text, fields, pictures)) = arrived else {
             return false;
         };
         self.links.borrow_mut().insert(index, Rc::new(links));
         self.notes.borrow_mut().insert(index, Rc::new(notes));
         self.fields.borrow_mut().insert(index, Rc::new(fields));
+        self.pictures.borrow_mut().insert(index, Rc::new(pictures));
         self.keep_text(index + 1, Rc::new(text));
         self.trim_annotations(index);
         true
@@ -4345,11 +4636,13 @@ impl Viewer {
         far.sort_unstable_by_key(|index| std::cmp::Reverse(index.abs_diff(here)));
         far.truncate(links.len() - ANNOTATED_KEPT);
         let (mut notes, mut fields) = (self.notes.borrow_mut(), self.fields.borrow_mut());
+        let mut pictures = self.pictures.borrow_mut();
         let mut held = self.annotations.lock().unwrap_or_else(|e| e.into_inner());
         for index in far {
             links.remove(&index);
             notes.remove(&index);
             fields.remove(&index);
+            pictures.remove(&index);
             held.asked.remove(&index);
         }
     }
@@ -4411,6 +4704,7 @@ impl Viewer {
                         document.notes_of(index),
                         document.text_of(index),
                         document.fields_of(index),
+                        document.pictures_of(index),
                     )
                 }))
                 .unwrap_or_default();
@@ -4446,6 +4740,7 @@ impl Viewer {
         self.links.borrow_mut().clear();
         self.notes.borrow_mut().clear();
         self.fields.borrow_mut().clear();
+        self.pictures.borrow_mut().clear();
         let mut held = self.annotations.lock().unwrap_or_else(|e| e.into_inner());
         *held = Annotations {
             epoch: held.epoch + 1,
@@ -4478,6 +4773,10 @@ impl Viewer {
         let &Target::Place { page: to, spot } = target else {
             return;
         };
+        // The pen passes over links without asking where they lead.
+        if self.drawing.is_some() {
+            return;
+        }
         if !self.store.flag("show_link_previews") || to == 0 || to > self.document.pages() {
             return;
         }
@@ -4611,6 +4910,28 @@ impl Viewer {
         self.set_flag("show_link_previews", false);
         self.glance = None;
         self.notice = "Link previews are off. Settings turns them back on under Reading.".into();
+    }
+
+    /// The window can no longer be seen, or, with `false`, can be seen
+    /// again. A window hidden for [`crate::emit::HIDDEN_FOR`] lets its
+    /// pages go, and draws them again when it is shown.
+    pub fn hide(&mut self, hidden: bool) {
+        if hidden == self.hidden.1 {
+            return;
+        }
+        self.hidden.1 = hidden;
+        if hidden {
+            self.hidden.0 += 1;
+            let event = Event::PutAway(self.hidden.0);
+            crate::emit::after(crate::emit::HIDDEN_FOR, self.post.clone(), event);
+        } else {
+            self.put_away = false;
+        }
+    }
+
+    /// Whether the window is still hidden as it was with this number.
+    pub fn hidden_since(&self, times: u64) -> bool {
+        self.hidden == (times, true)
     }
 
     /// Whether the timer armed by rest number `rests` should put the card
@@ -4755,11 +5076,31 @@ impl Viewer {
     /// Open one: its words in a card under it, on the page, as a comment's
     /// are beside the page. A press anywhere else or Escape puts it away.
     pub fn open_note(&mut self, page: usize, note: crate::render::Note) {
+        // Words still owed to another note keep their card, alone.
+        if !self.save_comment() {
+            return;
+        }
         self.note_open = Some((page, note));
     }
 
+    /// The note whose card is open, while the note is still on its page as
+    /// it was: the file may have been read again since, by an undo or a
+    /// recompile, and the note gone from it.
+    pub fn shown_note(&self) -> Option<&(usize, crate::render::Note)> {
+        self.note_open.as_ref().filter(|(page, note)| {
+            let Some(index) = page.checked_sub(1) else {
+                return false;
+            };
+            (self.notes_on(index).iter()).any(|now| now.rect == note.rect && now.text == note.text)
+        })
+    }
+
+    /// Puts the note's card away, and answers whether it was shown, so that
+    /// Escape is not spent on a card nobody could see.
     pub fn close_note(&mut self) -> bool {
-        self.note_open.take().is_some()
+        let shown = self.shown_note().is_some();
+        self.note_open = None;
+        shown
     }
 
     /// What has been typed into the password field so far.
@@ -5622,7 +5963,7 @@ impl Viewer {
         if self.selection.is_none() {
             if let Some((page, x, y)) = self.pressed_on {
                 self.mark_open = self.mark_under(page, x, y);
-                self.commenting = None;
+                self.close_comment();
                 self.comment_menu = false;
             }
         }
@@ -5637,13 +5978,18 @@ impl Viewer {
     fn mark_under(&self, page: usize, x: f64, y: f64) -> Option<(usize, Rect, MarkKey, String)> {
         let index = page.checked_sub(1)?;
         let placed = self.layout.box_of(index)?;
-        // A mark inside a boxed area is the one meant, so areas are asked last.
+        // A mark inside a boxed area is the one meant, so areas are asked
+        // last, and a highlight under a stroke of the pen before the stroke.
         let mut marks: Vec<_> = self
             .markup
             .iter()
             .filter(|mark| mark.page == page)
             .collect();
-        marks.sort_by_key(|mark| mark.style == crate::markup::Style::Area);
+        marks.sort_by_key(|mark| match mark.style {
+            crate::markup::Style::Area => 2,
+            crate::markup::Style::Ink => 1,
+            _ => 0,
+        });
         marks.into_iter().find_map(|mark| {
             mark.quads
                 .iter()
@@ -5708,6 +6054,7 @@ impl Viewer {
             self.drop_sheets();
         }
         self.draw_done();
+        self.pen_up();
         if self.resize_from.is_some() {
             self.finish_resize_sidebar();
         }
@@ -5831,16 +6178,29 @@ impl Viewer {
             .collect()
     }
 
+    /// Where the selection lies on page `page` (one-based), placed as the
+    /// page is. The sentence being read aloud is painted as the selection is.
     pub fn selected_areas(&self, page: usize) -> Vec<Rect> {
-        let Some(sweep) = self.selection else {
-            return Vec::new();
-        };
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
         };
         if self.layout.box_of(index).is_none() {
             return Vec::new();
         }
+        let sweep = match (self.selection, self.aloud) {
+            (Some(sweep), _) => sweep,
+            (None, Some(aloud)) if aloud.page == page => Selection {
+                anchor: Spot {
+                    page,
+                    index: aloud.from,
+                },
+                head: Spot {
+                    page,
+                    index: aloud.to,
+                },
+            },
+            _ => return Vec::new(),
+        };
         if !sweep.pages().contains(&page) {
             return Vec::new();
         }
@@ -5852,6 +6212,24 @@ impl Viewer {
             .into_iter()
             .map(|quad| self.layout.place_on(index, quad))
             .collect()
+    }
+
+    /// The selection, when it is short enough to look up: three words at
+    /// most, on one line.
+    pub fn word_to_look_up(&self) -> Option<String> {
+        // This is asked on every frame the popover is up. Three words span
+        // two pages at most, so a long selection is given up on before any
+        // of it is read. A page's text is nearly always kept already, since
+        // the selection was made on it, and when it is not, it is read here
+        // only if pdfium is free, so nothing waits for the renderer.
+        let mut pages = self.selection?.pages();
+        if pages.clone().count() > 2 || pages.any(|page| self.text_reading(page, false).is_none()) {
+            return None;
+        }
+        let text = self.selected_as(true);
+        let text = text.trim();
+        let short = !text.is_empty() && text.split_whitespace().count() <= 3 && text.len() <= 60;
+        short.then(|| text.to_string())
     }
 
     /// The selected words, in reading order, over as many pages as the sweep
@@ -7213,13 +7591,17 @@ const ANNOTATIONS_QUEUED: usize = 32;
 /// [`Viewer::trim_annotations`].
 const ANNOTATED_KEPT: usize = 512;
 
-/// What is read of a page beside its pixels: its links, notes, text and
-/// form fields.
+/// A page's pictures, each with its area on the page.
+type Pictures = Vec<(Rect, f64)>;
+
+/// What is read of a page beside its pixels: its links, notes, text, form
+/// fields and pictures.
 type Read = (
     Vec<Link>,
     Vec<crate::render::Note>,
     PageText,
     Vec<crate::render::Field>,
+    Pictures,
 );
 
 /// The links and notes being read for [`Viewer::links_on`], shared with the
@@ -7262,11 +7644,17 @@ struct Placed {
     /// The note opened on this page, under its own area. See
     /// [`Viewer::open_note`].
     opened: Option<(Rect, crate::render::Note)>,
+    /// The sticky note being written on this page: where its icon is, and
+    /// its words. See [`Pinning`].
+    pinning: Option<(Rect, String, bool)>,
     /// What the reader has swept over, on this page, in the same space as the
     /// other two. See [`crate::select`].
     selected: Vec<Rect>,
     /// The highlight being written, on this page. See [`Viewer::marking`].
     marking: Vec<(Rect, crate::page::Ground, crate::page::Ground)>,
+    /// The strokes of the pen on this page that pdfium has not drawn yet.
+    /// See [`Viewer::ink_on`].
+    ink: Vec<ink::Stroke>,
     /// The reading line, if it is on this page. See
     /// [`Viewer::reading_band`].
     band: Option<Rect>,
@@ -7352,6 +7740,8 @@ pub fn Reader(
         if let Some(launch) = dioxus_core::try_consume_context::<Launch>() {
             viewer.launch = launch;
         }
+        viewer.voice = dioxus_core::try_consume_context::<Voice>()
+            .unwrap_or_else(|| Voice::to_the_system(viewer.post.clone()));
         viewer.restore();
         // An editor that started the app asked for a line of this document.
         viewer.take_forward();
@@ -7569,6 +7959,7 @@ pub fn Reader(
                         let held = viewer.read();
                         held.pane.is_some()
                             || held.signing.is_some()
+                            || held.protecting.is_some()
                             || held.colours_open
                             || held.details_open
                             || held.report_options.is_some()
@@ -7861,7 +8252,10 @@ pub fn Reader(
     // document replaces the nodes and the textures with them. A recompile
     // does not: a new draft is drawn in place. See `Viewer::opened`.
     let opened = held.opened;
-    let mounted = held.layout.mounted(held.scroll_top);
+    let mounted = match held.put_away {
+        true => Vec::new(),
+        false => held.layout.mounted(held.scroll_top),
+    };
     let content_width = held.layout.content_width();
     let content_height = held.layout.content_height();
     let notice = held.notice.clone();
@@ -7871,6 +8265,7 @@ pub fn Reader(
     // at all.
     let markup_colours = held.markup_colors();
     let commentable = held.standing.into_file;
+    let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
     let styles_open = held.markup_styles;
     let offering = held.store.flag("offer_highlight_on_select");
@@ -7914,14 +8309,39 @@ pub fn Reader(
     let details_open = held.details_open;
     let report_open = held.report_options.is_some();
     let signing = held.signing.is_some();
-    // Whether a signature is looking for somewhere to go, which changes what
-    // a click on a page means and what the pointer looks like over one.
-    let placing = held.placing.is_some();
+    let protecting = held.protecting.is_some();
+    // Whether a signature is looking for somewhere to go, or the pen is out,
+    // either of which changes what a click on a page means and what the
+    // pointer looks like over one.
+    let placing = held.placing.is_some() || held.drawing.is_some();
+    // The pen's bar, while the pen is out: the nib, the colour, whether
+    // anything is drawn yet, and the colours as written and as the page
+    // shows them. See [`Viewer::begin_drawing`].
+    let pen = (held.drawing.as_ref()).map(|drawing| {
+        (
+            drawing.nib,
+            drawing.colour.clone(),
+            !drawing.strokes.is_empty(),
+            drawing.redact,
+        )
+    });
+    let pen_colours: Vec<(String, String)> = match pen {
+        Some(_) => (held.markup_colors().into_iter())
+            .map(|colour| {
+                let shown = crate::palette::read_colour(&colour)
+                    .map(|rgb| crate::palette::hex(wearing.on_page(rgb)))
+                    .unwrap_or_else(|| colour.clone());
+                (colour, shown)
+            })
+            .collect(),
+        None => Vec::new(),
+    };
     let peeking = held.peeking();
     let pill_up = held.pill_shown();
     let pill_text = held.pill_text();
     let back_offer = held.back_offer();
-    let glance = held.glance_card().filter(|_| !presenting);
+    // A window put away mounts no page, and the preview is one.
+    let glance = held.glance_card().filter(|_| !presenting && !held.put_away);
     // The scrollbar's thumb, and where the page count goes beside it. `None`
     // is a document that fits, which has neither. See [`Viewer::bar_thumb`].
     let thumb = held.bar_thumb();
@@ -7979,12 +8399,13 @@ pub fn Reader(
                 notes: held.note_areas(index + 1),
                 underlined: Vec::new(),
                 opened: held
-                    .note_open
-                    .as_ref()
+                    .shown_note()
                     .filter(|(page, _)| *page == index + 1)
                     .map(|(_, note)| (held.layout.place_on(index, note.rect), note.clone())),
+                pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),
                 marking: held.marking_areas(index + 1),
+                ink: held.ink_on(index + 1),
                 band: held.reading_band(index + 1, reading),
                 area: held.area_box(index + 1),
                 swatches: held
@@ -8031,8 +8452,12 @@ pub fn Reader(
                     icon: false,
                     by: held.author(),
                     when: String::new(),
+                    dates: [None; 2],
                     colour: None,
+                    marked: true,
                     text: draft.clone(),
+                    index: 0,
+                    pinned: false,
                 },
             ));
         }
@@ -8212,11 +8637,11 @@ pub fn Reader(
             // chrome is gone from the DOM either way, and what is left for
             // CSS is the surround the document sits on.
             class: match (presenting, placing) {
-                // A signature waiting for somewhere to go changes what a click
-                // on the page means, so it changes what the pointer looks like
-                // over one. Nothing else in this reader arms a click, and a
-                // mode with nothing on screen saying so is a mode a reader
-                // discovers by signing something they did not mean to.
+                // A signature waiting for somewhere to go, or the pen, changes
+                // what a click on the page means, so it changes what the
+                // pointer looks like over one. A mode with nothing on screen
+                // saying so is a mode a reader discovers by signing something
+                // they did not mean to.
                 (true, _) => "root presenting",
                 (false, true) => "root placing",
                 (false, false) => "root",
@@ -8387,7 +8812,7 @@ pub fn Reader(
                     viewer.write().steer_still((at.x, at.y));
                     return;
                 }
-                let (resizing, sweeping, drawing, on_bar, carrying, boxing) = {
+                let (resizing, sweeping, drawing, on_bar, carrying, boxing, inking) = {
                     let held = viewer.read();
                     (
                         held.resize_from.is_some(),
@@ -8396,6 +8821,7 @@ pub fn Reader(
                         held.dragging_bar(),
                         held.pressed_on_sheet(),
                         held.boxing(),
+                        held.pen_running(),
                     )
                 };
                 // **A drag with no button down is a release nobody heard.**
@@ -8403,7 +8829,7 @@ pub fn Reader(
                 // over nothing, and Blitz gives that to `<html>`, above this
                 // handler — so the thumb, the sweep or the pen would follow the
                 // pointer for ever after.
-                if (resizing || sweeping || drawing || on_bar || carrying || boxing)
+                if (resizing || sweeping || drawing || on_bar || carrying || boxing || inking)
                     && event.held_buttons().is_empty()
                 {
                     let mut held = viewer.write();
@@ -8433,6 +8859,13 @@ pub fn Reader(
                 if drawing {
                     let at = event.client_coordinates();
                     viewer.write().draw_on_pad((at.x, at.y));
+                    return;
+                }
+                // A stroke of the pen goes on wherever the pointer goes, and
+                // stops at the edge of its page.
+                if inking {
+                    let at = event.client_coordinates();
+                    viewer.write().pen_to((at.x, at.y));
                     return;
                 }
                 if boxing {
@@ -8612,15 +9045,18 @@ pub fn Reader(
                             notes: placed.notes,
                             underlined: placed.underlined,
                             opened: placed.opened,
+                            pinning: placed.pinning,
                             selected: placed.selected,
                             swatches: placed.swatches,
                             area: placed.area,
+                            ink: placed.ink,
                             commenting: placed.commenting,
                             fields: placed.fields,
                             filling: placed.filling,
                             drawn: placed.drawn,
                             colours: markup_colours.clone(),
                             commentable,
+                            lookup: lookup.clone(),
                             style,
                             styles_open,
                             offering,
@@ -8851,6 +9287,9 @@ pub fn Reader(
                     div { class: "page-pill", "{pill_text}" }
                 }
             }
+            if let Some((nib, colour, drawn, redact)) = pen.clone() {
+                ink::DrawBar { viewer, nib, colour, drawn, redact, colours: pen_colours.clone(), ink: ink.clone() }
+            }
             // The line the toolbar's own way back is written on, which is
             // why it outlives the toolbar — and presenting's, which is the
             // one mode with no other way to say how to leave it.
@@ -8906,6 +9345,9 @@ pub fn Reader(
             // at all.
             if locked {
                 PasswordWindow { viewer, frame: frame.clone() }
+            }
+            if protecting {
+                ProtectWindow { viewer }
             }
             // And Settings, over all of it. Last in the root so that it is
             // last in paint order too — Blitz paints by the rules, and a
@@ -9396,6 +9838,10 @@ fn NoteField(
     /// in holds fewer than the window does. See [`MENU_NOTE_LINES`].
     #[props(default)]
     lines: Option<usize>,
+    /// Whether the words are a picture's description, which Place puts on
+    /// the page with them. See [`Viewer::describe_picture`].
+    #[props(default)]
+    picture: bool,
 ) -> Element {
     // As tall as the words it holds, and a line to spare: Edit never shrinks
     // the card. The card's padding and border are the 24, the field's the 14.
@@ -9412,7 +9858,7 @@ fn NoteField(
             class: "note-card-field",
             rows: "{rows}",
             value: "{draft}",
-            "aria-label": "Comment",
+            "aria-label": if picture { "Description" } else { "Comment" },
             "data-keyboard": "comment",
             "data-caret": "end",
             onmounted: move |event| {
@@ -9432,11 +9878,13 @@ fn NoteField(
                         let _ = viewer.write().save_comment();
                     }
                     // Kept, as a press elsewhere keeps it: ⌘Z takes it back.
-                    // "Break the signature?" is above the field, so Escape
-                    // answers it first, as it does everywhere else.
+                    // A picture's description is not: Escape puts the
+                    // picture away unplaced. "Break the signature?" is above
+                    // the field, so Escape answers it first, as it does
+                    // everywhere else.
                     Key::Escape => {
                         event.stop_propagation();
-                        if viewer.write().close_asking() {
+                        if viewer.write().close_asking() || viewer.write().drop_picture() {
                             return;
                         }
                         if viewer.write().save_comment() {
@@ -9455,7 +9903,7 @@ fn NoteField(
                 onclick: move |_| {
                     let _ = viewer.write().save_comment();
                 },
-                "Done"
+                if picture { "Place" } else { "Done" }
             }
         }
     }
@@ -9489,6 +9937,9 @@ fn Page(
     underlined: Vec<(Rect, String, crate::render::Note)>,
     /// The note opened on it. See [`Placed::opened`].
     opened: Option<(Rect, crate::render::Note)>,
+    /// The sticky note being written on this page, or a picture's
+    /// description. See [`Placed::pinning`].
+    pinning: Option<(Rect, String, bool)>,
     /// The document's own links on this page, in the same space as `hits`.
     ///
     /// A node each, for the reason the highlights are nodes: there is no text
@@ -9510,6 +9961,8 @@ fn Page(
     /// The area being boxed on this page, if one is; the swatches then make
     /// a box around it.
     area: Option<Rect>,
+    /// The strokes of the pen on this page that pdfium has not drawn yet.
+    ink: Vec<ink::Stroke>,
     /// The comment being written in whichever popover is on this page.
     commenting: Option<String>,
     /// The form fields on this page, and the text field being typed in.
@@ -9524,6 +9977,9 @@ fn Page(
     /// Whether a comment can be written into the document, so whether the
     /// popover offers one. See [`Viewer::begin_comment`].
     commentable: bool,
+    /// The word or short phrase under the selection, which the popover
+    /// offers to look up. See [`Viewer::word_to_look_up`].
+    lookup: Option<String>,
     /// What the swatches make. See [`Viewer::markup_style`].
     style: crate::markup::Style,
     /// Whether the popover shows its row of styles. See
@@ -9652,6 +10108,12 @@ fn Page(
                     viewer.write().sign_at(index + 1, on);
                     return;
                 }
+                // So does the pen, while it is out. See
+                // [`Viewer::begin_drawing`].
+                if viewer.read().drawing.is_some() {
+                    viewer.write().pen_down(index + 1, on);
+                    return;
+                }
                 // With ⌥ (Alt) held, a drag boxes an area instead of
                 // selecting words.
                 if event.modifiers().alt() {
@@ -9688,6 +10150,40 @@ fn Page(
                 div {
                     class: "area-box",
                     style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
+                }
+            }
+            // The pen's strokes, as the page will show them once pdfium has
+            // drawn them. The highlighter's are see-through here: the page
+            // multiplies them under the type, which an `<svg>` over the page
+            // cannot.
+            if !ink.is_empty() {
+                svg {
+                    class: "ink",
+                    width: "{width}",
+                    height: "{height}",
+                    view_box: "0 0 {width} {height}",
+                    style: "position: absolute; top: 0; left: 0;",
+                    for (at, stroke) in ink.iter().enumerate() {
+                        if stroke.filled {
+                            polygon {
+                                key: "{at}",
+                                class: "redaction",
+                                points: ink::polyline(&stroke.points),
+                                fill: on_page(&stroke.colour),
+                            }
+                        } else {
+                        polyline {
+                            key: "{at}",
+                            points: ink::polyline(&stroke.points),
+                            fill: "none",
+                            stroke: on_page(&stroke.colour),
+                            "stroke-width": "{stroke.width}",
+                            "stroke-opacity": if stroke.highlighter { "0.45" } else { "1" },
+                            "stroke-linecap": "round",
+                            "stroke-linejoin": "round",
+                        }
+                        }
+                    }
                 }
             }
             for (at, area) in selected.iter().enumerate() {
@@ -9836,6 +10332,25 @@ fn Page(
                                 {style_name(style)}
                                 Icon { name: "down", stroke: muted.clone() }
                             }
+                            // After the swatches, so that they stay where they
+                            // are whether a selection is short enough or not.
+                            if let Some(word) = lookup.clone() {
+                                button {
+                                    class: "markup-action markup-look-up",
+                                    onclick: {
+                                        let away = away.clone();
+                                        move |_| {
+                                            viewer.write().markup_at = None;
+                                            away.open(&look_up_address(&word));
+                                        }
+                                    },
+                                    Icon { name: "search", stroke: muted.clone(), class: "rest" }
+                                    Icon { name: "search", stroke: ink.clone(), class: "hot" }
+                                    // Off macOS the word goes to a search on
+                                    // the web, and the button says so.
+                                    {if cfg!(target_os = "macos") { "Look up" } else { "Search the web" }}
+                                }
+                            }
                         }
                         span { class: "markup-divider" }
                         // **A way to stop the popover for good, on the
@@ -9926,7 +10441,14 @@ fn Page(
                             "aria-label": "{said}",
                             title: "{said}",
                             style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
-                            onclick: move |_| viewer.write().open_note(index + 1, opening.clone()),
+                            onclick: move |_| {
+                                // A stroke of the pen over a note draws, and
+                                // opens nothing.
+                                if viewer.read().drawing.is_some() {
+                                    return;
+                                }
+                                viewer.write().open_note(index + 1, opening.clone());
+                            },
                         }
                     }
                 }
@@ -9946,8 +10468,14 @@ fn Page(
                             "aria-label": "Comment: {note.text}",
                             style: "position: absolute; top: {line.top + line.height - 4.0}px; left: {line.left}px; width: {line.width}px; border-bottom-color: {shade};",
                             onclick: move |event| {
+                                if viewer.read().drawing.is_some() {
+                                    return;
+                                }
                                 let at = event.client_coordinates();
                                 let mut held = viewer.write();
+                                // A comment being written is kept by a
+                                // press elsewhere, this one too: both save
+                                // it first.
                                 if held.open_note_menu(index + 1, rect, (at.x, at.y)) {
                                     held.comment_menu = false;
                                 } else {
@@ -9967,6 +10495,41 @@ fn Page(
                     onmousedown: move |event| event.stop_propagation(),
                     div { class: "note-card-by", "{byline(&note)}" }
                     div { class: "note-card-text", "{note.text}" }
+                    // A sticky note can be changed, where the document
+                    // takes changes. See [`Viewer::edit_pinned`].
+                    if note.pinned && commentable {
+                        div { class: "note-card-actions",
+                            button {
+                                class: "chip action note-card-remove",
+                                onclick: {
+                                    let note = note.clone();
+                                    move |_| viewer.write().remove_pinned(index + 1, &note)
+                                },
+                                "Remove"
+                            }
+                            button {
+                                class: "chip action note-card-edit",
+                                onclick: {
+                                    let note = note.clone();
+                                    move |_| viewer.write().edit_pinned(index + 1, note.clone())
+                                },
+                                "Edit"
+                            }
+                        }
+                    }
+                }
+            }
+            // A sticky note being written, under where its icon goes.
+            if let Some((area, draft, picture)) = pinning {
+                div {
+                    class: "note-card editing",
+                    style: "position: absolute; top: {area.top + area.height + 8.0}px; left: {area.left.min(width - NOTE_FLOATS).max(0.0)}px; width: {NOTE_FLOATS}px;",
+                    onmousedown: move |event| event.stop_propagation(),
+                    // A picture's card asks for its description.
+                    if picture {
+                        div { class: "note-card-by", "Describe the picture for readers who cannot see it." }
+                    }
+                    NoteField { viewer, draft, width: NOTE_FLOATS, picture }
                 }
             }
             // **A form's fields, to fill in.** pdfium draws them; these are
@@ -9997,7 +10560,9 @@ fn Page(
                             "data-field": "{field.spot.index}",
                             style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
                             onclick: move |_| {
-                                if viewer.read().pressed_to_dismiss {
+                                // A stroke of the pen over a field draws, and
+                                // fills nothing in.
+                                if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                     return;
                                 }
                                 viewer.write().press_field(index + 1, pressed.clone());
@@ -10039,8 +10604,9 @@ fn Page(
                         let away = away.clone();
                         move |_| {
                             // A click that put a menu away is spent on that,
-                            // not on a jump to a cross-reference under it.
-                            if viewer.read().pressed_to_dismiss {
+                            // not on a jump to a cross-reference under it,
+                            // and so is a stroke of the pen.
+                            if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                 return;
                             }
                             // Bound first: in the `if let` the write would
@@ -10299,6 +10865,7 @@ fn answers_over_a_window(action: Action) -> bool {
 }
 
 mod actions;
+mod aloud;
 mod compare;
 pub use compare::{ChangeRow, Comparing, OpenChange};
 mod dialogs;
@@ -10318,7 +10885,7 @@ mod synctex;
 mod toolbar;
 
 use actions::perform;
-use dialogs::{DetailsWindow, PasswordWindow, ReportWindow, SignWindow};
+use dialogs::{DetailsWindow, PasswordWindow, ProtectWindow, ReportWindow, SignWindow};
 use disk::{Reads, Stoppable};
 pub use markup::{highlights_as, HighlightFormat};
 pub use menus::note_selection;

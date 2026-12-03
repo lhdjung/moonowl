@@ -131,6 +131,12 @@ pub(super) async fn listen(
                     crate::emit::after(STILL_TICK, post.clone(), Event::SheetTick(token));
                 }
             }
+            Event::InkDrawn(token) => {
+                if viewer.read().ink_waits(token) {
+                    viewer.write().ink_drawn();
+                }
+            }
+            Event::Spoken(token, read) => viewer.write().spoken(token, read),
             // The fingers stopped moving. See [`Viewer::settle_zoom`].
             Event::ZoomSettled(token) => {
                 if viewer.read().zoom_token == token {
@@ -298,6 +304,12 @@ pub(super) async fn listen(
                 let tabbed = viewer.read().tabs.get();
                 if viewer.read().tabbed != tabbed {
                     viewer.write().tabbed = tabbed;
+                }
+            }
+            Event::Seen(seen) => viewer.write().hide(!seen),
+            Event::PutAway(times) => {
+                if viewer.read().hidden_since(times) {
+                    viewer.write().put_away = true;
                 }
             }
             // Nobody is watching the page scroll by itself any more, and the

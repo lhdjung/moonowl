@@ -153,5 +153,11 @@ impl WindowRenderer for Steady {
             );
             draw_fn(scene);
         });
+        // The frame that first shows a page has now been presented.
+        let shown = || crate::stats::PAGE_SHOWN.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(from) = crate::stats::TIMING_FROM.get().filter(|_| shown()) {
+            println!("first page shown after {} ms", from.elapsed().as_millis());
+            std::process::exit(0);
+        }
     }
 }

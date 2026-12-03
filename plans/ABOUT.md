@@ -47,7 +47,8 @@ When you start the app, it reopens what you were reading last. Every setting
 is kept between sessions, and changing one setting never changes another.
 
 **Highlights go into the file.** When you highlight, underline or strike out
-a passage, or box in part of a figure, the mark is written into the PDF
+a passage, box in part of a figure, or draw on a page with the pen or the
+highlighter, the mark is written into the PDF
 itself, in the standard form. Preview, Acrobat, Zotero and other readers show
 it too, and it is still there if you move or email the file. You can add a
 comment to a highlight, change its colour, or undo it. Highlight colours come
@@ -95,9 +96,15 @@ editor can show the matching place in the PDF.
 
 - **Fill in forms** (text fields, check boxes and radio buttons), and type
   text anywhere on a page that has no form fields, such as a scanned form.
-- **Sign** with a signature you draw once and reuse, or with typed text such
-  as a name or a date. A document that was signed digitally keeps its
+- **Sign** with a signature you draw once and reuse, a picture of one you
+  signed on paper, or typed text such as a name or a date. A document that was signed digitally keeps its
   signature valid when you highlight in it.
+- **Read aloud** with the system's own voice, a sentence at a time, with
+  the sentence being read highlighted.
+- **Redact**: black out areas of pages in a copy, where the words under
+  them are gone from the file rather than covered.
+- **Put a picture on a page**, with a description that screen readers
+  read out in its place.
 - **Arrange pages**: remove, rotate, reorder, or copy pages; combine several
   files, or pictures, into one; split a file into several; split a book at
   each chapter; or lay pages out two to a sheet, or as a booklet, in a new
@@ -122,7 +129,6 @@ editor can show the matching place in the PDF.
 - It does not open EPUB, Word or other formats, and it does not convert PDFs
   into them.
 - It does not sync between devices and has no mobile version.
-- It does not read aloud yet.
 
 ## Things to know before you try it
 

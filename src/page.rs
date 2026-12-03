@@ -14,7 +14,7 @@
 //! replacing its own texture cannot do that (see below).
 
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, TryRecvError};
@@ -30,7 +30,7 @@ use peniko::{Blob, Fill, ImageAlphaType, ImageBrush, ImageData, ImageFormat, Ima
 use blitz_traits::shell::ShellProvider;
 
 use crate::gpu::{PageTexture, Recolorer};
-use crate::layout::{Crop, View, MAX_PIXELS};
+use crate::layout::{Crop, View, MAX_PIXELS, WHOLE_MOST};
 
 /// The longest side a page is drawn at when there is no device to ask: wgpu's
 /// default `max_texture_dimension_2d`. With a device, [`PageWidget::max_side`]
@@ -203,6 +203,14 @@ pub struct Chosen {
     /// The page the reader is on, zero-based, which the render thread draws
     /// nearest to first. Shared with that thread, hence atomic.
     middle: Arc<AtomicUsize>,
+    /// The pages on screen with the document as it stands: each page's index,
+    /// and whether it is the widget that draws the page whole (`false`) or
+    /// its detail (`true`). Emptied when another document is shown. See
+    /// [`Chosen::landed`].
+    landed: Rc<RefCell<HashSet<(usize, bool)>>>,
+    /// Where to send news each time a page lands, while the reader waits
+    /// for one to. See [`Chosen::tell_landing`].
+    told: Rc<RefCell<Option<(crate::emit::Post, crate::emit::Event)>>>,
 }
 
 impl PartialEq for Chosen {
@@ -219,6 +227,8 @@ impl Chosen {
             ramped: Rc::new(RefCell::new(HashMap::new())),
             holding: Rc::new(Cell::new(false)),
             middle: Arc::new(AtomicUsize::new(0)),
+            landed: Rc::new(RefCell::new(HashSet::new())),
+            told: Rc::new(RefCell::new(None)),
         }
     }
 
@@ -245,7 +255,39 @@ impl Chosen {
 
     /// The document every page draws from, replaced on open and on reload.
     pub fn show(&self, document: Arc<dyn PageSource>) {
-        *self.document.borrow_mut() = document;
+        let mut shown = self.document.borrow_mut();
+        if !Arc::ptr_eq(&shown, &document) {
+            self.landed.borrow_mut().clear();
+        }
+        *shown = document;
+    }
+
+    /// Whether page `index` is on screen as the document now stands, both
+    /// drawn whole and in detail. The reader takes what it shows over a page
+    /// while a change is written (a drawing) off once it is.
+    pub fn landed(&self, index: usize) -> bool {
+        let landed = self.landed.borrow();
+        landed.contains(&(index, false)) && landed.contains(&(index, true))
+    }
+
+    /// Send `event` to `post` each time a page lands, until this is called
+    /// with `None`.
+    pub fn tell_landing(&self, told: Option<(crate::emit::Post, crate::emit::Event)>) {
+        *self.told.borrow_mut() = told;
+    }
+
+    /// Page `index` is on screen as the document now stands, drawn whole
+    /// (`detail` false) or in detail.
+    fn land(&self, index: usize, detail: bool) {
+        if !self.landed.borrow_mut().insert((index, detail)) || !self.landed(index) {
+            return;
+        }
+        if let Some((post, event)) = self.told.borrow().as_ref() {
+            post.send(crate::emit::News {
+                event: event.clone(),
+                target: None,
+            });
+        }
     }
 
     pub fn document(&self) -> Arc<dyn PageSource> {
@@ -321,7 +363,8 @@ pub struct PageWidget {
     /// of the page it shows. The link preview has them; a thumbnail does not.
     own_links: Option<Rc<RefCell<Vec<[f32; 4]>>>>,
     /// Whether this widget draws only what is on screen of the page, at the
-    /// page's full size, over the whole page drawn under [`MAX_PIXELS`]. See
+    /// page's full size, over the whole page drawn at [`MAX_PIXELS`]. It does
+    /// so only for a page larger than [`WHOLE_MOST`]. See
     /// [`PageWidget::detail`].
     detail: bool,
     /// The part of the page the texture holds; `None` is all of it.
@@ -482,6 +525,23 @@ fn render_thread(index: usize, middle: Arc<AtomicUsize>, detail: bool, job: Job)
     ready.notify_one();
 }
 
+/// Drops a page's pixels on a thread of their own. Giving 50MB of drawn
+/// pixels back to the system takes about 2ms on an M3 Mac, and up to 6ms,
+/// which is a third of a frame on the thread that paints.
+fn let_go(pixels: impl Send + 'static) {
+    type Dropped = Box<dyn Send>;
+    static BIN: OnceLock<std::sync::mpsc::Sender<Dropped>> = OnceLock::new();
+    let bin = BIN.get_or_init(|| {
+        let (sender, dropped) = channel::<Dropped>();
+        std::thread::Builder::new()
+            .name("let go".into())
+            .spawn(move || dropped.into_iter().for_each(drop))
+            .expect("a thread to let pixels go on");
+        sender
+    });
+    let _ = bin.send(Box::new(pixels));
+}
+
 /// A page drawn for a renderer with no GPU behind it.
 ///
 /// Two things want this. The harness builds its scene for `vello_cpu`, where
@@ -512,11 +572,14 @@ struct Software {
     /// buffer and this costs a word, and a selection makes the second copy that
     /// the ramp is written into. The GPU path keeps only what is under the
     /// runs, because there a copy of the page is 25MB of texture.
-    plain: Arc<Vec<u8>>,
+    plain: Arc<crate::render::Pixels>,
     /// And what `drawn_links` answers.
     links: Vec<[f32; 4]>,
     /// What is painted through the selection ramp on top of it.
     selected: Vec<([f32; 4], crate::recolor::End, crate::recolor::End)>,
+    /// The copy the selection is painted into, kept so that the next change
+    /// of the selection paints into it again rather than into a new one.
+    painted: Option<Arc<crate::render::Pixels>>,
 }
 
 impl PageWidget {
@@ -535,12 +598,12 @@ impl PageWidget {
     }
 
     /// **Only what is on screen, at the page's full size**, laid over the
-    /// page drawn whole. A page is drawn whole under [`MAX_PIXELS`], and past
-    /// that — fit width on a large display, any real zoom — it is stretched
-    /// and soft. This widget draws nothing until then, and from then on the
-    /// part of the page in the window and a margin, at the pixels the box
-    /// has: sharp at any zoom, and as much memory as the window, not the
-    /// page. Scrolled past its part, it keeps it until the next one lands,
+    /// page drawn whole. A page is drawn whole up to [`WHOLE_MOST`], and past
+    /// that — fit width on a large display, any real zoom — it is drawn at
+    /// [`MAX_PIXELS`] and stretched and soft. This widget draws nothing until
+    /// then, and from then on the part of the page in the window and a
+    /// margin, at the pixels the box has: sharp at any zoom, and as much
+    /// memory as the window, not the page. Scrolled past its part, it keeps it until the next one lands,
     /// and the page drawn whole shows at the edges meanwhile.
     ///
     /// Not a page to the counters: it is the same page, and [`stats::MOUNTED`]
@@ -549,6 +612,15 @@ impl PageWidget {
         stats::sub(&stats::MOUNTED, 1);
         self.detail = true;
         self
+    }
+
+    /// Say that this page is on screen as the document now stands, if what
+    /// it shows was `drawn` from it. A thumbnail says nothing. See
+    /// [`Chosen::landed`].
+    fn land(&self, drawn: Option<&Arc<dyn PageSource>>) {
+        if !self.plain && drawn.is_some_and(|drawn| Arc::ptr_eq(drawn, &self.chosen.document())) {
+            self.chosen.land(self.index, self.detail);
+        }
     }
 
     /// The view this part of the page is drawn under: a tighter crop, which
@@ -689,6 +761,7 @@ impl PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         self.fresh = false;
         self.drawn_from = None;
@@ -764,14 +837,6 @@ impl PageWidget {
         }
     }
 
-    /// How many pixels this page is drawn at: what the layout asked for, held
-    /// under the ceiling. A page drawn at more pixels than the screen can show
-    /// is bytes nobody reads, and at high zoom on a large page it is a great
-    /// many of them.
-    ///
-    /// **And neither side past `max_side`**: the area says nothing about a
-    /// receipt or a web page saved as one sheet, and a texture wgpu will not
-    /// make is a validation error, which is a panic.
     /// The longest side the device will make a texture with. [`MAX_SIDE`]
     /// without a device, which is the CPU path and the harness.
     fn max_side(&self) -> f64 {
@@ -780,11 +845,22 @@ impl PageWidget {
         })
     }
 
+    /// How many pixels this page is drawn at: what the layout asked for, up
+    /// to [`WHOLE_MOST`], and past that held at [`MAX_PIXELS`]. A page drawn
+    /// at more pixels than the screen can show is bytes nobody reads, and at
+    /// high zoom on a large page it is a great many of them.
+    ///
+    /// **And neither side past `max_side`**: the area says nothing about a
+    /// receipt or a web page saved as one sheet, and a texture wgpu will not
+    /// make is a validation error, which is a panic.
     fn drawn_size(max_side: f64, width: u32, height: u32) -> (u32, u32) {
         let pixels = width as f64 * height as f64;
-        let shrink = (MAX_PIXELS / pixels)
-            .sqrt()
-            .min(max_side / width.max(height) as f64);
+        let ceiling = if pixels <= WHOLE_MOST {
+            1.0
+        } else {
+            (MAX_PIXELS / pixels).sqrt()
+        };
+        let shrink = ceiling.min(max_side / width.max(height) as f64);
         if shrink >= 1.0 {
             return (width.max(1), height.max(1));
         }
@@ -1048,6 +1124,7 @@ impl PageWidget {
                 &stats::RESIDENT,
                 (old.width as u64) * (old.height as u64) * 4,
             );
+            let_go(old);
         }
         stats::add(&stats::DRAWN, 1);
         stats::add(&stats::RESIDENT, (width as u64) * (height as u64) * 4);
@@ -1068,6 +1145,7 @@ impl PageWidget {
             plain: pixels,
             links: self.link_areas(&theme, part),
             selected: Vec::new(),
+            painted: None,
         });
         self.part = part;
         let selection = self.runs(&theme, part);
@@ -1101,15 +1179,27 @@ impl PageWidget {
                 colour_is_ink: false,
             })
             .collect();
+        // The image on screen lets go of the copy first, so that it can be
+        // painted into again if nothing else holds it.
+        page.image.data = Blob::new(page.plain.clone());
+        let painted = page.painted.take().and_then(Arc::into_inner);
         // Nothing selected is the page as it was drawn, which is the buffer
         // already in hand — no copy at all rather than a second identical page.
         // See [`Software::plain`].
         let data = if regions.is_empty() {
+            if let Some(painted) = painted {
+                let_go(painted);
+            }
             Blob::new(page.plain.clone())
         } else {
-            let mut pixels = page.plain.as_ref().clone();
+            // Not a `Vec`: see `Pixels`.
+            let mut pixels =
+                painted.unwrap_or_else(|| crate::render::Pixels::zeroed(page.plain.len()));
+            pixels.copy_from_slice(&page.plain);
             crate::recolor::duotone_cpu(&mut pixels, width, height, &regions);
-            Blob::new(Arc::new(pixels))
+            let pixels = Arc::new(pixels);
+            page.painted = Some(pixels.clone());
+            Blob::new(pixels)
         };
         page.image = ImageData {
             data,
@@ -1285,6 +1375,7 @@ impl PageWidget {
                 }
             }
         }
+        let_go(rendered);
         self.drawn_from = Some(document);
         self.drawn_links = self.link_areas(&theme, drawn_part);
         self.part = drawn_part;
@@ -1354,6 +1445,7 @@ impl Widget for PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         if let Some(device) = self.device.take() {
             Recolorer::forget(&device);
@@ -1407,6 +1499,8 @@ impl Widget for PageWidget {
                 Some(part) => Some(part),
                 None => {
                     self.let_go();
+                    // Nothing in detail: the page drawn whole is all of it.
+                    self.chosen.land(self.index, true);
                     return scene;
                 }
             }
@@ -1430,6 +1524,7 @@ impl Widget for PageWidget {
             {
                 return scene;
             }
+            self.land(self.software.as_ref().map(|page| &page.document));
             let Some(page) = self.software.as_ref() else {
                 return scene;
             };
@@ -1474,6 +1569,7 @@ impl Widget for PageWidget {
                 None => return scene,
             }
         } else {
+            self.land(self.drawn_from.as_ref());
             match self.texture.as_ref() {
                 Some(texture) => (texture, self.part, self.drawn_view),
                 None => return scene,
@@ -1506,6 +1602,11 @@ impl Widget for PageWidget {
         ) else {
             return scene;
         };
+        // A page of the document, and not a thumbnail or a link's preview,
+        // told only when a launch is being timed.
+        if !self.plain && stats::TIMING_FROM.get().is_some() {
+            stats::PAGE_SHOWN.store(true, Ordering::Relaxed);
+        }
         scene.fill(
             Fill::NonZero,
             placing,
@@ -1539,6 +1640,7 @@ impl Drop for PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         if !self.detail {
             stats::sub(&stats::MOUNTED, 1);
@@ -1555,6 +1657,11 @@ mod drawn {
         let (width, height) = PageWidget::drawn_size(MAX_SIDE, 2800, 27451);
         assert!(height <= 8192 && width < 2800, "{width}x{height}");
         assert_eq!(PageWidget::drawn_size(MAX_SIDE, 1200, 1600), (1200, 1600));
+        // A page a little past the ceiling is drawn whole at full size, and
+        // one well past it at the ceiling.
+        assert_eq!(PageWidget::drawn_size(MAX_SIDE, 3000, 4250), (3000, 4250));
+        let (width, height) = PageWidget::drawn_size(MAX_SIDE, 4000, 5600);
+        assert!((width as f64 * height as f64) <= MAX_PIXELS * 1.001);
         // A smaller device gets a smaller texture.
         let (_, height) = PageWidget::drawn_size(4096.0, 2800, 27451);
         assert!(height <= 4096, "{height}");

@@ -1232,7 +1232,12 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
     let parts = organiser.parts().len();
     let scroll = organiser.scroll;
     let grid = organiser.grid.clone();
-    let mounted = grid.mounted(scroll, organiser.height);
+    // A window put away holds no pages in its grid, as it holds none in
+    // the reader.
+    let mounted = match held.put_away {
+        true => Vec::new(),
+        false => grid.mounted(scroll, organiser.height),
+    };
     let heads: Vec<(usize, usize, f64, String)> = (grid.heads.iter().enumerate())
         .filter(|(_, head)| {
             head.top + HEAD >= scroll - organiser.height

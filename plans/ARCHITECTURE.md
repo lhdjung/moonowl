@@ -34,16 +34,19 @@ clean split, though, and it is worth holding on to:
 | **Platform glue** | the bits that are AppKit / Win32 | `dock.rs`, `openfiles.rs`, `tabs.rs`, `print.rs` |
 | **Test rig** | the whole UI driven headlessly | `harness.rs`, `fixture.rs`, `stats.rs`, `tests/` |
 
-The layers also decide which crate a file is in. The document engine,
-document writing, persistence, `emit.rs`, `fixture.rs` and `stats.rs` are
-`moonowl-core`, in `core/src/`, which has no interface crate in it. Everything
-else is the app, in `src/`. The app re-exports each core module under its own
+The layers mostly decide which crate a file is in. The document engine
+except `page.rs` and `gpu.rs`, which draw through the interface's GPU,
+document writing, persistence, `watch.rs`, `emit.rs`, `fixture.rs` and
+`stats.rs` are `moonowl-core`, in `core/src/`, which has no interface crate
+in it. Everything else is the app, in `src/`. The app re-exports each core module under its own
 name, so `crate::layout` reads the same in both, and `cargo test -p
 moonowl-core` runs the core's unit tests in seconds without building the
 interface.
-A third crate, `cli/` (the `moonowl` command), puts the core's page edits,
-comparisons, text recognition and SyncTeX on the command line, with no
-interface at all.
+A third crate, `cli/` (the `moonowl` command), puts the core's reading,
+page edits, comparisons, text recognition and SyncTeX on the command line,
+with no interface at all. Every command but `ocr` prints JSON with
+`--json`, its exit codes say what kind of failure it met, and
+`moonowl skill` prints instructions for AI agents (`cli/SKILL.md`).
 
 ---
 
@@ -424,12 +427,13 @@ page's scale.
 
 `trait PageSource` is everything the rest of the app may ask of a document:
 `pages`, `size_of`, `render`, `render_owned`, `render_aside`/`grey_aside`,
-`text_of`/`try_text_of`/`text_aside`, `pictures_aside`, `links_of`,
+`text_of`/`try_text_of`/`text_aside`, `pictures_of`/`pictures_aside`, `picture_aside`, `links_of`,
 `notes_of`, `fields_of`, `outline`, `place`, `spaces`/`learn_spaces`,
 `labels`, `title`, `details`, `markup`/`markup_on`/`walk`, `attachments`,
 `signatures`, `seals`, `stamp`, `release`/`retake`/`released`, `encrypted`,
 `sealed`, `certified`, `path`, `password`, `opened_in`. The `_aside` methods
-are for work nobody is looking at yet, and wait for pdfium's lock to be free. Everything but `pages`, `size_of`, `render` and `opened_in` has a
+are for work that may wait, such as recognising text or saving a picture, and
+take pdfium's lock only when no page being drawn wants it. Everything but `pages`, `size_of`, `render` and `opened_in` has a
 default (`render_owned` copies what `render` lends; the rest do nothing), so
 swapping pdfium for another renderer is a contained job.
 
@@ -508,7 +512,7 @@ Details that carry weight:
   It draws the job nearest the page the reader is on first
   (`Chosen::set_middle`); jobs for pages scrolled past are cancelled by an
   atomic flag.
-- **Past `MAX_PIXELS` a page is drawn whole at a lower resolution**, and a
+- **Past `WHOLE_MOST` a page is drawn whole at `MAX_PIXELS`**, and a
   second widget (`PageWidget::detail`) draws the part on screen, plus a
   margin, at full size over it.
 - **A texture registered in one frame is drawn from the next** (`fresh`), and a
@@ -600,7 +604,7 @@ old file's permissions, ACL and extended attributes put on the new one first.
 | `library.toml` | `library.rs` | per-document entries (last place, title, marks, trimmed margins, markup journal) and the `open` restore list |
 | `keys.toml` | `keys.rs` | key overrides; not watched — there is a Reload button |
 | `signatures/*.toml` | `sign.rs` | one file per drawn signature |
-| `undo/` | `markup.rs` | the copies of a document taken before each write, for undo, in the window's own config folder |
+| `undo/` | `markup.rs` | the copies of a document taken before each write, for undo, in the config folder |
 | `instance.lock`, `instance.sock` | `single.rs` | the single-instance claim, and the socket a second launch hands its document over |
 | `crash.log` | `main.rs` | every panic, with its backtrace |
 

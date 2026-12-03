@@ -209,6 +209,21 @@ fn the_theme_menu_keeps_its_actions_in_view() {
     );
     assert_eq!(names.len(), moonowl::theme::BUILT_IN.len() + 1);
 
+    // The two themes that leave the page as printed say so, beside their
+    // names and inside the menu.
+    assert_eq!(
+        reader.text_all(".theme-list .menu-aside"),
+        ["As printed", "As printed"]
+    );
+    let menu = reader.harness.layout_rect(".menu.theme");
+    for note in reader.harness.query_all(".theme-list .menu-aside") {
+        let rect = reader.harness.layout_rect_of(note);
+        assert!(
+            rect.x + rect.width <= menu.x + menu.width,
+            "the note is cut off: {rect:?} in {menu:?}"
+        );
+    }
+
     for item in ["[data-item=new-theme]", "[data-item=appearance-settings]"] {
         let node = reader.harness.node(item);
         let rect = reader.harness.layout_rect_of(node);
@@ -747,4 +762,48 @@ fn the_words_beside_a_switch_flip_it() {
     );
     reader.click_nth(".menu.settings .menu-row-text", 2);
     assert!(reader.harness.query(".root.presenting").is_some());
+}
+
+/// **"As printed" stands on the line of the theme's name.** Centred, the
+/// smaller type sat above it. "Pro" and "As" have no descenders, so the
+/// lowest row of ink under each is its baseline.
+#[test]
+fn as_printed_shares_the_names_baseline() {
+    let mut reader = Reader::open_with(
+        &fixture::contents_pdf(),
+        Options {
+            width: 1280,
+            height: 1600,
+            scale: 2.0,
+            settings: vec![("theme".into(), serde_json::json!("professional"))],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.theme");
+    let label = reader
+        .harness
+        .layout_rect(".theme-list .menu-item.on .menu-label");
+    let aside = reader
+        .harness
+        .layout_rect(".theme-list .menu-item.on .menu-aside");
+    let shot = reader.screenshot();
+    let ground = shot.at(label.x as u32 * 2, label.y as u32 * 2);
+    let baseline = |x: f32, y: f32, width: f32, height: f32| {
+        let (x0, x1) = ((x * 2.0) as u32, ((x + width) * 2.0) as u32);
+        ((y * 2.0) as u32..((y + height) * 2.0) as u32)
+            .filter(|&row| {
+                (x0..x1).any(|column| {
+                    let pixel = shot.at(column, row);
+                    (0..3).any(|c| pixel[c].abs_diff(ground[c]) > 60)
+                })
+            })
+            .max()
+            .expect("ink in the box")
+    };
+    let name = baseline(label.x, label.y, 24.0, label.height);
+    let note = baseline(aside.x, aside.y, 12.0, aside.height);
+    assert!(
+        name.abs_diff(note) <= 1,
+        "the name's baseline is at {name}, the note's at {note}"
+    );
 }

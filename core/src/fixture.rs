@@ -654,6 +654,62 @@ pub fn wordless_pdf() -> String {
     })
 }
 
+/// Forty-two pages with a sentence on the first, the twenty-first and the
+/// last, and none on any other, as a run of scans has none: the second is
+/// twenty pages on from the first, and the third twenty-one from the
+/// second.
+pub fn silent_run_pdf() -> String {
+    written("moonowl-fixture-silent-run.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let kids: Vec<String> = (1..=42)
+            .map(|page| {
+                let stream = match page {
+                    1 => "BT /F1 18 Tf 72 600 Td (The first words.) Tj ET",
+                    21 => "BT /F1 18 Tf 72 600 Td (The middle words.) Tj ET",
+                    42 => "BT /F1 18 Tf 72 600 Td (The last words.) Tj ET",
+                    _ => "",
+                };
+                let content = pdf.add(format!(
+                    "<< /Length {} >>\nstream\n{}\nendstream",
+                    stream.len(),
+                    stream
+                ));
+                let id = pdf.add(format!(
+                    "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                ));
+                format!("{id} 0 R")
+            })
+            .collect();
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 42 /Kids [{}] >>", kids.join(" ")),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
+/// A three-page document whose contents hold the title, and under it an
+/// entry with no title that holds the two chapters.
+pub fn untitled_outline_pdf() -> String {
+    const UNTITLED: &[Section] = &[section(
+        "Book",
+        1,
+        &[section(
+            "",
+            0,
+            &[section("One", 2, &[]), section("Two", 3, &[])],
+        )],
+    )];
+    written("moonowl-fixture-untitled-outline.pdf", || {
+        build(3, UNTITLED)
+    })
+}
+
 /// A three-page document whose contents name a place it does not have.
 pub fn stray_contents_pdf() -> String {
     written("moonowl-fixture-stray-contents.pdf", || build(3, STRAY))
@@ -694,6 +750,45 @@ pub fn cyclic_outline_pdf() -> String {
                 "<< /Type /Outlines /Count 3 /First {} 0 R /Last {} 0 R >>",
                 ids[0], ids[2]
             ),
+        );
+        pdf.put(
+            catalog,
+            format!("<< /Type /Catalog /Pages {tree} 0 R /Outlines {outline} 0 R >>"),
+        );
+        pdf.bytes()
+    })
+}
+
+/// One page, and an outline whose two entries at the top level name each
+/// other as the next.
+pub fn looping_outline_pdf() -> String {
+    written("moonowl-fixture-looping-outline.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        pdf.put(
+            page,
+            format!("<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] >>"),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        let outline = pdf.reserve();
+        let (one, two) = (pdf.reserve(), pdf.reserve());
+        for (id, title, next) in [(one, "One", two), (two, "Two", one)] {
+            pdf.put(
+                id,
+                format!(
+                    "<< /Title ({title}) /Parent {outline} 0 R /Next {next} 0 R \
+                     /Dest [{page} 0 R /Fit] >>"
+                ),
+            );
+        }
+        pdf.put(
+            outline,
+            format!("<< /Type /Outlines /Count 2 /First {one} 0 R /Last {two} 0 R >>"),
         );
         pdf.put(
             catalog,
@@ -780,6 +875,43 @@ pub fn shared_pdf() -> String {
     })
 }
 
+/// Three pages of one line each, the first with `/Pag` for its `/Type`.
+/// pdfium counts it as a page but will not load it. Each page has a
+/// resource dictionary of its own, written into the page, as many
+/// producers write them.
+pub fn mistyped_pdf() -> String {
+    written("moonowl-fixture-mistyped.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let pages: Vec<usize> = (0..3).map(|_| pdf.reserve()).collect();
+        for (index, &id) in pages.iter().enumerate() {
+            let stream = format!("BT /F1 18 Tf 72 700 Td (Page {}.) Tj ET", index + 1);
+            let content = pdf.add(format!(
+                "<< /Length {} >>\nstream\n{}\nendstream",
+                stream.len(),
+                stream
+            ));
+            let kind = if index == 0 { "Pag" } else { "Page" };
+            pdf.put(
+                id,
+                format!(
+                    "<< /Type /{kind} /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                ),
+            );
+        }
+        let kids: Vec<String> = pages.iter().map(|id| format!("{id} 0 R")).collect();
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 3 /Kids [{}] >>", kids.join(" ")),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// Three plain pages under a title the document gives itself.
 ///
 /// The one shape none of the fixtures above has: an `/Info` dictionary with a
@@ -801,8 +933,21 @@ pub fn titled_pdf(title: &str) -> String {
     let named = title.to_string();
     written(
         &format!("moonowl-fixture-titled-{digest:016x}.pdf"),
-        move || build_titled(&named),
+        move || build_titled(&named, ""),
     )
+}
+
+/// [`titled_pdf`] with an author, the programs that made it, and the dates
+/// it was made and changed: a `/CreationDate` that gives its zone and a
+/// `/ModDate` that gives none.
+pub fn dated_pdf() -> String {
+    written("moonowl-fixture-dated.pdf", || {
+        build_titled(
+            "Dated",
+            " /Author (A Writer) /Creator (TeX) /Producer (pdfTeX) \
+             /CreationDate (D:20240314093000+01'00') /ModDate (D:20240101120000)",
+        )
+    })
 }
 
 /// One page the file itself turns, out of a box that does not begin at 0,0.
@@ -827,6 +972,75 @@ pub fn turned_pdf(rotate: u32) -> String {
             "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
              /CropBox [36 48 576 756] /Rotate {rotate} \
              /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
+/// One page with text a redaction must not write back, beside a line that
+/// is drawn: words that are not drawn ("Hidden layer", as a scan's
+/// recognised text is), words above the crop box ("Cropped away"), and a
+/// line whose last word, "Tiny", is set at no size at all, far to the
+/// right of the rest of it ("Shown").
+pub fn hidden_text_pdf() -> String {
+    written("moonowl-fixture-hidden-text.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let stream = "BT /F1 18 Tf 72 500 Td (Seen words here.) Tj ET\n\
+                      BT 3 Tr /F1 18 Tf 72 300 Td (Hidden layer) Tj ET\n\
+                      BT /F1 18 Tf 72 700 Td (Cropped away) Tj ET\n\
+                      BT /F1 18 Tf 72 200 Td (Shown) Tj 1 0 0 0 127.026 200 Tm (Tiny) Tj ET";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            stream.len(),
+            stream
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+             /CropBox [0 0 612 600] \
+             /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
+/// One page with a line of type drawn in the ordinary way and covered by a
+/// picture, as a scan covers the text recognised on it, and a line with
+/// nothing over it.
+pub fn covered_text_pdf() -> String {
+    written("moonowl-fixture-covered-text.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let picture = pdf.add(
+            "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceGray \
+             /BitsPerComponent 8 /Length 1 >>\nstream\nw\nendstream",
+        );
+        let stream = "BT /F1 18 Tf 72 500 Td (Under the scan) Tj ET\n\
+                      q 300 0 0 40 60 490 cm /Im1 Do Q\n\
+                      BT /F1 18 Tf 72 300 Td (Over nothing) Tj ET";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{}\nendstream",
+            stream.len(),
+            stream
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+             /Resources << /Font << /F1 {font} 0 R >> /XObject << /Im1 {picture} 0 R >> >> \
+             /Contents {content} 0 R >>"
         ));
         pdf.put(
             tree,
@@ -898,7 +1112,7 @@ pub fn inherited_pdf() -> String {
     })
 }
 
-fn build_titled(title: &str) -> Vec<u8> {
+fn build_titled(title: &str, more: &str) -> Vec<u8> {
     let mut pdf = Pdf::new();
     let catalog = pdf.reserve();
     let tree = pdf.reserve();
@@ -940,7 +1154,7 @@ fn build_titled(title: &str) -> Vec<u8> {
             other => vec![other],
         })
         .collect();
-    pdf.info = Some(pdf.add(format!("<< /Title ({escaped}) >>")));
+    pdf.info = Some(pdf.add(format!("<< /Title ({escaped}){more} >>")));
     pdf.bytes()
 }
 

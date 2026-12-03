@@ -621,6 +621,7 @@ fn drawn(path: &str) -> Vec<Vec<u8>> {
             (document.render_owned(index, 306, 396, moonowl::layout::View::WHOLE))
                 .unwrap()
                 .bgra
+                .to_vec()
         })
         .collect()
 }
@@ -809,7 +810,11 @@ fn a_png_is_upright_whichever_way_its_exif_says_it_was_stored() {
         writer.write_image_data(stored.as_raw()).unwrap();
         writer.finish().unwrap();
         let path = path_of(&dir, &format!("{tag}.pdf"));
-        std::fs::write(&path, arrange::picture_pdf(&bytes).expect("a page")).unwrap();
+        std::fs::write(
+            &path,
+            arrange::picture_pdf(&bytes, u32::MAX).expect("a page"),
+        )
+        .unwrap();
         upright_on_the_page(&stored, tag, &path);
     }
 }
@@ -1219,6 +1224,33 @@ fn in_grid(reader: &mut Reader, at: usize) -> (f32, f32) {
 fn save_into(reader: &mut Reader) {
     reader.click("[data-item=save-into]");
     reader.settle();
+}
+
+/// **A redo that moves pages puts away the areas boxed to black out**, as a
+/// new draft on disk does: they would otherwise sit on whatever page moved
+/// under them, and the copy would black out the wrong one.
+#[test]
+fn a_redo_that_moves_pages_puts_the_areas_away() {
+    let dir = folder("redo-areas");
+    let path = prose_in(&dir);
+    let mut reader = with_thumbnails(&path, Options::default());
+    organise(&mut reader);
+    pick(&mut reader, 1, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    save_into(&mut reader);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(reader.state().pages, 6);
+
+    reader.right_click_on_page(2, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(2, (0.2, 0.3), (0.6, 0.4));
+    assert!(reader.harness.query(".ink").is_some());
+    reader.press_chord("mod+shift+z");
+    reader.settle();
+    assert_eq!(reader.state().pages, 5, "the removal is redone");
+    assert!(reader.harness.query(".draw-bar").is_none());
+    assert!(reader.harness.query(".ink").is_none());
 }
 
 #[test]

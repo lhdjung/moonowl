@@ -820,6 +820,16 @@ fn an_outline_that_loops_does_not_hold_up_the_open() {
     assert_eq!(headings, 0, "none of the entries has a title");
 }
 
+/// **An outline whose top level loops lists each entry once.**
+#[test]
+fn an_outline_whose_top_level_loops_lists_each_entry_once() {
+    let document = moonowl::render::open(&fixture::looping_outline_pdf()).expect("it opens");
+    let titles: Vec<String> = (document.outline().into_iter())
+        .map(|heading| heading.title)
+        .collect();
+    assert_eq!(titles, ["One", "Two"]);
+}
+
 /// **A document with files in it opens on Contents, however it was opened**,
 /// since the files are listed there. At launch and through Open alike.
 #[test]

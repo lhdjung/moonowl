@@ -1,0 +1,287 @@
+//! `moonowl annotations`, run as the program itself.
+
+fn run(args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+/// **Highlights and notes are listed by page, and a copy can leave out
+/// either or both.**
+#[test]
+fn notes_are_listed_and_taken_out() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-notes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let notes = moonowl_core::fixture::notes_pdf();
+    let listed = run(&["annotations", "list", &notes]);
+    assert!(listed.status.success());
+    let listed = String::from_utf8(listed.stdout).unwrap();
+    assert!(listed.starts_with("p. 1"), "{listed}");
+    // As JSON, a date is one a program reads.
+    let dated = dir.join("dated.pdf").to_string_lossy().into_owned();
+    std::fs::copy(moonowl_core::fixture::prose_pdf(), &dated).unwrap();
+    moonowl_core::markup::add_pinned(&dated, 1, (100.0, 100.0), "Dated.", "").unwrap();
+    let json = run(&["annotations", "list", &dated, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
+    let note = (json["annotations"].as_array().unwrap().iter())
+        .find(|listed| listed["kind"] == "note")
+        .unwrap_or_else(|| panic!("{json}"));
+    // A sticky note is made and changed at once.
+    let created = note["created"].as_str().unwrap_or_else(|| panic!("{json}"));
+    assert!(
+        chrono::DateTime::parse_from_rfc3339(created).is_ok(),
+        "{created}"
+    );
+    assert!(note["changed"].is_string(), "{json}");
+
+    let out = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&["annotations", "remove", "--notes", &notes, &out]);
+    assert!(removed.status.success(), "{removed:?}");
+    let again = String::from_utf8(run(&["annotations", "list", &out]).stdout).unwrap();
+    assert!(
+        listed.contains("A Reader") && !again.contains("A Reader"),
+        "{again}"
+    );
+    assert!(
+        again.contains("“Page 1 of the fixture.”"),
+        "the highlight stays: {again}"
+    );
+    let bare = dir.join("bare.pdf").to_string_lossy().into_owned();
+    assert!(run(&["annotations", "remove", &notes, &bare])
+        .status
+        .success());
+    let none = String::from_utf8(run(&["annotations", "list", &bare]).stdout).unwrap();
+    assert!(none.ends_with("has no highlights or notes.\n"), "{none}");
+    // Nothing to remove is not a failure, and no copy is saved.
+    let again = dir.join("again.pdf").to_string_lossy().into_owned();
+    let nothing = run(&["annotations", "remove", &bare, &again]);
+    assert!(nothing.status.success(), "{nothing:?}");
+    assert!(String::from_utf8_lossy(&nothing.stdout).contains("nothing to remove"));
+    assert!(!std::path::Path::new(&again).exists());
+    // Nothing is written over.
+    assert!(!run(&["annotations", "remove", &notes, &out])
+        .status
+        .success());
+    // An option given after the file is not taken for the copy's name, and
+    // may come after both names.
+    let late = run(&["annotations", "remove", &notes, "--notes"]);
+    assert!(!late.status.success(), "{late:?}");
+    assert!(!std::path::Path::new("--notes").exists());
+    let after = dir.join("after.pdf").to_string_lossy().into_owned();
+    let after = run(&["annotations", "remove", &notes, &after, "--notes"]);
+    assert!(after.status.success(), "{after:?}");
+}
+
+/// **No command takes an option for a file's name**, and `--help` is an
+/// answer, not a mistake.
+#[test]
+fn options_are_never_names_and_help_is_an_answer() {
+    let notes = moonowl_core::fixture::notes_pdf();
+    for args in [
+        &["combine", "--to", &notes][..],
+        &["compare", &notes, &notes, "--into"],
+        &["pages", &notes, "1", "--out"],
+    ] {
+        let ran = run(args);
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+        assert!(String::from_utf8_lossy(&ran.stderr).contains("is not an option"));
+    }
+    assert!(!std::path::Path::new("--to").exists() && !std::path::Path::new("--into").exists());
+    // A word with one dash is an option too, and so is one before the
+    // command.
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-dash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    for args in [
+        &["pages", &notes, "1", "-o"][..],
+        &["--frobnicate", "text", &notes],
+        &["ocr", &notes, "-o"],
+    ] {
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(2), "{args:?}");
+    }
+    assert!(!dir.join("-o").exists());
+    let help = run(&["--help"]);
+    assert!(help.status.success());
+    assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
+}
+
+/// **A missing or locked document has the exit code SKILL.md gives it**
+/// in `annotations remove` and `synctex`, as in every other command.
+#[test]
+fn a_missing_or_locked_document_has_its_exit_code() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-codes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let out = dir.join("out.pdf").to_string_lossy().into_owned();
+    let code = |args: &[&str]| run(args).status.code();
+    assert_eq!(
+        code(&["annotations", "remove", "no-such.pdf", &out]),
+        Some(3)
+    );
+    let locked = moonowl_core::fixture::locked_pdf();
+    let ran = run(&["annotations", "remove", &locked, &out]);
+    assert_eq!(ran.status.code(), Some(4));
+    assert!(String::from_utf8_lossy(&ran.stderr).contains("needs a password"));
+    assert_eq!(code(&["synctex", "no-such.pdf", "a.tex", "1"]), Some(3));
+    assert_eq!(code(&["synctex", "no-such.pdf", "1", "2", "3"]), Some(3));
+    // A page is a whole number, and a place a finite one.
+    let document = moonowl_core::fixture::contents_pdf();
+    // Page 0 is a page the document does not have, as in every command.
+    assert_eq!(code(&["synctex", &document, "0", "2", "3"]), Some(1));
+    for page in ["2.7", "inf", "NaN"] {
+        assert_eq!(
+            code(&["synctex", &document, page, "2", "3"]),
+            Some(2),
+            "{page}"
+        );
+    }
+    assert_eq!(code(&["synctex", &document, "1", "inf", "3"]), Some(2));
+}
+
+/// **Every note another program left is listed**, as the reader's own
+/// export lists them, and not only sticky notes: here, words on a square.
+#[test]
+fn every_note_another_program_left_is_listed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-theirs-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let mut file = lopdf::Document::load(moonowl_core::fixture::notes_pdf()).unwrap();
+    let square = (file.objects.values_mut())
+        .filter_map(|object| object.as_dict_mut().ok())
+        .find(|dict| dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Square"))
+        .expect("a square");
+    square.set("Contents", lopdf::Object::string_literal("Theirs."));
+    let path = dir.join("theirs.pdf");
+    file.save(&path).unwrap();
+    let listed = run(&["annotations", "list", path.to_str().unwrap(), "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let texts: Vec<&str> = (listed["annotations"].as_array().unwrap().iter())
+        .filter(|listed| listed["kind"] == "note")
+        .filter_map(|listed| listed["text"].as_str())
+        .collect();
+    assert!(texts.contains(&"Theirs."), "{listed}");
+    // What is listed as a note is what a copy without notes leaves out.
+    let clean = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&[
+        "annotations",
+        "remove",
+        "--notes",
+        path.to_str().unwrap(),
+        &clean,
+    ]);
+    assert!(removed.status.success(), "{removed:?}");
+    let left = String::from_utf8(run(&["annotations", "list", &clean]).stdout).unwrap();
+    assert!(!left.contains("Theirs."), "{left}");
+}
+
+/// **After `--`, every word is a name**, in every command, so that words
+/// and files that begin with `--` can be given. `--help` anywhere before it
+/// is an answer.
+#[test]
+fn a_double_dash_ends_the_options_and_help_is_an_answer_anywhere() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-dashes-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::copy(moonowl_core::fixture::notes_pdf(), dir.join("--draft.pdf")).unwrap();
+    let in_dir = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(args)
+            .current_dir(&dir)
+            .output()
+            .unwrap()
+    };
+    assert!(in_dir(&["text", "--", "--draft.pdf"]).status.success());
+    let found = in_dir(&[
+        "search",
+        "--json",
+        "--match-case",
+        "--",
+        "--draft.pdf",
+        "--verbose",
+    ]);
+    assert!(found.status.success(), "{found:?}");
+    let found: serde_json::Value = serde_json::from_slice(&found.stdout).unwrap();
+    assert_eq!(found["count"], 0, "{found}");
+    for args in [&["ocr", "--help"][..], &["text", "-h"]] {
+        let help = run(args);
+        assert!(help.status.success(), "{args:?}");
+        assert!(String::from_utf8_lossy(&help.stdout).starts_with("moonowl:"));
+    }
+}
+
+/// **With `--json`, standard output is one JSON object**, also for help
+/// and for an argument this tool cannot read.
+#[test]
+fn json_is_always_one_object() {
+    for args in [
+        &["--help", "--json"][..],
+        &["help", "--json"],
+        &["--json", "text", "-h"],
+    ] {
+        let ran = run(args);
+        assert!(ran.status.success(), "{args:?}");
+        let said: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+        assert!(said["usage"].as_str().unwrap().starts_with("moonowl:"));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let ran = std::process::Command::new(env!("CARGO_BIN_EXE_moonowl-cli"))
+            .args(["text", "--json"])
+            .arg(std::ffi::OsStr::from_bytes(b"\xff.pdf"))
+            .output()
+            .unwrap();
+        assert_eq!(ran.status.code(), Some(2));
+        let said: serde_json::Value = serde_json::from_slice(&ran.stdout).unwrap();
+        assert_eq!(said["code"], 2, "{said}");
+    }
+}
+
+/// **Each mark is listed as the kind it is**, and a drawing has no quote,
+/// since the words its strokes cross are not words it marks.
+#[test]
+fn each_mark_is_listed_as_its_kind() {
+    use moonowl_core::markup;
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-kinds-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("kinds.pdf").to_string_lossy().into_owned();
+    std::fs::copy(moonowl_core::fixture::prose_pdf(), &path).unwrap();
+    let line = moonowl_core::render::Rect {
+        left: 72.0,
+        top: 72.0,
+        width: 200.0,
+        height: 14.0,
+    };
+    let underline = markup::Style::Underline;
+    markup::add_noted(&path, &[(1, vec![line])], "#ff0000", underline, "", "").unwrap();
+    let strokes = vec![vec![[100.0, 300.0], [200.0, 320.0]]];
+    markup::add_drawing(
+        &path,
+        &[(2, strokes, "#3a7bd5".into(), markup::Nib::Pen)],
+        "",
+    )
+    .unwrap();
+    let listed = run(&["annotations", "list", &path, "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let kinds: Vec<(&str, bool)> = (listed["annotations"].as_array().unwrap().iter())
+        .map(|mark| (mark["kind"].as_str().unwrap(), mark["quote"].is_string()))
+        .collect();
+    assert_eq!(kinds, [("underline", true), ("drawing", false)], "{listed}");
+    let text = String::from_utf8(run(&["annotations", "list", &path]).stdout).unwrap();
+    assert!(text.starts_with("p. 1 · underline · #ff0000"), "{text}");
+    // `--highlights` takes out every kind of mark, not only highlights.
+    let clean = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&["annotations", "remove", "--highlights", &path, &clean]);
+    assert!(removed.status.success(), "{removed:?}");
+    let left = String::from_utf8(run(&["annotations", "list", &clean]).stdout).unwrap();
+    assert!(left.ends_with("has no highlights or notes.\n"), "{left}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

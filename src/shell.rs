@@ -343,6 +343,12 @@ pub struct Shell {
     swap: Option<Swap>,
     /// Which window has the keyboard, reported as winit says so.
     focus: Option<Box<dyn FnMut(String, bool)>>,
+    /// Told when a window can no longer be seen, or can be again.
+    seen: Option<Box<dyn FnMut(String, bool)>>,
+    /// The windows that are minimised, on Windows, which says nothing
+    /// about a window being covered.
+    #[cfg(target_os = "windows")]
+    minimised: std::collections::HashSet<WindowId>,
     /// Which windows have drawn at least once.
     ///
     /// **So that a window which comes up with a field already in it gets the
@@ -354,6 +360,9 @@ pub struct Shell {
     /// window rather than once per frame, because the query below walks the document
     /// and a scroll is the one path in this app that must not grow work.
     painted: std::collections::HashSet<WindowId>,
+    /// The windows whose renderer this shell made ready itself, so the
+    /// `ResumeReady` that follows is dropped. See [`Shell::finish_resume`].
+    ready_early: std::collections::HashSet<WindowId>,
     /// The interface scale each window asked for. **Blitz zooms the viewport
     /// on ⌃/⌘ with =, − and 0 by itself**, which here are the document's
     /// zoom keys; after every key the window is put back at this.
@@ -437,7 +446,11 @@ impl Shell {
             tidy: None,
             swap: None,
             focus: None,
+            seen: None,
+            #[cfg(target_os = "windows")]
+            minimised: std::collections::HashSet::new(),
             painted: std::collections::HashSet::new(),
+            ready_early: std::collections::HashSet::new(),
             ui_scales: std::collections::HashMap::new(),
             pressed_from: None,
             appkit_moved: None,
@@ -603,6 +616,15 @@ impl Shell {
         self.focus = Some(Box::new(tell));
     }
 
+    /// Told when a window is minimised, covered or a tab not chosen, with
+    /// `false`, and when it can be seen again, with `true`. macOS and X11
+    /// say when a window is covered or minimised, and Windows only when it
+    /// is minimised. Wayland does not tell a window either, so there a
+    /// window keeps its pages.
+    pub fn on_seen(&mut self, tell: impl FnMut(String, bool) + 'static) {
+        self.seen = Some(Box::new(tell));
+    }
+
     /// Where every window is, in logical pixels — what a new one cascades
     /// past. See [`crate::windows::cascade`].
     pub fn corners(&self) -> Vec<(f64, f64)> {
@@ -672,6 +694,22 @@ impl Shell {
         let specs: Vec<WindowSpec> = self.windows.queue.borrow_mut().drain(..).collect();
         for spec in specs {
             self.open(event_loop, spec);
+        }
+    }
+
+    /// **A window's renderer is made ready as soon as it is resumed.** On
+    /// the desktop the renderer makes its device before `resume` returns, and
+    /// then sends `ResumeReady` through the proxy. But while macOS animates a
+    /// window being maximized, which takes about 300ms, it does not deliver
+    /// what the proxy sends, so the window would draw nothing until the
+    /// animation ended. So the shell completes the resume itself, and drops
+    /// the `ResumeReady` that arrives later, since completing twice would
+    /// register the page widgets' textures twice.
+    fn finish_resume(&mut self, id: WindowId) {
+        if let Some(view) = self.inner.windows.get_mut(&id) {
+            if view.complete_resume() {
+                self.ready_early.insert(id);
+            }
         }
     }
 
@@ -874,14 +912,15 @@ impl Shell {
             crate::tabs::tab_onto(front.as_ref(), view.window.as_ref());
         }
         if self.started {
-            // A window made after the first `can_create_surfaces` has to be
-            // resumed here; the renderer answers with `ResumeReady`, which
-            // `BlitzApplication` turns into `complete_resume` once the view is
-            // in its map — which is why the insert above happens either way.
+            // A window made after the first `can_create_surfaces` is resumed
+            // here, and made ready at once (see `finish_resume`). Both need
+            // the view in the map, which is why the insert above happens
+            // either way.
             if let Some(view) = self.inner.windows.get_mut(&id) {
                 view.resume();
                 view.request_redraw();
             }
+            self.finish_resume(id);
         }
     }
 }
@@ -988,6 +1027,9 @@ impl Shell {
             // still get its first paint.
             self.painted.remove(&window_id);
             self.ui_scales.remove(&window_id);
+            self.ready_early.remove(&window_id);
+            #[cfg(target_os = "windows")]
+            self.minimised.remove(&window_id);
             // The last window going ends the event loop, and a document
             // handed over from now on would be sent to nothing. Left
             // unanswered, the launch that sent it opens it itself.
@@ -1003,6 +1045,35 @@ impl Shell {
         // Which window has the keyboard, which is what a new window cascades
         // off and what a handed-over document prefers. winit is the only
         // thing that knows, and it says so exactly once per change.
+        if let WindowEvent::Occluded(hidden) = event {
+            if let (Some(tell), Some(label)) = (self.seen.as_mut(), self.labels.get(&window_id)) {
+                tell(label.clone(), !hidden);
+            }
+        }
+        // Windows never says a window is covered, so a minimised window is
+        // the one it can tell. Minimising and restoring both move the window
+        // and change its focus, which is when it is asked.
+        #[cfg(target_os = "windows")]
+        if matches!(
+            event,
+            WindowEvent::Focused(_) | WindowEvent::Moved(_) | WindowEvent::SurfaceResized(_)
+        ) {
+            let minimised = self
+                .inner
+                .windows
+                .get(&window_id)
+                .is_some_and(|view| view.window.is_minimized() == Some(true));
+            let changed = if minimised {
+                self.minimised.insert(window_id)
+            } else {
+                self.minimised.remove(&window_id)
+            };
+            if let (true, Some(tell), Some(label)) =
+                (changed, self.seen.as_mut(), self.labels.get(&window_id))
+            {
+                tell(label.clone(), !minimised);
+            }
+        }
         if let WindowEvent::Focused(gained) = event {
             if gained {
                 self.last_focused = Some(window_id);
@@ -1365,6 +1436,10 @@ impl ApplicationHandler for Shell {
             }
             self.inner.can_create_surfaces(event_loop);
             self.started = true;
+            let ids: Vec<WindowId> = self.inner.windows.keys().copied().collect();
+            for id in ids {
+                self.finish_resume(id);
+            }
         }
     }
 
@@ -1600,6 +1675,11 @@ impl ApplicationHandler for Shell {
                     }
                     self.inner.windows.clear();
                     event_loop.exit();
+                    continue;
+                }
+            }
+            if let BlitzShellEvent::ResumeReady { window_id } = event {
+                if self.ready_early.remove(&window_id) {
                     continue;
                 }
             }

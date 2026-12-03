@@ -82,6 +82,16 @@ jobs:
           sudo apt-get install -y mesa-vulkan-drivers
           echo "MOONOWL_NEEDS_GPU=1" >> "$GITHUB_ENV"
 
+      # Tesseract, so that recognising text runs here as it does for readers
+      # on Linux and Windows. On macOS the words come from Vision, so without
+      # this step the Tesseract half of `ocr.rs` would run nowhere in CI.
+      # `MOONOWL_NEEDS_TESSERACT` makes a missing Tesseract a failure.
+      - name: Tesseract, for recognising text
+        if: matrix.os == 'ubuntu-latest'
+        run: |
+          sudo apt-get install -y tesseract-ocr
+          echo "MOONOWL_NEEDS_TESSERACT=1" >> "$GITHUB_ENV"
+
       # No step writes `Reader::book()`. The 400-page fixture is written by
       # `fixture::book_pdf` on first use, which is the rule the rest of the
       # suite already follows: `cargo test` needs cargo and nothing else.

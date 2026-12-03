@@ -457,6 +457,28 @@ fn words_refused_for_good_let_the_window_close() {
     assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
 }
 
+/// **Words refused while another field is open are said**, since the
+/// field they were typed in has gone and the other keeps its place.
+#[test]
+fn words_refused_with_another_field_open_are_said() {
+    let path = form_in("refused-unsaid");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, NAME);
+    reader.type_text(" Lovelace");
+    // Another program writes the file before the watch has said so.
+    moonowl::markup::add_pinned(&path, 1, (400.0, 100.0), "Theirs.", "").unwrap();
+    reader.while_writing(|reader| {
+        reader.press("Enter");
+        reader.click_on_page(1, NOTES);
+    });
+    let notice = reader.state().notice;
+    assert!(notice.contains("changed on disk"), "{notice}");
+    assert!(
+        notice.contains("Your words were not written: “") && notice.contains(" Lovelace”"),
+        "{notice}"
+    );
+}
+
 /// A new draft from outside leaves a named field open with its words. The
 /// write finds the field by its name, so it cannot go into another field,
 /// and in a draft without the field it is refused and the words stay.

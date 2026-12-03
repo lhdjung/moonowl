@@ -23,6 +23,10 @@ pub fn atomic_write(target: &Path, body: &[u8]) -> Result<(), String> {
     )
 }
 
+/// How the refusal of a write that is never over a file ends, after the
+/// file's name, so that a caller can tell it from any other failure.
+pub const TAKEN: &str = " is already in that folder.";
+
 /// [`atomic_write`], but never over a file: when there is one at `target`
 /// by the time the new one is on the disk, it is left as it is and the
 /// write is refused.
@@ -37,12 +41,14 @@ pub fn atomic_write_new(target: &Path, body: &[u8]) -> Result<(), String> {
 }
 
 /// [`atomic_write`], with `write` filling the new file, for a file too large
-/// to hold in memory first.
+/// to hold in memory first. With `new`, never over a file, as
+/// [`atomic_write_new`].
 pub fn atomic_write_with(
     target: &Path,
+    new: bool,
     write: &mut dyn FnMut(&mut std::fs::File) -> std::io::Result<()>,
 ) -> Result<(), String> {
-    replace(target, write, false, true, &mut || Ok(()))
+    replace(target, write, false, !new, &mut || Ok(()))
 }
 
 /// Removes what [`atomic_write`] in the process `process` left beside
@@ -186,7 +192,7 @@ fn replace(
         let _ = std::fs::remove_file(&temp);
         match e.kind() {
             std::io::ErrorKind::AlreadyExists => format!(
-                "{} is already in that folder.",
+                "{}{TAKEN}",
                 target.file_name().unwrap_or_default().to_string_lossy()
             ),
             _ => e.to_string(),

@@ -337,15 +337,22 @@ pub struct Reader {
     /// leaves full screen" are tests rather than things somebody checked once
     /// by hand in a running app.
     asks: Rc<RefCell<Vec<crate::app::Ask>>>,
-    /// Everything this reader has copied, in order. See [`crate::app::Clip`]:
-    /// the real one is the machine's clipboard, and a suite that took it would
-    /// empty the clipboard of whoever is running `cargo test`.
-    copied: Rc<RefCell<Vec<String>>>,
+    /// Everything this reader has copied, in order: what the app copied
+    /// (see [`crate::app::Clip`]: the real one is the machine's clipboard,
+    /// and a suite that took it would empty the clipboard of whoever is
+    /// running `cargo test`), and what a text field copied through the
+    /// shell (see [`FieldClipboard`]).
+    copied: Arc<std::sync::Mutex<Vec<String>>>,
     /// Every document this reader handed over to print. See
     /// [`crate::app::Printer`].
     printed: Rc<RefCell<Vec<String>>>,
     /// Every file dialog a page edit opened, with the name it suggested.
     dialogs: Rc<RefCell<Vec<Dialog>>>,
+    /// Every sentence the voice was asked to read aloud, with its token.
+    spoken: Rc<RefCell<Vec<(String, u64)>>>,
+    /// Whether the voice is reading: it was last given words, and not told
+    /// to stop since.
+    voice_on: Rc<std::cell::Cell<bool>>,
     /// Whether only the answers of threads are held, by
     /// [`Reader::while_answering`], and writes and reloads land.
     answers_only: bool,
@@ -547,7 +554,12 @@ impl Reader {
     /// …twice, with a third draft written after the reload the first began
     /// has read the file and before it lands: the second news arrives while
     /// the reload is in flight, which is the moment it is easiest to drop.
+    ///
+    /// The reload's landing is held until the draft is on the disk. Without
+    /// that, a fast machine finished both reloads before the draft was
+    /// written, and nothing was left to read it.
     pub fn document_changed_during_reload(&mut self, path: &str, draft: impl FnOnce()) {
+        self.hold_writes();
         self.post.send(Self::changed(path));
         self.post.send(Self::changed(path));
         for _ in 0..3 {
@@ -557,6 +569,9 @@ impl Reader {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         draft();
+        for news in self.post.release() {
+            self.post.send(news);
+        }
         self.settle();
     }
 
@@ -669,6 +684,41 @@ impl Reader {
         self.dialogs.borrow().clone()
     }
 
+    /// Every sentence the voice was asked to read aloud, in order.
+    pub fn spoken(&self) -> Vec<String> {
+        self.spoken
+            .borrow()
+            .iter()
+            .map(|(words, _)| words.clone())
+            .collect()
+    }
+
+    /// Whether the voice is reading: it was last given words, and has not
+    /// been told to stop since.
+    pub fn voice_reading(&self) -> bool {
+        self.voice_on.get()
+    }
+
+    /// The voice finishes the sentence it was last asked to read, as the
+    /// system's voice says when it has.
+    pub fn finish_speaking(&mut self) {
+        let last = self.spoken.borrow().len().saturating_sub(1);
+        self.voice_answers(last, true);
+    }
+
+    /// The voice says it has finished sentence `sentence` (counted from 0
+    /// in [`Reader::spoken`]), and whether it read it or failed.
+    pub fn voice_answers(&mut self, sentence: usize, read: bool) {
+        let Some(&(_, token)) = self.spoken.borrow().get(sentence) else {
+            return;
+        };
+        self.post.send(crate::emit::News {
+            event: crate::emit::Event::Spoken(token, read),
+            target: None,
+        });
+        self.settle();
+    }
+
     /// Everything this reader has asked of the window it does not have.
     pub fn asks(&self) -> Vec<crate::app::Ask> {
         self.asks.borrow().clone()
@@ -681,16 +731,16 @@ impl Reader {
         self.opened.borrow().clone()
     }
 
-    /// Everything this reader has copied, in order — see [`crate::app::Clip`].
-    /// Nothing reaches the machine's own clipboard.
     /// Every document this reader handed to a program that prints, in order.
     /// Nothing was opened; see [`crate::app::Printer`].
     pub fn printed(&self) -> Vec<String> {
         self.printed.borrow().clone()
     }
 
+    /// Everything this reader has copied, in order, whether the app copied
+    /// it or a text field did. Nothing reaches the machine's own clipboard.
     pub fn copied(&self) -> Vec<String> {
-        self.copied.borrow().clone()
+        self.copied.lock().unwrap().clone()
     }
 
     /// Whether the pointer is on the screen: whether the root is not wearing
@@ -800,7 +850,7 @@ impl Reader {
         let asked = asks.clone();
         // …and what it copied, for the same reason and with more at stake: a
         // clipboard is somebody's and taking it is worse than adding a window.
-        let copied: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let copied: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let copying = copied.clone();
         // …and what it handed to a program that prints, for the same reason
         // one step further again: a clipboard takes something away, a picker
@@ -818,6 +868,11 @@ impl Reader {
             Rc::new(RefCell::new(options.chooses.iter().cloned().collect()));
         let dialogs: Rc<RefCell<Vec<Dialog>>> = Rc::default();
         let asking_for = dialogs.clone();
+        // …and what the voice was asked to read aloud.
+        let spoken: Rc<RefCell<Vec<(String, u64)>>> = Rc::default();
+        let speaking = spoken.clone();
+        let voice_on: Rc<std::cell::Cell<bool>> = Rc::default();
+        let voicing = voice_on.clone();
         let choosing_post = post.clone();
         let desk = options.desk.clone();
         let tabbed = options.tabbed;
@@ -845,7 +900,7 @@ impl Reader {
             // the tests.
             provide_context(crate::app::Pointer::new(|_| {}));
             provide_context(crate::app::Clip::new(move |text| {
-                copying.borrow_mut().push(text.to_string());
+                copying.lock().unwrap().push(text.to_string());
                 true
             }));
             provide_context(crate::app::Printer::new(move |path| {
@@ -866,6 +921,13 @@ impl Reader {
                         target: None,
                     });
                 }
+            }));
+            provide_context(crate::app::Voice::new(move |words, token| {
+                voicing.set(words.is_some());
+                if let Some(words) = words {
+                    speaking.borrow_mut().push((words, token));
+                }
+                Ok(())
             }));
             provide_context(crate::app::Pick::new(move |opening| {
                 let Some(path) = picking.borrow_mut().pop_front() else {
@@ -891,6 +953,7 @@ impl Reader {
         let mut doc = DioxusDocument::new(
             vdom,
             DocumentConfig {
+                shell_provider: Some(Arc::new(FieldClipboard(copied.clone())) as _),
                 viewport: Some(Viewport::new(
                     options.width,
                     options.height,
@@ -923,6 +986,8 @@ impl Reader {
             copied,
             printed,
             dialogs,
+            spoken,
+            voice_on,
             answers_only: false,
         };
         reader.focus_root();
@@ -2124,4 +2189,15 @@ fn parse_key(key: &str) -> Key {
     }
     key.parse()
         .unwrap_or_else(|_| panic!("no key called {key:?}"))
+}
+
+/// The shell, as far as a text field's own ⌘C and ⌘X reach it: what they
+/// copy is written down here, where a window would put it on the clipboard.
+struct FieldClipboard(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl blitz_traits::shell::ShellProvider for FieldClipboard {
+    fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().push(text);
+        Ok(())
+    }
 }

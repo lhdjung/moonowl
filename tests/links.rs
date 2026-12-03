@@ -1064,3 +1064,24 @@ fn the_wait_before_a_card_is_a_setting() {
         "up after a second"
     );
 }
+
+/// **A window put away lets go of a link's preview too**, as it lets go
+/// of its pages, and shows it again with them.
+#[test]
+fn a_window_put_away_lets_go_of_the_preview() {
+    use moonowl::emit::{Event, News};
+    let seen = |seen: bool| News {
+        event: Event::Seen(seen),
+        target: Some(moonowl::windows::MAIN.into()),
+    };
+    let mut reader = linked();
+    let (x, y) = link_middle(&reader, "Page 5 of this document");
+    reader.point_to(x, y);
+    reader.later(0.5);
+    assert!(reader.harness.query(".glance").is_some(), "the card is up");
+    reader.deliver(seen(false));
+    reader.later(61.0);
+    assert!(reader.harness.query(".glance").is_none(), "put away");
+    reader.deliver(seen(true));
+    assert!(reader.harness.query(".glance").is_some(), "shown again");
+}
