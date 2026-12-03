@@ -106,6 +106,48 @@ fn a_redacted_word_is_gone_from_the_file_and_the_rest_stays() {
     );
 }
 
+/// A page that shares its content stream with a redacted page keeps its
+/// words: only the redacted page's content is written anew.
+#[test]
+fn a_page_sharing_the_content_of_a_redacted_page_keeps_it() {
+    let dir = scratch("shared-content");
+    let mut document = lopdf::Document::load(moonowl::fixture::prose_pdf()).expect("reads");
+    let pages = document.get_pages();
+    let (second, third) = (pages[&2], pages[&3]);
+    let content = document
+        .get_dictionary(second)
+        .unwrap()
+        .get(b"Contents")
+        .unwrap()
+        .clone();
+    let resources = document
+        .get_dictionary(second)
+        .unwrap()
+        .get(b"Resources")
+        .ok()
+        .cloned();
+    let page = document.get_dictionary_mut(third).unwrap();
+    page.set("Contents", content);
+    if let Some(resources) = resources {
+        page.set("Resources", resources);
+    }
+    let from = dir.join("shared.pdf");
+    document.save(&from).expect("written");
+    let from = from.to_str().unwrap().to_string();
+    let area = box_of(&from, 2, "look");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
+    let copy = render::open(to).expect("the copy opens");
+    let third: String = copy.text_of(2).chars.iter().collect();
+    assert!(
+        third.contains("look") && third.contains("Nothing"),
+        "the page that was not redacted is as it was: {third:?}"
+    );
+    let second: String = copy.text_of(1).chars.iter().collect();
+    assert!(!second.contains("look"), "{second:?}");
+}
+
 #[test]
 fn a_copy_is_never_written_over_a_file() {
     let dir = scratch("over");
