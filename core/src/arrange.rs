@@ -1820,20 +1820,22 @@ pub(crate) fn resources_of(
 /// Whether drawing `stream`, whose resources are `own`, may look a name up
 /// in the page's resources. pdfium does so for a stream with no resources
 /// of its own, and for a whole category that its own do not have, such as
-/// its fonts. `None` when that cannot be said for certain.
+/// its fonts. A stream that draws nothing, such as a check box's empty
+/// "Off" appearance, takes nothing. `None` when that cannot be said for
+/// certain.
 fn takes_from_page(
     document: &lopdf::Document,
     own: Option<&lopdf::Object>,
     stream: &lopdf::Stream,
 ) -> Option<bool> {
-    let Some(own) = own else {
-        return Some(true);
-    };
-    let own = document.dereference(own).ok()?.1.as_dict().ok()?;
     let content = match stream.dict.has(b"Filter") {
         true => stream.decompressed_content().ok()?,
         false => stream.content.clone(),
     };
+    let Some(own) = own else {
+        return Some(!content.iter().all(u8::is_ascii_whitespace));
+    };
+    let own = document.dereference(own).ok()?.1.as_dict().ok()?;
     Some(names_in(content)?.keys().any(|category| !own.has(category)))
 }
 
@@ -2517,6 +2519,15 @@ mod tests {
             slimmed(&document, page).is_none(),
             "an appearance with no resources"
         );
+        let stream = document
+            .get_object_mut(bare)
+            .and_then(|o| o.as_stream_mut())
+            .unwrap();
+        stream.set_content(b" \n".to_vec());
+        assert!(
+            slimmed(&document, page).is_some(),
+            "an empty appearance takes nothing"
+        );
     }
 
     /// A form with resources of its own, but no fonts among them, takes a
@@ -2560,7 +2571,10 @@ mod tests {
         let plain =
             || dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" };
         let (mut document, page) = page_with(plain());
-        let group = document.add_object(Stream::new(dictionary! { "Subtype" => "Form" }, vec![]));
+        let group = document.add_object(Stream::new(
+            dictionary! { "Subtype" => "Form" },
+            b"0 0 1 1 re f".to_vec(),
+        ));
         let mask = dictionary! { "S" => "Luminosity", "G" => group };
         let resources = document
             .get_object_mut(page)
