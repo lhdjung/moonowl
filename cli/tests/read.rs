@@ -109,6 +109,15 @@ fn failures_have_their_exit_codes() {
         (0, &Value::Bool(true)),
         "{info}"
     );
+    // `--password-env` with no name before `--json` takes neither `--json`
+    // nor the document as the name.
+    let ran = run(&["info", "--password-env", "--json", &locked]);
+    assert_eq!(ran.status.code(), Some(2));
+    let said: Value = serde_json::from_slice(&ran.stdout).unwrap();
+    assert!(
+        said["error"].as_str().unwrap().contains("needs the name"),
+        "{said}"
+    );
     // A password goes only to the commands that read.
     let (_, code) = json(&[
         "compare",

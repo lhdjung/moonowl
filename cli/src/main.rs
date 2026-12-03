@@ -196,7 +196,13 @@ fn main() -> ExitCode {
         _ => Vec::new(),
     };
     // `--json` and `--password-env` go anywhere after the command. `ocr`
-    // reads its own options, and takes neither.
+    // reads its own options, and takes neither. The password's variable is
+    // read first, so that `--password-env --json` is refused rather than
+    // taking the word after `--json` as the variable's name.
+    let password = match ocr_first(&args) {
+        true => Ok(None),
+        false => take_value(&mut args, "--password-env"),
+    };
     let json = !ocr_first(&args) && take_flag(&mut args, "--json");
     let finish = |done: Result<Out, Failure>| finish(done, json);
     // Help is an answer, also as JSON.
@@ -209,10 +215,6 @@ fn main() -> ExitCode {
             json: json!({ "usage": USAGE }),
         }));
     }
-    let password = match ocr_first(&args) {
-        true => Ok(None),
-        false => take_value(&mut args, "--password-env"),
-    };
     // Either option given before `ocr` was taken out above.
     let ocr = ocr_first(&args);
     if ocr && (json || matches!(password, Ok(Some(_)))) {
