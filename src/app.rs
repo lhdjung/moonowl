@@ -1341,9 +1341,21 @@ door!(
 );
 
 impl Voice {
-    /// The system's own voice, through [`crate::speech::speak`].
+    /// The system's own voice: on macOS and Windows the command
+    /// [`crate::speech::speak`] starts, and elsewhere speech-dispatcher,
+    /// through a [`crate::speech::Speaker`] that the voice owns, so that the
+    /// window going closes the connection and cancels what it was reading.
     pub fn to_the_system(post: crate::emit::Post) -> Self {
-        Voice::speaking(post, crate::speech::speak)
+        #[cfg(any(target_os = "macos", target_os = "windows"))]
+        return Voice::speaking(post, crate::speech::speak);
+        #[cfg(not(any(target_os = "macos", target_os = "windows")))]
+        {
+            let speaker = crate::speech::Speaker::new(post);
+            Voice::new(move |words, token| {
+                speaker.say(words, token);
+                Ok(())
+            })
+        }
     }
 
     /// A voice that reads through `speak`, which starts a process that
@@ -1361,17 +1373,11 @@ impl Voice {
                 silence(self.0.lock().unwrap_or_else(|e| e.into_inner()).take());
             }
         }
-        /// Stops the process reading, and the system's voice with it if it
-        /// was still reading.
+        /// Stops the process reading, which is the voice.
         fn silence(child: Option<std::process::Child>) {
-            let Some(mut child) = child else {
-                return;
-            };
-            let reading = matches!(child.try_wait(), Ok(None));
-            let _ = child.kill();
-            let _ = child.wait();
-            if reading {
-                crate::speech::hush();
+            if let Some(mut child) = child {
+                let _ = child.kill();
+                let _ = child.wait();
             }
         }
         let reading: Reading = Arc::default();

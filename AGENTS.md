@@ -547,18 +547,34 @@ it was signed on does not cover the page.
 "Read aloud" in the Document menu reads from the selection, or from the
 top of the page in view, and "Read aloud from here" on a page's
 right-click reads from the start of the sentence clicked. The system's
-speech command reads one sentence at a time (`say` on macOS, `spd-say` on
-Linux, PowerShell's `System.Speech` on Windows, which has not been run
-yet), and the next begins when it ends (`Event::Spoken`). A sentence the
-command fails to read stops the reading, with a notice, and so do
+voice reads one sentence at a time (`say` on macOS, PowerShell's
+`System.Speech` on Windows, which has not been run yet, and
+speech-dispatcher on Linux), and the next begins when it ends
+(`Event::Spoken`). A sentence the voice fails to read stops the reading, with a notice, and so do
 twenty pages in a row with no text (`aloud::SILENT_PAGES`), since they
 are read on the window's thread. The sentence
 being read is painted as the selection is (`Viewer::aloud`, read by
 `selected_areas`) and kept in sight. The voice is a door (`Voice`), which
 the harness replaces with a list of what it was asked to read. Escape, the
 menu item, a new document or a reload that moved pages stops it, and so
-does the window going. On Linux a stop also cancels speech-dispatcher
-(`speech::hush`), since killing `spd-say` leaves the daemon reading. The words are pdfium's order on the page, so a
+does the window going.
+
+On Linux each window's voice is a connection of its own to
+speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
+speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
+a Unix socket, else `speech-dispatcher/speechd.sock` in
+`$XDG_RUNTIME_DIR`. If nothing listens there, it starts
+`speech-dispatcher --spawn` once and connects again; if that fails too,
+the sentence fails, as `spd-say` would have, since it needs the same
+daemon. A stop is `CANCEL self`, so a screen reader's speech is never
+cancelled, and the window going cancels and closes the connection. The
+words travel only inside SPEAK's block of text, with a line that begins
+with a dot given a second one. A sentence another program cancels (a
+screen reader speaks at a higher priority) stops the reading too. The
+module is compiled on macOS as well, so that its tests, against a fake
+speech-dispatcher on a Unix socket, run there.
+
+The words are pdfium's order on the page, so a
 page with two columns is read in whatever order its text was written.
 
 ## Redaction (`redact.rs`)
