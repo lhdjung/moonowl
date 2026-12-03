@@ -240,10 +240,13 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     let unsafe_copy = |done: &mut Done| {
         done.refused = Some("The redacted copy could not be made safely.".into());
     };
-    let original = match crate::render::stamp_of(&asked.from) == asked.read {
-        true => Document::load(&asked.from).ok(),
-        false => None,
-    };
+    // Read first and compared after, so that a file replaced while it is
+    // read is not taken for the one the areas were drawn on.
+    let original = Document::load(&asked.from).ok();
+    if crate::render::stamp_of(&asked.from) != asked.read {
+        done.refused = Some("The document changed on disk. Check the areas and save again.".into());
+        return;
+    }
     let Some(original) = original else {
         return unsafe_copy(done);
     };
