@@ -364,8 +364,9 @@ and at most `ANNOTATED_KEPT` pages keep theirs. A window that cannot be seen
 (minimised, covered, or a tab not chosen) mounts no pages once it has been
 hidden for `emit::HIDDEN_FOR`, a minute (`Viewer::hide`): a page at a
 maximised window's size is about 50MB of graphics memory. macOS and X11 say
-when a window is covered (`WindowEvent::Occluded`); Windows does not, so
-there the shell asks whether the window is minimised. Wayland tells a window
+when a window is covered (`WindowEvent::Occluded`), and macOS also when one
+is minimised; on Windows and X11 the shell asks whether the window is
+minimised when it moves or its focus changes. Wayland tells a window
 neither, and a window there keeps its pages. `stats.rs` and
 `tests/cost.rs` are the instruments — measure with the Pages tab open and
 scrolled.

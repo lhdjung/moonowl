@@ -345,9 +345,9 @@ pub struct Shell {
     focus: Option<Box<dyn FnMut(String, bool)>>,
     /// Told when a window can no longer be seen, or can be again.
     seen: Option<Box<dyn FnMut(String, bool)>>,
-    /// The windows that are minimised, on Windows, which says nothing
-    /// about a window being covered.
-    #[cfg(target_os = "windows")]
+    /// The windows that are minimised, on Windows and X11, which do not say
+    /// when a window is minimised.
+    #[cfg(not(target_os = "macos"))]
     minimised: std::collections::HashSet<WindowId>,
     /// Which windows have drawn at least once.
     ///
@@ -447,7 +447,7 @@ impl Shell {
             swap: None,
             focus: None,
             seen: None,
-            #[cfg(target_os = "windows")]
+            #[cfg(not(target_os = "macos"))]
             minimised: std::collections::HashSet::new(),
             painted: std::collections::HashSet::new(),
             ready_early: std::collections::HashSet::new(),
@@ -617,9 +617,10 @@ impl Shell {
     }
 
     /// Told when a window is minimised, covered or a tab not chosen, with
-    /// `false`, and when it can be seen again, with `true`. macOS and X11
-    /// say when a window is covered or minimised, and Windows only when it
-    /// is minimised. Wayland does not tell a window either, so there a
+    /// `false`, and when it can be seen again, with `true`. macOS says when
+    /// a window is covered or minimised, X11 only when it is covered, and
+    /// Windows neither, so on X11 and Windows the shell asks whether a
+    /// window is minimised. Wayland tells a window neither, so there a
     /// window keeps its pages.
     pub fn on_seen(&mut self, tell: impl FnMut(String, bool) + 'static) {
         self.seen = Some(Box::new(tell));
@@ -1028,7 +1029,7 @@ impl Shell {
             self.painted.remove(&window_id);
             self.ui_scales.remove(&window_id);
             self.ready_early.remove(&window_id);
-            #[cfg(target_os = "windows")]
+            #[cfg(not(target_os = "macos"))]
             self.minimised.remove(&window_id);
             // The last window going ends the event loop, and a document
             // handed over from now on would be sent to nothing. Left
@@ -1050,11 +1051,11 @@ impl Shell {
                 tell(label.clone(), !hidden);
             }
         }
-        // Windows never says a window is covered, so a minimised window is
-        // the one it can tell. Minimising and restoring both move the window
-        // and change its focus, which is when it is asked. winit says nothing
-        // of the size a minimised window reports.
-        #[cfg(target_os = "windows")]
+        // Windows and X11 do not say when a window is minimised, so it is
+        // asked when the window moves or its focus changes, as minimising
+        // and restoring both do. winit says nothing of the size a minimised
+        // window reports. On Wayland the answer is never yes.
+        #[cfg(not(target_os = "macos"))]
         if matches!(event, WindowEvent::Focused(_) | WindowEvent::Moved(_)) {
             let minimised = self
                 .inner
