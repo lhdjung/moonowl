@@ -73,8 +73,9 @@ moonowl annotations remove in.pdf clean.pdf
 
 0 done (also a search that finds nothing, and `annotations remove` with
 nothing to remove, which saves no copy), 1 failed (also on a page the
-document does not have), 2 not a command in a form moonowl reads (also a
-page that is not a number), 3 a document could not be found or read, 4 a
+document does not have, or when pdfium is missing), 2 not a command in a
+form moonowl reads (also a page that is not a number), 3 a document could
+not be found or read (also a damaged file, or one that is not a PDF), 4 a
 password is needed or wrong, 5 the file to be written exists already. A
 broken pipe, as with `| head`, ends the command quietly, with the code it
 would have had.

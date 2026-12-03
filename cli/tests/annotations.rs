@@ -133,7 +133,9 @@ fn a_missing_or_locked_document_has_its_exit_code() {
     assert_eq!(code(&["synctex", "no-such.pdf", "1", "2", "3"]), Some(3));
     // A page is a whole number, and a place a finite one.
     let document = moonowl_core::fixture::contents_pdf();
-    for page in ["2.7", "inf", "NaN", "0"] {
+    // Page 0 is a page the document does not have, as in every command.
+    assert_eq!(code(&["synctex", &document, "0", "2", "3"]), Some(1));
+    for page in ["2.7", "inf", "NaN"] {
         assert_eq!(
             code(&["synctex", &document, page, "2", "3"]),
             Some(2),

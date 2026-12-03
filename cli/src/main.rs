@@ -82,11 +82,13 @@ Exit codes:
   0  The command did what it was asked. A search that finds nothing has
      still done that, and so has annotations remove on a document with
      nothing to remove, which saves no copy.
-  1  The command failed, for example on a damaged file or on a page the
-     document does not have.
+  1  The command failed, for example on a page the document does not
+     have, or because pdfium, which this tool reads documents with, is
+     missing.
   2  The command was not given in a form this tool reads, for example with
      a page that is not a number.
-  3  A document could not be found or read.
+  3  A document could not be found or read, as when it is damaged or is
+     not a PDF.
   4  A document needs a password, or the password is wrong.
   5  The file to be written exists already.
 When ocr recognises several files and they fail in different ways, the
@@ -406,6 +408,8 @@ fn take_value<'a>(args: &mut Vec<&'a str>, option: &str) -> Result<Option<&'a st
 /// The document at `path`, opened with the password `--password-env`
 /// named, or what kept it from opening.
 fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
+    // A broken install fails every command, and is not the document's fault.
+    moonowl_core::pdfium::pdfium().map_err(|said| Failure { code: FAILED, said })?;
     let password = PASSWORD.get().map(String::as_str);
     render::open_with(path, password).map_err(|refused| match refused {
         render::Refusal::Locked => Failure {
@@ -548,7 +552,7 @@ fn info(input: &str) -> Result<Out, Failure> {
     }
     let json = json!({
         "file": input,
-        "title": title,
+        "title": (!title.is_empty()).then_some(&title),
         "pages": pages,
         "page_size": first.map(|size| json!({ "width": size.width, "height": size.height })),
         // Under the names a program reads, rather than the Information
@@ -793,7 +797,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
                 .collect();
             out.push(format!("{}\n{}", cite.join(" · "), note.text));
             listed.push(json!({
-                "kind": "note", "page": index + 1, "label": page, "author": note.by,
+                "kind": "note", "page": index + 1, "label": page, "author": (!note.by.is_empty()).then_some(&note.by),
                 "created": rfc3339(note.dates[0]), "changed": rfc3339(note.dates[1]),
                 "text": note.text,
             }));
@@ -1147,7 +1151,13 @@ fn synctex_inverse(pdf: &str, page: &str, x: &str, y: &str) -> Result<String, Fa
             .ok_or_else(|| misused(format!("\"{text}\" is not a number for {what}.")))
     };
     let page = match page.parse::<usize>() {
-        Ok(0) => return Err(misused("Pages are numbered from 1.")),
+        // A page the document does not have, as in every other command.
+        Ok(0) => {
+            return Err(Failure {
+                code: FAILED,
+                said: "\"0\" is not a page of this document: pages are numbered from 1.".into(),
+            })
+        }
         Ok(page) => page,
         Err(_) => return Err(misused(format!("\"{page}\" is not a page number."))),
     };
@@ -1238,7 +1248,8 @@ mod tests {
             [3, 2, 2]
         );
         // A second time, nothing is written over.
-        assert!(super::split_at_chapters(&book, folder.to_str().unwrap()).is_err());
+        let again = super::split_at_chapters(&book, folder.to_str().unwrap()).unwrap_err();
+        assert_eq!(again.code, super::EXISTS, "{again:?}");
         // A link counts as a file, even when what it names is gone, and is
         // found before anything is written.
         #[cfg(unix)]
