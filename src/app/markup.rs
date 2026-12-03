@@ -736,13 +736,23 @@ impl Viewer {
             self.notice = "Still writing to this document. Try again in a moment.".into();
             return;
         }
+        // A picture is chosen in a file dialog, and a reload while it is
+        // open can take the page away.
+        if let Pinning::Picture { page, .. } = &pinning {
+            if *page == 0 || *page > self.document.pages() {
+                self.notice = format!(
+                    "Page {page} is no longer in the document, so the picture was not placed."
+                );
+                return;
+            }
+        }
         let author = self.author();
         // A picture is at most this large: two fifths of its page each way,
         // as the reader has the page turned.
         let turn = self.layout.rotation;
         let most = match &pinning {
             Pinning::Picture { page, .. } => {
-                let size = self.document.size_of(page.saturating_sub(1));
+                let size = self.document.size_of(page - 1);
                 let (wide, high) = (size.width * 0.4, size.height * 0.4);
                 if turn % 180 == 90 {
                     (high, wide)

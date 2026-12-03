@@ -428,6 +428,14 @@ impl Viewer {
         if self.placing.is_none() || self.busy() {
             return;
         }
+        // The Sign window stays open through a reload, which can take the
+        // page away.
+        if page == 0 || page > self.document.pages() {
+            self.placing = None;
+            self.notice =
+                format!("Page {page} is no longer in the document, so nothing was signed.");
+            return;
+        }
         let Some(placing) = self.placing.take() else {
             return;
         };
