@@ -719,3 +719,33 @@ fn a_form_inside_that_cannot_be_read_refuses_the_copy() {
     assert!(refused.contains("still names a picture"), "{refused}");
     assert!(!to.exists());
 }
+
+/// An annotation pdfium cannot load does not hide those after it: a note
+/// drawn over the area, after a reference to nothing in the page's
+/// `/Annots`, is listed, and taken out of the copy.
+#[test]
+fn a_note_after_an_annotation_that_cannot_be_loaded_is_taken_out() {
+    let dir = scratch("dangling");
+    let from = dir.join("turned.pdf");
+    std::fs::copy(moonowl::fixture::turned_pdf(90), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let area = box_of(&from, 1, "Turned");
+    moonowl::markup::add_pinned(&from, 1, (area.left, area.top), "beside it", "Reader")
+        .expect("a note");
+    let mut document = lopdf::Document::load(&from).expect("lopdf reads it");
+    let page = *document.get_pages().get(&1).unwrap();
+    let annotations = (document.get_dictionary_mut(page).unwrap())
+        .get_mut(b"Annots")
+        .unwrap();
+    match annotations {
+        lopdf::Object::Array(items) => items.insert(0, lopdf::Object::Reference((9999, 0))),
+        other => panic!("{other:?}"),
+    }
+    document.save(&from).expect("written");
+    assert_eq!(render::open(&from).unwrap().notes_of(0).len(), 1);
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert!(render::open(to).unwrap().notes_of(0).is_empty());
+    assert!(!holds(&every_byte(to), "beside"));
+}

@@ -197,7 +197,7 @@ fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<Stri
         let Ok(page) = document.pages().get(index) else {
             continue;
         };
-        for annotation in page.annotations().iter() {
+        for (_, annotation) in crate::pdfium::annotations_of(&page) {
             match annotation {
                 PdfPageAnnotation::Widget(_) | PdfPageAnnotation::XfaWidget(_) => fields = true,
                 // A popup shows the words of the annotation it belongs to.
@@ -248,7 +248,7 @@ fn black_out(
     // Annotations where they are drawn: a sticky note keeps its icon
     // upright on a turned page, so its rectangle in the file is not where
     // it is seen.
-    let seen_in: std::collections::HashSet<i32> = (page_ref.annotations().iter().enumerate())
+    let seen_in: std::collections::HashSet<i32> = crate::pdfium::annotations_of(&page_ref)
         .filter(|(_, annotation)| {
             (space.drawn(annotation)).is_some_and(|at| areas.iter().any(|area| overlap(&at, area)))
         })
@@ -648,8 +648,8 @@ fn check(bytes: &[u8], areas: &[(usize, Rect)]) -> Result<(), String> {
             return Err(failed().into());
         }
         let space = crate::markup::Space::of(&page);
-        let over = (page.annotations().iter())
-            .any(|annotation| (space.drawn(&annotation)).is_some_and(|at| overlap(&at, area)));
+        let over = crate::pdfium::annotations_of(&page)
+            .any(|(_, annotation)| (space.drawn(&annotation)).is_some_and(|at| overlap(&at, area)));
         if over {
             return Err(failed().into());
         }

@@ -331,7 +331,7 @@ impl Document {
             };
             let space = crate::markup::Space::of(&page);
             self.learn(number, space);
-            for (index, annotation) in page.annotations().iter().enumerate() {
+            for (index, annotation) in annotations_of(&page) {
                 if annotation.annotation_type() == PdfPageAnnotationType::FileAttachment {
                     let name = with_attached(&page, index, |bindings, file| {
                         Some(attached_name(bindings, file))
@@ -831,7 +831,7 @@ impl PageSource for Document {
         let space = crate::markup::Space::of(&page);
         self.learn(index, space);
         let mut notes = Vec::new();
-        for (at, annotation) in page.annotations().iter().enumerate() {
+        for (at, annotation) in annotations_of(&page) {
             // A mark's comment, and every note but a text box, which says
             // its words on the page already.
             let note = crate::markup::is_note(&annotation)
@@ -893,7 +893,7 @@ impl PageSource for Document {
         };
         let space = crate::markup::Space::of(&page);
         let mut fields = Vec::new();
-        for (at, annotation) in page.annotations().iter().enumerate() {
+        for (at, annotation) in annotations_of(&page) {
             // A widget that is not shown takes no clicks.
             if annotation.is_hidden() || annotation.is_printable_but_not_viewable() {
                 continue;
@@ -1071,7 +1071,7 @@ impl PageSource for Document {
             };
             let space = crate::markup::Space::of(&page);
             self.learn(number, space);
-            for (index, annotation) in page.annotations().iter().enumerate() {
+            for (index, annotation) in annotations_of(&page) {
                 // Ink is a hand and a stamp is a line of type — the two things
                 // this reader writes, listed together because they come off the
                 // page the same way and a reader taking one off does not think
@@ -1449,6 +1449,17 @@ impl PageSource for Document {
 }
 
 const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
+
+/// Every annotation of `page` that pdfium can load, with its place in the
+/// page's `/Annots`. pdfium-render's own iterator stops at the first one
+/// it cannot load, such as a reference to nothing, and would miss every
+/// annotation after it.
+pub(crate) fn annotations_of<'b>(
+    page: &'b PdfPage,
+) -> impl Iterator<Item = (usize, PdfPageAnnotation<'b>)> + 'b {
+    let annotations = page.annotations();
+    (0..annotations.len()).filter_map(move |at| Some((at, annotations.get(at).ok()?)))
+}
 
 /// The first page (zero-based) of `document` whose `/Type` in the file is
 /// something other than `/Page`. pdfium counts such a page but will not
