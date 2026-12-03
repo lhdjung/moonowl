@@ -599,9 +599,12 @@ page, so the copy is saved and read again every eight pages
 (`redact::AT_ONCE`), which compresses them. The page's own words wholly outside the areas go back in as
 text that is not drawn, through `ocr::put_words`; a character with no
 size counts by where it begins. Words the crop box hides do not, and
-neither does text that was not drawn or that a picture covers, such as a
-scan's recognised text, which may be offset from the picture: the notice
-then says "Recognise text…" can find it again. Annotations in an area,
+neither does text that cannot be seen: the page is drawn with its text
+and without it, and a character whose glyph changes nothing is left out
+(`redact::seen`). That is a scan's recognised text, which may be offset
+from the picture, and text under a box drawn over it, the colour of the
+page or clipped away. The notice then says "Recognise text…" can find
+it again. Annotations in an area,
 by where they are drawn as well as by their rectangle in the file (a
 sticky note stays upright on a turned page), are taken out, and a form
 field in one refuses the copy. lopdf then

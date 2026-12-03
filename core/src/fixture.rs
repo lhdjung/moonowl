@@ -1016,9 +1016,11 @@ pub fn hidden_text_pdf() -> String {
     })
 }
 
-/// One page with a line of type drawn in the ordinary way and covered by a
-/// picture, as a scan covers the text recognised on it, and a line with
-/// nothing over it.
+/// One page with lines of type drawn in the ordinary way that cannot be
+/// seen: one covered by a picture, as a scan covers the text recognised on
+/// it, one under a black box, as a careless redaction leaves it, and one
+/// white on the white page. Two lines can be seen: one with nothing over
+/// it, and one drawn over a picture.
 pub fn covered_text_pdf() -> String {
     written("moonowl-fixture-covered-text.pdf", || {
         let mut pdf = Pdf::new();
@@ -1031,7 +1033,12 @@ pub fn covered_text_pdf() -> String {
         );
         let stream = "BT /F1 18 Tf 72 500 Td (Under the scan) Tj ET\n\
                       q 300 0 0 40 60 490 cm /Im1 Do Q\n\
-                      BT /F1 18 Tf 72 300 Td (Over nothing) Tj ET";
+                      BT /F1 18 Tf 72 300 Td (Over nothing) Tj ET\n\
+                      BT /F1 18 Tf 72 400 Td (Under a box) Tj ET\n\
+                      q 0 g 60 390 300 40 re f Q\n\
+                      BT 1 g /F1 18 Tf 72 200 Td (White on white) Tj ET\n\
+                      q 300 0 0 40 60 590 cm /Im1 Do Q\n\
+                      BT /F1 18 Tf 72 600 Td (Over the picture) Tj ET";
         let content = pdf.add(format!(
             "<< /Length {} >>\nstream\n{}\nendstream",
             stream.len(),

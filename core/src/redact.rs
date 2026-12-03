@@ -48,8 +48,8 @@ const WIDGET: i32 = 20;
 pub struct Redacted {
     /// How many pages were redacted.
     pub pages: usize,
-    /// Whether text on them that was not drawn, or that a picture covered,
-    /// such as a scan's recognised text, was left out.
+    /// Whether text on them that could not be seen, such as a scan's
+    /// recognised text, was left out.
     pub hidden: bool,
     /// What the copy still has outside its pages' content, as it was, in
     /// words: "its headings", "3 comments".
@@ -243,11 +243,7 @@ fn black_out(
     if across <= 0.0 || down <= 0.0 {
         return Err(failed(&"it has no size"));
     }
-    let words = words_outside(
-        &characters(&page_ref, &pictures(&page_ref)),
-        areas,
-        (across, down),
-    );
+    let mut text = characters(&page_ref);
 
     // Annotations where they are drawn: a sticky note keeps its icon
     // upright on a turned page, so its rectangle in the file is not where
@@ -274,7 +270,7 @@ fn black_out(
         (across * scale).round().max(1.0) as i32,
         (down * scale).round().max(1.0) as i32,
     );
-    unsafe {
+    let words = unsafe {
         // Annotations in an area go, from the last, so the places of those
         // still to look at do not move. A form field's value is kept in
         // the form as well as on the page, so one in an area is refused.
@@ -340,6 +336,11 @@ fn black_out(
             }
         }
 
+        // Which words show is asked of the page as it is drawn, so after
+        // the picture of it has been made.
+        seen(&page_ref, &mut text, (across, down));
+        let words = words_outside(&text, areas, (across, down));
+
         // Everything the page drew goes, and the picture takes its place.
         for at in (0..bindings.FPDFPage_CountObjects(handle)).rev() {
             let object = bindings.FPDFPage_GetObject(handle, at);
@@ -378,7 +379,8 @@ fn black_out(
         {
             return Err(failed(&"its content could not be written"));
         }
-    }
+        words
+    };
     Ok(words)
 }
 
@@ -387,10 +389,11 @@ struct Character {
     value: char,
     /// Its box on the page as drawn, which may have no size.
     at: Rect,
+    /// The box of its glyph's ink alone, if pdfium says.
+    ink: Option<Rect>,
     /// Where it begins on the page as drawn, if pdfium says.
     origin: Option<(f64, f64)>,
-    /// Whether it is drawn: not when it is, for example, a scan's
-    /// recognised text.
+    /// Whether it can be seen on the page. See [`seen`].
     drawn: bool,
 }
 
@@ -418,34 +421,11 @@ impl Character {
     }
 }
 
-/// Where `page` draws a picture, on the page as drawn: each picture's box,
-/// and the box of each form that draws one.
-fn pictures(page: &pdfium_render::prelude::PdfPage) -> Vec<Rect> {
-    use pdfium_render::prelude::{PdfPageObjectCommon, PdfPageObjectsCommon};
-    let space = crate::markup::Space::of(page);
-    (page.objects().iter())
-        .filter(draws_picture)
-        .filter_map(|object| Some(space.down(&object.bounds().ok()?.to_rect())))
-        .collect()
-}
-
-fn draws_picture(object: &pdfium_render::prelude::PdfPageObject) -> bool {
-    use pdfium_render::prelude::PdfPageObjectType;
-    match object.object_type() {
-        PdfPageObjectType::Image => true,
-        PdfPageObjectType::XObjectForm => (object.as_x_object_form_object())
-            .is_some_and(|form| form.iter().any(|inner| draws_picture(&inner))),
-        _ => false,
-    }
-}
-
 /// The characters of `page`'s text. The same as `pdfium::read_text`, with
-/// where each begins and whether it is drawn. Text under a picture counts
-/// as not drawn, whatever its render mode: a scan's recognised text is
-/// often drawn in the ordinary way and covered by the scan, and may be
-/// offset from it, so a word whose picture is under an area may have its
-/// text just outside it. `pictures` are where the page draws pictures.
-fn characters(page: &pdfium_render::prelude::PdfPage, pictures: &[Rect]) -> Vec<Character> {
+/// where each begins and its glyph's box. Only text that is not drawn by
+/// its render mode, such as a scan's recognised text, counts as not drawn
+/// here; [`seen`] decides for the rest.
+fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
     use pdfium_render::prelude::PdfPageTextRenderMode::{Invisible, InvisibleClipping};
     let space = crate::markup::Space::of(page);
     let Ok(text) = page.text() else {
@@ -461,28 +441,118 @@ fn characters(page: &pdfium_render::prelude::PdfPage, pictures: &[Rect]) -> Vec<
         .filter_map(|character| {
             let value = character.unicode_char()?;
             let at = (character.loose_bounds()).map_or(none, |rect| space.down(&rect));
+            let ink = (character.tight_bounds().ok()).map(|rect| space.down(&rect));
             let origin = (character.origin().ok())
                 .map(|(x, y)| space.point_down(x.value as f64, y.value as f64));
-            let shown = !matches!(
+            let drawn = !matches!(
                 character.render_mode(),
                 Ok(Invisible | InvisibleClipping) | Err(_)
             );
-            let mut character = Character {
+            Some(Character {
                 value,
                 at,
+                ink,
                 origin,
-                drawn: shown,
-            };
-            character.drawn &= !pictures.iter().any(|picture| character.in_area(picture));
-            Some(character)
+                drawn,
+            })
         })
         .collect()
+}
+
+/// The most pixels the page is drawn at to see which characters show.
+const SEEN_PIXELS: f64 = 2_000_000.0;
+
+/// Which of `text`, the characters of `page`, whose size as drawn is
+/// `size`, can be seen: the page drawn with its text and without it must
+/// differ inside the character's glyph. Text that a picture covers, as a
+/// scan covers the words recognised on it, does not show, and neither
+/// does text under a box drawn over it, text in the colour of what is
+/// behind it, or text a clip hides. A character whose glyph's box pdfium
+/// cannot say counts as not seen. Called under pdfium's lock. It sets
+/// every text object of the page to draw nothing, which does not matter,
+/// since the page is drawn again as a picture after it.
+fn seen(page: &pdfium_render::prelude::PdfPage, text: &mut [Character], size: (f64, f64)) {
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    let scale = (150.0_f64 / 72.0).min((SEEN_PIXELS / (size.0 * size.1)).sqrt());
+    let (wide, high) = (
+        (size.0 * scale).round().max(1.0) as i32,
+        (size.1 * scale).round().max(1.0) as i32,
+    );
+    let drawn = |bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings| unsafe {
+        let bitmap = bindings.FPDFBitmap_Create(wide, high, 0);
+        if bitmap.is_null() {
+            return None;
+        }
+        bindings.FPDFBitmap_FillRect(bitmap, 0, 0, wide, high, 0xFFFF_FFFF);
+        bindings.FPDF_RenderPageBitmap(bitmap, handle, 0, 0, wide, high, 0, 0);
+        let stride = bindings.FPDFBitmap_GetStride(bitmap) as usize;
+        let buffer = bindings.FPDFBitmap_GetBuffer(bitmap) as *const u8;
+        let pixels = std::slice::from_raw_parts(buffer, stride * high as usize).to_vec();
+        bindings.FPDFBitmap_Destroy(bitmap);
+        Some((pixels, stride))
+    };
+    let with = drawn(bindings);
+    unsafe {
+        hide_text(bindings, handle, None);
+    }
+    let without = drawn(bindings);
+    let (Some((with, stride)), Some((without, _))) = (with, without) else {
+        // Nothing can be said, so nothing is written back.
+        text.iter_mut()
+            .for_each(|character| character.drawn = false);
+        return;
+    };
+    for character in text.iter_mut().filter(|character| character.drawn) {
+        character.drawn = character.ink.is_some_and(|ink| {
+            let left = (ink.left * scale).floor().max(0.0) as usize;
+            let top = (ink.top * scale).floor().max(0.0) as usize;
+            let right = ((ink.left + ink.width) * scale).ceil().min(wide as f64) as usize;
+            let bottom = ((ink.top + ink.height) * scale).ceil().min(high as f64) as usize;
+            (top..bottom).any(|y| {
+                let row = y * stride;
+                (row + left * 4..row + right * 4).any(|at| with[at].abs_diff(without[at]) > 24)
+            })
+        });
+    }
+}
+
+/// Every text object in `form`, or on the page `page` if there is none,
+/// set to draw nothing, in the forms it draws too.
+unsafe fn hide_text(
+    bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
+    page: pdfium_render::prelude::FPDF_PAGE,
+    form: Option<pdfium_render::prelude::FPDF_PAGEOBJECT>,
+) {
+    const TEXT: i32 = 1;
+    const FORM: i32 = 5;
+    const INVISIBLE: pdfium_render::prelude::FPDF_TEXT_RENDERMODE = 3;
+    let count = match form {
+        Some(form) => bindings.FPDFFormObj_CountObjects(form),
+        None => bindings.FPDFPage_CountObjects(page),
+    };
+    for at in 0..count {
+        let object = match form {
+            Some(form) => bindings.FPDFFormObj_GetObject(form, at as _),
+            None => bindings.FPDFPage_GetObject(page, at),
+        };
+        if object.is_null() {
+            continue;
+        }
+        match bindings.FPDFPageObj_GetType(object) {
+            TEXT => {
+                bindings.FPDFTextObj_SetTextRenderMode(object, INVISIBLE);
+            }
+            FORM => hide_text(bindings, page, Some(object)),
+            _ => {}
+        }
+    }
 }
 
 /// The words of a page's text that are drawn and wholly outside `areas`
 /// on the page, each with its box as fractions of the page, `size` being
 /// the page's as drawn. Answers too whether a word was left out because it
-/// was not drawn: text that is not drawn, such as a scan's recognised
+/// was not drawn: text that cannot be seen, such as a scan's recognised
 /// text, may be offset from the picture and say what an area covers.
 fn words_outside(text: &[Character], areas: &[Rect], size: (f64, f64)) -> (Vec<Word>, bool) {
     let meets = |glyph: &Rect| areas.iter().any(|area| overlap(glyph, area));
@@ -573,7 +643,7 @@ fn check(bytes: &[u8], areas: &[(usize, Rect)]) -> Result<(), String> {
             .pages()
             .get(*page as i32 - 1)
             .map_err(|_| failed())?;
-        let mut characters = characters(&page, &[]).into_iter();
+        let mut characters = characters(&page).into_iter();
         if characters.any(|c| !crate::select::blank(c.value) && c.in_area(area)) {
             return Err(failed().into());
         }

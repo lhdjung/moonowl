@@ -448,11 +448,13 @@ fn a_turned_and_cropped_page_is_redacted_where_it_was_boxed() {
     );
 }
 
-/// **Text a picture covers is not written back**, even drawn in the
-/// ordinary way: that is how many scanners write the words they recognise,
-/// and those may be offset from the picture.
+/// **Text that cannot be seen is not written back**, even drawn in the
+/// ordinary way: text a picture covers, as many scanners write the words
+/// they recognise, which may be offset from the picture; text under a box
+/// drawn over it; and text the colour of the page. Text drawn over a
+/// picture is written back.
 #[test]
-fn text_under_a_picture_is_not_written_back() {
+fn text_that_cannot_be_seen_is_not_written_back() {
     let dir = scratch("covered");
     let from = moonowl::fixture::covered_text_pdf();
     let to = dir.join("redacted.pdf");
@@ -467,7 +469,10 @@ fn text_under_a_picture_is_not_written_back() {
         .iter()
         .collect();
     assert!(page.contains("Over nothing"), "{page:?}");
-    assert!(!page.contains("scan"), "{page:?}");
+    assert!(page.contains("Over the picture"), "{page:?}");
+    for gone in ["scan", "box", "White"] {
+        assert!(!page.contains(gone), "{gone} is not written back: {page:?}");
+    }
 }
 
 /// **The copy says what it keeps outside its pages**, any of which can

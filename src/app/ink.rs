@@ -651,8 +651,9 @@ impl Viewer {
                     };
                     let mut said = format!("Saved a copy with {pages} redacted as {name}.");
                     if hidden {
-                        said += " The recognised text of its scanned pages was left out, \
-                                  and “Recognise text…” can find it again.";
+                        said += " Text that could not be seen on its pages, such as the \
+                                  recognised text of a scan, was left out, and “Recognise \
+                                  text…” can find it again.";
                     }
                     if let Some(last) = kept.last() {
                         let listed = match &kept[..kept.len() - 1] {
