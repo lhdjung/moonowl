@@ -233,6 +233,8 @@ impl Work {
 /// new file's pages do (`arrange::slim_pages`), and the page tree hands
 /// none down. Otherwise a resource dictionary that a redacted page shares
 /// with other pages, as scans often do, would keep its picture in the file.
+/// For the same reason, every form, pattern, soft mask and Type3 font that
+/// is drawn keeps only the resources its own content uses.
 /// A page whose content cannot be read keeps a copy of all its resources,
 /// and the copy is refused if they still reach a picture or a form that a
 /// redacted page could draw in the document it was made from.
@@ -258,7 +260,6 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         let roots: Vec<Object> = (asked.pages.iter())
             .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
             .flat_map(|resources| drawable(&original, resources))
-            .map(Object::Reference)
             .collect();
         let pictures = reached_from(&original, roots.iter().collect());
         (pictures.into_iter())
@@ -280,11 +281,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         let redacted = asked.pages.contains(&at);
         let resources = match crate::arrange::slimmed(document, page) {
             Some(resources) => {
-                used.extend(
-                    drawable(document, &resources)
-                        .into_iter()
-                        .map(Object::Reference),
-                );
+                used.extend(drawable(document, &resources));
                 resources
             }
             None if redacted => {
@@ -321,7 +318,20 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         catalog.remove(b"MarkInfo");
         catalog.remove(b"Metadata");
     }
-    let used = reached_from(document, used.iter().collect());
+    // Every annotation's appearance is drawn too, and may draw a picture.
+    for &page in &pages {
+        let annotations = (document.get_dictionary(page))
+            .and_then(|page| page.get(b"Annots"))
+            .and_then(|annotations| document.dereference(annotations))
+            .and_then(|(_, annotations)| annotations.as_array());
+        for annotation in annotations.into_iter().flatten() {
+            let appearance = (document.dereference(annotation))
+                .and_then(|(_, annotation)| annotation.as_dict())
+                .and_then(|annotation| annotation.get(b"AP"));
+            used.extend(appearance.ok().cloned());
+        }
+    }
+    let used = drawn_from(document, used);
     let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
     if (kept.iter()).any(|id| !used.contains(id) && before.contains(&id.0)) {
         done.refused = Some(
@@ -332,21 +342,102 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     }
 }
 
-/// The objects in `resources` that can draw a picture: its forms and
-/// pictures, its patterns, and its graphics states, which can carry a soft
-/// mask.
-fn drawable(document: &Document, resources: &lopdf::Dictionary) -> Vec<ObjectId> {
+/// Every object `roots` reach, with the resources of a form, a pattern, a
+/// soft mask's group or a Type3 font cut down in `document` to the names
+/// its content uses, and only those reached. Otherwise a form that names
+/// the resource dictionary its pages share would keep every picture in it.
+/// One whose names cannot be said for certain keeps its resources, but
+/// reaches none of them.
+fn drawn_from(document: &mut Document, roots: Vec<Object>) -> std::collections::HashSet<ObjectId> {
+    let mut reached = std::collections::HashSet::new();
+    let mut slimmed = Vec::new();
+    let mut waiting = roots;
+    while let Some(object) = waiting.pop() {
+        match object {
+            Object::Reference(id) => {
+                if !reached.insert(id) {
+                    continue;
+                }
+                let Some(object) = document.objects.get(&id) else {
+                    continue;
+                };
+                let (dictionary, contents) = match object {
+                    Object::Stream(stream) => (&stream.dict, vec![stream]),
+                    Object::Dictionary(font) if is_type3(font) => (font, glyphs(document, font)),
+                    other => {
+                        waiting.push(other.clone());
+                        continue;
+                    }
+                };
+                let own = (dictionary.get(b"Resources"))
+                    .and_then(|own| document.dereference(own))
+                    .and_then(|(_, own)| own.as_dict());
+                waiting.extend(
+                    (dictionary.iter())
+                        .filter(|(key, _)| key.as_slice() != b"Resources")
+                        .map(|(_, value)| value.clone()),
+                );
+                let Ok(own) = own else {
+                    continue;
+                };
+                if let Some(named) = crate::arrange::named_by(document, own, &contents) {
+                    waiting.push(Object::Dictionary(named.clone()));
+                    slimmed.push((id, named));
+                }
+            }
+            Object::Array(items) => waiting.extend(items),
+            // Only a stream or a Type3 font that has a number of its own is
+            // cut down. Any other resources reached here, such as a Type3
+            // font's written into the dictionary that names it, or a
+            // page's, are not counted as drawn.
+            Object::Dictionary(dictionary) => waiting.extend(
+                (dictionary.into_iter())
+                    .filter(|(key, _)| key.as_slice() != b"Resources")
+                    .map(|(_, value)| value),
+            ),
+            _ => {}
+        }
+    }
+    for (id, named) in slimmed {
+        if let Some(object) = document.objects.get_mut(&id) {
+            let dictionary = match object {
+                Object::Stream(stream) => &mut stream.dict,
+                Object::Dictionary(dictionary) => dictionary,
+                _ => continue,
+            };
+            dictionary.set("Resources", Object::Dictionary(named));
+        }
+    }
+    reached
+}
+
+fn is_type3(font: &lopdf::Dictionary) -> bool {
+    (font.get(b"Subtype").and_then(Object::as_name)).is_ok_and(|s| s == b"Type3")
+}
+
+/// The glyphs of a Type3 font, which draw with its resources.
+fn glyphs<'a>(document: &'a Document, font: &'a lopdf::Dictionary) -> Vec<&'a lopdf::Stream> {
+    let procedures = (font.get(b"CharProcs"))
+        .and_then(|procedures| document.dereference(procedures))
+        .and_then(|(_, procedures)| procedures.as_dict());
+    (procedures
+        .into_iter()
+        .flat_map(|procedures| procedures.iter()))
+    .filter_map(|(_, glyph)| document.dereference(glyph).ok()?.1.as_stream().ok())
+    .collect()
+}
+
+/// The entries of `resources` that can draw a picture: its forms and
+/// pictures, its patterns, its graphics states, which can carry a soft
+/// mask, and its fonts, since a Type3 font's glyphs can draw one.
+fn drawable(document: &Document, resources: &lopdf::Dictionary) -> Vec<Object> {
     let mut found = Vec::new();
-    for category in [&b"XObject"[..], b"Pattern", b"ExtGState"] {
+    for category in [&b"XObject"[..], b"Pattern", b"ExtGState", b"Font"] {
         let entries = (resources.get(category))
             .and_then(|entries| document.dereference(entries))
             .and_then(|(_, entries)| entries.as_dict());
         if let Ok(entries) = entries {
-            found.extend(
-                entries
-                    .iter()
-                    .filter_map(|(_, value)| value.as_reference().ok()),
-            );
+            found.extend(entries.iter().map(|(_, value)| value.clone()));
         }
     }
     found

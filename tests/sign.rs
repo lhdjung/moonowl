@@ -539,7 +539,10 @@ mod through_the_reader {
         );
         assert_eq!(
             reader.text_all(".sign-seal .sign-where"),
-            vec![format!("signed {} · I agree to the terms", super::signed_day())],
+            vec![format!(
+                "signed {} · I agree to the terms",
+                super::signed_day()
+            )],
         );
     }
 

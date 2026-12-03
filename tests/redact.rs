@@ -622,3 +622,95 @@ fn many_pages_are_redacted_in_rounds() {
         "{tenth:?}"
     );
 }
+
+/// `shared_pdf` with a form whose resources are the dictionary the pages
+/// share, drawn by the third page. The form draws `drawn`, and is named
+/// `Fm1` in the shared dictionary, with `more` beside it.
+fn shared_form(dir: &std::path::Path, drawn: &[u8], more: Vec<(&str, lopdf::Stream)>) -> String {
+    use lopdf::dictionary;
+    shared_changed(dir, |document| {
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let shared = (document.get_dictionary(pages[0]).unwrap())
+            .get(b"Resources")
+            .and_then(|r| r.as_reference())
+            .unwrap();
+        let form = document.add_object(lopdf::Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "Resources" => shared,
+            },
+            drawn.to_vec(),
+        ));
+        let more: Vec<_> = (more.into_iter())
+            .map(|(name, stream)| (name, document.add_object(stream)))
+            .collect();
+        let pictures = (document.get_dictionary_mut(shared).unwrap())
+            .get_mut(b"XObject")
+            .unwrap()
+            .as_dict_mut()
+            .unwrap();
+        pictures.set("Fm1", form);
+        for (name, id) in more {
+            pictures.set(name, id);
+        }
+        let content = document.add_object(lopdf::Stream::new(dictionary! {}, b"/Fm1 Do".to_vec()));
+        (document.get_dictionary_mut(pages[2]).unwrap()).set("Contents", content);
+    })
+}
+
+/// A form another page draws, whose resources are the dictionary the pages
+/// share, keeps no picture of a redacted page.
+#[test]
+fn a_form_with_the_shared_dictionary_keeps_no_redacted_picture() {
+    let dir = scratch("form-shared");
+    let from = shared_form(&dir, b"BT /F1 12 Tf 72 500 Td (Form) Tj ET", Vec::new());
+    let picture = shared_picture();
+    assert!(keeps(&from, &picture));
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
+    assert!(!keeps(to, &picture), "the picture is gone");
+    let copy = render::open(to).expect("opens");
+    let third: String = copy.text_of(2).chars.iter().collect();
+    assert!(third.contains("Form"), "{third:?}");
+}
+
+/// A form inside that form, with the shared dictionary for its resources
+/// and content that cannot be read, refuses the copy, since the picture
+/// can still be reached.
+#[test]
+fn a_form_inside_that_cannot_be_read_refuses_the_copy() {
+    use lopdf::dictionary;
+    let dir = scratch("form-unread");
+    let from = shared_changed(&dir, |_| {});
+    let shared = {
+        let document = lopdf::Document::load(&from).unwrap();
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        (document.get_dictionary(pages[0]).unwrap())
+            .get(b"Resources")
+            .and_then(|r| r.as_reference())
+            .unwrap()
+    };
+    // Its content does not read to its end, so the names it uses from the
+    // shared dictionary cannot be known.
+    let unread = lopdf::Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form",
+            "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => shared,
+        },
+        b"q ) /Im1 Do Q".to_vec(),
+    );
+    let from = shared_form(&dir, b"/Fm2 Do", vec![("Fm2", unread)]);
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(refused.contains("still names a picture"), "{refused}");
+    assert!(!to.exists());
+}

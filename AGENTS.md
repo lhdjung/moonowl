@@ -607,7 +607,9 @@ sticky note stays upright on a turned page), are taken out, and a form
 field in one refuses the copy. lopdf then
 gives every page of the copy only the resources its content uses, and
 the page tree none to hand down, since a dictionary shared with a
-redacted page would keep its picture. It takes out the redacted pages'
+redacted page would keep its picture. Every form, pattern, soft mask and
+Type3 font drawn is cut down the same way, since one can name the shared
+dictionary as its own. It takes out the redacted pages'
 thumbnails, metadata, associated files and actions, and the document's
 structure tree and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
 copy lopdf cannot do that for is not saved. A page whose content lopdf

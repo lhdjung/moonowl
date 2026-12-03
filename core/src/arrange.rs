@@ -1625,6 +1625,53 @@ pub(crate) fn slimmed(
         }
     }
     let used = names_in(document.get_page_content(page))?;
+    let slim = keep_named(document, resources, &used)?;
+    // pdfium also draws an annotation's appearance that has no resources of
+    // its own with the page's.
+    let annotations = document.get_dictionary(page).ok()?.get(b"Annots");
+    if let Ok(annotations) = annotations {
+        for annotation in document.dereference(annotations).ok()?.1.as_array().ok()? {
+            let appearances = (document.dereference(annotation))
+                .and_then(|(_, annotation)| annotation.as_dict())
+                .and_then(|annotation| annotation.get(b"AP"));
+            let Ok(appearances) = appearances else {
+                continue;
+            };
+            for (_, appearance) in document
+                .dereference(appearances)
+                .ok()?
+                .1
+                .as_dict()
+                .ok()?
+                .iter()
+            {
+                // One appearance, or one for each state of the annotation.
+                let streams: Vec<&Object> = match document.dereference(appearance).ok()?.1 {
+                    Object::Dictionary(states) => states.iter().map(|(_, stream)| stream).collect(),
+                    stream => vec![stream],
+                };
+                for stream in streams {
+                    let stream = document.dereference(stream).ok()?.1.as_stream().ok()?;
+                    if takes_from_page(document, stream.dict.get(b"Resources").ok(), stream)? {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    Some(slim)
+}
+
+/// The resources `resources` with only the names in `used`. `None` when
+/// what is kept would draw something that looks a name up outside its own
+/// resources: a form, a soft mask's group or a Type3 font's glyph with no
+/// resources of its own, which takes the names of whatever draws it.
+fn keep_named(
+    document: &lopdf::Document,
+    resources: &lopdf::Dictionary,
+    used: &Named,
+) -> Option<lopdf::Dictionary> {
+    use lopdf::Object;
     let mut slim = lopdf::Dictionary::new();
     for (key, value) in resources.iter() {
         if !NAMED.contains(&key.as_slice()) {
@@ -1649,8 +1696,8 @@ pub(crate) fn slimmed(
             slim.set(key.clone(), Object::Dictionary(kept));
         }
     }
-    // A form drawn on the page that has no resources of its own takes the
-    // page's, so the page's must stay whole.
+    // A form drawn here that has no resources of its own takes these, so
+    // they must stay whole.
     if let Ok(forms) = slim.get(b"XObject").and_then(Object::as_dict) {
         for (_, form) in forms.iter() {
             let form = document.dereference(form).ok()?.1.as_stream().ok()?;
@@ -1714,40 +1761,33 @@ pub(crate) fn slimmed(
             }
         }
     }
-    // pdfium also draws an annotation's appearance that has no resources of
-    // its own with the page's.
-    let annotations = document.get_dictionary(page).ok()?.get(b"Annots");
-    if let Ok(annotations) = annotations {
-        for annotation in document.dereference(annotations).ok()?.1.as_array().ok()? {
-            let appearances = (document.dereference(annotation))
-                .and_then(|(_, annotation)| annotation.as_dict())
-                .and_then(|annotation| annotation.get(b"AP"));
-            let Ok(appearances) = appearances else {
-                continue;
-            };
-            for (_, appearance) in document
-                .dereference(appearances)
-                .ok()?
-                .1
-                .as_dict()
-                .ok()?
-                .iter()
-            {
-                // One appearance, or one for each state of the annotation.
-                let streams: Vec<&Object> = match document.dereference(appearance).ok()?.1 {
-                    Object::Dictionary(states) => states.iter().map(|(_, stream)| stream).collect(),
-                    stream => vec![stream],
-                };
-                for stream in streams {
-                    let stream = document.dereference(stream).ok()?.1.as_stream().ok()?;
-                    if takes_from_page(document, stream.dict.get(b"Resources").ok(), stream)? {
-                        return None;
-                    }
-                }
+    Some(slim)
+}
+
+/// The resources of a form, a pattern, a soft mask's group or a Type3
+/// font, `own`, with only the names its content streams use. `None` when
+/// that cannot be said for certain.
+pub(crate) fn named_by(
+    document: &lopdf::Document,
+    own: &lopdf::Dictionary,
+    contents: &[&lopdf::Stream],
+) -> Option<lopdf::Dictionary> {
+    let mut used = Named::new();
+    for stream in contents {
+        let content = match stream.dict.has(b"Filter") {
+            true => stream.decompressed_content().ok()?,
+            false => stream.content.clone(),
+        };
+        for (category, names) in names_in(content)? {
+            // A category the stream's own resources do not have is looked
+            // up in whatever draws it.
+            if !own.has(category) {
+                return None;
             }
+            used.entry(category).or_default().extend(names);
         }
     }
-    Some(slim)
+    keep_named(document, own, &used)
 }
 
 /// The resource dictionary `page` draws with: its own, or the nearest one
