@@ -12,6 +12,7 @@
 //! SPEAK's block of text, escaped by [`block`], and never in a command.
 
 use crate::emit::{Event, News, Post};
+use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
@@ -77,11 +78,13 @@ impl Speaker {
                 address: self.address.clone(),
                 post: self.post.clone(),
                 jobs: jobs.clone(),
+                waiting,
+                held: VecDeque::new(),
                 line: None,
                 lines: 0,
                 reading: None,
             };
-            std::thread::spawn(move || worker.run(waiting));
+            std::thread::spawn(move || worker.run());
             jobs
         });
         let _ = worker.send(Job::Say(words, token));
@@ -166,6 +169,10 @@ struct Worker {
     post: Post,
     /// Where the threads reading each connection send its events.
     jobs: Sender<Job>,
+    /// Where the jobs arrive.
+    waiting: Receiver<Job>,
+    /// Jobs taken off `waiting` to look at, and not yet done.
+    held: VecDeque<Job>,
     line: Option<Line>,
     /// How many connections have been made.
     lines: u64,
@@ -174,8 +181,8 @@ struct Worker {
 }
 
 impl Worker {
-    fn run(mut self, jobs: Receiver<Job>) {
-        for job in jobs {
+    fn run(mut self) {
+        while let Some(job) = (self.held.pop_front()).or_else(|| self.waiting.recv().ok()) {
             match job {
                 Job::Say(words, token) => self.say(words, token),
                 Job::Heard(number, code, id) => {
@@ -228,6 +235,13 @@ impl Worker {
                            started or reached.";
                 return self.tell(token, Err(why.into()));
             }
+        }
+        // Connecting can take seconds where speech-dispatcher had to be
+        // started. A stop, a newer sentence or the speaker closing asked
+        // for meanwhile means this sentence is not to be read at all.
+        self.held.extend(self.waiting.try_iter());
+        if (self.held.iter()).any(|job| matches!(job, Job::Say(..) | Job::Close(_))) {
+            return;
         }
         let id = self
             .ask("SPEAK\r\n")
@@ -415,11 +429,14 @@ mod tests {
                 };
                 stream.set_nonblocking(false).unwrap();
                 stream.set_read_timeout(Some(REPLY_WITHIN)).unwrap();
-                let _ = std::fs::remove_file(&served);
+                // The socket stays while the fake talks, as speech-dispatcher's
+                // does, since the speaker refuses a sentence where nothing is
+                // there to listen.
                 talk(Fake {
                     input: BufReader::new(stream.try_clone().unwrap()),
                     output: stream,
                 });
+                let _ = std::fs::remove_file(&served);
             });
             (path, thread)
         }
@@ -543,9 +560,11 @@ mod tests {
 
     #[test]
     fn speech_dispatcher_is_stopped_for_our_messages_only() {
-        let (path, fake) = Fake::serve(|mut fake| {
+        let (reading, read) = channel();
+        let (path, fake) = Fake::serve(move |mut fake| {
             fake.greeted();
             fake.spoken("4");
+            reading.send(()).unwrap();
             fake.expect("CANCEL self", "210 OK CANCELED\r\n");
             fake.send("703-4\r\n703-3\r\n703 CANCELED\r\n");
             fake.spoken("5");
@@ -555,10 +574,45 @@ mod tests {
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
         speaker.say(Some("Read.".into()), 1).unwrap();
+        read.recv_timeout(REPLY_WITHIN).unwrap();
         speaker.say(None, 0).unwrap();
         speaker.say(Some("Again.".into()), 2).unwrap();
         // The message stopped is not news: the first is the next one's end.
         assert!(matches!(answer(&post), Event::Spoken(2, Ok(()))));
+        drop(speaker);
+        fake.join().unwrap();
+        assert!(post.take().is_none());
+    }
+
+    /// A stop asked for while the speaker is still connecting means the
+    /// sentence is never sent, so that nothing is read after the stop.
+    #[test]
+    fn a_stop_while_connecting_reads_nothing() {
+        let (greeting, greeted) = channel();
+        let (going, go) = channel::<()>();
+        let (path, fake) = Fake::serve(move |mut fake| {
+            let name = fake.line();
+            assert!(name.starts_with("SET self CLIENT_NAME "), "{name}");
+            greeting.send(()).unwrap();
+            go.recv_timeout(REPLY_WITHIN).unwrap();
+            fake.send("208 OK CLIENT NAME SET\r\n");
+            fake.expect(
+                "SET self NOTIFICATION end on",
+                "219 OK NOTIFICATION SET\r\n",
+            );
+            fake.expect(
+                "SET self NOTIFICATION cancel on",
+                "219 OK NOTIFICATION SET\r\n",
+            );
+            // Not SPEAK.
+            fake.closed();
+        });
+        let post = Post::new();
+        let speaker = Speaker::at(path, post.clone());
+        speaker.say(Some("Unread.".into()), 1).unwrap();
+        greeted.recv_timeout(REPLY_WITHIN).unwrap();
+        speaker.say(None, 0).unwrap();
+        going.send(()).unwrap();
         drop(speaker);
         fake.join().unwrap();
         assert!(post.take().is_none());
