@@ -528,17 +528,18 @@ fn render_thread(index: usize, middle: Arc<AtomicUsize>, detail: bool, job: Job)
 /// Drops a page's pixels on a thread of their own. Giving 50MB of drawn
 /// pixels back to the system takes about 2ms on an M3 Mac, and up to 6ms,
 /// which is a third of a frame on the thread that paints.
-fn let_go(rendered: Rendered) {
-    static BIN: OnceLock<std::sync::mpsc::Sender<Rendered>> = OnceLock::new();
+fn let_go(pixels: impl Send + 'static) {
+    type Dropped = Box<dyn Send>;
+    static BIN: OnceLock<std::sync::mpsc::Sender<Dropped>> = OnceLock::new();
     let bin = BIN.get_or_init(|| {
-        let (sender, dropped) = channel::<Rendered>();
+        let (sender, dropped) = channel::<Dropped>();
         std::thread::Builder::new()
             .name("let go".into())
             .spawn(move || dropped.into_iter().for_each(drop))
             .expect("a thread to let pixels go on");
         sender
     });
-    let _ = bin.send(rendered);
+    let _ = bin.send(Box::new(pixels));
 }
 
 /// A page drawn for a renderer with no GPU behind it.
@@ -760,6 +761,7 @@ impl PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         self.fresh = false;
         self.drawn_from = None;
@@ -1122,6 +1124,7 @@ impl PageWidget {
                 &stats::RESIDENT,
                 (old.width as u64) * (old.height as u64) * 4,
             );
+            let_go(old);
         }
         stats::add(&stats::DRAWN, 1);
         stats::add(&stats::RESIDENT, (width as u64) * (height as u64) * 4);
@@ -1184,6 +1187,9 @@ impl PageWidget {
         // already in hand — no copy at all rather than a second identical page.
         // See [`Software::plain`].
         let data = if regions.is_empty() {
+            if let Some(painted) = painted {
+                let_go(painted);
+            }
             Blob::new(page.plain.clone())
         } else {
             // Not a `Vec`: see `Pixels`.
@@ -1439,6 +1445,7 @@ impl Widget for PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         if let Some(device) = self.device.take() {
             Recolorer::forget(&device);
@@ -1633,6 +1640,7 @@ impl Drop for PageWidget {
                 &stats::RESIDENT,
                 (page.width as u64) * (page.height as u64) * 4,
             );
+            let_go(page);
         }
         if !self.detail {
             stats::sub(&stats::MOUNTED, 1);
