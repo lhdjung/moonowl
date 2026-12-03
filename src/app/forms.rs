@@ -230,9 +230,20 @@ impl Viewer {
             }
             return true;
         }
-        self.drawing = None;
-        // A picture is placed only when the reader says so.
+        // A picture is placed only when the reader says so, and its card
+        // is a comment's, which would otherwise be saved below.
         self.drop_picture();
+        // Areas boxed go only once the window is sure to go: while words are
+        // still being written it stays, and the areas stay with it.
+        let stays = self.keeps_words_written();
+        if !stays {
+            self.drawing = None;
+        }
+        stays
+    }
+
+    /// The half of [`Viewer::keeps_typed_words`] for comments and form fields.
+    fn keeps_words_written(&mut self) -> bool {
         if self.commenting.is_some() && self.commenting != self.refused_comment {
             let idle = self.writing.is_none();
             // `false` when another write is under way; `busy` has said so.
