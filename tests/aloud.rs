@@ -137,10 +137,10 @@ fn the_voice_says_whether_its_command_read_the_words() {
     let post = Post::new();
     let voice = moonowl::app::Voice::speaking(post.clone(), |_| exits("0"));
     voice.say(Some("Read.".into()), 7).expect("starts");
-    assert!(matches!(answer(&post), Event::Spoken(7, true)));
+    assert!(matches!(answer(&post), Event::Spoken(7, Ok(()))));
     let voice = moonowl::app::Voice::speaking(post.clone(), |_| exits("1"));
     voice.say(Some("Not read.".into()), 8).expect("starts");
-    assert!(matches!(answer(&post), Event::Spoken(8, false)));
+    assert!(matches!(answer(&post), Event::Spoken(8, Err(_))));
 }
 
 #[test]

@@ -44,25 +44,30 @@ impl Viewer {
 
     /// The voice has read the sentence with this token: on to the next.
     /// If it failed to read it, it stops, since it would fail on every
-    /// sentence after it as quickly.
-    pub fn spoken(&mut self, token: u64, read: bool) {
+    /// sentence after it as quickly, and says why.
+    pub fn spoken(&mut self, token: u64, read: Result<(), String>) {
         let Some(aloud) = self.aloud.filter(|aloud| aloud.token == token) else {
             return;
         };
-        if read {
-            self.speak_from(aloud.page, aloud.to);
-        } else {
-            self.stop_reading_aloud();
-            // speech-dispatcher says the same when another program, such as
-            // a screen reader, interrupts the sentence.
-            let or = match cfg!(any(target_os = "macos", target_os = "windows")) {
-                true => "",
-                false => ", or another program interrupted it",
-            };
-            self.notice = format!(
-                "Reading aloud stopped, because {} could not read the sentence{or}.",
-                crate::speech::VOICE
-            );
+        match read {
+            Ok(()) => self.speak_from(aloud.page, aloud.to),
+            Err(why) if !why.is_empty() => {
+                self.stop_reading_aloud();
+                self.notice = why;
+            }
+            Err(_) => {
+                self.stop_reading_aloud();
+                // speech-dispatcher says the same when another program, such as
+                // a screen reader, interrupts the sentence.
+                let or = match cfg!(any(target_os = "macos", target_os = "windows")) {
+                    true => "",
+                    false => ", or another program interrupted it",
+                };
+                self.notice = format!(
+                    "Reading aloud stopped, because {} could not read the sentence{or}.",
+                    crate::speech::VOICE
+                );
+            }
         }
     }
 

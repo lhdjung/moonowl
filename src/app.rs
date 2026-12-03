@@ -1405,7 +1405,10 @@ impl Voice {
                         Ok(None) => continue,
                         ended => {
                             held.take();
-                            let read = matches!(ended, Ok(Some(status)) if status.success());
+                            let read = match ended {
+                                Ok(Some(status)) if status.success() => Ok(()),
+                                _ => Err(String::new()),
+                            };
                             post.send(crate::emit::News {
                                 event: crate::emit::Event::Spoken(token, read),
                                 target: None,

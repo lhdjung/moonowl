@@ -559,8 +559,8 @@ are read on the window's thread. The sentence
 being read is painted as the selection is (`Viewer::aloud`, read by
 `selected_areas`) and kept in sight. The voice is a door (`Voice`), which
 the harness replaces with a list of what it was asked to read. Escape, the
-menu item, a new document or a reload that moved pages stops it, and so
-does the window going.
+menu item, a new document, a new draft on disk or a page edit stops it,
+and so does the window going.
 
 On Linux each window's voice is a connection of its own to
 speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
@@ -568,10 +568,10 @@ speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
 a Unix socket, else `speech-dispatcher/speechd.sock` in
 `$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
 nothing listens there, it starts `speech-dispatcher --spawn` and connects
-again: once until a connection is made, and once more after a
-speech-dispatcher that was there has gone. If that fails too, the
-sentence fails, as `spd-say` would have, since it needs the same daemon;
-where speech-dispatcher is not installed, reading is refused at once. A
+again, at most once for each sentence asked for, since only a sentence
+connects. If that fails too, the reading stops and says that
+speech-dispatcher could not be started or reached; where it is not
+installed, reading is refused at once. A
 stop is `CANCEL self`, so a screen reader's speech is never cancelled,
 and the window going cancels and closes the connection, waiting up to a
 second for the cancel so that quitting does not leave it reading. The

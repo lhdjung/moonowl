@@ -79,7 +79,6 @@ impl Speaker {
                 jobs: jobs.clone(),
                 line: None,
                 lines: 0,
-                spawned: false,
                 reading: None,
             };
             std::thread::spawn(move || worker.run(waiting));
@@ -170,8 +169,6 @@ struct Worker {
     line: Option<Line>,
     /// How many connections have been made.
     lines: u64,
-    /// Whether speech-dispatcher has been started once already.
-    spawned: bool,
     /// The id of the message being read, and the token it was read for.
     reading: Option<(String, u64)>,
 }
@@ -224,24 +221,32 @@ impl Worker {
         let Some(words) = words else {
             return;
         };
+        if self.line.is_none() {
+            self.line = self.connect();
+            if self.line.is_none() {
+                let why = "Reading aloud stopped, because speech-dispatcher could not be \
+                           started or reached.";
+                return self.tell(token, Err(why.into()));
+            }
+        }
         let id = self
             .ask("SPEAK\r\n")
             .and_then(|_| self.ask(&block(&words)))
             .and_then(|lines| lines.into_iter().next());
         match id {
             Some(id) => self.reading = Some((id, token)),
-            None => self.tell(token, false),
+            None => self.tell(token, Err(String::new())),
         }
     }
 
     /// The message being read has ended, read or not.
     fn finished(&mut self, read: bool) {
         if let Some((_, token)) = self.reading.take() {
-            self.tell(token, read);
+            self.tell(token, if read { Ok(()) } else { Err(String::new()) });
         }
     }
 
-    fn tell(&self, token: u64, read: bool) {
+    fn tell(&self, token: u64, read: Result<(), String>) {
         self.post.send(News {
             event: Event::Spoken(token, read),
             target: None,
@@ -274,15 +279,12 @@ impl Worker {
     }
 
     /// Connects, and starts speech-dispatcher if nothing listens yet, as
-    /// speech-dispatcher's own library does: once until a connection is made,
-    /// and once again after a speech-dispatcher that was there has gone. Then
-    /// it names the connection and asks to hear when a message ends or is
-    /// cancelled.
+    /// speech-dispatcher's own library does. Only a sentence to read
+    /// connects, so it is started at most once each time the reader asks to
+    /// read. Then it names the connection and asks to hear when a message
+    /// ends or is cancelled.
     fn connect(&mut self) -> Option<Line> {
         let stream = UnixStream::connect(&self.address).ok().or_else(|| {
-            if std::mem::replace(&mut self.spawned, true) {
-                return None;
-            }
             if !self.spawn() {
                 return None;
             }
@@ -291,7 +293,6 @@ impl Worker {
                 UnixStream::connect(&self.address).ok()
             })
         })?;
-        self.spawned = false;
         stream.set_write_timeout(Some(REPLY_WITHIN)).ok()?;
         self.lines += 1;
         let number = self.lines;
@@ -324,8 +325,6 @@ impl Worker {
         Some(line)
     }
 
-    /// Starts speech-dispatcher listening at the address, and waits until
-    /// it has gone into the background.
     /// Starts speech-dispatcher, and answers whether it started, so that
     /// a connection is not waited for when it did not.
     fn spawn(&self) -> bool {
@@ -491,6 +490,30 @@ mod tests {
         }
     }
 
+    /// Where speech-dispatcher can be neither reached nor started, each
+    /// sentence asked for says so, and each tries again.
+    #[test]
+    fn speech_dispatcher_out_of_reach_is_said_every_time() {
+        let address =
+            std::env::temp_dir().join(format!("moonowl-unreached-{}", std::process::id()));
+        // A folder, so that the address exists and nothing can listen there.
+        std::fs::create_dir_all(&address).unwrap();
+        let post = Post::new();
+        let speaker = Speaker::at(address.clone(), post.clone());
+        for token in [3, 4] {
+            speaker.say(Some("Unheard.".into()), token).unwrap();
+            match answer(&post) {
+                Event::Spoken(said, Err(why)) => {
+                    assert_eq!(said, token);
+                    assert!(why.contains("could not be started or reached"), "{why}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        drop(speaker);
+        let _ = std::fs::remove_dir(&address);
+    }
+
     #[test]
     fn speech_dispatcher_reads_a_sentence_and_says_when_it_ends() {
         let (path, fake) = Fake::serve(|mut fake| {
@@ -511,7 +534,7 @@ mod tests {
         speaker
             .say(Some("A line.\n.hidden\n..two".into()), 7)
             .unwrap();
-        assert!(matches!(answer(&post), Event::Spoken(7, true)));
+        assert!(matches!(answer(&post), Event::Spoken(7, Ok(()))));
         drop(speaker);
         fake.join().unwrap();
         assert!(post.take().is_none());
@@ -547,7 +570,7 @@ mod tests {
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
         speaker.say(Some("Read.".into()), 5).unwrap();
-        assert!(matches!(answer(&post), Event::Spoken(5, false)));
+        assert!(matches!(answer(&post), Event::Spoken(5, Err(_))));
         drop(speaker);
         fake.join().unwrap();
     }

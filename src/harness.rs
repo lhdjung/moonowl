@@ -725,7 +725,10 @@ impl Reader {
             return;
         };
         self.post.send(crate::emit::News {
-            event: crate::emit::Event::Spoken(token, read),
+            event: crate::emit::Event::Spoken(
+                token,
+                if read { Ok(()) } else { Err(String::new()) },
+            ),
             target: None,
         });
         self.settle();

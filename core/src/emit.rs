@@ -62,9 +62,10 @@ pub enum Event {
     /// written into the file, or it was written long enough ago that its
     /// strokes go from every page. See `Viewer::ink_drawn`.
     InkDrawn(u64),
-    /// The voice has finished the sentence with this token, and whether
-    /// it read it or failed. See `Viewer::read_aloud`.
-    Spoken(u64, bool),
+    /// The voice has finished the sentence with this token: read it, or
+    /// failed, with why for the notice where the voice can say better than
+    /// the window, and nothing where it cannot. See `Viewer::read_aloud`.
+    Spoken(u64, Result<(), String>),
     /// The margins a thread measured off the document, and which asking this
     /// answers — see `Viewer::measure_crop`.
     CropMeasured(Option<crate::layout::Crop>, u64),
