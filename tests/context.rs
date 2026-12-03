@@ -179,6 +179,10 @@ fn a_recompile_under_a_comment_lets_the_find_bar_type() {
     reader.settle();
     let notice = reader.state().notice;
     assert!(notice.contains("comment was not saved"), "{notice}");
+    assert!(
+        notice.contains("“Half a thought”"),
+        "the words are given back: {notice}"
+    );
 
     reader.press_chord("mod+f");
     reader.type_text("jjj");

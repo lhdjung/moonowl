@@ -700,9 +700,11 @@ impl Viewer {
             && self.markup_at.is_none()
             && self.pinning.is_none()
         {
+            let words = self.commenting.clone().unwrap_or_default();
             self.close_comment();
             self.comment_menu = false;
             self.notice = "The document changed while a comment was being written, so the comment was not saved.".into();
+            self.say_unwritten(&words);
         }
         // The reading line, and boxes clicked while a write was under way,
         // are places in the draft that was there. The line goes back under
