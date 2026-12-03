@@ -1480,11 +1480,17 @@ fn remake_on(
                 .count();
         }
         if !unnoted && all.len() > doomed.len() {
-            return Err(
-                "This highlight has replies, which would be lost if it became \
-                 another kind of mark."
-                    .into(),
-            );
+            return Err(match style {
+                Some(_) => {
+                    "This highlight has replies, which would be lost if it became \
+                            another kind of mark."
+                }
+                None => {
+                    "This drawing has replies, which would be lost if its colour \
+                         changed."
+                }
+            }
+            .into());
         }
         let kept_colour = colour_of(&page, index);
         // What other programs name the mark by and file it under, the
@@ -1666,8 +1672,8 @@ pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
 /// What a copy without annotations leaves out.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Leaving {
-    /// The reader's marks: the four text markups and the areas this app
-    /// boxes in.
+    /// The reader's marks: the four text markups, and the areas this app
+    /// boxes in and the drawings it makes.
     pub highlights: bool,
     /// Notes: sticky notes, text boxes, and words other programs left on
     /// shapes (see [`is_note`]).
