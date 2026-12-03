@@ -432,8 +432,12 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .menu-key { flex: 0 0 auto; color: var(--note); }
 /* A word about the item rather than a chord, such as "As printed" beside a
    theme that does not recolour. Smaller and fainter than the item's name, so
-   that it reads as a remark on the name and not as a second name. */
-.menu-aside { flex: 0 0 auto; color: var(--faint); font-size: 12px; }
+   that it reads as a remark on the name and not as a second name. The two
+   share a baseline: centred, the smaller type would sit a pixel or two above
+   the line of the name. The name is the tallest thing in the row, so lining
+   it up by its baseline leaves it where centring put it. */
+.menu-aside { flex: 0 0 auto; color: var(--faint); font-size: 12px; align-self: baseline; }
+.theme-list .menu-label { align-self: baseline; }
 .menu-rule { height: 1px; margin: 5px 8px; background: var(--line); }
 /* A row of a menu that holds a control rather than a choice: the label
    carries the weight and the control sits at the end of it. */
