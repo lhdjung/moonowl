@@ -920,6 +920,9 @@ pub fn write(
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
+    // Where lopdf cannot compact it, the copy keeps Adobe's usage rights,
+    // as copies other free tools write do. Adobe Reader then turns off the
+    // features they gave, and the recognised text is worth more than them.
     let bytes = crate::objects::compact(made);
     // Compacting is given up on when the app is ending, and no copy is
     // written then.
