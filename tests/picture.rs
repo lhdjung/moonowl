@@ -457,3 +457,19 @@ fn a_small_signature_picture_is_centred_and_upright() {
         "{placed:?}: the second runs down the page"
     );
 }
+
+/// A picture too large to be made smaller here: a JPEG goes in as it is,
+/// and a PNG, which would have to be decoded whole again, is refused.
+#[test]
+fn a_picture_too_large_to_make_smaller() {
+    let dir = scratch("too-large");
+    let (jpeg, png) = (dir.join("large.jpg"), dir.join("large.png"));
+    let large = image::RgbImage::from_pixel(2400, 1200, image::Rgb([90, 90, 90]));
+    large.save(&jpeg).expect("a JPEG");
+    large.save(&png).expect("a PNG");
+    let as_pdf =
+        |path: &std::path::Path| moonowl::arrange::picture_as_pdf(path.to_str().unwrap(), 100);
+    assert!(as_pdf(&jpeg).is_ok());
+    let refused = as_pdf(&png).expect_err("refused");
+    assert!(refused.contains("too large"), "{refused}");
+}

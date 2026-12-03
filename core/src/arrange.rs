@@ -618,19 +618,22 @@ fn read_whole_as(path: &str, whole: bool) -> Result<Source, String> {
             .map_err(unread)?;
             crate::objects::picture(&bytes, u64::from(width) * u64::from(height), u32::MAX)
                 .map(Source::Pdf)
-                .map_err(|why| match why {
-                    crate::objects::Why::TooLarge => {
-                        format!("{name} is too large a picture to be made into a page here.")
-                    }
-                    crate::objects::Why::Stopped => format!(
-                        "{name} could not be made into a page: it took too long, or the picture is too large."
-                    ),
-                    crate::objects::Why::Unreadable => {
-                        format!("{name} could not be made into a page.")
-                    }
-                })
+                .map_err(|why| unmade(&name, why))
         }
         _ => Err(format!("{name} is not a whole PDF or a picture.")),
+    }
+}
+
+/// Why the picture called `name` could not be made into a page.
+fn unmade(name: &str, why: crate::objects::Why) -> String {
+    match why {
+        crate::objects::Why::TooLarge => {
+            format!("{name} is too large a picture to be made into a page here.")
+        }
+        crate::objects::Why::Stopped => format!(
+            "{name} could not be made into a page: it took too long, or the picture is too large."
+        ),
+        crate::objects::Why::Unreadable => format!("{name} could not be made into a page."),
     }
 }
 
@@ -698,20 +701,25 @@ pub fn blank_pdf(width: f64, height: f64) -> Result<Vec<u8>, String> {
 }
 
 /// [`as_pdf`] of a PNG or a JPEG, made smaller to at most `longest`
-/// pixels along its longer side. A picture already that small, or one
-/// that cannot be made smaller here, is answered as [`as_pdf`] makes it.
+/// pixels along its longer side. A picture already that small is answered
+/// as [`as_pdf`] makes it, and so is a JPEG that cannot be made smaller
+/// here, since that goes in as it is. A PNG that cannot is refused: making
+/// it into a page whole would decode it again, and fail as this did.
 pub fn picture_as_pdf(path: &str, longest: u32) -> Result<Vec<u8>, String> {
     let (width, height) = picture_pixels(path)?;
-    if width.max(height) > longest {
-        let pixels = u64::from(width) * u64::from(height);
-        let smaller = std::fs::read(path)
-            .ok()
-            .and_then(|bytes| crate::objects::picture(&bytes, pixels, longest).ok());
-        if let Some(smaller) = smaller {
-            return Ok(smaller);
-        }
+    if width.max(height) <= longest {
+        return as_pdf(path);
     }
-    as_pdf(path)
+    let name = crate::store::file_name(path);
+    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let pixels = u64::from(width) * u64::from(height);
+    match crate::objects::picture(&bytes, pixels, longest) {
+        Ok(smaller) => Ok(smaller),
+        Err(_) if image::guess_format(&bytes).ok() == Some(image::ImageFormat::Jpeg) => {
+            as_pdf(path)
+        }
+        Err(why) => Err(unmade(&name, why)),
+    }
 }
 
 /// A PNG or a JPEG as a PDF of one page, the size [`picture_page`] gives
