@@ -398,6 +398,7 @@ impl Viewer {
                     .map(|at| crate::markup::PdfDate {
                         at: at.with_timezone(&chrono::Local).fixed_offset(),
                         zoned: true,
+                        timed: true,
                     }),
                 key: MarkKey::Beside(held.id.clone()),
             }

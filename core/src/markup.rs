@@ -936,12 +936,8 @@ pub fn when(raw: &str) -> String {
 /// day, since a date shown from a year alone would show a day nobody wrote
 /// down.
 pub(crate) fn shown(raw: &str) -> Option<(NaiveDateTime, bool)> {
-    let digits = digits_of(raw);
-    if digits.len() < 8 {
-        return None;
-    }
-    let timed = digits.len() >= 12;
-    Some((shown_date(raw)?.local(), timed))
+    let date = shown_date(raw)?;
+    Some((date.local(), date.timed))
 }
 
 fn digits_of(raw: &str) -> String {
@@ -993,6 +989,8 @@ pub struct PdfDate {
     pub at: DateTime<FixedOffset>,
     /// Whether the document wrote the date's zone.
     pub zoned: bool,
+    /// Whether the document wrote a time of day, and not only a day.
+    pub timed: bool,
 }
 
 impl PdfDate {
@@ -1007,15 +1005,17 @@ impl PdfDate {
 
     /// The date in RFC 3339, to the second. A date written with no zone is
     /// given without an offset (`2024-01-01T12:00:00`), as the document
-    /// wrote it, since its zone is not known.
+    /// wrote it, since its zone is not known, and a day with no time as the
+    /// day alone (`2024-01-31`). Neither is strict RFC 3339, which has no
+    /// way to say what the document did not.
     pub fn rfc3339(&self) -> String {
+        let format = match self.timed {
+            true => "%Y-%m-%dT%H:%M:%S",
+            false => "%Y-%m-%d",
+        };
         match self.zoned {
             true => (self.at).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
-            false => self
-                .at
-                .naive_local()
-                .format("%Y-%m-%dT%H:%M:%S")
-                .to_string(),
+            false => self.at.naive_local().format(format).to_string(),
         }
     }
 }
@@ -1023,15 +1023,30 @@ impl PdfDate {
 /// A PDF date as the reader reads it. One with no zone is taken to be in
 /// the reader's own time, so it shows the day and hour it says, and so is
 /// a day with no time, whatever its zone. In an hour the reader's clock
-/// skips, it is put on UTC, which keeps its digits.
+/// skips, it is put on UTC, which keeps its digits. Less than a whole day,
+/// such as a year alone, is not read as a date.
 pub(crate) fn shown_date(raw: &str) -> Option<PdfDate> {
-    if let Some(at) = read_date(raw).filter(|_| digits_of(raw).len() >= 12) {
-        return Some(PdfDate { at, zoned: true });
+    let digits = digits_of(raw);
+    if digits.len() < 8 {
+        return None;
     }
-    let at = naive(&digits_of(raw))?;
+    // An hour is enough for a zone to say something.
+    let timed = digits.len() >= 10;
+    if let Some(at) = read_date(raw).filter(|_| timed) {
+        return Some(PdfDate {
+            at,
+            zoned: true,
+            timed,
+        });
+    }
+    let at = naive(&digits)?;
     let at = (Local.from_local_datetime(&at).earliest())
         .map_or_else(|| at.and_utc().fixed_offset(), |at| at.fixed_offset());
-    Some(PdfDate { at, zoned: false })
+    Some(PdfDate {
+        at,
+        zoned: false,
+        timed,
+    })
 }
 
 /// A date carried from one mark to its remake. One with no zone is common
@@ -2967,6 +2982,16 @@ mod dates {
         );
         let shown = shown_date("D:20240101120000").unwrap();
         assert_eq!(shown.rfc3339(), "2024-01-01T12:00:00");
+        assert_eq!(shown_date("D:2024"), None, "a year is not a day");
+        assert_eq!(shown_date("D:20240131").unwrap().rfc3339(), "2024-01-31");
+        assert_eq!(
+            shown_date("D:20240131").unwrap().rfc3339(),
+            shown_date("D:20240131Z").unwrap().rfc3339(),
+            "a day keeps its digits whatever its zone"
+        );
+        let hour = shown_date("D:2024013112+01'00'").unwrap();
+        assert!(hour.zoned, "an hour keeps its zone");
+        assert_eq!(hour.rfc3339(), "2024-01-31T12:00:00+01:00");
         assert_eq!(
             (shown.at)
                 .with_timezone(&Local)

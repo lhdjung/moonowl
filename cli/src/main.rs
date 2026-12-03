@@ -433,7 +433,7 @@ fn open(path: &str) -> Result<std::sync::Arc<dyn render::PageSource>, Failure> {
 }
 
 /// A date as a program reads it: RFC 3339, with no offset where the
-/// document gave no zone.
+/// document gave no zone, and the day alone where it gave no time.
 fn rfc3339(made: Option<markup::PdfDate>) -> Option<String> {
     made.map(|made| made.rfc3339())
 }

@@ -38,9 +38,12 @@ moonowl annotations list paper.pdf --json
   `--match-case` and `--whole-words` narrow it. Finding nothing is not a
   failure: the count is 0.
 - Dates in JSON, such as `created`, `changed` and a signature's `when`,
-  are RFC 3339, or `null` when the document gives none that can be read.
-  A date with no offset, such as `2024-01-01T12:00:00`, is as the
-  document wrote it, and its time zone is not known.
+  are RFC 3339 where the document gave a time and its zone, or `null`
+  when the document gives none that can be read. Otherwise they say only
+  what the document wrote, in the same form (ISO 8601): a time with no
+  offset, such as `2024-01-01T12:00:00`, whose zone is not known, or a
+  day alone, such as `2024-01-31`. A strict RFC 3339 parser refuses
+  those two, so read them as local times and days.
 - `annotations list --json` gives each mark's `kind`: `highlight`,
   `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
   `drawing` (a drawing's `quote` is `null`), `note` or `text box`.

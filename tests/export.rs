@@ -35,6 +35,7 @@ fn row(page: usize, quote: &str, note: &str, made: Option<&str>, key: MarkKey) -
         made: made.map(|made| moonowl::markup::PdfDate {
             at: chrono::DateTime::parse_from_rfc3339(made).unwrap(),
             zoned: true,
+            timed: true,
         }),
         key,
     }
@@ -105,6 +106,7 @@ fn highlights_are_written_as_markdown_text_or_json() {
     unzoned.0.made = Some(moonowl::markup::PdfDate {
         at: chrono::DateTime::parse_from_rfc3339("2026-10-27T12:00:00+05:00").unwrap(),
         zoned: false,
+        timed: true,
     });
     let json: serde_json::Value = serde_json::from_str(&highlights_as(
         HighlightFormat::Json,
@@ -293,6 +295,7 @@ fn the_json_export_dates_a_note_as_a_highlight() {
             Some(moonowl::markup::PdfDate {
                 at: made,
                 zoned: true,
+                timed: true,
             }),
             None,
         ],
