@@ -602,27 +602,32 @@ impl Viewer {
         {
             return;
         }
-        let Some(drawing) = self.drawing.as_ref() else {
+        let Some(areas) = self.redacting() else {
             return;
         };
-        let areas: Vec<(usize, Rect)> = (drawing.strokes.iter())
-            .filter_map(|(page, corners, ..)| match corners[..] {
-                [[x0, y0], [x1, y1]] => Some((
-                    *page,
-                    Rect {
-                        left: x0.min(x1),
-                        top: y0.min(y1),
-                        width: (x1 - x0).abs(),
-                        height: (y1 - y0).abs(),
-                    },
-                )),
-                _ => None,
-            })
-            .collect();
         let suggested = crate::arrange::beside(self.document.path(), "redacted");
         let read = self.document.stamp();
         self.choose
             .ask(Choosing::SaveRedacted(areas, read), Some(suggested));
+    }
+
+    /// The areas boxed to black out, by page, while the drawing is for
+    /// redaction.
+    fn redacting(&self) -> Option<Vec<(usize, Rect)>> {
+        let drawing = self.drawing.as_ref().filter(|drawing| drawing.redact)?;
+        let areas = (drawing.strokes.iter()).filter_map(|(page, corners, ..)| match corners[..] {
+            [[x0, y0], [x1, y1]] => Some((
+                *page,
+                Rect {
+                    left: x0.min(x1),
+                    top: y0.min(y1),
+                    width: (x1 - x0).abs(),
+                    height: (y1 - y0).abs(),
+                },
+            )),
+            _ => None,
+        });
+        Some(areas.collect())
     }
 
     /// The redacted copy written to `to`, on a thread, from the file `read`
@@ -637,6 +642,7 @@ impl Viewer {
             return;
         }
         let from = self.document.path().to_string();
+        let sent = areas.clone();
         self.on_thread_without_document(
             {
                 let to = to.clone();
@@ -648,11 +654,9 @@ impl Viewer {
                     hidden,
                     kept,
                 }) => {
-                    if viewer
-                        .drawing
-                        .as_ref()
-                        .is_some_and(|drawing| drawing.redact)
-                    {
+                    // Only the boxes that went into the copy are put away.
+                    // Boxes drawn while it was written stay, to be saved.
+                    if viewer.redacting().is_some_and(|areas| areas == sent) {
                         viewer.drawing = None;
                     }
                     let name = crate::store::file_name(&to);

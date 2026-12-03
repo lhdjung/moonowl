@@ -193,6 +193,40 @@ fn redact_boxes_areas_and_saves_a_copy() {
     assert!(reader.harness.query(".ink").is_none());
 }
 
+/// A box drawn while the copy is being written was not in it, so it stays
+/// on the page, to be saved, while the boxes that were go.
+#[test]
+fn a_box_drawn_during_the_save_stays() {
+    let dir = scratch("late-box");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let to = dir.join("redacted.pdf").to_str().unwrap().to_string();
+    let mut reader = Reader::open_with(
+        from.to_str().unwrap(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.while_answering(|reader| {
+        reader.click(".draw-redact");
+        reader.settle();
+        reader.sweep_page(1, (0.05, 0.3), (0.6, 0.35));
+    });
+    assert!(
+        std::path::Path::new(&to).exists(),
+        "{}",
+        reader.state().notice
+    );
+    assert!(
+        reader.harness.query(".draw-bar").is_some(),
+        "the late box is still to be saved"
+    );
+}
+
 /// Areas boxed and not saved do not keep the window: closing it puts them
 /// away, as Escape does.
 #[test]
