@@ -757,7 +757,7 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
             .then(|| markup::quote_under(&document.text_of(mark.page - 1), &mark.quads));
         let made = mark
             .made
-            .map(|made| made.at.format("%-d %b %Y").to_string());
+            .map(|made| made.local().format("%-d %b %Y").to_string());
         let page = label(&labels, mark.page);
         let mut cite = vec![format!("p. {page}")];
         if mark.style != Style::Highlight {

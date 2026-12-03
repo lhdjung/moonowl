@@ -2342,11 +2342,10 @@ pub fn highlights_as(
         // The page, the date in the reader's own time zone, and a word for
         // a highlight the file does not have.
         let mut cite = vec![format!("p. {label}")];
-        cite.extend(row.made.map(|made| {
-            (made.at.with_timezone(&chrono::Local))
-                .format("%-d %b %Y")
-                .to_string()
-        }));
+        cite.extend(
+            row.made
+                .map(|made| made.local().format("%-d %b %Y").to_string()),
+        );
         if matches!(row.key, MarkKey::Beside(_)) {
             cite.push("only in Moonowl".into());
         }
