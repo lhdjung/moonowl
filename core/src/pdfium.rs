@@ -832,15 +832,11 @@ impl PageSource for Document {
         self.learn(index, space);
         let mut notes = Vec::new();
         for (at, annotation) in page.annotations().iter().enumerate() {
-            // A stamp or a text box says its words on the page already — a
-            // date or initials placed here are one — so they are not notes.
-            if matches!(
-                annotation,
-                PdfPageAnnotation::Link(_)
-                    | PdfPageAnnotation::Popup(_)
-                    | PdfPageAnnotation::Stamp(_)
-                    | PdfPageAnnotation::FreeText(_)
-            ) {
+            // A mark's comment, and every note but a text box, which says
+            // its words on the page already.
+            let note = crate::markup::is_note(&annotation)
+                && !matches!(annotation, PdfPageAnnotation::FreeText(_));
+            if !note && crate::markup::style_of(&annotation).is_none() {
                 continue;
             }
             let text = annotation.contents().unwrap_or_default().trim().to_string();

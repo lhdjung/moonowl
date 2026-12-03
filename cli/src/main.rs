@@ -49,9 +49,12 @@ Usage:
                                            and comments, as the reader's Clean
                                            copy does. Links, form fields and
                                            signatures stay.
-      --highlights                         Take out only the highlights.
-      --notes                              Take out only the sticky notes and
-                                           text boxes.
+      --highlights                         Take out only the marks: highlights,
+                                           underlines, strike-outs, areas and
+                                           drawings.
+      --notes                              Take out only the notes: sticky
+                                           notes, text boxes, and comments other
+                                           programs left on shapes.
   moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
                                            page (PAGE from 1, X and Y in points
                                            from the top left).

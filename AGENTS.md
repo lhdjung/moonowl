@@ -497,8 +497,10 @@ lands), and off every page after `INK_STAYS`.
   automatic: this app does not write to somebody's file without being asked.
   What is not found stays in the journal and is counted out loud.
 - **A clean copy** ("Clean copy" under Export, `markup::copy_without`) is
-  a copy for sharing without the reader's marks and the sticky notes and
-  text boxes in the document, with their popups and replies. Links, form fields,
+  a copy for sharing without the reader's marks and the notes in the
+  document (sticky notes, text boxes, and words another program left on a
+  shape, `markup::is_note`, which the sidebar and the CLI list by too),
+  with their popups and replies. Links, form fields,
   drawn and typed signatures and every other annotation stay. It is
   always written whole, into a new file, since an appended copy keeps the
   earlier version and what was left out with it: a signed document is

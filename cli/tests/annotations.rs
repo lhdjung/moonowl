@@ -165,6 +165,18 @@ fn every_note_another_program_left_is_listed() {
         .filter_map(|listed| listed["text"].as_str())
         .collect();
     assert!(texts.contains(&"Theirs."), "{listed}");
+    // What is listed as a note is what a copy without notes leaves out.
+    let clean = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&[
+        "annotations",
+        "remove",
+        "--notes",
+        path.to_str().unwrap(),
+        &clean,
+    ]);
+    assert!(removed.status.success(), "{removed:?}");
+    let left = String::from_utf8(run(&["annotations", "list", &clean]).stdout).unwrap();
+    assert!(!left.contains("Theirs."), "{left}");
 }
 
 /// **After `--`, every word is a name**, in every command, so that words
@@ -263,5 +275,11 @@ fn each_mark_is_listed_as_its_kind() {
     assert_eq!(kinds, [("underline", true), ("drawing", false)], "{listed}");
     let text = String::from_utf8(run(&["annotations", "list", &path]).stdout).unwrap();
     assert!(text.starts_with("p. 1 · underline · #ff0000"), "{text}");
+    // `--highlights` takes out every kind of mark, not only highlights.
+    let clean = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&["annotations", "remove", "--highlights", &path, &clean]);
+    assert!(removed.status.success(), "{removed:?}");
+    let left = String::from_utf8(run(&["annotations", "list", &clean]).stdout).unwrap();
+    assert!(left.ends_with("has no highlights or notes.\n"), "{left}");
     let _ = std::fs::remove_dir_all(&dir);
 }

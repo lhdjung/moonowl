@@ -506,6 +506,28 @@ pub(crate) fn style_of(annotation: &PdfPageAnnotation) -> Option<Style> {
     }
 }
 
+/// Whether `annotation` is a note: a sticky note, a text box, or words
+/// another program left on a shape, such as a reviewer's comment on a
+/// square. A mark's comment belongs to the mark. Links, popups, stamps,
+/// form fields and signatures are never notes, whatever words they carry.
+/// The listing and the clean copy both go by this, so that what is listed
+/// as a note is what a copy without notes leaves out.
+pub(crate) fn is_note(annotation: &PdfPageAnnotation) -> bool {
+    match annotation {
+        PdfPageAnnotation::Text(_) | PdfPageAnnotation::FreeText(_) => true,
+        PdfPageAnnotation::Link(_)
+        | PdfPageAnnotation::Popup(_)
+        | PdfPageAnnotation::Stamp(_)
+        | PdfPageAnnotation::Widget(_)
+        | PdfPageAnnotation::XfaWidget(_)
+        | PdfPageAnnotation::Ink(_) => false,
+        _ => {
+            style_of(annotation).is_none()
+                && !annotation.contents().unwrap_or_default().trim().is_empty()
+        }
+    }
+}
+
 /// A new, empty mark of this style on the page.
 fn create<'a>(
     annotations: &mut PdfPageAnnotations<'a>,
@@ -1633,7 +1655,8 @@ pub struct Leaving {
     /// The reader's marks: the four text markups and the areas this app
     /// boxes in.
     pub highlights: bool,
-    /// Sticky notes and text boxes, which other programs write.
+    /// Notes: sticky notes, text boxes, and words other programs left on
+    /// shapes (see [`is_note`]).
     pub notes: bool,
 }
 
@@ -1738,10 +1761,7 @@ fn leaving_out(page: &PdfPage, leaving: Leaving) -> Vec<(usize, bool)> {
         let Ok(annotation) = annotations.get(index) else {
             continue;
         };
-        let note = matches!(
-            annotation,
-            PdfPageAnnotation::Text(_) | PdfPageAnnotation::FreeText(_)
-        );
+        let note = is_note(&annotation);
         if (leaving.highlights && style_of(&annotation).is_some()) || (leaving.notes && note) {
             doomed.insert(index, true);
         }

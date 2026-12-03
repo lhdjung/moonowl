@@ -43,11 +43,17 @@ moonowl annotations list paper.pdf --json
   document wrote it, and its time zone is not known.
 - `annotations list --json` gives each mark's `kind`: `highlight`,
   `underline`, `strikeout`, `squiggly`, `area` (a box around a figure),
-  `drawing` (a drawing's `quote` is `null`) or `note`. A note has
+  `drawing` (a drawing's `quote` is `null`) or `note`. `annotations
+  remove --highlights` takes out every kind but `note`, and `--notes`
+  every `note`, and text boxes too. A note has
   `created` and `changed`, and the text output shows when it was last
   changed.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
+- Every word that begins with `-` is read as an option. To search for
+  `-5%`, or to name a file that begins with `-`, put `--` before it:
+  `moonowl search paper.pdf -- -5%`.
+- A title or a note's author that the document does not give is `null`.
 - For a locked PDF, put the password in an environment variable and name
   it: `MOONOWL_PW=... moonowl text locked.pdf --password-env MOONOWL_PW`.
   Never put a password on the command line.
