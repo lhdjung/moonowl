@@ -704,7 +704,10 @@ impl Viewer {
     /// asks for a description of it, which a screen reader reads out in its
     /// place, and Place puts it on the page.
     pub fn describe_picture(&mut self, page: usize, at: (f64, f64), file: String) {
+        // `save_comment` has said why the other card stays.
         if !self.save_comment() {
+            self.notice
+                .push_str(" The picture was not placed; add it again then.");
             return;
         }
         self.note_open = None;

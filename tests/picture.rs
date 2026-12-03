@@ -177,6 +177,14 @@ fn a_signature_can_be_a_picture() {
     let placed = render::open(&pdf).expect("reopens").signatures();
     assert_eq!(placed.len(), 1, "{}", reader.state().notice);
     assert_eq!(placed[0].kind, sign::Written::Picture);
+    // The middle of its left edge is where the page was clicked.
+    let size = render::open(&pdf).expect("reopens").size_of(0);
+    let (x, y) = (size.width * 0.3, size.height * 0.5);
+    let at = placed[0].at;
+    assert!(
+        (at.left - x).abs() < 2.0 && (at.top + at.height / 2.0 - y).abs() < 2.0,
+        "{at:?} is not at ({x}, {y})"
+    );
     assert_eq!(reader.state().notice, "Signed on page 1.");
     assert!(String::from_utf8_lossy(&std::fs::read(&pdf).unwrap()).contains("/Multiply"));
 }
