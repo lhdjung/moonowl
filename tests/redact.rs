@@ -749,3 +749,21 @@ fn a_note_after_an_annotation_that_cannot_be_loaded_is_taken_out() {
     assert!(render::open(to).unwrap().notes_of(0).is_empty());
     assert!(!holds(&every_byte(to), "beside"));
 }
+
+/// A signed document is refused, since the copy is written whole and the
+/// signature would not hold in it.
+#[test]
+fn a_signed_document_is_refused() {
+    let dir = scratch("signed");
+    let from = moonowl::fixture::signed_pdf();
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(1, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(refused.contains("signed"), "{refused}");
+    assert!(!to.exists());
+}

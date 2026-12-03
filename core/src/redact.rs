@@ -60,7 +60,7 @@ pub struct Redacted {
 /// `areas` blacked out: a page (one-based) and a box on it in the page's
 /// own points, from the top left of the page as it is drawn. `read` is the
 /// stamp of the file the areas were drawn on, and a file that has changed
-/// since is refused. `to` is never written over.
+/// since is refused, as is a signed one. `to` is never written over.
 pub fn copy(
     from: &str,
     read: Option<crate::render::Stamp>,
@@ -93,6 +93,14 @@ pub fn copy(
     if let Some(index) = crate::pdfium::mistyped(&copy) {
         drop(copy);
         return Err(crate::pdfium::mistyped_refusal(index));
+    }
+    // The copy is written whole, so a signature would not hold in it.
+    let bindings = copy.bindings();
+    if crate::markup::signed(bindings, bindings.get_handle_from_document(&copy)) {
+        drop(copy);
+        return Err(
+            "This document is signed, and the signature would not hold in a redacted copy.".into(),
+        );
     }
     drop(held);
     // Closing the document is a call into pdfium too, so a copy given up on
