@@ -1136,6 +1136,9 @@ impl Viewer {
         // here: see [`Viewer::writing_own`].
         self.writing = None;
         self.marking.clear();
+        // A drawing just written was on the pages of the document put down.
+        self.inked.clear();
+        self.chosen.tell_landing(None);
         self.reload_owed = false;
         self.left = None;
         self.forget_steps();
