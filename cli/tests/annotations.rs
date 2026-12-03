@@ -328,3 +328,34 @@ fn a_text_box_is_listed() {
     assert!(left.status.success(), "the copy is written: {left:?}");
     assert!(!String::from_utf8(left.stdout).unwrap().contains("Jane Doe"));
 }
+
+/// **A sticky note with no words is listed**, since `remove --notes` takes
+/// it out and counts it.
+#[test]
+fn an_empty_note_is_listed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-empty-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("empty.pdf").to_string_lossy().into_owned();
+    std::fs::copy(moonowl_core::fixture::prose_pdf(), &path).unwrap();
+    moonowl_core::markup::add_pinned(&path, 1, (100.0, 100.0), "", "").unwrap();
+    let listed = run(&["annotations", "list", &path, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let listed = json["annotations"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{json}");
+    assert_eq!(
+        (&listed[0]["kind"], &listed[0]["text"]),
+        (&"note".into(), &"".into())
+    );
+    let text = String::from_utf8(run(&["annotations", "list", &path]).stdout).unwrap();
+    assert!(
+        text.starts_with("p. 1") && text.ends_with("\n(no words)\n"),
+        "{text}"
+    );
+    let out = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let removed = run(&["annotations", "remove", "--notes", &path, &out]);
+    assert!(
+        String::from_utf8_lossy(&removed.stdout).contains("without 1 annotation "),
+        "{removed:?}"
+    );
+}

@@ -51,7 +51,7 @@ moonowl annotations list paper.pdf --json
   `text box`, and any note that replies to a mark it takes out, and
   `--notes` those two. A note or text box has
   `created` and `changed`, and the text output shows when it was last
-  changed.
+  changed. A note with no words is listed with an empty `text`.
 - A page with no text is usually a scan. `moonowl ocr` makes a searchable
   copy, or `render` shows the page.
 - Every word that begins with `-` is read as an option. To search for

@@ -788,7 +788,13 @@ fn list_annotations(input: &str) -> Result<Out, Failure> {
             let cite: Vec<&str> = (cite.iter().map(String::as_str))
                 .filter(|part| !part.is_empty())
                 .collect();
-            out.push(format!("{}\n{}", cite.join(" · "), note.text));
+            // A note with no words is listed by where it is and who left
+            // it, since a clean copy takes it out too.
+            let words = match note.text.is_empty() {
+                true => "(no words)".to_string(),
+                false => note.text.clone(),
+            };
+            out.push(format!("{}\n{words}", cite.join(" · ")));
             listed.push(json!({
                 "kind": if note.boxed { "text box" } else { "note" }, "page": index + 1, "label": page, "author": (!note.by.is_empty()).then_some(&note.by),
                 "created": rfc3339(note.dates[0]), "changed": rfc3339(note.dates[1]),

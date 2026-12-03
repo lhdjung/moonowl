@@ -4709,9 +4709,10 @@ impl Viewer {
                 let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     (
                         document.links_of(index),
-                        // A text box says its words on the page already.
+                        // A text box says its words on the page already,
+                        // and a note with no words has nothing to show.
                         (document.notes_of(index).into_iter())
-                            .filter(|note| !note.boxed)
+                            .filter(|note| !note.boxed && !note.text.is_empty())
                             .collect(),
                         document.text_of(index),
                         document.fields_of(index),

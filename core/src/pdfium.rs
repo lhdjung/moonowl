@@ -809,7 +809,9 @@ impl PageSource for Document {
         links
     }
 
-    /// The notes on one page: any annotation with words in it.
+    /// The notes on one page: any annotation with words in it, and every
+    /// sticky note and text box, even one with no words, since a clean copy
+    /// takes those out too.
     ///
     /// **By whether there is anything to read rather than by subtype**: a
     /// sticky note and a comment on a highlighted sentence are the same thing
@@ -839,7 +841,7 @@ impl PageSource for Document {
                 continue;
             }
             let text = annotation.contents().unwrap_or_default().trim().to_string();
-            if text.is_empty() {
+            if text.is_empty() && !crate::markup::is_note(&annotation) {
                 continue;
             }
             let Some(rect) = space.drawn(&annotation) else {
