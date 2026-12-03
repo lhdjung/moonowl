@@ -534,11 +534,12 @@ pub enum Choosing {
     /// `Viewer::choose_report_side` in the app.
     ReportFile(usize),
     /// A picture to put on this page (one-based), with its top left at this
-    /// point in the page's own points. See `Viewer::add_picture_at`.
-    PlacePicture(usize, (f64, f64)),
-    /// A picture of a signature, to be placed as a drawn one is. See
-    /// `Viewer::sign_with_picture`.
-    SignaturePicture,
+    /// point in the page's own points, in the document with this stamp.
+    /// See `Viewer::add_picture_at`.
+    PlacePicture(usize, (f64, f64), Option<crate::render::Stamp>),
+    /// A picture of a signature, to be placed as a drawn one is, in the
+    /// document with this stamp. See `Viewer::sign_with_picture`.
+    SignaturePicture(Option<crate::render::Stamp>),
     /// Where a copy with these areas blacked out is saved: a page
     /// (one-based) and a box on it in the page's own points, and the stamp
     /// of the file they were drawn on. See `crate::redact`.
@@ -580,7 +581,7 @@ impl Choosing {
             Choosing::SaveText => &[("Plain text", &["txt"])],
             Choosing::SaveAttachment(..) => &[],
             Choosing::AddFiles => &[("PDF or picture", &["pdf", "jpg", "jpeg", "png"])],
-            Choosing::PlacePicture(..) | Choosing::SignaturePicture => {
+            Choosing::PlacePicture(..) | Choosing::SignaturePicture(_) => {
                 &[("Picture", &["jpg", "jpeg", "png"])]
             }
             _ => &[("PDF", &["pdf"])],

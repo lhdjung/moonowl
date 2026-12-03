@@ -24,7 +24,7 @@ impl Viewer {
                 | Choosing::ReportFile(_)
                 | Choosing::SaveParts
                 | Choosing::PlacePicture(..)
-                | Choosing::SignaturePicture
+                | Choosing::SignaturePicture(_)
         );
         // The window's own document is open by its resolved path, so only
         // the chosen one is resolved.
@@ -63,8 +63,17 @@ impl Viewer {
             Choosing::SaveParts => self.write_parts(first),
             Choosing::SaveReport => self.write_report(first),
             Choosing::ReportFile(side) => self.report_side_chosen(side, first),
-            Choosing::PlacePicture(page, at) => self.describe_picture(page, at, first),
-            Choosing::SignaturePicture => self.sign_with_picture(first),
+            // A place chosen on a page is a place in the document as it was.
+            Choosing::PlacePicture(_, _, stamp) | Choosing::SignaturePicture(stamp)
+                if self.document.stamp() != stamp =>
+            {
+                self.sign_here = None;
+                self.notice = "The document changed while the picture was being chosen, \
+                               so it was not placed. Add it again."
+                    .into();
+            }
+            Choosing::PlacePicture(page, at, _) => self.describe_picture(page, at, first),
+            Choosing::SignaturePicture(_) => self.sign_with_picture(first),
             Choosing::SaveRedacted(areas, read) => self.write_redacted(areas, read, first),
         }
     }

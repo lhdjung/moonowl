@@ -488,3 +488,22 @@ fn a_drawing_opens_its_menu_only_near_its_strokes() {
     assert!(reader.harness.query(".mark-styles").is_none());
     assert_eq!(reader.harness.query_all(".mark-swatch").len(), 6);
 }
+
+/// Strokes drawn while another document opens were drawn on the one put
+/// down, and go with it.
+#[test]
+fn a_drawing_goes_with_the_document_put_down() {
+    let path = readable("put-down");
+    let other = path.replace("prose.pdf", "other.pdf");
+    std::fs::copy(&path, &other).expect("a second document");
+    let mut reader = open(&path);
+    reader.while_opening(|reader| {
+        reader.hand_over(&other);
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='draw']");
+        reader.sweep_page(1, (0.2, 0.3), (0.6, 0.4));
+        assert!(reader.harness.query(".ink polyline").is_some());
+    });
+    assert!(reader.harness.query(".draw-bar").is_none());
+    assert!(reader.harness.query(".ink polyline").is_none());
+}

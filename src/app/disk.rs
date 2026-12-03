@@ -1164,7 +1164,11 @@ impl Viewer {
         self.comment_menu = false;
         self.arming = None;
         self.signing = None;
+        self.sign_here = None;
         self.protecting = None;
+        // Strokes and areas drawn while the document opened were drawn on
+        // the one put down.
+        self.drawing = None;
         // A signature armed for the last document would land on the first
         // click in this one, with nothing on screen saying it was armed.
         self.placing = None;

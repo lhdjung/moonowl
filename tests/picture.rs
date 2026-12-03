@@ -385,3 +385,29 @@ fn a_picture_keeps_only_the_pixels_it_needs() {
         "{at:?}"
     );
 }
+
+/// A picture chosen for a place in a document that has changed since is
+/// not placed: the place was a place in the document as it was.
+#[test]
+fn a_picture_for_a_document_that_changed_is_not_placed() {
+    use moonowl::emit::{Choosing, Event, News};
+    let (pdf, file) = document_and_picture("stale", image::ImageFormat::Png);
+    let mut reader = Reader::open(&pdf);
+    let stale = render::stamp_of(&file);
+    for choosing in [
+        Choosing::PlacePicture(1, (100.0, 100.0), stale),
+        Choosing::SignaturePicture(stale),
+    ] {
+        reader.deliver(News {
+            event: Event::Chosen(choosing, vec![file.clone()]),
+            target: None,
+        });
+        assert!(reader.harness.query(".note-card.editing").is_none());
+        assert!(
+            reader.state().notice.contains("changed"),
+            "{}",
+            reader.state().notice
+        );
+    }
+    assert!(render::open(&pdf).expect("opens").signatures().is_empty());
+}

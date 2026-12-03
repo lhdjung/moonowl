@@ -697,7 +697,9 @@ impl Viewer {
             return;
         }
         let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
-        self.choose.ask(Choosing::PlacePicture(page, at), None);
+        let stamp = self.document.stamp();
+        self.choose
+            .ask(Choosing::PlacePicture(page, at, stamp), None);
     }
 
     /// The picture for "Add a picture here…" has been chosen: the card

@@ -343,7 +343,8 @@ impl Viewer {
     /// "Use a picture…" in the Sign window: asks for a picture of a
     /// signature, a photograph or a scan of one signed on paper.
     pub fn choose_signature_picture(&mut self) {
-        self.choose.ask(Choosing::SignaturePicture, None);
+        let stamp = self.document.stamp();
+        self.choose.ask(Choosing::SignaturePicture(stamp), None);
     }
 
     /// The picture of a signature has been chosen: it is placed as a drawn
