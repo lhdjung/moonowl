@@ -719,7 +719,8 @@ impl Viewer {
         }
         // Strokes and areas boxed are places on the pages of the draft that
         // has gone, and on another draft they would land on something else.
-        if self.reloading && !unchanged {
+        // A redo of a page edit moves the pages under them as well.
+        if (self.reloading && !unchanged) || paged.moved().is_some() {
             if let Some(drawing) = (self.drawing).take_if(|drawing| !drawing.strokes.is_empty()) {
                 self.notice = match drawing.redact {
                     true => "The document changed on disk, so the areas boxed to black out were put away.",

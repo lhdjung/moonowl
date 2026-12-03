@@ -1226,6 +1226,33 @@ fn save_into(reader: &mut Reader) {
     reader.settle();
 }
 
+/// **A redo that moves pages puts away the areas boxed to black out**, as a
+/// new draft on disk does: they would otherwise sit on whatever page moved
+/// under them, and the copy would black out the wrong one.
+#[test]
+fn a_redo_that_moves_pages_puts_the_areas_away() {
+    let dir = folder("redo-areas");
+    let path = prose_in(&dir);
+    let mut reader = with_thumbnails(&path, Options::default());
+    organise(&mut reader);
+    pick(&mut reader, 1, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    save_into(&mut reader);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(reader.state().pages, 6);
+
+    reader.right_click_on_page(2, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(2, (0.2, 0.3), (0.6, 0.4));
+    assert!(reader.harness.query(".ink").is_some());
+    reader.press_chord("mod+shift+z");
+    reader.settle();
+    assert_eq!(reader.state().pages, 5, "the removal is redone");
+    assert!(reader.harness.query(".draw-bar").is_none());
+    assert!(reader.harness.query(".ink").is_none());
+}
+
 #[test]
 fn removing_a_page_moves_the_rest_up_and_undo_puts_it_back() {
     let dir = folder("remove");
