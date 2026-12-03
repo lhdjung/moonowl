@@ -112,6 +112,11 @@ pub fn copy(
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
     let mut hidden = false;
     for (at, &page) in pages.iter().enumerate() {
+        // The app quitting does not wait for the rest of the pages.
+        if crate::export::GIVE_UP.load(std::sync::atomic::Ordering::Relaxed) {
+            close(copy);
+            return Err(crate::export::GIVEN_UP.into());
+        }
         if at > 0 && at % AT_ONCE == 0 {
             let _held = crate::pdfium::library();
             let saved = copy.save_to_bytes();
@@ -198,9 +203,10 @@ fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<Stri
         kept.push("its details, such as its title".to_string());
     }
     let carried = document.attachments().len() as usize;
+    let count = document.pages().len();
     drop(held);
     let (mut comments, mut fields) = (0, false);
-    for index in 0..document.pages().len() {
+    for index in 0..count {
         let _held = crate::pdfium::library_when_free();
         let Ok(page) = document.pages().get(index) else {
             continue;

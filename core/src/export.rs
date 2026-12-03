@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub static GIVE_UP: AtomicBool = AtomicBool::new(false);
 
 /// Said when a file was given up because the app was ending.
-const GIVEN_UP: &str = "The app was ending, so the file was not made.";
+pub(crate) const GIVEN_UP: &str = "The app was ending, so the file was not made.";
 
 /// The resolution of a page saved as a picture, which is enough to print it.
 pub const PICTURE_DPI: f64 = 300.0;
