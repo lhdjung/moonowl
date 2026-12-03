@@ -524,3 +524,44 @@ fn a_drawing_is_listed_by_its_page() {
     let row = reader.harness.text_content(".markup-row .mark-go");
     assert!(row.trim().starts_with("Page 1"), "{row:?}");
 }
+
+/// On a page the file turns, a drawing is where it was drawn on the page
+/// as it is seen, and reads back there.
+#[test]
+fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
+    for turn in [90, 180, 270] {
+        let dir = std::env::temp_dir().join(format!(
+            "moonowl-drawn-{}-turned-{turn}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).expect("a directory to write in");
+        let path = dir.join("turned.pdf");
+        std::fs::copy(moonowl::fixture::turned_pdf(turn), &path).expect("a copy");
+        let path = path.to_string_lossy().into_owned();
+        let size = render::open(&path).expect("opens").size_of(0);
+        let strokes = vec![vec![
+            [size.width * 0.2, size.height * 0.3],
+            [size.width * 0.6, size.height * 0.3],
+        ]];
+        markup::add_drawing(&path, &[(1, strokes, "#3a7bd5".into(), Nib::Pen)], "Reader")
+            .expect("drawn");
+        let marks = render::open(&path).expect("reopens").markup();
+        assert_eq!(marks.len(), 1, "at {turn}");
+        let covers = |x: f64, y: f64| {
+            marks[0].quads.iter().any(|quad| {
+                x >= quad.left
+                    && x <= quad.left + quad.width
+                    && y >= quad.top
+                    && y <= quad.top + quad.height
+            })
+        };
+        for x in [0.2, 0.4, 0.6] {
+            assert!(
+                covers(size.width * x, size.height * 0.3),
+                "{x} at {turn}: {:?}",
+                marks[0].quads
+            );
+        }
+        assert!(!covers(size.width * 0.4, size.height * 0.6), "at {turn}");
+    }
+}
