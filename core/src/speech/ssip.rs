@@ -257,9 +257,11 @@ impl Worker {
         self.finished(false);
     }
 
-    /// Connects, and starts speech-dispatcher once if nothing listens yet,
-    /// as speech-dispatcher's own library does. Then it names the connection
-    /// and asks to hear when a message ends or is cancelled.
+    /// Connects, and starts speech-dispatcher if nothing listens yet, as
+    /// speech-dispatcher's own library does: once until a connection is made,
+    /// and once again after a speech-dispatcher that was there has gone. Then
+    /// it names the connection and asks to hear when a message ends or is
+    /// cancelled.
     fn connect(&mut self) -> Option<Line> {
         let stream = UnixStream::connect(&self.address).ok().or_else(|| {
             if std::mem::replace(&mut self.spawned, true) {
@@ -271,6 +273,7 @@ impl Worker {
                 UnixStream::connect(&self.address).ok()
             })
         })?;
+        self.spawned = false;
         stream.set_write_timeout(Some(REPLY_WITHIN)).ok()?;
         self.lines += 1;
         let number = self.lines;
