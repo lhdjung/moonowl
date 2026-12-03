@@ -81,6 +81,12 @@ pub fn copy(
         return Err(crate::pdfium::mistyped_refusal(index));
     }
     drop(held);
+    // Closing the document is a call into pdfium too, so a copy given up on
+    // is closed under the lock.
+    let close = |copy| {
+        let _held = crate::pdfium::library();
+        drop(copy);
+    };
     let mut kept: Vec<(usize, Vec<Word>)> = Vec::new();
     let mut hidden = false;
     for (at, &page) in pages.iter().enumerate() {
@@ -93,14 +99,25 @@ pub fn copy(
                 .load_pdf_from_byte_vec(saved, None)
                 .map_err(|e| format!("the redacted copy could not be read again: {e}"))?;
         }
-        let _held = crate::pdfium::library_when_free();
-        let (words, left_out) = black_out(&mut copy, page, &on(page))?;
+        let held = crate::pdfium::library_when_free();
+        let blacked = black_out(&mut copy, page, &on(page));
+        drop(held);
+        let (words, left_out) = match blacked {
+            Ok(blacked) => blacked,
+            Err(refused) => {
+                close(copy);
+                return Err(refused);
+            }
+        };
         kept.push((page - 1, words));
         hidden |= left_out;
     }
     // The words go back in through the writer "Recognise text…" uses,
     // which takes pdfium's lock itself.
-    crate::ocr::put_words(&mut copy, &kept)?;
+    if let Err(refused) = crate::ocr::put_words(&mut copy, &kept) {
+        close(copy);
+        return Err(refused);
+    }
     let held = crate::pdfium::library();
     let saved = copy.save_to_bytes();
     drop(copy);
