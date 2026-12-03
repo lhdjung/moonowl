@@ -565,11 +565,15 @@ On Linux each window's voice is a connection of its own to
 speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
 speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
 a Unix socket, else `speech-dispatcher/speechd.sock` in
-`$XDG_RUNTIME_DIR`. If nothing listens there, it starts
-`speech-dispatcher --spawn` once and connects again; if that fails too,
-the sentence fails, as `spd-say` would have, since it needs the same
-daemon. A stop is `CANCEL self`, so a screen reader's speech is never
-cancelled, and the window going cancels and closes the connection. The
+`$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
+nothing listens there, it starts `speech-dispatcher --spawn` and connects
+again: once until a connection is made, and once more after a
+speech-dispatcher that was there has gone. If that fails too, the
+sentence fails, as `spd-say` would have, since it needs the same daemon;
+where speech-dispatcher is not installed, reading is refused at once. A
+stop is `CANCEL self`, so a screen reader's speech is never cancelled,
+and the window going cancels and closes the connection, waiting up to a
+second for the cancel so that quitting does not leave it reading. The
 words travel only inside SPEAK's block of text, with a line that begins
 with a dot given a second one. A sentence another program cancels (a
 screen reader speaks at a higher priority) stops the reading too. The

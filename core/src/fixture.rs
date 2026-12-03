@@ -654,6 +654,45 @@ pub fn wordless_pdf() -> String {
     })
 }
 
+/// Forty-two pages with a sentence on the first, the twenty-first and the
+/// last, and none on any other, as a run of scans has none: the second is
+/// twenty pages on from the first, and the third twenty-one from the
+/// second.
+pub fn silent_run_pdf() -> String {
+    written("moonowl-fixture-silent-run.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let kids: Vec<String> = (1..=42)
+            .map(|page| {
+                let stream = match page {
+                    1 => "BT /F1 18 Tf 72 600 Td (The first words.) Tj ET",
+                    21 => "BT /F1 18 Tf 72 600 Td (The middle words.) Tj ET",
+                    42 => "BT /F1 18 Tf 72 600 Td (The last words.) Tj ET",
+                    _ => "",
+                };
+                let content = pdf.add(format!(
+                    "<< /Length {} >>\nstream\n{}\nendstream",
+                    stream.len(),
+                    stream
+                ));
+                let id = pdf.add(format!(
+                    "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                ));
+                format!("{id} 0 R")
+            })
+            .collect();
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 42 /Kids [{}] >>", kids.join(" ")),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// A three-page document whose contents hold the title, and under it an
 /// entry with no title that holds the two chapters.
 pub fn untitled_outline_pdf() -> String {

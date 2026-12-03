@@ -53,8 +53,14 @@ impl Viewer {
             self.speak_from(aloud.page, aloud.to);
         } else {
             self.stop_reading_aloud();
+            // speech-dispatcher says the same when another program, such as
+            // a screen reader, interrupts the sentence.
+            let or = match cfg!(any(target_os = "macos", target_os = "windows")) {
+                true => "",
+                false => ", or another program interrupted it",
+            };
             self.notice = format!(
-                "Reading aloud stopped, because {} could not read the sentence.",
+                "Reading aloud stopped, because {} could not read the sentence{or}.",
                 crate::speech::VOICE
             );
         }
@@ -70,7 +76,8 @@ impl Viewer {
     /// shows it.
     fn speak_from(&mut self, mut page: usize, mut index: usize) {
         let starting = self.aloud.is_none();
-        let last = self.pages().min(page + SILENT_PAGES - 1);
+        // The page the last sentence was on, and as many after it.
+        let last = self.pages().min(page + SILENT_PAGES);
         while page <= last {
             let text = self.text_on(page);
             let Some((from, to)) = crate::speech::sentence_from(&text, index) else {

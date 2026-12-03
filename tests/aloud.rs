@@ -59,6 +59,7 @@ fn read_aloud_reads_on_from_page_to_page_and_paints_the_sentence() {
     );
     reader.press("Escape");
     reader.press("Escape");
+    assert!(!reader.voice_reading(), "the voice is told to stop");
     assert!(reader.harness.query_all(".selected").is_empty());
     reader.finish_speaking();
     assert_eq!(reader.spoken().len(), 2, "a stopped voice reads no further");
@@ -156,6 +157,7 @@ fn a_stopped_reading_does_not_move_the_next_one_on() {
     reader.right_click_on_page(1, (0.5, 0.05));
     reader.click(".menu.context [data-item='read-aloud']");
     reader.press("Escape");
+    assert!(!reader.voice_reading());
     reader.right_click_on_page(1, (0.5, 0.05));
     reader.click(".menu.context [data-item='read-aloud']");
     assert_eq!(reader.spoken().len(), 2);
@@ -178,4 +180,44 @@ fn a_document_with_no_text_says_there_is_nothing_to_read() {
         reader.state().notice,
         "There is no text here to read aloud; the pages may be scans."
     );
+}
+
+/// **Reading aloud looks twenty pages on for the next sentence**, past the
+/// page it is on, and stops if they have none.
+#[test]
+fn twenty_silent_pages_stop_the_reading() {
+    let mut reader = Reader::open_with(&moonowl::fixture::silent_run_pdf(), Options::default());
+    reader.right_click_on_page(1, (0.5, 0.2));
+    reader.click(".menu.context [data-item='read-aloud']");
+    assert_eq!(reader.spoken(), ["The first words."]);
+    reader.finish_speaking();
+    assert_eq!(reader.spoken()[1], "The middle words.", "twenty pages on");
+    reader.finish_speaking();
+    assert_eq!(reader.spoken().len(), 2, "twenty-one pages on is too far");
+    assert!(!reader.voice_reading());
+    assert_eq!(
+        reader.state().notice,
+        "Reading aloud stopped, because the pages that follow have no text."
+    );
+}
+
+/// **A new draft on disk stops the reading**, since its sentences may be
+/// anywhere now.
+#[test]
+fn a_new_draft_stops_the_reading() {
+    let dir = std::env::temp_dir().join(format!("moonowl-aloud-{}-draft", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.05));
+    reader.click(".menu.context [data-item='read-aloud']");
+    assert!(reader.voice_reading());
+    std::fs::copy(moonowl::fixture::notes_pdf(), &path).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    assert!(!reader.voice_reading(), "the voice is told to stop");
+    reader.finish_speaking();
+    assert_eq!(reader.spoken().len(), 1);
 }

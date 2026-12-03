@@ -61,10 +61,15 @@ impl Speaker {
 
     /// Reads `words`, stopping whatever was being read, or stops with
     /// `None`. When the words have been read, or could not be, it posts
-    /// [`Event::Spoken`] with `token`.
-    pub fn say(&self, words: Option<String>, token: u64) {
+    /// [`Event::Spoken`] with `token`. Refused at once, with a sentence for
+    /// the notice, where nothing listens and speech-dispatcher is not
+    /// installed to be started.
+    pub fn say(&self, words: Option<String>, token: u64) -> Result<(), String> {
         if words.is_none() && self.worker.get().is_none() {
-            return;
+            return Ok(());
+        }
+        if words.is_some() && !self.address.exists() && !installed() {
+            return Err("Reading aloud needs speech-dispatcher, which is not installed.".into());
         }
         let worker = self.worker.get_or_init(|| {
             let (jobs, waiting) = channel();
@@ -81,7 +86,15 @@ impl Speaker {
             jobs
         });
         let _ = worker.send(Job::Say(words, token));
+        Ok(())
     }
+}
+
+/// Whether `speech-dispatcher` is a program on the `PATH`.
+fn installed() -> bool {
+    (std::env::var_os("PATH").iter())
+        .flat_map(std::env::split_paths)
+        .any(|folder| folder.join("speech-dispatcher").is_file())
 }
 
 /// The longest a speaker being dropped waits for speech-dispatcher to
@@ -111,7 +124,10 @@ pub fn address() -> PathBuf {
     {
         return path;
     }
+    // Where there is no runtime directory, GLib's fallback, which
+    // speech-dispatcher's is: the cache directory.
     let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| {
             PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
@@ -267,7 +283,9 @@ impl Worker {
             if std::mem::replace(&mut self.spawned, true) {
                 return None;
             }
-            self.spawn();
+            if !self.spawn() {
+                return None;
+            }
             (0..20).find_map(|_| {
                 std::thread::sleep(Duration::from_millis(100));
                 UnixStream::connect(&self.address).ok()
@@ -308,16 +326,19 @@ impl Worker {
 
     /// Starts speech-dispatcher listening at the address, and waits until
     /// it has gone into the background.
-    fn spawn(&self) {
+    /// Starts speech-dispatcher, and answers whether it started, so that
+    /// a connection is not waited for when it did not.
+    fn spawn(&self) -> bool {
         use std::process::{Command, Stdio};
-        let _ = Command::new("speech-dispatcher")
+        Command::new("speech-dispatcher")
             .arg("--spawn")
             .args(["--communication-method", "unix_socket", "--socket-path"])
             .arg(&self.address)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status();
+            .status()
+            .is_ok_and(|status| status.success())
     }
 }
 
@@ -487,7 +508,9 @@ mod tests {
         });
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
-        speaker.say(Some("A line.\n.hidden\n..two".into()), 7);
+        speaker
+            .say(Some("A line.\n.hidden\n..two".into()), 7)
+            .unwrap();
         assert!(matches!(answer(&post), Event::Spoken(7, true)));
         drop(speaker);
         fake.join().unwrap();
@@ -505,8 +528,8 @@ mod tests {
         });
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
-        speaker.say(Some("Read.".into()), 1);
-        speaker.say(None, 0);
+        speaker.say(Some("Read.".into()), 1).unwrap();
+        speaker.say(None, 0).unwrap();
         drop(speaker);
         fake.join().unwrap();
         assert!(post.take().is_none(), "a message stopped is not news");
@@ -523,7 +546,7 @@ mod tests {
         });
         let post = Post::new();
         let speaker = Speaker::at(path, post.clone());
-        speaker.say(Some("Read.".into()), 5);
+        speaker.say(Some("Read.".into()), 5).unwrap();
         assert!(matches!(answer(&post), Event::Spoken(5, false)));
         drop(speaker);
         fake.join().unwrap();

@@ -1351,10 +1351,7 @@ impl Voice {
         #[cfg(not(any(target_os = "macos", target_os = "windows")))]
         {
             let speaker = crate::speech::Speaker::new(post);
-            Voice::new(move |words, token| {
-                speaker.say(words, token);
-                Ok(())
-            })
+            Voice::new(move |words, token| speaker.say(words, token))
         }
     }
 

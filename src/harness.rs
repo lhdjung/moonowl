@@ -350,6 +350,9 @@ pub struct Reader {
     dialogs: Rc<RefCell<Vec<Dialog>>>,
     /// Every sentence the voice was asked to read aloud, with its token.
     spoken: Rc<RefCell<Vec<(String, u64)>>>,
+    /// Whether the voice is reading: it was last given words, and not told
+    /// to stop since.
+    voice_on: Rc<std::cell::Cell<bool>>,
     /// Whether only the answers of threads are held, by
     /// [`Reader::while_answering`], and writes and reloads land.
     answers_only: bool,
@@ -690,6 +693,12 @@ impl Reader {
             .collect()
     }
 
+    /// Whether the voice is reading: it was last given words, and has not
+    /// been told to stop since.
+    pub fn voice_reading(&self) -> bool {
+        self.voice_on.get()
+    }
+
     /// The voice finishes the sentence it was last asked to read, as the
     /// system's voice says when it has.
     pub fn finish_speaking(&mut self) {
@@ -862,6 +871,8 @@ impl Reader {
         // …and what the voice was asked to read aloud.
         let spoken: Rc<RefCell<Vec<(String, u64)>>> = Rc::default();
         let speaking = spoken.clone();
+        let voice_on: Rc<std::cell::Cell<bool>> = Rc::default();
+        let voicing = voice_on.clone();
         let choosing_post = post.clone();
         let desk = options.desk.clone();
         let tabbed = options.tabbed;
@@ -912,6 +923,7 @@ impl Reader {
                 }
             }));
             provide_context(crate::app::Voice::new(move |words, token| {
+                voicing.set(words.is_some());
                 if let Some(words) = words {
                     speaking.borrow_mut().push((words, token));
                 }
@@ -975,6 +987,7 @@ impl Reader {
             printed,
             dialogs,
             spoken,
+            voice_on,
             answers_only: false,
         };
         reader.focus_root();
