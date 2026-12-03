@@ -678,8 +678,23 @@ fn what_tells_of_a_redacted_page_goes() {
             b"<x:xmpmeta><xmp:Thumbnails>thumbnailsecret</xmp:Thumbnails></x:xmpmeta>".to_vec(),
         ));
         document.catalog_mut().unwrap().set("Metadata", xmp);
+        // The page's own thumbnail, metadata and private data.
+        let thumb = document.add_object(lopdf::Stream::new(
+            dictionary! { "Width" => 4, "Height" => 1, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8 },
+            b"tsec".to_vec(),
+        ));
+        let own = document.add_object(lopdf::Stream::new(
+            dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
+            b"<x:xmpmeta>pagemetasecret</x:xmpmeta>".to_vec(),
+        ));
         let pages: Vec<_> = document.get_pages().into_values().collect();
         let page = document.get_dictionary_mut(pages[1]).unwrap();
+        page.set("Thumb", thumb);
+        page.set("Metadata", own);
+        page.set(
+            "PieceInfo",
+            dictionary! { "App" => dictionary! { "Private" => lopdf::Object::string_literal("piecesecret") } },
+        );
         page.set(
             "AF",
             vec![dictionary! { "Type" => "Filespec", "F" => lopdf::Object::string_literal("afsecret.txt") }.into()],
@@ -690,16 +705,28 @@ fn what_tells_of_a_redacted_page_goes() {
         );
     });
     let bytes = every_byte(&from);
-    assert!(
-        bytes.contains("thumbnailsecret")
-            && bytes.contains("afsecret")
-            && bytes.contains("aasecret")
-    );
+    assert!([
+        "thumbnailsecret",
+        "afsecret",
+        "aasecret",
+        "tsec",
+        "pagemetasecret",
+        "piecesecret"
+    ]
+    .iter()
+    .all(|told| bytes.contains(told)));
     let to = dir.join("redacted.pdf");
     let to = to.to_str().unwrap();
     moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
     let bytes = every_byte(to);
-    for gone in ["thumbnailsecret", "afsecret", "aasecret"] {
+    for gone in [
+        "thumbnailsecret",
+        "afsecret",
+        "aasecret",
+        "tsec",
+        "pagemetasecret",
+        "piecesecret",
+    ] {
         assert!(!bytes.contains(gone), "{gone}");
     }
 }
