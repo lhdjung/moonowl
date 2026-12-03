@@ -1027,6 +1027,7 @@ impl Shell {
             // still get its first paint.
             self.painted.remove(&window_id);
             self.ui_scales.remove(&window_id);
+            self.ready_early.remove(&window_id);
             #[cfg(target_os = "windows")]
             self.minimised.remove(&window_id);
             // The last window going ends the event loop, and a document
