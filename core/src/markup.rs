@@ -250,8 +250,10 @@ pub fn add_noted(
     if runs.iter().all(|(_, quads)| quads.is_empty()) {
         return Err("There is nothing there to highlight.".into());
     }
-    let [red, green, blue] =
-        crate::palette::legible(crate::palette::read_colour(color).ok_or("That is not a colour.")?);
+    let [red, green, blue] = written(
+        crate::palette::read_colour(color).ok_or("That is not a colour.")?,
+        style,
+    );
     edit(path, |document| {
         for (page, quads) in runs {
             if quads.is_empty() {
@@ -271,6 +273,18 @@ pub fn add_noted(
     })
 }
 
+/// A mark's colour as it goes into the file. Only a highlight lies under
+/// the words, so only a highlight is made light enough to read them through
+/// ([`crate::palette::legible`]); a line under or through them, or a box
+/// around an area, keeps the colour it was given.
+fn written(colour: crate::recolor::Rgb, style: Style) -> crate::recolor::Rgb {
+    if style == Style::Highlight {
+        crate::palette::legible(colour)
+    } else {
+        colour
+    }
+}
+
 /// Several highlights, each in its own colour and style and with its own
 /// comment, put into the document in one save, so either all of them go in or
 /// none does.
@@ -281,8 +295,9 @@ pub fn add_each(
 ) -> Result<(), String> {
     let mut coloured = Vec::with_capacity(marks.len());
     for (page, quads, color, note, style) in marks {
-        let [red, green, blue] = crate::palette::legible(
+        let [red, green, blue] = written(
             crate::palette::read_colour(color).ok_or("That is not a colour.")?,
+            *style,
         );
         coloured.push((*page, quads, (red, green, blue), note, *style));
     }
@@ -1357,7 +1372,6 @@ pub fn set_note(
 /// mark the reader makes is.
 pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<(), String> {
     let chosen = crate::palette::read_colour(color).ok_or("That is not a colour.")?;
-    let [red, green, blue] = crate::palette::legible(chosen);
     edit(path, |document| {
         let number = page;
         let page = document
@@ -1376,6 +1390,7 @@ pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<()
             drop(page);
             return remake_on(document, number, index, false, None, Some(chosen)).map(drop);
         }
+        let [red, green, blue] = written(chosen, style);
         // FPDF_ANNOT_APPEARANCEMODE_NORMAL, FPDFANNOT_COLORTYPE_Color (`/C`)
         // and FPDF_ANNOT_FLAG_PRINT.
         const NORMAL: i32 = 0;
