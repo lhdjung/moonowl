@@ -24,34 +24,47 @@ reasoning behind each built feature, is `plans/page-edits.md` at commit
 
 ## Next
 
-Nothing is planned here now.
+Assessed on 4 December 2026 on what each would give a reader, whether or
+not anyone has asked for it. In the order they are worth doing.
 
-## Additions to what is built
-
-- **Choosing what a clean copy leaves out.** `markup::Leaving` can take
-  out highlights or notes alone; the menu takes out both.
-- **More in `moonowl-cli`**, from `pdfmt-assessment.md`:
-  `split --ranges` with a page in several files (a cover in every part),
-  an `<area> <action>` grammar with help for each area, and shell
-  completions.
-- **"Copy page as image", and copying a figure.** Both need the clipboard
-  to take pictures, which the `Clip` door does not yet do.
-- **Forms: lists, combo boxes and a form's own scripts**, later, if at all.
-  Text fields, check boxes and radio buttons are filled in now.
-- **Tesseract in the reader's languages.** It is asked for English only;
-  Vision and Windows' own recognition read the reader's languages.
-- **Keep the trimmed margins in the file.** `crop.rs` already measures them.
-  Writing them as `/CropBox` makes a paper readable on an e-reader. It
-  changes what every other program shows, so it waits for a request.
-- **The page organiser in a window of its own**, beside the reader, if
-  readers want it. See "Decided" in `page-edits.md`.
-## Further down
-
-- A presenter view with the next page and a timer (Skim, pdfpc).
-- Lines and arrows (Preview, Okular). Freehand drawing and boxes around
-  an area are built.
-- Stamps with words, such as "Approved" or "Draft". A picture can already
-  be placed as a stamp.
+1. **A presenter view**: the current slide on the projector, and on the
+   laptop the next slide, a clock and the time since the talk began
+   (Skim, pdfpc). Moonowl's readers write LaTeX, it already follows
+   SyncTeX, and Beamer talks are PDFs, so this is the largest gain left.
+   Presenting is already a mode of the window; the second window on the
+   second display is the work, and the shell already makes windows.
+   Medium.
+2. **Copying a page or a figure as a picture**, to paste into slides or a
+   message. The `Clip` door takes only text, but arboard, which Blitz's
+   shell already uses for text, writes pictures too on all three
+   systems, so the dependency costs almost nothing. `export.rs` already
+   draws a page and cuts out a picture for saving as a PNG. Small.
+3. **Drop-down lists and list boxes in forms.** Government and university
+   forms use them often, and a form that cannot be finished is a form
+   printed and filled in by hand. pdfium's form-fill environment, which
+   text fields and check boxes already go through, chooses an option
+   with `FORM_SetIndexSelected`. A form's own scripts stay out: pdfium
+   is built without a JavaScript engine. Small to medium.
+4. **Tesseract in the reader's languages.** It is asked for English
+   only, so a German or French scan comes out with its accents wrong on
+   Linux. `tesseract --list-langs` says what is installed, and the
+   system's languages say what to ask for. Vision and Windows' own
+   recognition already read the reader's languages. Small.
+5. **A trimmed copy**, under Export: the margins `crop.rs` already
+   measures, written into a new file as each page's `/CropBox`, so a
+   paper reads on an e-reader or a phone. A copy rather than a change to
+   the document, since every other program would show the document
+   trimmed. Small.
+6. **Lines and arrows**, for pointing at a figure or a row (Preview,
+   Okular). The pen and the area box are built, so this is a third tool
+   in the same bar, written as `/Line` with arrow ends, which every
+   reader shows. Medium, for the handles to move the ends afterwards.
+7. **`moonowl split --ranges`**, with a page in several parts (a cover in
+   every part), from `pdfmt-assessment.md`. Small. The rest of that
+   assessment's list, an `<area> <action>` grammar for every command and
+   shell completions, is not worth its cost: the commands are few, the
+   readers who script them are mostly agents, which read `SKILL.md`, and
+   a renamed command breaks the scripts already written.
 
 ## Not planned
 
@@ -86,6 +99,15 @@ Nothing is planned here now.
 - **Reading EPUB, syncing, translation and reading statistics**, which are
   Readest's own ground. They would make Moonowl a different program, and
   everything in it is built on fixed pages.
+- **Choosing what a clean copy leaves out.** `markup::Leaving` can take
+  out highlights or notes alone, but a sharer wants neither left in, and
+  a choice in the menu would be clutter for a case nobody has.
+- **The page organiser in a window of its own.** It is a view over the
+  whole window, which a reader leaves with Escape; a second window would
+  double the state to keep in step for little. See "Decided" in
+  `page-edits.md`.
+- **Stamps with words**, such as "Approved" or "Draft", which are office
+  work too. "Add text here…" and a picture placed as a stamp cover them.
 - **Watermarks, Bates numbers, headers and page numbers stamped on
   pages**, which are office work (see also `kitab-assessment.md`).
 - **XFA forms**, a format Adobe has abandoned, which would need a much
