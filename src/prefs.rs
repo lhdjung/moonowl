@@ -1009,7 +1009,7 @@ fn Appearance(viewer: Signal<Viewer>) -> Element {
         if worn.recolor {
             SwitchField {
                 label: "Recolour pictures too",
-                note: "If turned on, pictures adjust to the current theme. If turned off, they stay exactly as printed.".to_string(),
+                note: "If turned on, pictures and other coloured parts of the page keep their colours, made lighter or darker to suit the theme. If turned off, the whole page is drawn in the theme's text and background colours.".to_string(),
                 on: recolor_images,
                 onchange: move |on| viewer.write().set_recolor_images(on),
             }
