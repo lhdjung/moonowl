@@ -167,14 +167,14 @@ fn the_mark_is_drawn_on_the_page() {
     let before = sample(&document);
     drop(document);
 
-    markup::add(&name, &[(1, quads.clone())], "#ff0000", "Moonowl").expect("written");
+    markup::add(&name, &[(1, quads.clone())], "#ffd60a", "Moonowl").expect("written");
     let after = sample(&render::open(&name).expect("reopened"));
     assert_ne!(before, after, "the page under the mark changed");
     // BGRA, as `Bitmap` says and as `render` asks for — see `pdfium.rs`: the
-    // mark is `#ff0000`, so what comes back is the *last* of the three
-    // channels.
+    // mark is `#ffd60a`, a yellow light enough to go in as it is, so what
+    // comes back is high in the last two channels and low in the first.
     assert!(
-        after[2] > 200 && after[1] < 60 && after[0] < 60,
+        after[2] > 200 && after[1] > 180 && after[0] < 60,
         "the pixel came back as {after:?}, which is not the colour it was marked in",
     );
 
@@ -213,7 +213,7 @@ fn a_dark_mark_goes_in_light_enough_to_read_through() {
         .clone();
     let rgb = moonowl::palette::read_colour(&written).expect("a colour");
     assert!(
-        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= 4.5,
+        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= moonowl::palette::MARK_READS,
         "a black mark went in as {written}, which black type does not read on",
     );
     assert_eq!(moonowl::palette::offered("#ff6b6b"), "#ff6b6b");

@@ -573,11 +573,17 @@ pub fn distance(one: Rgb, two: Rgb) -> f64 {
     ((l - m).powi(2) + (a - c).powi(2) + (b - d).powi(2)).sqrt()
 }
 
+/// How well black type reads on a highlight as it goes into the file. 4.5:1
+/// is not enough: WCAG's ratio overrates black on a saturated mid-tone, and
+/// a mid blue at 4.6:1 is heavy to read through. 7:1 is also what a
+/// recoloured page asks of the words on a mark.
+pub const MARK_READS: f64 = 7.0;
+
 /// **A highlight's colour as it goes into the file**: light enough that black
-/// type under it reads at 4.5:1. Every reader multiplies a highlight into the
-/// page, pdfium included, so under a black or a dark brown mark the words are
-/// gone in Preview and Acrobat too, and no recolouring can bring back what
-/// the pixels no longer hold.
+/// type under it reads at [`MARK_READS`]. Every reader multiplies a highlight
+/// into the page, pdfium included, so under a black or a dark brown mark the
+/// words are gone in Preview and Acrobat too, and no recolouring can bring
+/// back what the pixels no longer hold.
 ///
 /// **Brighter first, paler only after.** The colour keeps its hue and
 /// saturation and gains value — straight up the picker's square — and only a
@@ -585,18 +591,18 @@ pub fn distance(one: Rgb, two: Rgb) -> f64 {
 /// towards white. Washed from the start, a more saturated colour would be
 /// lifted paler, and the picker's knob would go left as the pointer goes right.
 pub fn legible(colour: Rgb) -> Rgb {
-    let reads = |c: Rgb| contrast_ratio(c, BLACK) >= 4.5;
+    let reads = |c: Rgb| contrast_ratio(c, BLACK) >= MARK_READS;
     if reads(colour) {
         return colour;
     }
     let top = colour.iter().copied().max().unwrap_or(0);
     if top == 0 {
-        return lift(colour, BLACK, 4.5);
+        return lift(colour, BLACK, MARK_READS);
     }
     let scaled = |by: f64| colour.map(|c| (f64::from(c) * by).round().min(255.0) as u8);
     let most = 255.0 / f64::from(top);
     if !reads(scaled(most)) {
-        return lift(scaled(most), BLACK, 4.5);
+        return lift(scaled(most), BLACK, MARK_READS);
     }
     // The least brightening that reads: luminance only rises with it.
     let (mut low, mut high) = (1.0, most);
@@ -963,7 +969,7 @@ mod tests {
     }
 
     /// **Words under a highlight read as well as words on the paper**, up to
-    /// 7:1 on a recoloured page and at 4.5:1 on one left as it is, in the six
+    /// 7:1 on a recoloured page and on one left as it is, in the six
     /// defaults and in dark and mid-tone marks — black, a
     /// saturated blue, a grey, a brown, as they go into the file — on every
     /// shipped theme and on a purple one of a reader's own, with a purple
@@ -976,11 +982,11 @@ mod tests {
             let theme: theme::Theme = toml::from_str(source).expect("parses");
             for keep_colour in [false, true] {
                 let palette = resolve(&theme, keep_colour);
-                // A page left as it is reads as the file does, at 4.5:1.
+                // A page left as it is reads as the file does.
                 let target = if palette.recolor {
                     contrast_ratio(palette.background, palette.text).min(7.0)
                 } else {
-                    4.5
+                    MARK_READS
                 } - 0.05;
                 for value in [
                     "#ffd60a", "#7bed9f", "#ff6b6b", "#74c0fc", "#ffa94d", "#da77f2", "#000000",
@@ -1059,22 +1065,26 @@ mod tests {
     }
 
     /// **A dark colour goes in brighter, not paler**, where brighter is
-    /// enough: the same hue and saturation, more value. A deep blue that is
-    /// too dark even at full value is then washed, and reads all the same.
+    /// enough: the same hue and saturation, more value. A blue that is too
+    /// dark even at full value is then washed, and reads all the same.
     #[test]
     fn a_dark_colour_is_brightened_before_it_is_washed() {
         let saturation = |c: Rgb| {
             let (top, bottom) = (*c.iter().max().unwrap(), *c.iter().min().unwrap());
             f64::from(top - bottom) / f64::from(top.max(1))
         };
-        for value in ["#20204f", "#3c3024", "#401010", "#000000", "#0a25ff"] {
+        for value in [
+            "#20204f", "#3c3024", "#401010", "#404010", "#000000", "#0a25ff",
+        ] {
             let given = read_colour(value).unwrap();
             let taken = legible(given);
             assert!(
-                contrast_ratio(taken, BLACK) >= 4.5,
+                contrast_ratio(taken, BLACK) >= MARK_READS,
                 "{value} went in as {taken:?}"
             );
-            if value != "#0a25ff" {
+            let top = f64::from(*given.iter().max().unwrap()).max(1.0);
+            let full = given.map(|c| (f64::from(c) * 255.0 / top).round() as u8);
+            if contrast_ratio(full, BLACK) >= MARK_READS {
                 assert!(
                     (saturation(taken) - saturation(given)).abs() < 0.02,
                     "{value} went in as {taken:?}, paler than it was",

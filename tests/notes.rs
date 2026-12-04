@@ -1058,12 +1058,12 @@ fn a_note_on_a_small_page_is_an_icon() {
 #[test]
 fn a_recoloured_highlight_keeps_its_replies() {
     let path = highlight_with_reply("recolour");
-    moonowl::markup::recolour(&path, 1, 1, "#2f9e44").unwrap();
+    moonowl::markup::recolour(&path, 1, 1, "#7bed9f").unwrap();
     let marks = moonowl::render::open(&path).unwrap().markup();
     assert_eq!(marks.len(), 1);
     assert_eq!(marks[0].index, 1, "the mark stays where it was");
     assert!(
-        marks[0].color.eq_ignore_ascii_case("#2f9e44"),
+        marks[0].color.eq_ignore_ascii_case("#7bed9f"),
         "{}",
         marks[0].color
     );
