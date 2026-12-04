@@ -38,9 +38,8 @@ Nothing is planned here now.
   to take pictures, which the `Clip` door does not yet do.
 - **Forms: lists, combo boxes and a form's own scripts**, later, if at all.
   Text fields, check boxes and radio buttons are filled in now.
-- **Recognising text on Windows with `Windows.Media.Ocr`**, the engine the
-  system already has, rather than Tesseract, which most Windows machines do
-  not have. Tesseract is also asked for English only.
+- **Tesseract in the reader's languages.** It is asked for English only;
+  Vision and Windows' own recognition read the reader's languages.
 - **Keep the trimmed margins in the file.** `crop.rs` already measures them.
   Writing them as `/CropBox` makes a paper readable on an e-reader. It
   changes what every other program shows, so it waits for a request.

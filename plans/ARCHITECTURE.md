@@ -583,7 +583,7 @@ AGENTS.md, under "Page edits" and "What lopdf does", has the rules.
 
 The other tools follow the same pattern of a thread, then news: "Compare
 with…" (`compare.rs`, and `report.rs` to save the comparison as a PDF),
-"Recognise text…" (`ocr.rs`, Vision on macOS and Tesseract elsewhere), and
+"Recognise text…" (`ocr.rs`, Vision on macOS, Windows' own on Windows and Tesseract elsewhere), and
 SyncTeX (`synctex.rs`), which jumps between a LaTeX source and its PDF in both
 directions.
 

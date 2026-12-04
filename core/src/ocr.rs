@@ -4,7 +4,9 @@
 //! like any other page's.
 //!
 //! The words are recognised by the engine the system already has: Vision on
-//! macOS, and Tesseract elsewhere when it is installed. Only the words where
+//! macOS, Windows' own text recognition (`Windows.Media.Ocr`) on Windows,
+//! and Tesseract elsewhere, or on a Windows without that, when it is
+//! installed. Only the words where
 //! a page has no text of its own are kept, so a page is never given a second
 //! copy of its text.
 
@@ -39,9 +41,17 @@ const DPI: f64 = 300.0;
 /// billions of them.
 const MOST_PIXELS: f64 = 12_000_000.0;
 
-/// Said where neither engine can be used.
+/// Said where no engine can be used.
+#[cfg(not(windows))]
 pub const NO_ENGINE: &str =
     "Recognising text needs Tesseract, which is not installed on this computer.";
+#[cfg(windows)]
+pub const NO_ENGINE: &str = "Recognising text needs Windows' text recognition for one of your languages, or Tesseract, and this computer has neither.";
+
+/// Said by [`windows_ocr`] where Windows has no text recognition for any of
+/// the reader's languages, and Tesseract is tried instead.
+#[cfg(windows)]
+const NO_WINDOWS_OCR: &str = "Windows cannot recognise text in your languages.";
 
 /// Said on a Mac whose system has no Vision to recognise text with.
 #[cfg(target_os = "macos")]
@@ -495,7 +505,21 @@ pub fn words_in(
         let _ = stop;
         vision(grey, width, height, dpi)
     }
-    #[cfg(not(target_os = "macos"))]
+    // Once Windows has said it cannot read the reader's languages, it is
+    // not asked again until the app starts again, since asking costs half
+    // a second for every part of every page.
+    #[cfg(windows)]
+    {
+        static UNABLE: AtomicBool = AtomicBool::new(false);
+        if !UNABLE.load(Ordering::Relaxed) {
+            match windows_ocr(grey, width, height, dpi, stop) {
+                Err(said) if said == NO_WINDOWS_OCR => UNABLE.store(true, Ordering::Relaxed),
+                found => return found,
+            }
+        }
+        tesseract(grey, width, height, dpi, stop)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     return tesseract(grey, width, height, dpi, stop);
 }
 
@@ -595,7 +619,6 @@ pub fn tesseract_at(
     dpi: f64,
     stop: &AtomicBool,
 ) -> Result<Vec<Word>, String> {
-    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     let png = png(grey, width, height, dpi)?;
     let mut command = Command::new(program);
@@ -621,29 +644,52 @@ pub fn tesseract_at(
     // real one as its child.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn().map_err(|e| match e.kind() {
+    let child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NO_ENGINE.to_string(),
         _ => format!("Tesseract could not be started: {e}"),
     })?;
-    // The answer is read on a thread of its own, so that a long table does
-    // not fill the pipe and stop Tesseract before it has finished.
+    let (status, stdout) = answered(child, Some(png), limit, stop, "Tesseract")?;
+    if !status.success() {
+        return Err("Tesseract could not read the page.".into());
+    }
+    Ok(read_table(
+        &String::from_utf8_lossy(&stdout),
+        f64::from(width),
+        f64::from(height),
+    ))
+}
+
+/// What `child`, an engine named `who`, writes, once it has ended, and how
+/// it ended. It is given `input`, and is ended if it takes longer than
+/// `limit`, if the app is ending or if `stop` is set.
+fn answered(
+    mut child: std::process::Child,
+    input: Option<Vec<u8>>,
+    limit: std::time::Duration,
+    stop: &AtomicBool,
+    who: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
+    use std::io::{Read, Write};
+    // The answer is read on a thread of its own, so that a long answer does
+    // not fill the pipe and stop the engine before it has finished.
     let answer = child.stdout.take().map(|mut out| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             out.read_to_end(&mut bytes).map(|_| bytes)
         })
     });
-    // The picture is given on a thread too, so that a Tesseract that never
+    // The picture is given on a thread too, so that an engine that never
     // reads it is given up on in time like one that never answers. Killing
     // it ends the write.
     let deadline = std::time::Instant::now() + limit;
-    let giving =
-        (child.stdin.take()).map(|mut input| std::thread::spawn(move || input.write_all(&png)));
+    let giving = (child.stdin.take())
+        .zip(input)
+        .map(|(mut pipe, input)| std::thread::spawn(move || pipe.write_all(&input)));
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            // Quitting waits for this thread, so it does not wait for
-            // Tesseract, and neither does the reader stopping it.
+            // Quitting waits for this thread, so it does not wait for the
+            // engine, and neither does the reader stopping it.
             Ok(None)
                 if std::time::Instant::now() < deadline
                     && !GIVE_UP.load(Ordering::Relaxed)
@@ -658,31 +704,188 @@ pub fn tesseract_at(
                 } else if stop.load(Ordering::Relaxed) {
                     STOPPED.into()
                 } else {
-                    "Tesseract did not answer in time.".into()
+                    format!("{who} did not answer in time.")
                 });
             }
             Err(e) => {
                 end(&mut child);
-                return Err(format!("Tesseract did not answer: {e}"));
+                return Err(format!("{who} did not answer: {e}"));
             }
         }
     };
     if let Some(Ok(Err(e))) = giving.map(std::thread::JoinHandle::join) {
-        return Err(format!("Tesseract could not be given the page: {e}"));
-    }
-    if !status.success() {
-        return Err("Tesseract could not read the page.".into());
+        return Err(format!("{who} could not be given the page: {e}"));
     }
     // An answer that could not be read is a page that failed, not a page
     // with no words on it.
     let stdout = (answer.and_then(|reading| reading.join().ok()))
         .and_then(Result::ok)
-        .ok_or("Tesseract's answer could not be read.")?;
-    Ok(read_table(
-        &String::from_utf8_lossy(&stdout),
-        f64::from(width),
-        f64::from(height),
-    ))
+        .ok_or(format!("{who}'s answer could not be read."))?;
+    Ok((status, stdout))
+}
+
+/// Windows' own text recognition, run through Windows PowerShell, which can
+/// reach `Windows.Media.Ocr` with nothing installed. It reads the languages
+/// the reader has chosen in Windows' settings. The picture is handed over
+/// as a file, since the engine opens a picture by its path. It answers one
+/// line for each word: the number of its line, its left, top, width and
+/// height in pixels, and the word, apart by tabs.
+///
+/// ponytail: PowerShell starts again for every part of a page, about half
+/// a second each. If that is felt on long scans, keep one running and
+/// hand it the pictures one after another.
+#[cfg(windows)]
+const WINDOWS_OCR: &str = r#"
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+} | Select-Object -First 1
+function Await($operation, [Type]$type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+    $null = $task.Wait(-1)
+    $task.Result
+}
+$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+if ($null -eq $engine) { exit 3 }
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:MOONOWL_OCR_PICTURE)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+# The engine refuses a picture longer on either side than MaxImageDimension,
+# which a page drawn at 300 dpi is, so the picture is made smaller as it is
+# read, and the boxes are made larger again by the same amount.
+$scale = [Math]::Min(1.0, [Windows.Media.Ocr.OcrEngine]::MaxImageDimension / [Math]::Max($decoder.PixelWidth, $decoder.PixelHeight))
+$transform = New-Object Windows.Graphics.Imaging.BitmapTransform
+$transform.ScaledWidth = [uint32][Math]::Floor($decoder.PixelWidth * $scale)
+$transform.ScaledHeight = [uint32][Math]::Floor($decoder.PixelHeight * $scale)
+$transform.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied, $transform, [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation, [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage)) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+$invariant = [System.Globalization.CultureInfo]::InvariantCulture
+$number = 0
+foreach ($line in $result.Lines) {
+    foreach ($word in $line.Words) {
+        $box = $word.BoundingRect
+        [Console]::Out.WriteLine([string]::Format($invariant, "{0}`t{1}`t{2}`t{3}`t{4}`t{5}", $number, ($box.X / $scale), ($box.Y / $scale), ($box.Width / $scale), ($box.Height / $scale), $word.Text))
+    }
+    $number++
+}
+"#;
+
+/// The words Windows' own text recognition finds in a picture of a page.
+/// See [`WINDOWS_OCR`].
+#[cfg(windows)]
+fn windows_ocr(
+    grey: &[u8],
+    width: u32,
+    height: u32,
+    dpi: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<Word>, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    static PICTURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let png = png(grey, width, height, dpi)?;
+    let path = std::env::temp_dir().join(format!(
+        "moonowl-ocr-{}-{}.png",
+        std::process::id(),
+        PICTURES.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Made new, never opened through a name already there.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&png))
+        .map_err(|e| format!("The page could not be prepared for recognising: {e}"))?;
+    // Otherwise a console window opens for every page.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", WINDOWS_OCR])
+        .env("MOONOWL_OCR_PICTURE", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    let answer = match started {
+        Ok(child) => answered(
+            child,
+            None,
+            TESSERACT_LIMIT,
+            stop,
+            "Windows' text recognition",
+        ),
+        Err(_) => Err(NO_WINDOWS_OCR.to_string()),
+    };
+    let _ = std::fs::remove_file(&path);
+    let (status, stdout) = answer?;
+    match status.code() {
+        Some(0) => Ok(read_windows(
+            &String::from_utf8_lossy(&stdout),
+            f64::from(width),
+            f64::from(height),
+        )),
+        Some(3) => Err(NO_WINDOWS_OCR.into()),
+        _ => Err("Windows could not read the text on the page.".into()),
+    }
+}
+
+/// The words in [`WINDOWS_OCR`]'s answer for a picture `width` by `height`
+/// pixels, placed as fractions of the picture. Each word takes the top and
+/// height of its whole line, as Vision and Tesseract give them.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_windows(answer: &str, width: f64, height: f64) -> Vec<Word> {
+    let mut read: Vec<(&str, Rect, &str)> = Vec::new();
+    for line in answer.lines() {
+        let columns: Vec<&str> = line.trim_end_matches('\r').splitn(6, '\t').collect();
+        let [number, left, top, across, down, text] = columns[..] else {
+            continue;
+        };
+        let value = |column: &str| column.parse::<f64>().ok();
+        let (Some(left), Some(top), Some(across), Some(down)) =
+            (value(left), value(top), value(across), value(down))
+        else {
+            continue;
+        };
+        if !text.trim().is_empty() {
+            let at = Rect {
+                left,
+                top,
+                width: across,
+                height: down,
+            };
+            read.push((number, at, text.trim()));
+        }
+    }
+    read.iter()
+        .map(|(number, at, text)| {
+            let line = read.iter().filter(|(other, ..)| other == number);
+            let top = line
+                .clone()
+                .map(|(_, at, _)| at.top)
+                .fold(f64::MAX, f64::min);
+            let bottom = line
+                .map(|(_, at, _)| at.top + at.height)
+                .fold(f64::MIN, f64::max);
+            Word {
+                text: text.to_string(),
+                at: Rect {
+                    left: at.left / width,
+                    top: top / height,
+                    width: at.width / width,
+                    height: (bottom - top) / height,
+                },
+            }
+        })
+        .collect()
 }
 
 /// How sure Tesseract must be of a word, out of 100, for it to be kept. A
@@ -1164,6 +1367,23 @@ mod tests {
         assert!((at.left - 0.45).abs() < 1e-9 && (at.width - 0.35).abs() < 1e-9);
         // The line's top and height, not the word's own.
         assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
+    }
+
+    /// Windows' answer is read in any language, with a word given its
+    /// whole line's top and height, and a line it cannot read left out.
+    #[test]
+    fn windows_answer_is_read() {
+        let answer = "0\t100\t50\t300\t40\tMoonowl\r\n\
+            0\t450\t60\t350\t50\tliest\n\
+            1\t100\t200\t200\t40\tÜber Grün\n\
+            not a word\n";
+        let words = read_windows(answer, 1000.0, 500.0);
+        let said: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(said, ["Moonowl", "liest", "Über Grün"]);
+        let at = words[1].at;
+        assert!((at.left - 0.45).abs() < 1e-9 && (at.width - 0.35).abs() < 1e-9);
+        assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
+        assert!((words[2].at.top - 0.4).abs() < 1e-9);
     }
 
     /// A recognised word shifted down by half a line still lies over the

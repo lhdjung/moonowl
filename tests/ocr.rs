@@ -28,9 +28,27 @@ fn text(document: &dyn PageSource, index: usize) -> String {
     document.text_of(index).chars.into_iter().collect()
 }
 
-/// Off macOS the words come from Tesseract, which a machine may not have.
+/// Whether this machine can recognise text: Vision on macOS, Windows' own
+/// text recognition where it reads one of the user's languages, and
+/// Tesseract where it is installed.
 fn can_recognise() -> bool {
-    cfg!(target_os = "macos") || has_tesseract()
+    cfg!(target_os = "macos") || windows_reads() || has_tesseract()
+}
+
+/// Whether Windows' own text recognition reads one of the user's
+/// languages. Never on another system.
+fn windows_reads() -> bool {
+    cfg!(windows)
+        && std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]; \
+                 if ($null -eq [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()) { exit 3 }",
+            ])
+            .output()
+            .is_ok_and(|out| out.status.success())
 }
 
 /// Whether Tesseract is installed. Where `MOONOWL_NEEDS_TESSERACT` is set,
