@@ -491,53 +491,90 @@ impl Viewer {
     /// the reader is taken there. Answers whether the click was on such a
     /// reference.
     pub fn follow_reference(&mut self, page: usize, on: (f64, f64)) -> bool {
-        let index = page - 1;
+        let Some((reference, _)) = self.reference_at(page, on, true) else {
+            return false;
+        };
+        let (landing, page) = self.look_up_line(page, &reference, Event::ReferenceFound);
+        self.reference_reading = Some((landing, reference, page, self.opened));
+        true
+    }
+
+    /// The reference with no link behind it at `on`, in CSS pixels from the
+    /// top left of page `page`'s box, and the box its characters fill, in
+    /// the page's points. With `wait` false, nothing where the page's text
+    /// has not been read yet and reading it now would wait for the renderer.
+    pub(super) fn reference_at(
+        &self,
+        page: usize,
+        on: (f64, f64),
+        wait: bool,
+    ) -> Option<(crate::refs::Reference, Rect)> {
+        let index = page.checked_sub(1)?;
         // A real link takes the click itself.
         let inside = |area: &Rect| {
             (area.left..=area.left + area.width).contains(&on.0)
                 && (area.top..=area.top + area.height).contains(&on.1)
         };
         if self.link_areas(page).iter().any(|(area, _)| inside(area)) {
-            return false;
+            return None;
         }
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
-        let text = self.text_on(page);
+        let text = self.text_reading(page, wait)?;
+        if text.chars.is_empty() {
+            return None;
+        }
         let caret = crate::select::caret_at(&text, x, y);
-        let Some(reference) = crate::refs::at(&text, caret) else {
-            return false;
-        };
+        let reference = crate::refs::at(&text, caret)?;
         // The nearest character is not always under the pointer: a click in
         // the margin has one too.
         let slack = 2.0;
-        let under = (reference.from..reference.to)
+        let glyphs: Vec<Rect> = (reference.from..reference.to)
             .map(|at| text.glyph(at))
-            .any(|glyph| {
-                glyph.width > 0.0
-                    && (glyph.left - slack..=glyph.left + glyph.width + slack).contains(&x)
-                    && (glyph.top - slack..=glyph.top + glyph.height + slack).contains(&y)
-            });
+            .filter(|glyph| glyph.width > 0.0)
+            .collect();
+        let under = glyphs.iter().any(|glyph| {
+            (glyph.left - slack..=glyph.left + glyph.width + slack).contains(&x)
+                && (glyph.top - slack..=glyph.top + glyph.height + slack).contains(&y)
+        });
         if !under {
-            return false;
+            return None;
         }
-        self.look_up_reference(page, reference);
-        true
+        let (left, top) = glyphs.iter().fold((f64::MAX, f64::MAX), |(l, t), g| {
+            (l.min(g.left), t.min(g.top))
+        });
+        let (right, bottom) = glyphs.iter().fold((f64::MIN, f64::MIN), |(r, b), g| {
+            (r.max(g.left + g.width), b.max(g.top + g.height))
+        });
+        let area = Rect {
+            left,
+            top,
+            width: right - left,
+            height: bottom - top,
+        };
+        Some((reference, area))
     }
 
-    /// The line `reference`, on page `page`, leads to, looked for from that
-    /// page onwards.
-    fn look_up_reference(&mut self, page: usize, reference: crate::refs::Reference) {
+    /// Read the pages on a thread, from page `page` onwards, for the line
+    /// `reference` leads to, and send `event` when it is found or not. The
+    /// slot the answer lands in, and the page the look began on.
+    pub(super) fn look_up_line(
+        &self,
+        page: usize,
+        reference: &crate::refs::Reference,
+        event: Event,
+    ) -> (Landing<Leads>, usize) {
         // On a thread of its own, which nothing waits for: a long book
         // can take seconds to read, and a highlight made meanwhile lets go
-        // of the document, which ends the reading. A later ⌘-click takes
+        // of the document, which ends the reading. A later look takes
         // the slot, which ends this one too.
         let document = self.document.clone();
         let page = page.min(document.pages()).max(1);
         let order = crate::search::pages_from_here(page, document.pages());
         let wanted = reference.clone();
         let landing = Landing::new();
-        self.reference_reading = Some((landing.clone(), reference, page, self.opened));
         let post = self.post.clone();
         let reading = crate::stats::Reading::begin();
+        let slot = landing.clone();
         std::thread::spawn(move || {
             let _reading = reading;
             let look = || {
@@ -548,7 +585,7 @@ impl Viewer {
                 for at in order {
                     // The app is ending, or the window asked again.
                     if crate::export::GIVE_UP.load(std::sync::atomic::Ordering::Relaxed)
-                        || landing.abandoned()
+                        || slot.abandoned()
                     {
                         return Err(String::new());
                     }
@@ -568,8 +605,9 @@ impl Viewer {
                 }
                 Ok(alone)
             };
-            landing.land(look(), &post, Event::ReferenceFound);
+            slot.land(look(), &post, event);
         });
+        (landing, page)
     }
 
     /// A look begun before the document was let go of for a write, or
@@ -592,7 +630,8 @@ impl Viewer {
             },
             None => page,
         };
-        self.look_up_reference(page, reference);
+        let (landing, page) = self.look_up_line(page, &reference, Event::ReferenceFound);
+        self.reference_reading = Some((landing, reference, page, self.opened));
     }
 
     /// The line [`Viewer::follow_reference`] looked for, if that look is

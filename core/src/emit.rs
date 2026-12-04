@@ -88,6 +88,9 @@ pub enum Event {
     /// The line a ⌘-clicked reference leads to. See
     /// `Viewer::follow_reference`.
     ReferenceFound,
+    /// The line a reference the pointer rests on leads to. See
+    /// `Viewer::hover_reference`.
+    ReferenceGlanced,
     /// The source line a ⇧⌘-click asked for. See `Viewer::source_at`.
     SourceFound,
     /// A theme or palette written or deleted on the scribe. See

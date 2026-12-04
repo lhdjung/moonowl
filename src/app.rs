@@ -655,7 +655,29 @@ struct Glance {
     /// Where the document was scrolled to when the pointer came to rest. A
     /// scroll moves the link away from the pointer, so the card goes.
     scroll: f64,
+    /// Set when the pointer rests on a reference with no link behind it,
+    /// such as "[12]" or "Figure 3", rather than on a link. `at` is then
+    /// [`REFERENCE`], and `to` is nought until the line is found.
+    reference: Option<Referred>,
 }
+
+/// What [`Glance`] keeps of a reference with no link behind it.
+#[derive(Clone, Debug, PartialEq)]
+struct Referred {
+    /// Where the reference begins among its page's characters, which tells
+    /// one reference on a page from another.
+    from: usize,
+    /// Whether it names a figure, whose caption is usually under it.
+    figure: bool,
+    /// The line it leads to, in the page's points, once it is found.
+    line: Option<Rect>,
+    /// The look for that line, while it lasts.
+    looking: Option<Landing<Leads>>,
+}
+
+/// The place among its page's links that [`Glance`] gives a reference with
+/// no link behind it, which no link has.
+const REFERENCE: usize = usize::MAX;
 
 /// The card that shows where a link leads: a band of the page it leads to,
 /// as wide as the link's page and in the window's space.
@@ -1992,6 +2014,19 @@ pub(super) struct Landing<T>(Arc<Mutex<Option<T>>>);
 impl<T> Clone for Landing<T> {
     fn clone(&self) -> Self {
         Landing(Arc::clone(&self.0))
+    }
+}
+
+/// The same slot, and not the same answer.
+impl<T> PartialEq for Landing<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl<T> std::fmt::Debug for Landing<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Landing")
     }
 }
 
@@ -4816,12 +4851,109 @@ impl Viewer {
             held: false,
             on_link: true,
             scroll: self.scroll_top,
+            reference: None,
         });
         crate::emit::after(
             self.glance_after(),
             self.post.clone(),
             Event::GlanceDue(self.glance_rests),
         );
+    }
+
+    /// The reference with no link behind it under the pointer, if previews
+    /// are on and the page's text has been read: its page, the reference,
+    /// and its area in CSS pixels from the top left of the page's box. Asked
+    /// on every move of the pointer, so it never reads a page itself.
+    pub fn reference_under(
+        &self,
+        client: (f64, f64),
+    ) -> Option<(usize, crate::refs::Reference, Rect)> {
+        if !self.store.flag("show_link_previews") || self.drawing.is_some() {
+            return None;
+        }
+        let x = client.0 - self.panel_width() + self.scroll_left();
+        let y = client.1 - self.chrome() + self.scroll_top;
+        let (index, on_x, on_y) = self.layout.page_at_point(x, y)?;
+        let (reference, area) = self.reference_at(index + 1, (on_x, on_y), false)?;
+        Some((index + 1, reference, self.layout.place_on(index, area)))
+    }
+
+    /// The reference the card is for, as the page it is on and where it
+    /// begins, and whether the pointer is still on it.
+    pub fn glanced_reference(&self) -> Option<(usize, usize, bool)> {
+        let glance = self.glance.as_ref()?;
+        let reference = glance.reference.as_ref()?;
+        Some((glance.page, reference.from, glance.on_link))
+    }
+
+    /// The pointer moved, and is on the reference `under`, or on none. A
+    /// reference is rested on as a link is, and left as one is.
+    pub fn hover_reference(&mut self, under: Option<(usize, crate::refs::Reference, Rect)>) {
+        let Some((page, reference, area)) = under else {
+            if let Some((page, _, true)) = self.glanced_reference() {
+                self.leave_link(page, REFERENCE);
+            }
+            return;
+        };
+        if let Some(glance) = self.glance.as_mut().filter(|glance| {
+            glance.page == page
+                && glance
+                    .reference
+                    .as_ref()
+                    .is_some_and(|it| it.from == reference.from)
+                && glance.scroll == self.scroll_top
+        }) {
+            glance.on_link = true;
+            return;
+        }
+        self.glance_rests += 1;
+        self.glance = Some(Glance {
+            page,
+            at: REFERENCE,
+            area,
+            to: 0,
+            spot: None,
+            shown: false,
+            held: false,
+            on_link: true,
+            scroll: self.scroll_top,
+            reference: Some(Referred {
+                from: reference.from,
+                figure: reference.word == "Figure",
+                line: None,
+                looking: None,
+            }),
+        });
+        crate::emit::after(
+            self.glance_after(),
+            self.post.clone(),
+            Event::GlanceDue(self.glance_rests),
+        );
+    }
+
+    /// The line a rested-on reference leads to has been looked for. The
+    /// card goes up if it was found, and the rest ends if it was not.
+    pub fn reference_glanced(&mut self) {
+        let Some(glance) = self.glance.as_mut() else {
+            return;
+        };
+        let Some(referred) = glance.reference.as_mut() else {
+            return;
+        };
+        let Some(leads) = referred.looking.as_ref().and_then(|landing| landing.take()) else {
+            return;
+        };
+        referred.looking = None;
+        match leads {
+            Ok(Some((page, line))) => {
+                glance.to = page;
+                referred.line = Some(line);
+                glance.shown = true;
+                // Its links are read with it, so that the card tints them.
+                self.ask_annotations(page - 1);
+            }
+            _ => self.glance = None,
+        }
     }
 
     /// How long the pointer rests on a link before its card goes up. A
@@ -4909,6 +5041,15 @@ impl Viewer {
     /// the link does.
     pub fn follow_glance(&mut self) {
         if let Some(glance) = self.glance.take() {
+            if let Some(Referred {
+                line: Some(line),
+                figure,
+                ..
+            }) = glance.reference
+            {
+                self.reveal_line(glance.to, line, figure);
+                return;
+            }
             self.follow(&Target::Place {
                 page: glance.to,
                 spot: glance.spot,
@@ -4952,9 +5093,31 @@ impl Viewer {
         rests == self.glance_rests && self.glance.as_ref().is_some_and(|glance| !glance.shown)
     }
 
+    /// The pointer has rested long enough. A link's card goes up; a
+    /// reference's line is looked for first, and its card goes up once the
+    /// line is found. See [`Viewer::reference_glanced`].
     pub fn show_glance(&mut self) {
-        if let Some(glance) = &mut self.glance {
-            glance.shown = true;
+        let Some(glance) = &self.glance else {
+            return;
+        };
+        let Some(referred) = &glance.reference else {
+            if let Some(glance) = &mut self.glance {
+                glance.shown = true;
+            }
+            return;
+        };
+        if referred.looking.is_some() {
+            return;
+        }
+        let (page, from) = (glance.page, referred.from);
+        let text = self.text_on(page);
+        let Some(reference) = crate::refs::at(&text, from).filter(|it| it.from == from) else {
+            self.glance = None;
+            return;
+        };
+        let (landing, _) = self.look_up_line(page, &reference, Event::ReferenceGlanced);
+        if let Some(referred) = self.glance.as_mut().and_then(|it| it.reference.as_mut()) {
+            referred.looking = Some(landing);
         }
     }
 
@@ -4970,7 +5133,7 @@ impl Viewer {
         let glance = self
             .glance
             .as_ref()
-            .filter(|glance| glance.shown && glance.scroll == self.scroll_top)?;
+            .filter(|glance| glance.shown && glance.to > 0 && glance.scroll == self.scroll_top)?;
         let from = self.layout.box_of(glance.page - 1)?;
         let index = glance.to - 1;
         let whole = self.layout.whole_size_of(index);
@@ -4987,10 +5150,14 @@ impl Viewer {
         let tall = scale * whole.height * crop.height;
         let height = (viewport.height / 3.0).max(120.0).min(tall);
         let band = height / tall;
-        let down = glance
-            .spot
-            .and_then(|spot| self.document.place(glance.to, spot))
-            .map_or(0.0, |down| self.layout.shown_down(down));
+        let line = glance.reference.as_ref().and_then(|it| it.line);
+        let down = match line {
+            Some(line) => f64::from(self.layout.shown_fractions(index, line)[1]),
+            None => glance
+                .spot
+                .and_then(|spot| self.document.place(glance.to, spot))
+                .map_or(0.0, |down| self.layout.shown_down(down)),
+        };
         let begins = (down - 0.1 * band).clamp(0.0, 1.0 - band);
         let link_top = from.top - self.scroll_top + glance.area.top;
         let below = link_top + glance.area.height + GLANCE_GAP;
@@ -8906,6 +9073,21 @@ pub fn Reader(
                     let hot = viewer.read().note_under((at.x, at.y));
                     if hot != viewer.read().hot_note {
                         viewer.write().hot_note = hot;
+                    }
+                    // A reference with no link behind it, rested on as a
+                    // link is. Written only when the pointer comes onto one
+                    // or leaves the one it was on.
+                    let under = viewer.read().reference_under((at.x, at.y));
+                    let glanced = viewer.read().glanced_reference();
+                    let moved = match (&under, glanced) {
+                        (Some((page, reference, _)), Some((on, from, true))) => {
+                            (*page, reference.from) != (on, from)
+                        }
+                        (Some(_), _) => true,
+                        (None, glanced) => glanced.is_some_and(|(_, _, on)| on),
+                    };
+                    if moved {
+                        viewer.write().hover_reference(under);
                     }
                     // The top edge of the window, reached for. See
                     // [`Viewer::reach_for_toolbar`] — it does nothing at all

@@ -156,7 +156,8 @@ core/src/         moonowl-core: documents, settings and themes
                   `assemble` for new files
   search.rs       the full-document index, the fold, and match stepping
   refs.rs         "[12]" and "Figure 3" with no link, and the line each
-                  leads to (⌘-click; `Viewer::follow_reference`)
+                  leads to (⌘-click, `Viewer::follow_reference`; resting
+                  on one shows the link preview, `Viewer::hover_reference`)
   compare.rs      two versions compared word by word ("Compare with…")
   report.rs       a comparison saved as a PDF: both files' pages side by
                   side, marked, and every difference in words

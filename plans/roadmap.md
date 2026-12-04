@@ -34,10 +34,6 @@ Nothing is planned here now.
   `split --ranges` with a page in several files (a cover in every part),
   an `<area> <action>` grammar with help for each area, and shell
   completions.
-- **Following a reference that has no link, through the link preview.**
-  ⌘-click follows "[12]" or "Figure 3" (`Viewer::follow_reference`);
-  resting on such a phrase could show where it leads in the same card a
-  link shows.
 - **"Copy page as image", and copying a figure.** Both need the clipboard
   to take pictures, which the `Clip` door does not yet do.
 - **Forms: lists, combo boxes and a form's own scripts**, later, if at all.

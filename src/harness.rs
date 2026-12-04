@@ -371,7 +371,7 @@ fn a_write(event: &Event) -> bool {
 fn an_answer(event: &Event) -> bool {
     matches!(
         event,
-        Event::Shelved | Event::ReferenceFound | Event::SourceFound
+        Event::Shelved | Event::ReferenceFound | Event::ReferenceGlanced | Event::SourceFound
     )
 }
 
