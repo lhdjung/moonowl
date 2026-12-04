@@ -690,7 +690,7 @@ fn a_settings_row_keeps_its_label_and_its_note_each_on_one_line() {
     }
 }
 
-/// **"Recolour pictures too" reaches the pages**, not only the setting: the
+/// **"Keep colours in pictures" reaches the pages**, not only the setting: the
 /// pages paint from the shared palette, which has to be handed the new one
 /// at once rather than when the theme next changes.
 #[test]
@@ -701,7 +701,7 @@ fn recolouring_pictures_reaches_the_pages() {
     light.click_nth(".nav-item", 1);
     assert!(!light
         .text_all(".field-label")
-        .contains(&"Recolour pictures too".to_string()));
+        .contains(&"Keep colours in pictures".to_string()));
 
     let mut reader = Reader::open_with(
         &fixture::contents_pdf(),
@@ -717,7 +717,7 @@ fn recolouring_pictures_reaches_the_pages() {
     let flips = reader.text_all(".field-label.flips");
     let at = flips
         .iter()
-        .position(|label| label == "Recolour pictures too")
+        .position(|label| label == "Keep colours in pictures")
         .expect("a switch on Appearance");
     reader.click_nth(".field-label.flips", at);
     assert_ne!(reader.chosen.get().keep_colour, before);

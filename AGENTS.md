@@ -347,7 +347,7 @@ cost of 4%-grey code blocks merging into the background. The constant in
 `recolor.rs` is the only place to change that trade: `recolor::shader` and
 `recolor::regions` put it, and `COLOUR_FLOOR`, in front of the WGSL. The GPU
 and CPU paths must agree; `tests/recolor.rs` says so, and CI runs it on Linux
-on Mesa's software Vulkan. "Recolour pictures too" is on by default.
+on Mesa's software Vulkan. "Keep colours in pictures" is on by default.
 
 **Selected words and links are painted from the page's own pixels** by the
 shader — real glyphs through the duotone ramp — never from a text layer.

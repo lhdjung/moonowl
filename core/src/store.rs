@@ -674,11 +674,11 @@ impl Store {
         &self.themes[self.theme_index()]
     }
 
-    /// The theme in use, as colours. `recolor_images` is the setting that says
+    /// The theme in use, as colours. `keep_colour` is the setting that says
     /// whether a pixel with a colour of its own keeps it, which is why it is
     /// read here rather than off the theme.
     pub fn palette(&self) -> Palette {
-        palette::resolve(self.theme(), self.flag("recolor_images"))
+        palette::resolve(self.theme(), self.flag("keep_colour"))
     }
 
     /// Wear a theme, by its place in the list.
@@ -723,11 +723,11 @@ impl Store {
         tell(&self.dir, crate::emit::Event::SettingsChanged);
     }
 
-    /// Whether pictures are recoloured, written and said to every window as a
-    /// theme is: it is an input to the palette, which each window resolves
-    /// only when told.
-    pub fn set_recolor_images(&mut self, on: bool) {
-        self.set(vec![("recolor_images".into(), json!(on))]);
+    /// Whether pictures keep their colours, written and said to every window
+    /// as a theme is: it is an input to the palette, which each window
+    /// resolves only when told.
+    pub fn set_keep_colour(&mut self, on: bool) {
+        self.set(vec![("keep_colour".into(), json!(on))]);
         tell(&self.dir, crate::emit::Event::ThemeWorn);
     }
 

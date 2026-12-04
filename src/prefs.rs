@@ -953,7 +953,7 @@ fn Appearance(viewer: Signal<Viewer>) -> Element {
         .collect();
     let dark = held.store.dark_now();
     let following = held.store.flag("follow_system_theme");
-    let recolor_images = held.store.flag("recolor_images");
+    let keep_colour = held.store.flag("keep_colour");
     let decorative_title = held.store.flag("decorative_title");
     // What the machine says, which is the difference between a switch that
     // does something and a switch that cannot: a platform reporting nothing
@@ -1008,10 +1008,10 @@ fn Appearance(viewer: Signal<Viewer>) -> Element {
         // does nothing is a switch that looks broken.
         if worn.recolor {
             SwitchField {
-                label: "Recolour pictures too",
+                label: "Keep colours in pictures",
                 note: "If turned on, pictures and other coloured parts of the page keep their colours, made lighter or darker to suit the theme. If turned off, the whole page is drawn in the theme's text and background colours.".to_string(),
-                on: recolor_images,
-                onchange: move |on| viewer.write().set_recolor_images(on),
+                on: keep_colour,
+                onchange: move |on| viewer.write().set_keep_colour(on),
             }
         }
         if let Some(draft) = editing {

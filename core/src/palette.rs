@@ -40,7 +40,7 @@ pub struct Palette {
     pub recolor: bool,
     /// Whether a pixel that has a colour of its own keeps it. On by default,
     /// and the reason the ramp is HSL rather than a flatten. It is a setting
-    /// (`recolor_images`) rather than a property of a theme.
+    /// (`keep_colour`, "Keep colours in pictures") rather than a property of a theme.
     pub keep_colour: bool,
 }
 
@@ -436,7 +436,7 @@ impl Palette {
     ///
     /// **The mark keeps its hue, and stands off the paper.** Its colour is
     /// what the reader chose it to mean, so it keeps its hue even where
-    /// "Recolour pictures too" is off and the page's own colours are
+    /// "Keep colours in pictures" is off and the page's own colours are
     /// flattened. A pale yellow on Sepia's or Solarized Light's paper comes
     /// out as the paper itself, so a mark too close to the paper is made
     /// more colourful, at the same lightness, until the two are
@@ -735,7 +735,7 @@ pub fn unreadable(theme: &crate::theme::Theme) -> Vec<&'static str> {
 ///
 /// Every absent colour is derived here and nowhere else, so the renderer, the
 /// stylesheet and anything that shows a swatch are looking at the same
-/// numbers. `keep_colour` is not a theme's to say — it is the `recolor_images`
+/// numbers. `keep_colour` is not a theme's to say — it is the `keep_colour`
 /// setting — so it is passed in.
 pub fn resolve(theme: &crate::theme::Theme, keep_colour: bool) -> Palette {
     let read = |value: &Option<String>| value.as_deref().and_then(read_colour);

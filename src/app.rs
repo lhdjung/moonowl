@@ -3908,20 +3908,15 @@ impl Viewer {
         self.chosen.hold(false);
     }
 
-    /// Whether a picture on a recoloured page is recoloured with it.
+    /// Whether a picture on a recoloured page keeps its colours.
     ///
     /// It is in the *palette* rather than beside it — `resolve` takes it — so
     /// changing it is a new palette and every drawn page is stale. See
     /// `store.rs`, where the same flag is read.
-    pub fn set_recolor_images(&mut self, on: bool) {
-        self.store.set_recolor_images(on);
+    pub fn set_keep_colour(&mut self, on: bool) {
+        self.store.set_keep_colour(on);
         self.chosen.set(self.store.palette());
         self.generation += 1;
-    }
-
-    /// …and what it is set to, which the settings menu shows.
-    pub fn recolor_images(&self) -> bool {
-        self.store.flag("recolor_images")
     }
 
     /// Whether the start screen's title is set in decorative type rather

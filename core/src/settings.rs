@@ -94,7 +94,7 @@ pub fn defaults() -> Settings {
     // difference. Off is for wanting a photograph
     // exactly as it was printed, and costs a figure drawn half in pictures and
     // half in lines the agreement between its halves.
-    s.insert("recolor_images".into(), json!(true));
+    s.insert("keep_colour".into(), json!(true));
     s.insert("remember_position".into(), json!(true));
     // The other half of remembering where you stopped: come back to *what* you
     // were reading, not just to where in it. Only what was open when the app
