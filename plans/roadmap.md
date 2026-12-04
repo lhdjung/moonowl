@@ -6,7 +6,8 @@ editor for Windows. A second look, at the end of October, was at readers
 built for papers and books: Skim, Sioyek, Zotero, Okular, Preview, Acrobat,
 Stirling-PDF and KOReader.
 A third look, in November 2026, was at Firefox's built-in viewer, which had
-become an editor during the year.
+become an editor during the year. A fourth, in December 2026, was at Kitab
+(`kitab-assessment.md`).
 
 Only their lists of features were used, never their code. Readest is AGPL;
 Okular, Sioyek, Xournal++ and PDF Arranger are GPL; JOPDF and the commercial
@@ -49,14 +50,19 @@ Nothing is planned here now.
   changes what every other program shows, so it waits for a request.
 - **The page organiser in a window of its own**, beside the reader, if
   readers want it. See "Decided" in `page-edits.md`.
+- **Highlights told apart on near-black themes.** On Amber Night a yellow
+  and a pink highlight come out as almost the same dark brown, since the
+  room for colour is small that close to black. `Palette::marked` keeps
+  each mark's hue and lifts it off the paper, but does not keep marks
+  apart from each other.
 
 ## Further down
 
 - A presenter view with the next page and a timer (Skim, pdfpc).
-- Shapes and arrows (Preview, Okular).
-- Stamps.
-- Page numbers stamped on pages. They could be drawn with pdfium's text
-  objects, but nobody has asked for them.
+- Lines and arrows (Preview, Okular). Freehand drawing and boxes around
+  an area are built.
+- Stamps with words, such as "Approved" or "Draft". A picture can already
+  be placed as a stamp.
 
 ## Not planned
 
@@ -91,7 +97,8 @@ Nothing is planned here now.
 - **Reading EPUB, syncing, translation and reading statistics**, which are
   Readest's own ground. They would make Moonowl a different program, and
   everything in it is built on fixed pages.
-- **Watermarks, Bates numbers and headers**, which are office work.
+- **Watermarks, Bates numbers, headers and page numbers stamped on
+  pages**, which are office work (see also `kitab-assessment.md`).
 - **XFA forms**, a format Adobe has abandoned, which would need a much
   larger build of pdfium.
 - **Scrolling sideways, or pages wrapped into a grid**, as Firefox offers.
