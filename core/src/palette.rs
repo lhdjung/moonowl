@@ -435,9 +435,11 @@ impl Palette {
     /// paints both: see `PageWidget::mark_ramp`.
     ///
     /// **The mark keeps its hue, and stands off the paper.** Its colour is
-    /// what the reader chose it to mean, so it keeps its hue even where
-    /// "Keep colours in pictures" is off and the page's own colours are
-    /// flattened. A pale yellow on Sepia's or Solarized Light's paper comes
+    /// what the reader chose it to mean, so it takes the hue it was chosen
+    /// in, and some of its colour, even where "Keep colours in pictures" is
+    /// off and the page's own colours are flattened, and on a near-black
+    /// theme, where it is made lighter to have room for it ([`hued`],
+    /// [`roomier`]). A pale yellow on Sepia's or Solarized Light's paper comes
     /// out as the paper itself, so a mark too close to the paper is made
     /// more colourful, at the same lightness, until the two are
     /// [`MARK_SEEN`] apart. More colour leaves the words as readable as
@@ -450,6 +452,30 @@ impl Palette {
         if !self.recolor {
             return (colour, BLACK);
         }
+        // Working a mark out takes up to 40µs, and the page asks for every
+        // run of every mark on every frame, so each answer is kept. Only the
+        // theme's ink and paper go into it. A reader uses a few colours, so
+        // the table is emptied only if it ever grows large.
+        thread_local! {
+            static KNOWN: std::cell::RefCell<std::collections::HashMap<[Rgb; 3], (Rgb, Rgb)>> =
+                std::cell::RefCell::default();
+        }
+        let key = [self.text, self.background, colour];
+        if let Some(known) = KNOWN.with_borrow(|known| known.get(&key).copied()) {
+            return known;
+        }
+        let pair = self.work_out_mark(colour);
+        KNOWN.with_borrow_mut(|known| {
+            if known.len() >= 256 {
+                known.clear();
+            }
+            known.insert(key, pair);
+        });
+        pair
+    }
+
+    /// [`Palette::marked`] on a recoloured page, worked out afresh.
+    fn work_out_mark(&self, colour: Rgb) -> (Rgb, Rgb) {
         let ground = Palette {
             keep_colour: true,
             ..*self
@@ -466,11 +492,16 @@ impl Palette {
         // dark) as the paper itself, and no colour there stands off it. The
         // words then give up a little of their contrast, down to 4.5:1, to
         // make room for the mark.
+        let shaped =
+            |ground: Rgb, target: f64| lift(apart(hued(ground, colour).0, paper), words, target);
         let mut target = contrast_ratio(paper, ink).min(7.0);
-        let mut shown = lift(apart(lift(ground, words, target), paper), words, target);
+        let mut shown = shaped(
+            roomier(lift(ground, words, target), words, target, colour),
+            target,
+        );
         while distance(shown, paper) < MARK_SEEN && target > 4.5 {
             target = (target - 0.25).max(4.5);
-            shown = lift(apart(lower(ground, words, target), paper), words, target);
+            shown = shaped(lower(ground, words, target), target);
         }
         (shown, words)
     }
@@ -557,14 +588,81 @@ fn apart(ground: Rgb, paper: Rgb) -> Rgb {
     out
 }
 
-/// `ground` moved towards `ink` until the two are no more than `target`
-/// apart.
-fn lower(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
-    let mut amount = 0.0;
-    while amount < 1.0 && contrast_ratio(mix(ground, ink, amount + 0.02), ink) >= target {
-        amount += 0.02;
+/// How much colour a mark keeps, at least, in OKLab chroma, wherever it
+/// had that much to begin with. Near black there is little room for colour,
+/// and without this a yellow, an orange and a pink mark come out as one
+/// brown on Amber Night.
+pub const MARK_CHROMA: f64 = 0.06;
+
+/// `ground` given the hue of `colour`, the mark as it was chosen, and at
+/// least [`MARK_CHROMA`] of colour, or as much as `colour` had where that
+/// is less. Its lightness stays. Where the screen has no colour that
+/// strong at that lightness, it gets as much as the screen has. A grey
+/// mark stays grey.
+///
+/// Also says whether it got all the colour it asked for.
+fn hued(ground: Rgb, colour: Rgb) -> (Rgb, bool) {
+    let [l, a, b] = oklab(ground);
+    let [_, own_a, own_b] = oklab(colour);
+    let own = own_a.hypot(own_b);
+    if own < 1e-3 {
+        return (ground, true);
     }
-    mix(ground, ink, amount)
+    let (cos, sin) = (own_a / own, own_b / own);
+    let asked = a.hypot(b).max(MARK_CHROMA.min(own));
+    let mut chroma = asked;
+    loop {
+        let wanted = [l, chroma * cos, chroma * sin];
+        let made = from_oklab(wanted);
+        let [ml, ma, mb] = oklab(made);
+        let off = (ml - l).abs() + (ma - wanted[1]).abs() + (mb - wanted[2]).abs();
+        if off < 0.01 || chroma <= 0.0 {
+            return (made, chroma >= asked);
+        }
+        chroma = (chroma - 0.005).max(0.0);
+    }
+}
+
+/// `ground` made lighter, where it lies under lighter words, until it has
+/// room for the colour [`hued`] asks of it for `colour`, or until it is no
+/// more than `target` from the words. Near black there is room for little
+/// colour, and a mark on a near-black theme is otherwise as dark as the
+/// paper allows. Under darker words, and wherever there is room already, it
+/// stays as it is.
+fn roomier(ground: Rgb, words: Rgb, target: f64, colour: Rgb) -> Rgb {
+    if luminance(words) <= luminance(ground) {
+        return ground;
+    }
+    let [l, a, b] = oklab(ground);
+    let mut shown = ground;
+    let mut at = l;
+    while !hued(shown, colour).1 && at < 1.0 {
+        at += 0.005;
+        let next = from_oklab([at, a, b]);
+        if contrast_ratio(next, words) < target {
+            break;
+        }
+        shown = next;
+    }
+    shown
+}
+
+/// `ground` made lighter or darker, towards `ink`, until the two are no
+/// more than `target` apart. Only its lightness moves, so it keeps its
+/// colour.
+fn lower(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
+    let [l, a, b] = oklab(ground);
+    let step = if oklab(ink)[0] > l { 0.005 } else { -0.005 };
+    let mut shown = ground;
+    let mut at = l;
+    loop {
+        at += step;
+        let next = from_oklab([at, a, b]);
+        if !(0.0..=1.0).contains(&at) || contrast_ratio(next, ink) < target {
+            return shown;
+        }
+        shown = next;
+    }
 }
 
 /// The distance between two colours in OKLab.
@@ -1014,7 +1112,8 @@ mod tests {
     /// or not: [`MARK_SEEN`] from the paper, or else as far as words at 4.5:1
     /// leave room for. Solarized Light's paper is so light that only the
     /// second holds there. And the six colours stay six: no two of the
-    /// default palette come out as one grey.
+    /// default palette come out as one grey, or as one brown on Amber
+    /// Night.
     #[test]
     fn a_highlight_stands_off_the_paper() {
         let palettes: Vec<(&str, Vec<String>)> = crate::palettes::BUILT_IN
@@ -1052,7 +1151,7 @@ mod tests {
                         for other in 0..one {
                             let apart = distance(shown[one].0, shown[other].0);
                             assert!(
-                                apart >= 0.01,
+                                apart >= 0.02,
                                 "{id}, {keep_colour}: {} and {} come out {apart:.3} apart",
                                 colours[one],
                                 colours[other]

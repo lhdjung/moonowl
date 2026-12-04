@@ -45,12 +45,6 @@ Nothing is planned here now.
   changes what every other program shows, so it waits for a request.
 - **The page organiser in a window of its own**, beside the reader, if
   readers want it. See "Decided" in `page-edits.md`.
-- **Highlights told apart on near-black themes.** On Amber Night a yellow
-  and a pink highlight come out as almost the same dark brown, since the
-  room for colour is small that close to black. `Palette::marked` keeps
-  each mark's hue and lifts it off the paper, but does not keep marks
-  apart from each other.
-
 ## Further down
 
 - A presenter view with the next page and a timer (Skim, pdfpc).
