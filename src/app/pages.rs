@@ -119,6 +119,95 @@ impl Viewer {
         );
     }
 
+    /// "Copy the page as a picture" on a page's right-click: the whole page,
+    /// turned as the reader has it.
+    pub fn copy_page(&mut self, page: usize, clip: Clip) {
+        self.close_menu();
+        let view = crate::layout::View {
+            rotation: self.layout.rotation,
+            crop: None,
+        };
+        let done = format!("Copied page {} as a picture.", self.label(page));
+        self.copy_drawn(page, view, clip, done);
+    }
+
+    /// ⌘C, or Copy, over a boxed area: the area as a picture, which is how
+    /// a figure drawn as lines rather than as one picture is copied. False
+    /// when no area is boxed.
+    pub fn copy_area(&mut self, clip: &Clip) -> bool {
+        let Some((page, rect)) = self.area.filter(|_| self.markup_at.is_some()) else {
+            return false;
+        };
+        let view = crate::layout::View {
+            rotation: self.layout.rotation,
+            crop: Some(self.layout.turned_crop(page - 1, rect)),
+        };
+        self.copy_drawn(
+            page,
+            view,
+            clip.clone(),
+            "Copied the area as a picture.".into(),
+        );
+        true
+    }
+
+    fn copy_drawn(&mut self, page: usize, view: crate::layout::View, clip: Clip, done: String) {
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        let document = self.document.clone();
+        self.on_thread(
+            move || crate::export::copied(&*document, page - 1, view),
+            move |viewer, drawn| {
+                viewer.notice = match drawn {
+                    Ok((rgba, width, height)) => clip.put(
+                        Clipped::Picture {
+                            width,
+                            height,
+                            rgba: &rgba,
+                        },
+                        &done,
+                    ),
+                    Err(said) => said,
+                }
+            },
+        );
+    }
+
+    /// "Copy this picture" on a page's right-click: picture `at` on page
+    /// `page` (one-based) at its own resolution. `stamp` is the document's
+    /// when the right-click found the picture.
+    pub fn copy_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>, clip: Clip) {
+        self.close_menu();
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        // A picture is known by its place among the page's pictures, which
+        // is another picture once the file has changed.
+        if self.document.stamp() != stamp {
+            self.notice =
+                "The document changed since the menu opened, so nothing was copied.".into();
+            return;
+        }
+        let document = self.document.clone();
+        self.on_thread(
+            move || document.picture_aside(page - 1, at),
+            move |viewer, picture| {
+                viewer.notice = match picture {
+                    Ok((rgba, width, height)) => clip.put(
+                        Clipped::Picture {
+                            width,
+                            height,
+                            rgba: &rgba,
+                        },
+                        "Copied the picture.",
+                    ),
+                    Err(said) => said,
+                }
+            },
+        );
+    }
+
     fn write_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>, to: String) {
         // A picture is known by its place among the page's pictures, which
         // is another picture once the file has changed.

@@ -971,6 +971,85 @@ fn a_right_click_on_a_picture_saves_it() {
     assert!(reader.harness.query("[data-item=save-figure]").is_none());
 }
 
+/// **A page, or a picture on it, is copied as a picture** from a
+/// right-click: the page at 200 dpi, the picture at its own resolution.
+#[test]
+fn a_right_click_copies_the_page_or_its_picture() {
+    let scan = moonowl::fixture::scanned_pdf();
+    let size = render::open(&scan).unwrap().size_of(0);
+    let dots = |points: f64| (points * 200.0 / 72.0).round();
+    let mut reader = Reader::open_with(&scan, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=copy-page]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied page 1 as a picture.");
+    let page = format!("picture {}×{} ", dots(size.width), dots(size.height));
+    let copied = reader.copied();
+    assert!(copied.last().unwrap().starts_with(&page), "{copied:?}");
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=copy-figure]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied the picture.");
+    let copied = reader.copied();
+    assert!(
+        copied.last().unwrap().starts_with("picture 1224×1584 "),
+        "{copied:?}"
+    );
+}
+
+/// **A copied page keeps its colours in their order**: red stays red, as
+/// the clipboard reads RGBA and pdfium draws BGRA.
+#[test]
+fn a_copied_page_is_red_where_the_page_is() {
+    let (dir, _) = draft_in("copied-red");
+    let path = dir.join("red.pdf");
+    picture_pdf(&path, b"0.9 0.1 0.2 rg 0 0 200 200 re f");
+    let document = render::open(path.to_str().unwrap()).unwrap();
+    let (rgba, width, height) = moonowl::export::copied(
+        &*document,
+        0,
+        moonowl::layout::View {
+            rotation: 0,
+            crop: None,
+        },
+    )
+    .unwrap();
+    assert_eq!((width, height), (556, 556));
+    let middle = 4 * (278 * 556 + 278);
+    let [r, g, b] = [0, 1, 2].map(|at| i32::from(rgba[middle + at]));
+    assert!(
+        (r - 230).abs() < 3 && (g - 26).abs() < 3 && (b - 51).abs() < 3,
+        "{r} {g} {b}"
+    );
+}
+
+/// **An area boxed with ⌥ is copied as a picture** by the popover's Copy,
+/// as it is seen on a page turned a quarter.
+#[test]
+fn a_boxed_area_is_copied_as_a_picture() {
+    let prose = moonowl::fixture::prose_pdf();
+    let size = render::open(&prose).unwrap().size_of(0);
+    let mut reader = Reader::open_with(&prose, Options::default());
+    reader.press_action(moonowl::keymap::Action::RotateRight);
+    reader.settle();
+    reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+    reader.click(".markup-copy");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied the area as a picture.");
+    let copied = reader.copied();
+    let last = copied.last().unwrap();
+    let (width, height) = last
+        .strip_prefix("picture ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|size| size.split_once('×'))
+        .map(|(w, h)| (w.parse::<f64>().unwrap(), h.parse::<f64>().unwrap()))
+        .unwrap_or_else(|| panic!("{copied:?}"));
+    // Turned, the page is as wide as it was high.
+    let dots = |points: f64| points * 200.0 / 72.0;
+    assert!((width - dots(0.4 * size.height)).abs() < 4.0, "{last}");
+    assert!((height - dots(0.3 * size.width)).abs() < 4.0, "{last}");
+}
+
 /// **A picture is not saved once the file has changed since the
 /// right-click**, even when the menu stays open through the reload: the
 /// same place among the page's pictures is another picture.

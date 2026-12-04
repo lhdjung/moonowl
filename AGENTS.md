@@ -427,7 +427,9 @@ appearance stream, readable by Preview, Acrobat and Zotero. The popover's
 Underline and Strike out make the swatches write `/Underline` or
 `/StrikeOut` instead (`markup_style`), and a drag with ⌥ (Alt) held boxes
 an area, for a figure or a scan, which the swatches write as a `/Square`
-(`Viewer::begin_area`). All four text markups, squiggly included, and the
+(`Viewer::begin_area`), and which Copy or ⌘C puts on the clipboard as a
+picture at 200 dpi (`Viewer::copy_area`, `export::copied`). A page's
+right-click copies the page, or a picture on it, the same way. All four text markups, squiggly included, and the
 square are read, listed, recoloured and removed alike (`markup::style_of`).
 A square counts only if its `/NM` begins `moonowl-area`; another program's
 square is a review comment, not one of the reader's marks.

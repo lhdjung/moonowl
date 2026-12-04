@@ -824,9 +824,41 @@ impl Layout {
         ]
     }
 
+    /// A rectangle on a page as a crop of the whole page turned as the
+    /// reader has it, which is how a part of the page is drawn by itself.
+    pub fn turned_crop(&self, index: usize, rect: Rect) -> Crop {
+        let turned = self.turned_points(index, rect);
+        let size = self.whole_size_of(index);
+        let (across, down) = (size.width.max(1.0), size.height.max(1.0));
+        Crop {
+            x: turned.left / across,
+            y: turned.top / down,
+            width: turned.width / across,
+            height: turned.height / down,
+        }
+    }
+
     /// A rectangle on a page in the page's points, turned and then moved by
     /// whatever the crop takes off the top and the left.
     fn shown_points(&self, index: usize, rect: Rect) -> Rect {
+        let turned = self.turned_points(index, rect);
+        // Moved by however much of the turned page the crop took off its top
+        // and its left.
+        let size = self.whole_size_of(index);
+        let (offset_x, offset_y) = match self.crop {
+            Some(crop) => (crop.x * size.width, crop.y * size.height),
+            None => (0.0, 0.0),
+        };
+        Rect {
+            left: turned.left - offset_x,
+            top: turned.top - offset_y,
+            ..turned
+        }
+    }
+
+    /// A rectangle on a page in the page's points, turned as the reader has
+    /// the page turned.
+    fn turned_points(&self, index: usize, rect: Rect) -> Rect {
         let whole = self.sizes[index];
         let Rect {
             left,
@@ -834,9 +866,9 @@ impl Layout {
             width,
             height,
         } = rect;
-        // Turned first: a quarter clockwise takes the left edge to the top,
-        // which is the same rotation `Crop::turned` does in fractions.
-        let turned = match self.rotation {
+        // A quarter clockwise takes the left edge to the top, which is the
+        // same rotation `Crop::turned` does in fractions.
+        match self.rotation {
             90 => Rect {
                 left: whole.height - top - height,
                 top: left,
@@ -856,18 +888,6 @@ impl Layout {
                 height: width,
             },
             _ => rect,
-        };
-        // And then moved by however much of the turned page the crop took off
-        // its top and its left.
-        let size = self.whole_size_of(index);
-        let (offset_x, offset_y) = match self.crop {
-            Some(crop) => (crop.x * size.width, crop.y * size.height),
-            None => (0.0, 0.0),
-        };
-        Rect {
-            left: turned.left - offset_x,
-            top: turned.top - offset_y,
-            ..turned
         }
     }
 

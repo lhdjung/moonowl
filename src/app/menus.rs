@@ -375,6 +375,16 @@ pub(super) fn document_items(
                 Icon { name: "picture", stroke: ink.clone() }
                 span { class: "menu-label", "Save the page as a picture…" }
             }
+            button {
+                class: "menu-item",
+                "data-item": "copy-page",
+                onclick: {
+                    let clip = clip.clone();
+                    move |_| viewer.write().copy_page(page, clip.clone())
+                },
+                Icon { name: "copy", stroke: ink.clone() }
+                span { class: "menu-label", "Copy the page as a picture" }
+            }
             if let Some((at, stamp)) = figure {
                 button {
                     class: "menu-item",
@@ -382,6 +392,16 @@ pub(super) fn document_items(
                     onclick: move |_| viewer.write().save_figure(page, at, stamp),
                     Icon { name: "picture", stroke: ink.clone() }
                     span { class: "menu-label", "Save this picture…" }
+                }
+                button {
+                    class: "menu-item",
+                    "data-item": "copy-figure",
+                    onclick: {
+                        let clip = clip.clone();
+                        move |_| viewer.write().copy_figure(page, at, stamp, clip.clone())
+                    },
+                    Icon { name: "copy", stroke: ink.clone() }
+                    span { class: "menu-label", "Copy this picture" }
                 }
             }
         }
@@ -1022,11 +1042,11 @@ pub(super) fn context_menu(
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
         Over::Link(_) => (
-            15.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            16.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
             3.0,
         ),
         Over::Page => (
-            13.0 + f64::from(u8::from(bar_away) + u8::from(figure.is_some())),
+            14.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
             2.0,
         ),
     };
@@ -1303,6 +1323,9 @@ pub(super) fn pages_menu(mut viewer: Signal<Viewer>) -> Element {
 
 /// ⌘C, and the Copy in the popover under a selection.
 pub(super) fn copy_selection(mut viewer: Signal<Viewer>, clip: &Clip) {
+    if viewer.write().copy_area(clip) {
+        return;
+    }
     let copied = viewer.read().selected_text();
     if copied.is_empty() {
         viewer.write().notice = "Select something first, and this copies it.".into();

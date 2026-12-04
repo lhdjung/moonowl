@@ -93,6 +93,37 @@ pub fn save_picture(
     })
 }
 
+/// The resolution of a page, or part of one, copied as a picture: sharp
+/// on a slide, and a ninth of the pixels of one saved at 300 dpi.
+pub const COPY_DPI: f64 = 200.0;
+
+/// Page `index`, or the part of it `view.crop` keeps, drawn as `view`
+/// turns it, as RGBA rows for the clipboard, with their width and height.
+/// At [`COPY_DPI`], or at most [`FIGURE_PIXELS`], in the file's own colours
+/// as a saved page is.
+pub fn copied(
+    document: &dyn PageSource,
+    index: usize,
+    view: View,
+) -> Result<(crate::render::Pixels, u32, u32), String> {
+    let size = document.size_of(index);
+    let (mut across, mut down) = (size.width, size.height);
+    if !view.rotation.is_multiple_of(180) {
+        (across, down) = (down, across);
+    }
+    if let Some(crop) = view.crop {
+        (across, down) = (across * crop.width, down * crop.height);
+    }
+    let scale = (COPY_DPI / 72.0).min((FIGURE_PIXELS / (across * down)).sqrt());
+    let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
+    let drawn = document.render_aside(index, pixels(across), pixels(down), view)?;
+    let mut rgba = drawn.bgra;
+    for pixel in rgba.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+    Ok((rgba, drawn.width, drawn.height))
+}
+
 /// Said when the document on disk is no longer the one a copy was asked of.
 pub const COPY_CHANGED: &str =
     "The document changed on disk while the copy was being made, so it was not saved.";

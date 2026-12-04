@@ -2952,8 +2952,8 @@ fn an_area_boxed_with_alt_is_kept_as_a_square() {
     );
     assert!(
         reader.harness.query(".markup-style").is_none()
-            && reader.harness.query(".markup-copy").is_none(),
-        "and only the colours are offered for it"
+            && reader.harness.query(".markup-copy").is_some(),
+        "and only the colours and Copy are offered for it"
     );
     assert_eq!(reader.harness.query_all(".markup-swatch.boxed").len(), 6);
     let chosen = reader

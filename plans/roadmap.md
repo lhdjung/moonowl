@@ -34,32 +34,27 @@ not anyone has asked for it. In the order they are worth doing.
    Presenting is already a mode of the window; the second window on the
    second display is the work, and the shell already makes windows.
    Medium.
-2. **Copying a page or a figure as a picture**, to paste into slides or a
-   message. The `Clip` door takes only text, but arboard, which Blitz's
-   shell already uses for text, writes pictures too on all three
-   systems, so the dependency costs almost nothing. `export.rs` already
-   draws a page and cuts out a picture for saving as a PNG. Small.
-3. **Drop-down lists and list boxes in forms.** Government and university
+2. **Drop-down lists and list boxes in forms.** Government and university
    forms use them often, and a form that cannot be finished is a form
    printed and filled in by hand. pdfium's form-fill environment, which
    text fields and check boxes already go through, chooses an option
    with `FORM_SetIndexSelected`. A form's own scripts stay out: pdfium
    is built without a JavaScript engine. Small to medium.
-4. **Tesseract in the reader's languages.** It is asked for English
+3. **Tesseract in the reader's languages.** It is asked for English
    only, so a German or French scan comes out with its accents wrong on
    Linux. `tesseract --list-langs` says what is installed, and the
    system's languages say what to ask for. Vision and Windows' own
    recognition already read the reader's languages. Small.
-5. **A trimmed copy**, under Export: the margins `crop.rs` already
+4. **A trimmed copy**, under Export: the margins `crop.rs` already
    measures, written into a new file as each page's `/CropBox`, so a
    paper reads on an e-reader or a phone. A copy rather than a change to
    the document, since every other program would show the document
    trimmed. Small.
-6. **Lines and arrows**, for pointing at a figure or a row (Preview,
+5. **Lines and arrows**, for pointing at a figure or a row (Preview,
    Okular). The pen and the area box are built, so this is a third tool
    in the same bar, written as `/Line` with arrow ends, which every
    reader shows. Medium, for the handles to move the ends afterwards.
-7. **`moonowl split --ranges`**, with a page in several parts (a cover in
+6. **`moonowl split --ranges`**, with a page in several parts (a cover in
    every part), from `pdfmt-assessment.md`. Small. The rest of that
    assessment's list, an `<area> <action>` grammar for every command and
    shell completions, is not worth its cost: the commands are few, the

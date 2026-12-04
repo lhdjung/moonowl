@@ -1090,8 +1090,19 @@ door!(
     ///
     /// The selection is the reader's own ([`crate::select`]), so copying it is
     /// too. Answers whether the clipboard took it.
-    Clip(&str) -> bool
+    Clip(Clipped<'_>) -> bool
 );
+
+/// What goes on the clipboard: words, or a picture as rows of RGBA bytes.
+#[derive(Clone, Copy)]
+pub enum Clipped<'a> {
+    Text(&'a str),
+    Picture {
+        width: u32,
+        height: u32,
+        rgba: &'a [u8],
+    },
+}
 
 impl Clip {
     /// The default: the system's clipboard, through the shell provider Blitz
@@ -1099,10 +1110,35 @@ impl Clip {
     /// which says so once rather than silently copying nothing — a reader who
     /// presses ⌘C and pastes what they copied an hour ago has no way to tell
     /// that from a key that is not bound.
+    ///
+    /// A picture goes through arboard, which the shell has no door for. The
+    /// window keeps its clipboard once it has one, since on Linux the window
+    /// that copied is what hands the picture to the program it is pasted in.
     pub fn to_the_system(shell: Option<Arc<dyn blitz_traits::shell::ShellProvider>>) -> Self {
-        Clip::new(move |text| match &shell {
-            Some(shell) => shell.set_clipboard_text(text.to_string()).is_ok(),
-            None => false,
+        let board = std::cell::RefCell::new(None::<arboard::Clipboard>);
+        Clip::new(move |clipped| match clipped {
+            Clipped::Text(text) => shell
+                .as_ref()
+                .is_some_and(|shell| shell.set_clipboard_text(text.to_string()).is_ok()),
+            Clipped::Picture {
+                width,
+                height,
+                rgba,
+            } => {
+                let mut board = board.borrow_mut();
+                if board.is_none() {
+                    *board = arboard::Clipboard::new().ok();
+                }
+                board.as_mut().is_some_and(|board| {
+                    board
+                        .set_image(arboard::ImageData {
+                            width: width as usize,
+                            height: height as usize,
+                            bytes: rgba.into(),
+                        })
+                        .is_ok()
+                })
+            }
         })
     }
 
@@ -1110,7 +1146,12 @@ impl Clip {
     /// it, say that instead: "Copied." over a clipboard still holding what
     /// was there before is a paste of the wrong thing later.
     pub fn copy(&self, text: &str, done: &str) -> String {
-        if (self.0)(text) {
+        self.put(Clipped::Text(text), done)
+    }
+
+    /// [`Self::copy`] for anything the clipboard takes.
+    pub fn put(&self, clipped: Clipped, done: &str) -> String {
+        if (self.0)(clipped) {
             done.into()
         } else {
             "The clipboard would not take it, so nothing was copied.".into()
@@ -10442,19 +10483,20 @@ fn Page(
                         // **Copy, where a selection is.** No platform has a
                         // menu bar with an Edit menu in it — the toolbar is
                         // the menu everywhere — so this is where copying is
-                        // found. Copying, commenting and the line styles are
-                        // about words; an area has only its colours.
+                        // found. Over an area it copies the area as a
+                        // picture. Commenting and the line styles are about
+                        // words; an area has only its colours.
+                        button {
+                            class: "markup-action markup-copy",
+                            onclick: {
+                                let clip = clip.clone();
+                                move |_| copy_selection(viewer, &clip)
+                            },
+                            Icon { name: "copy", stroke: muted.clone(), class: "rest" }
+                            Icon { name: "copy", stroke: ink.clone(), class: "hot" }
+                            "Copy"
+                        }
                         if words {
-                            button {
-                                class: "markup-action markup-copy",
-                                onclick: {
-                                    let clip = clip.clone();
-                                    move |_| copy_selection(viewer, &clip)
-                                },
-                                Icon { name: "copy", stroke: muted.clone(), class: "rest" }
-                                Icon { name: "copy", stroke: ink.clone(), class: "hot" }
-                                "Copy"
-                            }
                             // A comment is a mark with words on it: see
                             // [`Viewer::begin_comment`].
                             if commentable {

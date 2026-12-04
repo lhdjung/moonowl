@@ -753,7 +753,9 @@ impl Reader {
     }
 
     /// Everything this reader has copied, in order, whether the app copied
-    /// it or a text field did. Nothing reaches the machine's own clipboard.
+    /// it or a text field did. A picture is "picture 400×300 #ffffff": its
+    /// size and the colour in its middle. Nothing reaches the machine's own
+    /// clipboard.
     pub fn copied(&self) -> Vec<String> {
         self.copied.lock().unwrap().clone()
     }
@@ -914,8 +916,22 @@ impl Reader {
             // to hide the pointer would hide the pointer of whoever is running
             // the tests.
             provide_context(crate::app::Pointer::new(|_| {}));
-            provide_context(crate::app::Clip::new(move |text| {
-                copying.lock().unwrap().push(text.to_string());
+            // A picture is written down by its size and its colour in the
+            // middle, which is enough to tell one part of a page from another.
+            provide_context(crate::app::Clip::new(move |clipped| {
+                copying.lock().unwrap().push(match clipped {
+                    crate::app::Clipped::Text(text) => text.to_string(),
+                    crate::app::Clipped::Picture {
+                        width,
+                        height,
+                        rgba,
+                    } => {
+                        let middle =
+                            4 * (height as usize / 2 * width as usize + width as usize / 2);
+                        let (r, g, b) = (rgba[middle], rgba[middle + 1], rgba[middle + 2]);
+                        format!("picture {width}×{height} #{r:02x}{g:02x}{b:02x}")
+                    }
+                });
                 true
             }));
             provide_context(crate::app::Printer::new(move |path| {

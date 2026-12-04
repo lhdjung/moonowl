@@ -93,6 +93,11 @@ pdfium-render = { version = "0.9.3", default-features = false, features = ["pdfi
 # comment's date is shown in the reader's own time zone (`chrono`). The
 # document logic's dependencies are in `core/Cargo.toml`.
 png = "0.18"
+# The clipboard Blitz's shell already uses for text, named here to turn on
+# pictures, which "Copy the page as a picture" puts on it. macOS takes the
+# pixels as they are, and Linux and Windows take a PNG, whose encoder is
+# already in the app.
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 serde_json = "1"
 toml = "0.8"
 chrono = "0.4"
