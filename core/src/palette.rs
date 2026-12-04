@@ -426,13 +426,13 @@ pub fn luminance(colour: Rgb) -> f64 {
 /// about the page — so anything showing a highlight's colour shows this.
 impl Palette {
     /// **And then the words on it made to read, at 7:1, on a recoloured
-    /// page.** The recolouring puts a highlight between the theme's ink and
-    /// paper by its lightness, and a mid-tone mark under the theme's ink
-    /// reads at no better than 4.5:1 whichever way it is moved. So the words
-    /// on a mark take whichever of the theme's ink and paper stands further
-    /// off it, and the mark is then moved away from them until the two read
-    /// at 7:1, or as well as ink on paper does where that is less. The page
-    /// paints both: see `PageWidget::mark_ramp`.
+    /// page.** The words on a mark stay in the theme's ink, as a highlighter
+    /// leaves the words it is drawn over, and the mark is moved away from
+    /// the ink, towards the paper's side, until the two read at 7:1, or as
+    /// well as ink on paper does where that is less. A mid-tone mark is
+    /// never turned into a band of the other polarity, dark under paper-
+    /// coloured words on a light theme. The page paints both: see
+    /// `PageWidget::mark_ramp`.
     ///
     /// **The mark keeps its hue, and stands off the paper.** Its colour is
     /// what the reader chose it to mean, so it takes the hue it was chosen
@@ -482,11 +482,7 @@ impl Palette {
         }
         .drawn(colour);
         let (paper, ink) = (self.background, self.text);
-        let words = if contrast_ratio(ground, paper) > contrast_ratio(ground, ink) {
-            paper
-        } else {
-            ink
-        };
+        let words = ink;
         // Where the ink reads at less than 7:1 on the paper, as on both
         // Solarized themes, the words ask the mark to be as light (or as
         // dark) as the paper itself, and no colour there stands off it. The
