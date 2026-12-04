@@ -434,6 +434,15 @@ impl Palette {
     /// at 7:1, or as well as ink on paper does where that is less. The page
     /// paints both: see `PageWidget::mark_ramp`.
     ///
+    /// **The mark keeps its hue, and stands off the paper.** Its colour is
+    /// what the reader chose it to mean, so it keeps its hue even where
+    /// "Recolour pictures too" is off and the page's own colours are
+    /// flattened. A pale yellow on Sepia's or Solarized Light's paper comes
+    /// out as the paper itself, so a mark too close to the paper is made
+    /// more colourful, at the same lightness, until the two are
+    /// [`MARK_SEEN`] apart. More colour leaves the words as readable as
+    /// they were.
+    ///
     /// A page left as it is shows a mark as every other reader does: the
     /// colour in the file, under black words. [`legible`] is what makes those
     /// read.
@@ -441,15 +450,29 @@ impl Palette {
         if !self.recolor {
             return (colour, BLACK);
         }
-        let ground = self.drawn(colour);
+        let ground = Palette {
+            keep_colour: true,
+            ..*self
+        }
+        .drawn(colour);
         let (paper, ink) = (self.background, self.text);
         let words = if contrast_ratio(ground, paper) > contrast_ratio(ground, ink) {
             paper
         } else {
             ink
         };
-        let ground = lift(ground, words, contrast_ratio(paper, ink).min(7.0));
-        (ground, words)
+        // Where the ink reads at less than 7:1 on the paper, as on both
+        // Solarized themes, the words ask the mark to be as light (or as
+        // dark) as the paper itself, and no colour there stands off it. The
+        // words then give up a little of their contrast, down to 4.5:1, to
+        // make room for the mark.
+        let mut target = contrast_ratio(paper, ink).min(7.0);
+        let mut shown = lift(apart(lift(ground, words, target), paper), words, target);
+        while distance(shown, paper) < MARK_SEEN && target > 4.5 {
+            target = (target - 0.25).max(4.5);
+            shown = lift(apart(lower(ground, words, target), paper), words, target);
+        }
+        (shown, words)
     }
 
     /// The selection pair as the interface paints it, read at 4.5:1 whatever
@@ -511,6 +534,43 @@ fn lift(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
         amount += 0.02;
     }
     mix(ground, pole, amount.min(1.0))
+}
+
+/// How far apart a highlight and the paper are, at least, in OKLab: about
+/// as far as the selection stands from a light theme's paper.
+pub const MARK_SEEN: f64 = 0.08;
+
+/// `ground` made more colourful, keeping its lightness and hue, until it is
+/// [`MARK_SEEN`] from `paper`, or as far as the screen's colours go. A grey
+/// has no hue to strengthen and is left as it is.
+fn apart(ground: Rgb, paper: Rgb) -> Rgb {
+    let [l, a, b] = oklab(ground);
+    if a.hypot(b) < 1e-3 {
+        return ground;
+    }
+    let mut gain = 1.0;
+    let mut out = ground;
+    while gain < 8.0 && distance(out, paper) < MARK_SEEN {
+        gain += 0.1;
+        out = from_oklab([l, a * gain, b * gain]);
+    }
+    out
+}
+
+/// `ground` moved towards `ink` until the two are no more than `target`
+/// apart.
+fn lower(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
+    let mut amount = 0.0;
+    while amount < 1.0 && contrast_ratio(mix(ground, ink, amount + 0.02), ink) >= target {
+        amount += 0.02;
+    }
+    mix(ground, ink, amount)
+}
+
+/// The distance between two colours in OKLab.
+pub fn distance(one: Rgb, two: Rgb) -> f64 {
+    let ([l, a, b], [m, c, d]) = (oklab(one), oklab(two));
+    ((l - m).powi(2) + (a - c).powi(2) + (b - d).powi(2)).sqrt()
 }
 
 /// **A highlight's colour as it goes into the file**: light enough that black
@@ -928,7 +988,71 @@ mod tests {
                 ] {
                     let (ground, words) = palette.marked(legible(read_colour(value).unwrap()));
                     let ratio = contrast_ratio(ground, words);
-                    assert!(ratio >= target, "{}: {value} at {ratio:.2}", theme.name);
+                    // Where the ink reads at less than 7:1 on the paper, a
+                    // mark as light as the paper cannot stand off it, and
+                    // its words give up some of their contrast, down to
+                    // 4.5:1, to make room. See the test below.
+                    let room = contrast_ratio(palette.background, palette.text) < 7.0;
+                    assert!(
+                        ratio >= target || (room && ratio >= 4.45),
+                        "{}: {value} at {ratio:.2}",
+                        theme.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// **A highlight can be seen on the page**, on every shipped theme that
+    /// recolours, in every shipped palette, whether pictures are recoloured
+    /// or not: [`MARK_SEEN`] from the paper, or else as far as words at 4.5:1
+    /// leave room for. Solarized Light's paper is so light that only the
+    /// second holds there. And the six colours stay six: no two of the
+    /// default palette come out as one grey.
+    #[test]
+    fn a_highlight_stands_off_the_paper() {
+        let palettes: Vec<(&str, Vec<String>)> = crate::palettes::BUILT_IN
+            .iter()
+            .map(|(id, source)| {
+                let read: crate::palettes::HighlightPalette =
+                    toml::from_str(source).expect("parses");
+                (*id, read.colors)
+            })
+            .collect();
+        for (id, source) in theme::BUILT_IN {
+            let theme: theme::Theme = toml::from_str(source).expect("parses");
+            for keep_colour in [false, true] {
+                let palette = resolve(&theme, keep_colour);
+                if !palette.recolor {
+                    continue;
+                }
+                for (set, colours) in &palettes {
+                    let shown: Vec<(Rgb, Rgb)> = colours
+                        .iter()
+                        .map(|value| palette.marked(legible(read_colour(value).unwrap())))
+                        .collect();
+                    for (value, &(ground, words)) in colours.iter().zip(&shown) {
+                        let apart = distance(ground, palette.background);
+                        let reads = contrast_ratio(ground, words);
+                        assert!(
+                            apart >= MARK_SEEN - 0.005 || reads < 4.6,
+                            "{id}, {set}, {keep_colour}: {value} is {apart:.3} from the paper"
+                        );
+                    }
+                    if *set != crate::palettes::DEFAULT {
+                        continue;
+                    }
+                    for one in 0..shown.len() {
+                        for other in 0..one {
+                            let apart = distance(shown[one].0, shown[other].0);
+                            assert!(
+                                apart >= 0.01,
+                                "{id}, {keep_colour}: {} and {} come out {apart:.3} apart",
+                                colours[one],
+                                colours[other]
+                            );
+                        }
+                    }
                 }
             }
         }
