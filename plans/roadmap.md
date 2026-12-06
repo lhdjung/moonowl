@@ -14,6 +14,10 @@ Okular, Sioyek, Xournal++ and PDF Arranger are GPL; JOPDF and the commercial
 programs are closed. Names that are trademarks, such as Acrobat's "Liquid
 Mode", are not used either.
 
+Two questions about Moonowl itself were assessed in December 2026:
+whether to keep pdfium beside lopdf (`engines-assessment.md`), and
+whether to read EPUB (`epub-assessment.md`).
+
 The test for each feature is whether it is the reader's own work, whether
 the stack can do it well, and what it costs the binary.
 
@@ -91,9 +95,15 @@ not anyone has asked for it. In the order they are worth doing.
   LibreOffice when it is installed.
 - **PDF into Word or EPUB.** The results are poor in every program,
   because a PDF does not record its paragraphs or its reading order.
-- **Reading EPUB, syncing, translation and reading statistics**, which are
-  Readest's own ground. They would make Moonowl a different program, and
-  everything in it is built on fixed pages.
+- **Reading EPUB.** Blitz could lay out its chapters, but nearly every
+  feature is built on pdfium's fixed pages and would not carry over, and
+  free programs already read EPUB well. See `epub-assessment.md`.
+- **Syncing, translation and reading statistics**, which are Readest's
+  own ground. They would make Moonowl a different program.
+- **Replacing pdfium with lopdf.** lopdf cannot draw a page or place a
+  character, and pdfium cannot write the outline, page labels or an
+  incremental update. Each does what the other cannot. See
+  `engines-assessment.md`.
 - **Choosing what a clean copy leaves out.** `markup::Leaving` can take
   out highlights or notes alone, but a sharer wants neither left in, and
   a choice in the menu would be clutter for a case nobody has.
@@ -116,3 +126,4 @@ not anyone has asked for it. In the order they are worth doing.
 - **Printing several pages to a sheet**, because the print dialog does it.
   The organiser's Layout writes two pages to a sheet, or a booklet, into a
   new file.
+
