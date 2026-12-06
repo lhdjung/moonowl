@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 # field is empty, and dpkg warns about it on every install.
 authors = ["Lukas Jung <71007825+lhdjung@users.noreply.github.com>"]
 description = "Moonowl — a smooth reading experience"
+# The workspace builds the command-line tool too, so a plain `cargo run`
+# would otherwise not know which program to start.
+default-run = "Moonowl"
 
 # The app, `core/`, which holds the documents, settings and themes with no
 # interface, and `cli/`, the command-line tool over the core. All three are
