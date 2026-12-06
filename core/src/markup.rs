@@ -1981,6 +1981,12 @@ pub(crate) fn rewrite(
 /// still being written. A file that is still the draft that was opened is
 /// not being written, even if it does not read as whole: pdfium opened it as
 /// it is, with its end marker missing or out of place.
+///
+/// If the file is unchanged since it was opened, both just before it is
+/// read and just after, then the bytes read are the document on screen, and
+/// they are used at once. Only a file that has changed waits for
+/// `watch::whole`, which takes 150ms to make sure the file has stopped
+/// growing.
 pub(crate) fn whole_document(path: &str) -> Result<Vec<u8>, String> {
     let unchanged = || {
         let draft = DRAFT.with(std::cell::Cell::get);
@@ -1989,6 +1995,12 @@ pub(crate) fn whole_document(path: &str) -> Result<Vec<u8>, String> {
     let unread = |e: std::io::Error| format!("{}: {e}", crate::store::file_name(path));
     // A file that is not there is said to be gone, not to be being written.
     std::fs::metadata(path).map_err(unread)?;
+    if unchanged() {
+        let bytes = std::fs::read(path).map_err(unread)?;
+        if unchanged() {
+            return Ok(bytes);
+        }
+    }
     if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
         return Err(BEING_WRITTEN.into());
     }
