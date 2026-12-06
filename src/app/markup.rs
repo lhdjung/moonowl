@@ -1609,7 +1609,10 @@ impl Viewer {
         if let Some(rgb) = crate::palette::read_colour(color) {
             self.marking = runs
                 .iter()
-                .map(|(page, quads)| (*page, crate::markup::painted(style, quads), None, Some(rgb)))
+                .map(|(page, quads)| {
+                    let runs = crate::markup::abutting(style, quads);
+                    (*page, crate::markup::painted(style, &runs), None, Some(rgb))
+                })
                 .collect();
         }
         let writing = runs;

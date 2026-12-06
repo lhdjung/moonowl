@@ -369,7 +369,7 @@ fn mark_one(
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
         // An area is only its box, so it has no runs to add.
         if style != Style::Area {
-            for quad in quads {
+            for quad in &abutting(style, quads) {
                 append(&mut annotation, corners(quad, &space))?;
             }
         } else {
@@ -377,6 +377,44 @@ fn mark_one(
         }
         appear(&page, page.annotations().len().saturating_sub(1))
     }
+}
+
+/// A mark's runs, with each line's run ending where the next line's begins.
+///
+/// The runs of two lines set close together overlap, because a line's run
+/// reaches from the top of its tallest letter to the bottom of its lowest.
+/// pdfium draws a highlight one run at a time, multiplied into the page, so
+/// where two runs overlap the colour is laid down twice and shows as a darker
+/// band between the lines. Here the two runs meet halfway through the
+/// overlap instead. Runs on the same line are left as they are. The
+/// stand-in painted while a new mark is written uses the same runs, or the
+/// part of a line's run that reaches into a line only partly marked would
+/// show there until the write lands.
+///
+/// Only a highlight's runs are changed. A line under or through the words is
+/// drawn from its run's edge or middle, and a shorter run would move it.
+pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
+    let mut runs = quads.to_vec();
+    if style != Style::Highlight {
+        return runs;
+    }
+    for upper in 0..runs.len() {
+        for lower in 0..runs.len() {
+            let (a, b) = (runs[upper], runs[lower]);
+            let shared = (a.top + a.height) - b.top;
+            let below = b.top > a.top && b.top + b.height > a.top + a.height;
+            let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
+            // Sharing half the shorter run or more, the two are one line.
+            if !below || !side_by_side || shared <= 0.0 || shared >= a.height.min(b.height) / 2.0 {
+                continue;
+            }
+            let middle = b.top + shared / 2.0;
+            runs[upper].height = middle - a.top;
+            runs[lower].top = middle;
+            runs[lower].height = b.top + b.height - middle;
+        }
+    }
+    runs
 }
 
 /// The side of a pinned note's icon, in points, about the size Acrobat and
@@ -2943,6 +2981,41 @@ mod space {
                 "{turns}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod runs {
+    use super::*;
+
+    fn run(left: f64, top: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    /// Two lines whose runs overlap meet halfway through the overlap, so no
+    /// part of the page is coloured twice. Two runs on one line stay as
+    /// they were, and so do an underline's.
+    #[test]
+    fn the_runs_of_two_lines_meet_without_overlapping() {
+        let met = abutting(
+            Style::Highlight,
+            &[run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)],
+        );
+        assert_eq!(met[0].top, 100.0);
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!(met[1].top, 112.0);
+        assert_eq!(met[1].top + met[1].height, 124.0);
+
+        let line = [run(10.0, 100.0, 50.0, 14.0), run(60.0, 101.0, 50.0, 12.0)];
+        assert_eq!(abutting(Style::Highlight, &line), line.to_vec());
+
+        let lines = [run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)];
+        assert_eq!(abutting(Style::Underline, &lines), lines.to_vec());
     }
 }
 
