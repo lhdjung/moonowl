@@ -1130,13 +1130,6 @@ mod tests {
         }
     }
 
-    /// **A highlight can be seen on the page**, on every shipped theme that
-    /// recolours, in every shipped palette, whether pictures are recoloured
-    /// or not: [`MARK_SEEN`] from the paper, or else as far as words at 4.5:1
-    /// leave room for. Solarized Light's paper is so light that only the
-    /// second holds there. And the six colours stay six: no two of the
-    /// default palette come out as one grey, or as one brown on Amber
-    /// Night.
     /// **A line under or through words, or a box, keeps its colour on a
     /// recoloured page**: its hue, and its distance from the paper, on
     /// every shipped theme that recolours.
@@ -1174,6 +1167,13 @@ mod tests {
         }
     }
 
+    /// **A highlight can be seen on the page**, on every shipped theme that
+    /// recolours, in every shipped palette, whether pictures are recoloured
+    /// or not: [`MARK_SEEN`] from the paper, or else as far as words at 4.5:1
+    /// leave room for. Solarized Light's paper is so light that only the
+    /// second holds there. And the six colours stay six: no two of the
+    /// default palette come out as one grey, or as one brown on Amber
+    /// Night.
     #[test]
     fn a_highlight_stands_off_the_paper() {
         let palettes: Vec<(&str, Vec<String>)> = crate::palettes::BUILT_IN
