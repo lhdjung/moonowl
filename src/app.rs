@@ -8477,8 +8477,10 @@ pub fn Reader(
     let notice_offers = held.notice_offers().is_some();
     // Read once for the whole render rather than per page: six strings out of
     // the settings table, and the great majority of renders draw no popover
-    // at all.
-    let markup_colours = held.markup_colors();
+    // at all. A highlight's colours are made lighter than a line's or a
+    // box's: see [`Viewer::markup_colors`].
+    let markup_colours = held.markup_colors(crate::markup::Style::Highlight);
+    let line_colours = held.markup_colors(crate::markup::Style::Underline);
     let commentable = held.standing.into_file;
     let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
@@ -8541,12 +8543,12 @@ pub fn Reader(
         )
     });
     let pen_colours: Vec<(String, String)> = match pen {
-        Some(_) => (held.markup_colors().into_iter())
+        Some(_) => (markup_colours.iter())
             .map(|colour| {
-                let shown = crate::palette::read_colour(&colour)
+                let shown = crate::palette::read_colour(colour)
                     .map(|rgb| crate::palette::hex(wearing.on_page(rgb)))
                     .unwrap_or_else(|| colour.clone());
-                (colour, shown)
+                (colour.clone(), shown)
             })
             .collect(),
         None => Vec::new(),
@@ -9285,7 +9287,12 @@ pub fn Reader(
                             fields: placed.fields,
                             filling: placed.filling,
                             drawn: placed.drawn,
-                            colours: markup_colours.clone(),
+                            colours: match style == crate::markup::Style::Highlight
+                                && placed.area.is_none()
+                            {
+                                true => markup_colours.clone(),
+                                false => line_colours.clone(),
+                            },
                             commentable,
                             lookup: lookup.clone(),
                             style,
@@ -9379,7 +9386,13 @@ pub fn Reader(
                         }
                     }
                     if let Some(menu) = mark_menu {
-                        {mark_menu_rows(viewer, menu, &markup_colours, wearing, &clip, &ink)}
+                        {
+                            let colours = match menu.lines {
+                                true => &line_colours,
+                                false => &markup_colours,
+                            };
+                            mark_menu_rows(viewer, menu, colours, wearing, &clip, &ink)
+                        }
                     }
                 }
                 // **The scrollbar, drawn over the document and hard against

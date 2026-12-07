@@ -3788,3 +3788,43 @@ fn a_clean_copy_lopdf_cannot_finish_is_not_made() {
     assert!(refused.contains("too large"), "{refused}");
     assert!(!std::path::Path::new(&copy).exists());
 }
+
+/// **The swatches offer a line its colour as it is**, and a highlight its
+/// colour made light enough to read black words through, from a palette of
+/// the reader's own with a dark blue in it.
+#[test]
+fn the_swatches_offer_a_line_its_own_colour() {
+    let config = std::env::temp_dir().join(format!("moonowl-dark-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(config.join("palettes")).expect("a palettes directory");
+    std::fs::write(
+        config.join("palettes/dark.toml"),
+        "name = \"Dark\"\ncolors = [\"#1c3d8f\", \"#b5dcb4\", \"#f2b8b0\", \"#b3d4ef\", \"#f6c99a\", \"#d3c2ec\"]\n",
+    )
+    .expect("a palette of the reader's own");
+    let path = readable("dark-swatches");
+    let options = Options {
+        config: config.clone(),
+        settings: vec![
+            ("highlight_palette".into(), serde_json::json!("dark")),
+            ("markup_style".into(), serde_json::json!("underline")),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    let first = || reader.attribute_all(".markup-swatch", "data-colour")[0].clone();
+    assert_eq!(
+        first(),
+        "#1c3d8f",
+        "an underline is offered the colour as it is"
+    );
+    reader.click_nth(".markup-swatch", 0);
+    reader.settle();
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(
+        (marks[0].style, marks[0].color.as_str()),
+        (markup::Style::Underline, "#1c3d8f")
+    );
+    let _ = std::fs::remove_dir_all(&config);
+}

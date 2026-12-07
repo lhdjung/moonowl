@@ -599,6 +599,10 @@ pub(super) struct MarkMenu {
     /// What kind of mark it is, where it is a mark on a passage, which can
     /// become another kind. Nothing for a box.
     style: Option<crate::markup::Style>,
+    /// Whether it is a line or a box, which is offered the palette's
+    /// colours as they are rather than made light enough to read words
+    /// through.
+    pub(super) lines: bool,
 }
 
 impl MarkMenu {
@@ -617,7 +621,7 @@ impl MarkMenu {
         let comment = held.comment_menu;
         let commenting = held.commenting.clone();
         let commentable = held.standing.into_file && matches!(key, MarkKey::InFile(..));
-        let style = match key {
+        let kind = match key {
             MarkKey::InFile(page, index) => held
                 .markup
                 .iter()
@@ -629,10 +633,17 @@ impl MarkMenu {
                 .iter()
                 .find(|held| held.id == *id)
                 .map(|held| held.style),
-        }
+        };
+        // A drawing is offered the pen's colours, which are a highlight's.
+        let lines = kind.is_some_and(|kind| {
+            !matches!(
+                kind,
+                crate::markup::Style::Highlight | crate::markup::Style::Ink
+            )
+        });
         // A box and a drawing are not marks on a passage, so they have no
         // other kinds to become.
-        .filter(|style| {
+        let style = kind.filter(|style| {
             !matches!(
                 style,
                 crate::markup::Style::Area | crate::markup::Style::Ink
@@ -688,6 +699,7 @@ impl MarkMenu {
             commenting,
             commentable,
             style,
+            lines,
         }
     }
 }
@@ -715,6 +727,7 @@ pub(super) fn mark_menu_rows(
         commenting,
         commentable,
         style,
+        lines,
     } = menu;
     let on_page = move |colour: &String| {
         crate::palette::read_colour(colour)
@@ -726,10 +739,7 @@ pub(super) fn mark_menu_rows(
     // line.
     let mark_on_page = move |colour: &String| {
         crate::palette::read_colour(colour)
-            .map(|rgb| {
-                let highlight = style.is_none_or(|style| style == Style::Highlight);
-                crate::palette::hex(worn.style_on_page(rgb, highlight))
-            })
+            .map(|rgb| crate::palette::hex(worn.style_on_page(rgb, !lines)))
             .unwrap_or_else(|| colour.clone())
     };
     let colours = colours.to_vec();

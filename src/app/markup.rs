@@ -926,7 +926,7 @@ impl Viewer {
         } else if self.markup_at.is_some() && !note.is_empty() {
             // The last colour only if the palette still has it: another
             // palette chosen since names the colours new marks are made in.
-            let colours = self.markup_colors();
+            let colours = self.markup_colors(self.marking_style());
             let colour = self
                 .last_colour
                 .clone()
@@ -1491,17 +1491,33 @@ impl Viewer {
         }
     }
 
-    /// The six colours the popover offers, in the order the swatches show
-    /// them: the palette being edited, else the one in use. Each as it goes
-    /// into the file — see [`crate::palette::offered`].
-    pub fn markup_colors(&self) -> Vec<String> {
+    /// The six colours the popover offers for a mark in `style`, in the
+    /// order the swatches show them: the palette being edited, else the one
+    /// in use. Each is given as it goes into the file. A highlight lies
+    /// under the words, so its colours are made light enough to read them
+    /// through ([`crate::palette::offered`]). A line or a box is offered
+    /// each colour as it is.
+    pub fn markup_colors(&self, style: crate::markup::Style) -> Vec<String> {
         self.palette_draft
             .as_ref()
             .unwrap_or_else(|| self.store.highlight_palette())
             .colors
             .iter()
-            .map(|colour| crate::palette::offered(colour))
+            .map(|colour| match crate::palette::read_colour(colour) {
+                Some(rgb) => crate::palette::hex(crate::markup::written(rgb, style)),
+                None => colour.clone(),
+            })
             .collect()
+    }
+
+    /// What the swatches mark now: the boxed area, while its colours are
+    /// up, else the selection in the chosen style. See
+    /// [`Viewer::mark_selection`].
+    pub fn marking_style(&self) -> crate::markup::Style {
+        match self.area.is_some() && self.markup_at.is_some() {
+            true => crate::markup::Style::Area,
+            false => self.markup_style(),
+        }
     }
 
     /* ------------------------------------------------------ highlighting */

@@ -541,7 +541,9 @@ impl Viewer {
         self.mark_open = None;
         self.area = None;
         self.placing = None;
-        let colours = self.markup_colors();
+        // The highlighter's stroke lies over the words, multiplied into
+        // them, so the pen is offered the colours as a highlight is.
+        let colours = self.markup_colors(crate::markup::Style::Highlight);
         let colour = (self.last_colour.clone())
             .filter(|colour| colours.contains(colour))
             .or_else(|| colours.first().cloned())
