@@ -250,6 +250,37 @@ fn a_dark_line_made_a_highlight_is_lightened() {
     );
 }
 
+/// **An underline made into a highlight has its lines meet**, as a new
+/// highlight's do, so the colour is not laid down twice between them.
+#[test]
+fn an_underline_made_a_highlight_has_its_lines_meet() {
+    let path = scratch("lines-meet");
+    let name = path.to_str().unwrap().to_string();
+    let run = |top| Rect {
+        left: 72.0,
+        top,
+        width: 200.0,
+        height: 14.0,
+    };
+    markup::add_noted(
+        &name,
+        &[(1, vec![run(100.0), run(110.0)])],
+        "#1c3d8f",
+        markup::Style::Underline,
+        "",
+        "",
+    )
+    .expect("written");
+    markup::restyle(&name, 1, 0, markup::Style::Highlight).expect("restyled");
+    let mark = render::open(&name).expect("reopened").markup()[0].clone();
+    assert_eq!(mark.style, markup::Style::Highlight);
+    let (upper, lower) = (mark.quads[0], mark.quads[1]);
+    assert!(
+        (upper.top + upper.height - lower.top).abs() < 0.01,
+        "the lines overlap or leave a gap: {upper:?}, {lower:?}"
+    );
+}
+
 /* ------------------------------------------------------------ the gesture */
 
 use moonowl::harness::{Options, Reader};
@@ -3826,5 +3857,6 @@ fn the_swatches_offer_a_line_its_own_colour() {
         (marks[0].style, marks[0].color.as_str()),
         (markup::Style::Underline, "#1c3d8f")
     );
+
     let _ = std::fs::remove_dir_all(&config);
 }

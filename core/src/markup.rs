@@ -398,20 +398,36 @@ pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
     if style != Style::Highlight {
         return runs;
     }
-    for upper in 0..runs.len() {
-        for lower in 0..runs.len() {
-            let (a, b) = (runs[upper], runs[lower]);
-            let shared = (a.top + a.height) - b.top;
-            let below = b.top > a.top && b.top + b.height > a.top + a.height;
-            let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
-            // Sharing half the shorter run or more, the two are one line.
-            if !below || !side_by_side || shared <= 0.0 || shared >= a.height.min(b.height) / 2.0 {
-                continue;
+    // Where `b`, on the next line down, meets `a`: halfway through their
+    // overlap. Both are read as they were given, so a line that meets two
+    // runs below it, or above it, meets each at the same height.
+    let meet = |a: &Rect, b: &Rect| {
+        let shared = (a.top + a.height) - b.top;
+        let below = b.top > a.top && b.top + b.height > a.top + a.height;
+        let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
+        // Sharing half the shorter run or more, the two are one line.
+        (below && side_by_side && shared > 0.0 && shared < a.height.min(b.height) / 2.0)
+            .then_some(b.top + shared / 2.0)
+    };
+    // Each run ends where it meets the highest run below it.
+    for (upper, a) in quads.iter().enumerate() {
+        for b in quads {
+            if let Some(middle) = meet(a, b) {
+                runs[upper].height = runs[upper].height.min(middle - runs[upper].top);
             }
-            let middle = b.top + shared / 2.0;
-            runs[upper].height = middle - a.top;
-            runs[lower].top = middle;
-            runs[lower].height = b.top + b.height - middle;
+        }
+    }
+    // Each run then begins where the runs above it now end, or where the
+    // first of them ends, so that no stripe of the page is left between
+    // two lines.
+    for (lower, b) in quads.iter().enumerate() {
+        let ends = (quads.iter().enumerate())
+            .filter(|(_, a)| meet(a, b).is_some())
+            .map(|(upper, _)| runs[upper].top + runs[upper].height);
+        if let Some(top) = ends.reduce(f64::min) {
+            let bottom = runs[lower].top + runs[lower].height;
+            runs[lower].top = top;
+            runs[lower].height = bottom - top;
         }
     }
     runs
@@ -1562,6 +1578,7 @@ fn remake_on(
             Some(Style::Ink) => ink_list(&page, index),
             _ => Vec::new(),
         };
+        let space = Space::of(&page);
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
         let old = annotations.get(index).map_err(|_| gone())?;
@@ -1618,6 +1635,27 @@ fn remake_on(
         }
         new.set_bounds(bounds)
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
+        // A line made into a highlight has its runs meet, as a new
+        // highlight's do, or the colour is laid down twice between the
+        // lines. A run that does not change keeps its corners as the file
+        // gave them.
+        let quads = if style == Style::Highlight && was != Style::Highlight {
+            let runs: Vec<Rect> = quads
+                .iter()
+                .map(|quad| space.down(&quad.to_rect()))
+                .collect();
+            (quads.iter().zip(abutting(style, &runs)).zip(&runs))
+                .map(|((quad, met), run)| {
+                    if met == *run {
+                        *quad
+                    } else {
+                        corners(&met, &space)
+                    }
+                })
+                .collect()
+        } else {
+            quads
+        };
         for quad in quads {
             append(&mut new, quad)?;
         }
@@ -3024,6 +3062,35 @@ mod runs {
 
         let lines = [run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)];
         assert_eq!(abutting(Style::Underline, &lines), lines.to_vec());
+    }
+
+    /// A line that meets two runs on the line below, as a line with a wide
+    /// gap in it has, meets both at the same height, so no stripe of the
+    /// page shows between the lines.
+    #[test]
+    fn a_line_over_two_runs_leaves_no_stripe() {
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 200.0, 14.0),
+                run(10.0, 110.0, 90.0, 14.0),
+                run(120.0, 110.0, 90.0, 14.0),
+            ],
+        );
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!((met[1].top, met[2].top), (112.0, 112.0));
+        // And two runs over one line.
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 90.0, 14.0),
+                run(120.0, 100.0, 90.0, 14.0),
+                run(10.0, 110.0, 200.0, 14.0),
+            ],
+        );
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!(met[1].top + met[1].height, 112.0);
+        assert_eq!(met[2].top, 112.0);
     }
 }
 
