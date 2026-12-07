@@ -48,8 +48,8 @@ pub const NO_ENGINE: &str =
 #[cfg(windows)]
 pub const NO_ENGINE: &str = "Recognising text needs Windows' text recognition for one of your languages, or Tesseract, and this computer has neither.";
 
-/// Said by [`windows_ocr`] where Windows has no text recognition for any of
-/// the reader's languages, and Tesseract is tried instead.
+/// Said by [`windows_ocr`] where Windows cannot recognise text, either at
+/// all or in any of the reader's languages, and Tesseract is tried instead.
 #[cfg(windows)]
 const NO_WINDOWS_OCR: &str = "Windows cannot recognise text in your languages.";
 
@@ -505,9 +505,9 @@ pub fn words_in(
         let _ = stop;
         vision(grey, width, height, dpi)
     }
-    // Once Windows has said it cannot read the reader's languages, it is
-    // not asked again until the app starts again, since asking costs half
-    // a second for every part of every page.
+    // Once Windows has said it cannot recognise text, it is not asked again
+    // until the app starts again, since asking costs half a second for every
+    // part of every page.
     #[cfg(windows)]
     {
         static UNABLE: AtomicBool = AtomicBool::new(false);
@@ -737,22 +737,27 @@ fn answered(
 #[cfg(windows)]
 const WINDOWS_OCR: &str = r#"
 $ErrorActionPreference = 'Stop'
-[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-Add-Type -AssemblyName System.Runtime.WindowsRuntime
-$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
-$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
-$null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
-$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
-    $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
-    $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
-} | Select-Object -First 1
+# Anything that fails before the engine is made means this Windows cannot
+# recognise text at all, as on a server without the Windows Runtime or under
+# a policy that restricts PowerShell, and the app then uses Tesseract.
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+} catch { exit 3 }
+if ($null -eq $asTask -or $null -eq $engine) { exit 3 }
 function Await($operation, [Type]$type) {
     $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
     $null = $task.Wait(-1)
     $task.Result
 }
-$engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
-if ($null -eq $engine) { exit 3 }
 $file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:MOONOWL_OCR_PICTURE)) ([Windows.Storage.StorageFile])
 $stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
 $decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
