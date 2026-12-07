@@ -1984,7 +1984,9 @@ impl Viewer {
                         mark.page,
                         crate::markup::painted(style, &mark.quads),
                         None,
-                        crate::page::Inked::read(style, &mark.color),
+                        crate::palette::read_colour(&mark.color).map(|rgb| {
+                            crate::page::Inked::new(style, crate::markup::written(rgb, style))
+                        }),
                     ),
                 ];
                 let (page, index) = (*page, *index);

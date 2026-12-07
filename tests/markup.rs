@@ -219,6 +219,37 @@ fn a_dark_mark_goes_in_light_enough_to_read_through() {
     assert_eq!(moonowl::palette::offered("#ff6b6b"), "#ff6b6b");
 }
 
+/// **A dark line keeps its colour, and is lightened only when it becomes a
+/// highlight**, which lies under the words.
+#[test]
+fn a_dark_line_made_a_highlight_is_lightened() {
+    let path = scratch("dark-line");
+    let name = path.to_str().unwrap().to_string();
+    let (quads, _) = first_line(&render::open(&name).expect("opens"), 1);
+    markup::add_noted(
+        &name,
+        &[(1, quads)],
+        "#1c3d8f",
+        markup::Style::Underline,
+        "",
+        "",
+    )
+    .expect("written");
+    let colour = || {
+        render::open(&name).expect("reopened").markup()[0]
+            .color
+            .clone()
+    };
+    assert!(colour().eq_ignore_ascii_case("#1c3d8f"), "{}", colour());
+    markup::restyle(&name, 1, 0, markup::Style::Highlight).expect("restyled");
+    let rgb = moonowl::palette::read_colour(&colour()).expect("a colour");
+    assert!(
+        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= moonowl::palette::MARK_READS,
+        "the underline became a highlight in {}, which black type does not read on",
+        colour()
+    );
+}
+
 /* ------------------------------------------------------------ the gesture */
 
 use moonowl::harness::{Options, Reader};

@@ -277,7 +277,7 @@ pub fn add_noted(
 /// the words, so only a highlight is made light enough to read them through
 /// ([`crate::palette::legible`]); a line under or through them, or a box
 /// around an area, keeps the colour it was given.
-fn written(colour: crate::recolor::Rgb, style: Style) -> crate::recolor::Rgb {
+pub fn written(colour: crate::recolor::Rgb, style: Style) -> crate::recolor::Rgb {
     if style == Style::Highlight {
         crate::palette::legible(colour)
     } else {
@@ -1583,9 +1583,17 @@ fn remake_on(
         let quads: Vec<PdfQuadPoints> = old.attachment_points().iter().collect();
         let (creator, note) = (old.creator(), old.contents().filter(|_| !unnoted));
         let (printed, hidden) = (old.is_printed(), old.is_hidden());
-        let [red, green, blue] = colour
+        let chosen = colour
             .or(kept_colour)
             .ok_or("the highlight's colour could not be read")?;
+        // A line made into a highlight then lies under the words, so it is
+        // made light enough to read them through, as a new highlight is. A
+        // mark that stays the kind it was keeps its colour.
+        let [red, green, blue] = if style != was {
+            written(chosen, style)
+        } else {
+            chosen
+        };
         let colour = PdfColor::new(red, green, blue, 255);
         let mut new = create(annotations, style)?;
         // `/C`, as in [`mark_one`].
