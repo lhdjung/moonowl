@@ -8488,6 +8488,7 @@ pub fn Reader(
     // box's: see [`Viewer::markup_colors`].
     let markup_colours = held.markup_colors(crate::markup::Style::Highlight);
     let line_colours = held.markup_colors(crate::markup::Style::Underline);
+    let offered_colours = held.markup_colors(held.marking_style());
     let commentable = held.standing.into_file;
     let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
@@ -8550,10 +8551,11 @@ pub fn Reader(
         )
     });
     let pen_colours: Vec<(String, String)> = match pen {
-        Some(_) => (markup_colours.iter())
+        Some((nib, ..)) => (held.markup_colors(nib.offered_as()).iter())
             .map(|colour| {
+                let highlighter = nib == crate::markup::Nib::Highlighter;
                 let shown = crate::palette::read_colour(colour)
-                    .map(|rgb| crate::palette::hex(wearing.on_page(rgb)))
+                    .map(|rgb| crate::palette::hex(wearing.style_on_page(rgb, highlighter)))
                     .unwrap_or_else(|| colour.clone());
                 (colour.clone(), shown)
             })
@@ -9294,12 +9296,7 @@ pub fn Reader(
                             fields: placed.fields,
                             filling: placed.filling,
                             drawn: placed.drawn,
-                            colours: match style == crate::markup::Style::Highlight
-                                && placed.area.is_none()
-                            {
-                                true => markup_colours.clone(),
-                                false => line_colours.clone(),
-                            },
+                            colours: offered_colours.clone(),
                             commentable,
                             lookup: lookup.clone(),
                             style,
@@ -10432,7 +10429,7 @@ fn Page(
                             key: "{at}",
                             points: ink::polyline(&stroke.points),
                             fill: "none",
-                            stroke: on_page(&stroke.colour),
+                            stroke: if stroke.highlighter { on_page(&stroke.colour) } else { line_on_page(&stroke.colour) },
                             "stroke-width": "{stroke.width}",
                             "stroke-opacity": if stroke.highlighter { "0.45" } else { "1" },
                             "stroke-linecap": "round",

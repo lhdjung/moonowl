@@ -70,6 +70,8 @@ pub struct Mark {
     pub made: Option<PdfDate>,
     /// A highlight, an underline, a strike-out or a squiggly line.
     pub style: Style,
+    /// For a drawing, whether it was drawn with the pen or the highlighter.
+    pub nib: Option<Nib>,
 }
 
 impl Mark {
@@ -703,6 +705,17 @@ impl Nib {
         match self {
             Nib::Pen => AREA_BORDER as f64,
             Nib::Highlighter => 12.0,
+        }
+    }
+
+    /// The kind of mark whose colours this nib is offered. The
+    /// highlighter's stroke lies under the type, as a highlight does, so its
+    /// colours are made light enough to read the type through. The pen's
+    /// stroke is a line, which keeps its colour.
+    pub fn offered_as(self) -> Style {
+        match self {
+            Nib::Pen => Style::Underline,
+            Nib::Highlighter => Style::Highlight,
         }
     }
 

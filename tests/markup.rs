@@ -3858,5 +3858,25 @@ fn the_swatches_offer_a_line_its_own_colour() {
         (markup::Style::Underline, "#1c3d8f")
     );
 
+    // The pen is offered the colour as it is, and the colour last marked in
+    // is still chosen. The highlighter is offered it made lighter, and
+    // switching to it keeps the same colour of the palette.
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    let chosen = |reader: &Reader| reader.attribute_all(".draw-swatch.on", "data-colour");
+    assert_eq!(
+        chosen(&reader),
+        ["#1c3d8f"],
+        "the pen draws in the colour as it is"
+    );
+    reader.click(".draw-nib[data-nib='Highlighter']");
+    let lighter = chosen(&reader);
+    assert_eq!(lighter.len(), 1, "one swatch is chosen: {lighter:?}");
+    assert_ne!(
+        lighter[0], "#1c3d8f",
+        "the highlighter draws in it made lighter"
+    );
+    reader.click(".draw-nib[data-nib='Pen']");
+    assert_eq!(chosen(&reader), ["#1c3d8f"]);
     let _ = std::fs::remove_dir_all(&config);
 }

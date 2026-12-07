@@ -626,21 +626,21 @@ impl MarkMenu {
                 .markup
                 .iter()
                 .find(|mark| mark.page == *page && mark.index == *index)
-                .map(|mark| mark.style),
+                .map(|mark| (mark.style, mark.nib)),
             MarkKey::Beside(id) => held
                 .store
                 .journal()
                 .iter()
                 .find(|held| held.id == *id)
-                .map(|held| held.style),
+                .map(|held| (held.style, None)),
         };
-        // A drawing is offered the pen's colours, which are a highlight's.
-        let lines = kind.is_some_and(|kind| {
-            !matches!(
-                kind,
-                crate::markup::Style::Highlight | crate::markup::Style::Ink
-            )
+        // A drawing is offered the colours its nib is offered.
+        let lines = kind.is_some_and(|(kind, nib)| match kind {
+            crate::markup::Style::Highlight => false,
+            crate::markup::Style::Ink => nib != Some(crate::markup::Nib::Highlighter),
+            _ => true,
         });
+        let kind = kind.map(|(kind, _)| kind);
         // A box and a drawing are not marks on a passage, so they have no
         // other kinds to become.
         let style = kind.filter(|style| {

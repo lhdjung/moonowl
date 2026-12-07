@@ -360,7 +360,8 @@ impl Document {
                     .filter(|quad| quad.width > 0.0 && quad.height > 0.0)
                     .collect();
                 // A drawing is where its strokes go, in small boxes.
-                if let Some(nib) = crate::markup::Nib::of(&annotation) {
+                let nib = crate::markup::Nib::of(&annotation);
+                if let Some(nib) = nib {
                     quads = crate::markup::ink_runs(&page, index, nib, &space);
                 }
                 if quads.is_empty() {
@@ -381,6 +382,7 @@ impl Document {
                         .flatten()
                         .find_map(|raw| crate::markup::shown_date(&raw)),
                     style,
+                    nib,
                 });
             }
         }

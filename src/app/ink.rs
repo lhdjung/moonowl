@@ -541,12 +541,10 @@ impl Viewer {
         self.mark_open = None;
         self.area = None;
         self.placing = None;
-        // The highlighter's stroke lies over the words, multiplied into
-        // them, so the pen is offered the colours as a highlight is.
-        let colours = self.markup_colors(crate::markup::Style::Highlight);
-        let colour = (self.last_colour.clone())
-            .filter(|colour| colours.contains(colour))
-            .or_else(|| colours.first().cloned())
+        let style = self.last_nib.offered_as();
+        let colour = (self.last_colour.as_deref())
+            .and_then(|last| self.offered_as(last, style))
+            .or_else(|| self.markup_colors(style).into_iter().next())
             .unwrap_or_else(|| crate::sign::INK.to_string());
         self.drawing = Some(Drawing {
             nib: self.last_nib,
@@ -782,8 +780,14 @@ impl Viewer {
     /// the next drawing while the window is open.
     pub fn choose_nib(&mut self, nib: crate::markup::Nib) {
         self.last_nib = nib;
+        // The same colour of the palette, as the other nib is offered it.
+        let colour = (self.drawing.as_ref())
+            .and_then(|drawing| self.offered_as(&drawing.colour, nib.offered_as()));
         if let Some(drawing) = self.drawing.as_mut() {
             drawing.nib = nib;
+            if let Some(colour) = colour {
+                drawing.colour = colour;
+            }
         }
     }
 

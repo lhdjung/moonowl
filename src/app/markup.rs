@@ -926,12 +926,10 @@ impl Viewer {
         } else if self.markup_at.is_some() && !note.is_empty() {
             // The last colour only if the palette still has it: another
             // palette chosen since names the colours new marks are made in.
-            let colours = self.markup_colors(self.marking_style());
-            let colour = self
-                .last_colour
-                .clone()
-                .filter(|last| colours.contains(last))
-                .or_else(|| colours.into_iter().next());
+            let style = self.marking_style();
+            let colour = (self.last_colour.as_deref())
+                .and_then(|last| self.offered_as(last, style))
+                .or_else(|| self.markup_colors(style).into_iter().next());
             self.mark_noted(colour.as_deref().unwrap_or("#ffd60a"), &note);
         }
         true
@@ -1508,6 +1506,21 @@ impl Viewer {
                 None => colour.clone(),
             })
             .collect()
+    }
+
+    /// `colour`, as one kind of mark is offered it, as a mark in `style` is
+    /// offered the same colour of the palette. A dark colour is offered
+    /// lighter for a highlight than for a line, and here the two are one
+    /// colour. Nothing if the palette does not have it.
+    pub fn offered_as(&self, colour: &str, style: crate::markup::Style) -> Option<String> {
+        use crate::markup::Style;
+        let at = [Style::Highlight, Style::Underline]
+            .into_iter()
+            .find_map(|kind| {
+                (self.markup_colors(kind).iter())
+                    .position(|offered| offered.eq_ignore_ascii_case(colour))
+            })?;
+        self.markup_colors(style).get(at).cloned()
     }
 
     /// What the swatches mark now: the boxed area, while its colours are
