@@ -28,13 +28,42 @@ fn text(document: &dyn PageSource, index: usize) -> String {
     document.text_of(index).chars.into_iter().collect()
 }
 
-/// Off macOS the words come from Tesseract, which a machine may not have.
+/// Whether this machine can recognise text: Vision on macOS, Windows' own
+/// text recognition where it reads one of the user's languages, and
+/// Tesseract where it is installed.
 fn can_recognise() -> bool {
-    cfg!(target_os = "macos")
-        || std::process::Command::new("tesseract")
-            .arg("--version")
+    cfg!(target_os = "macos") || windows_reads() || has_tesseract()
+}
+
+/// Whether Windows' own text recognition reads one of the user's
+/// languages. Never on another system.
+fn windows_reads() -> bool {
+    cfg!(windows)
+        && std::process::Command::new("powershell")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-Command",
+                "$null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]; \
+                 if ($null -eq [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()) { exit 3 }",
+            ])
             .output()
-            .is_ok()
+            .is_ok_and(|out| out.status.success())
+}
+
+/// Whether Tesseract is installed. Where `MOONOWL_NEEDS_TESSERACT` is set,
+/// as it is on Linux in CI, a machine without it fails the test instead of
+/// skipping it.
+fn has_tesseract() -> bool {
+    let found = std::process::Command::new("tesseract")
+        .arg("--version")
+        .output()
+        .is_ok();
+    assert!(
+        found || std::env::var_os("MOONOWL_NEEDS_TESSERACT").is_none(),
+        "no tesseract, and MOONOWL_NEEDS_TESSERACT is set"
+    );
+    found
 }
 
 /// The scans are recognised, the one with a line stamped on it too, and the
@@ -99,11 +128,7 @@ fn only_the_scanned_pages_are_recognised() {
 
 #[test]
 fn tesseract_finds_the_same_words() {
-    if std::process::Command::new("tesseract")
-        .arg("--version")
-        .output()
-        .is_err()
-    {
+    if !has_tesseract() {
         return;
     }
     let document = render::open(&fixture::scanned_pdf()).unwrap();
@@ -201,7 +226,7 @@ fn recognised_words_are_written_into_the_page_unseen() {
     let looked = pixels(&*before);
     before.release();
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
-    ocr::write(&path, render::stamp_of(&path), &found, &copy).expect("written");
+    ocr::write(&path, render::stamp_of(&path), &found, &copy, false).expect("written");
     let after = render::open(&copy).unwrap();
     let read = text(&*after, 0);
     for line in fixture::SCANNED {
@@ -218,7 +243,7 @@ fn recognised_words_are_written_into_the_page_unseen() {
         m.top + m.height > 112.0 && m.top + m.height < 122.0,
         "{m:?}"
     );
-    assert!(pixels(&*after) == looked, "the page looks as it did");
+    assert!(*pixels(&*after) == *looked, "the page looks as it did");
 }
 
 /// "Recognise text…" asks where to save the copy, as the file dialog
@@ -271,7 +296,10 @@ fn a_document_of_text_has_nothing_to_recognise() {
     let mut reader = Reader::open(&fixture::references_pdf());
     recognise_into(&mut reader, &copy);
     reader.settle();
-    assert_eq!(reader.state().notice, "No text to recognise.");
+    assert_eq!(
+        reader.state().notice,
+        "This document has no scanned pages, so its text can already be searched."
+    );
     assert!(!std::path::Path::new(&copy).exists());
 }
 
@@ -357,11 +385,48 @@ fn a_letter_no_font_has_leaves_out_only_its_word() {
     };
     // U+E000 is in the private use area, which no shipped font draws.
     let found = vec![(0, vec![word("Moonowl", 0.1), word("\u{e000}", 0.4)])];
-    ocr::write(&path, render::stamp_of(&path), &found, &path).expect("written");
+    ocr::write(&path, render::stamp_of(&path), &found, &path, false).expect("written");
     assert_eq!(text(&*render::open(&path).unwrap(), 0).trim(), "Moonowl");
     // The copy is compacted like any new file, into object streams.
     let bytes = std::fs::read(&path).unwrap();
     assert!(bytes.windows(7).any(|w| w == b"/ObjStm"));
+}
+
+/// **A copy with recognised words drops Adobe's usage rights**, since it is
+/// written whole and their signature would not hold in it.
+#[test]
+fn a_recognised_copy_drops_usage_rights() {
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-rights", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = moonowl::fixture::usage_rights_pdf();
+    let copy = dir.join("recognised.pdf").to_string_lossy().into_owned();
+    let word = ocr::Word {
+        text: "Moonowl".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.8,
+            width: 0.2,
+            height: 0.03,
+        },
+    };
+    ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(0, vec![word])],
+        &copy,
+        false,
+    )
+    .expect("written");
+    let bytes = std::fs::read(&copy).unwrap();
+    // Read through lopdf, since the catalog can be packed into a
+    // compressed object stream, where its bytes do not show.
+    let read = lopdf::Document::load_mem(&bytes).expect("lopdf reads the copy");
+    let catalog = read.catalog().expect("a catalog");
+    assert!(
+        catalog.get(b"Perms").is_err(),
+        "the usage rights are still in"
+    );
+    assert!(text(&*render::open(&copy).unwrap(), 0).contains("Moonowl"));
 }
 
 /// **pdfium draws the page for recognising straight into grey**, a quarter
@@ -432,7 +497,7 @@ fn recognised_words_land_on_a_turned_page_where_they_were_found() {
                 at,
             }],
         )];
-        ocr::write(&path, render::stamp_of(&path), &found, &path).expect("written");
+        ocr::write(&path, render::stamp_of(&path), &found, &path, false).expect("written");
         let document = render::open(&path).unwrap();
         let size = document.size_of(0);
         assert_eq!(
@@ -482,7 +547,7 @@ fn no_copy_is_written_from_a_document_half_written() {
         },
     };
     assert_eq!(
-        ocr::write(&path, read, &[(0, vec![word])], &copy),
+        ocr::write(&path, read, &[(0, vec![word])], &copy, false),
         Err(
             "The document changed on disk while its text was being recognised, \
              so no copy was saved. Try again."
@@ -559,6 +624,24 @@ fn a_page_the_engine_fails_on_is_counted_and_the_rest_are_read() {
     assert_eq!(found.unwrap_err(), "Tesseract did not answer in time.");
 }
 
+/// **An engine found missing is said, even after a page failed another
+/// way**, rather than passing the pages not read as read.
+#[test]
+fn a_missing_engine_is_said_after_another_failure() {
+    let document = render::open(&fixture::scanned_pdf()).unwrap();
+    let calls = AtomicUsize::new(0);
+    let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| match calls
+        .fetch_add(1, Ordering::Relaxed)
+    {
+        0 => Err("Tesseract did not answer in time.".into()),
+        _ => Err(ocr::NO_ENGINE.into()),
+    });
+    assert_eq!(
+        found.map(|found| found.pages.len()),
+        Err(ocr::NO_ENGINE.into())
+    );
+}
+
 /// A stop while the engine reads the last page saves no copy, whether the
 /// engine is stopped (Tesseract) or finishes its page (Vision).
 #[test]
@@ -589,39 +672,55 @@ fn a_stop_during_the_last_page_saves_no_copy() {
 }
 
 /// A Tesseract that is a script ends with the program it started when it
-/// is given up on.
+/// is given up on. It is stopped once the script has written down its
+/// child, rather than after a time that a busy machine might overrun.
 #[cfg(unix)]
 #[test]
 fn a_tesseract_given_up_on_ends_what_it_started() {
     let dir = std::env::temp_dir().join(format!("moonowl-tesseract-group-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let started = dir.join("started");
+    let _ = std::fs::remove_file(&started);
     let program = dir.join("tesseract");
+    // Written under another name and moved into place, so that the file is
+    // never read half written.
     let script = format!(
-        "#!/bin/sh\nsleep 30 &\necho $! > '{}'\nwait\n",
+        "#!/bin/sh\nsleep 30 &\necho $! > '{0}.new'\nmv '{0}.new' '{0}'\nwait\n",
         started.display()
     );
     write_script(&program, &script);
-    // The limit has to leave the script time to start and write down its
-    // child, even on a machine busy with other tests.
-    let answer = ocr::tesseract_at(
-        program.to_str().unwrap(),
-        std::time::Duration::from_secs(3),
-        &[0; 64],
-        8,
-        8,
-        72.0,
-        &Default::default(),
-    );
-    assert_eq!(answer, Err("Tesseract did not answer in time.".into()));
+    let stop = std::sync::atomic::AtomicBool::new(false);
+    let answer = std::thread::scope(|scope| {
+        let asking = scope.spawn(|| {
+            ocr::tesseract_at(
+                program.to_str().unwrap(),
+                std::time::Duration::from_secs(60),
+                &[0; 64],
+                8,
+                8,
+                72.0,
+                &stop,
+            )
+        });
+        let began = std::time::Instant::now();
+        while !started.exists() && began.elapsed().as_secs() < 30 {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        stop.store(true, Ordering::SeqCst);
+        asking.join().unwrap()
+    });
+    assert_eq!(answer, Err(ocr::STOPPED.into()));
     let pid = std::fs::read_to_string(&started).unwrap();
+    // Running, and not a zombie: an ended process stays one where nothing
+    // reaps orphans, as in a container without an init.
     let alive = || {
-        std::process::Command::new("kill")
-            .args(["-0", pid.trim()])
-            .stderr(std::process::Stdio::null())
-            .status()
+        let state = std::process::Command::new("ps")
+            .args(["-o", "stat=", "-p", pid.trim()])
+            .output()
             .unwrap()
-            .success()
+            .stdout;
+        let state = String::from_utf8_lossy(&state);
+        !state.trim().is_empty() && !state.trim().starts_with('Z')
     };
     let began = std::time::Instant::now();
     while alive() && began.elapsed().as_secs() < 2 {
@@ -639,10 +738,15 @@ fn pages_are_read_at_once() {
     }
     let document = render::open(&fixture::scanned_pdf()).unwrap();
     let (reading, most) = (AtomicUsize::new(0), AtomicUsize::new(0));
+    // Each page waits for a second to arrive, however slowly the pages are
+    // drawn, up to a limit shared by all of them.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
     let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| {
         let now = reading.fetch_add(1, Ordering::SeqCst) + 1;
         most.fetch_max(now, Ordering::SeqCst);
-        std::thread::sleep(std::time::Duration::from_millis(100));
+        while most.load(Ordering::SeqCst) < 2 && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
         reading.fetch_sub(1, Ordering::SeqCst);
         Ok(Vec::new())
     })
@@ -668,4 +772,106 @@ fn write_script(path: &std::path::Path, body: &str) {
         .unwrap();
     sh.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
     assert!(sh.wait().unwrap().success());
+}
+
+/// **An engine that fails badly fails only its page**: the others are still
+/// read, and the document is not left waiting.
+#[test]
+fn an_engine_that_panics_fails_only_its_page() {
+    let document = render::open(&fixture::scanned_pdf()).unwrap();
+    let calls = AtomicUsize::new(0);
+    let found = ocr::recognise_with(&*document, &Default::default(), |_, _, _, _, _| match calls
+        .fetch_add(1, Ordering::SeqCst)
+    {
+        0 => panic!("the engine broke"),
+        _ => Ok(Vec::new()),
+    })
+    .unwrap();
+    assert_eq!(found.failed, 1);
+    assert_eq!(calls.load(Ordering::SeqCst), 5);
+}
+
+/// pdfium cannot write on the pages of a document with a page whose
+/// `/Type` is wrong. The menu says so before any page is read, and a copy
+/// asked for anyway is refused, with the document left as it was.
+#[test]
+fn a_document_with_a_mistyped_page_is_not_recognised() {
+    let said = "Page 1 is not marked as a page in the file";
+    let mut reader = Reader::open(&fixture::mistyped_pdf());
+    reader.click(".chip.title");
+    reader.click("[data-item=recognise]");
+    assert!(
+        reader.state().notice.starts_with(said),
+        "{}",
+        reader.state().notice
+    );
+    assert!(reader.dialogs().is_empty());
+
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-mistyped", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("searchable.pdf").to_string_lossy().into_owned();
+    let path = fixture::mistyped_pdf();
+    let word = ocr::Word {
+        text: "Word".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.5,
+            width: 0.1,
+            height: 0.02,
+        },
+    };
+    let refused = ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(1, vec![word])],
+        &copy,
+        false,
+    )
+    .expect_err("refused");
+    assert!(refused.starts_with(said), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
+/// A page the page tree counts but the file does not have is only blank,
+/// not a page with the wrong `/Type`, and does not stop text being
+/// written on the others.
+#[test]
+fn a_missing_page_is_not_taken_for_a_mistyped_one() {
+    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-missing", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("missing.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let count = document.get_pages().len() as i64;
+    let tree = document
+        .catalog()
+        .unwrap()
+        .get(b"Pages")
+        .unwrap()
+        .as_reference()
+        .unwrap();
+    (document.get_dictionary_mut(tree).unwrap()).set("Count", count + 1);
+    document.save(&path).unwrap();
+    let opened = render::open(&path).unwrap();
+    assert_eq!(opened.pages() as i64, count + 1);
+    assert_eq!(opened.mistyped(), None);
+    assert_eq!(ocr::refused(&*opened), None);
+    drop(opened);
+    let copy = dir.join("searchable.pdf").to_string_lossy().into_owned();
+    let word = ocr::Word {
+        text: "Word".into(),
+        at: render::Rect {
+            left: 0.1,
+            top: 0.5,
+            width: 0.1,
+            height: 0.02,
+        },
+    };
+    ocr::write(
+        &path,
+        render::stamp_of(&path),
+        &[(0, vec![word])],
+        &copy,
+        false,
+    )
+    .expect("written");
 }

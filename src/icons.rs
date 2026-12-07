@@ -84,6 +84,13 @@ pub fn path(name: &str) -> Option<&'static str> {
             r#"<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M15 5.5A1.5 1.5 0 0 0 13.5 4H5.5A1.5 1.5 0 0 0 4 5.5v8A1.5 1.5 0 0 0 5.5 15"/>"#
         }
         "mark" => r#"<path d="M7 4h10v16l-5-4-5 4z"/>"#,
+        "speak" => {
+            r#"<path d="M4.5 9.5h3l4.5-4v13l-4.5-4h-3z"/><path d="M15.5 9a4 4 0 0 1 0 6"/><path d="M18 6.5a7.5 7.5 0 0 1 0 11"/>"#
+        }
+        "highlighter" => {
+            r#"<path d="M13.5 4.5l6 6-7.5 7.5-6-6z"/><path d="M6 12l-1.5 4.5 3 3L12 18"/><path d="M3.5 21h7"/>"#
+        }
+        "undo" => r#"<path d="M9 6.5L4.5 11 9 15.5"/><path d="M4.5 11H14a5 5 0 0 1 0 10h-2"/>"#,
         "comment" => {
             r#"<path d="M5.5 5h13A1.5 1.5 0 0 1 20 6.5v8a1.5 1.5 0 0 1-1.5 1.5H11l-4.5 3.5V16h-1A1.5 1.5 0 0 1 4 14.5v-8A1.5 1.5 0 0 1 5.5 5z"/>"#
         }

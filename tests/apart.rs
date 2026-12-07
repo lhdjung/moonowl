@@ -262,7 +262,7 @@ fn a_flattened_copy_is_made_by_the_other_process() {
     std::fs::copy(fixture::links_pdf(), &path).unwrap();
     let document = render::open(&path.to_string_lossy()).unwrap();
     let to = dir.join("flat.pdf");
-    let flat = objects::flatten(&path.to_string_lossy(), &to.to_string_lossy());
+    let flat = objects::flatten(&path.to_string_lossy(), &to.to_string_lossy(), None);
     assert!(matches!(flat, Some(Ok(_))), "made by the other process");
     let flat = flat.unwrap().unwrap();
     assert!(!flat.form_kept && !flat.links_lost);
@@ -311,6 +311,7 @@ fn a_report_is_made_by_the_other_process() {
         changes,
         colours: moonowl::report::COLOURS,
         to: to.clone(),
+        new: true,
     };
     let Ok(lacking) = objects::report(asked) else {
         panic!("the other process did not run");
@@ -318,4 +319,95 @@ fn a_report_is_made_by_the_other_process() {
     assert_eq!(lacking, Ok(moonowl::report::Lacking::default()));
     let report = render::open(&to).unwrap();
     assert!(!report.outline().is_empty());
+}
+
+/// **A copy written whole is made by the other process**, which reads the
+/// document and writes the copy, so the app holds neither: a clean copy, an
+/// unlocked one and one with a password.
+#[test]
+fn copies_are_made_by_the_other_process() {
+    use moonowl::export::Copy;
+    let dir = apart("copies");
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let notes = fixture::notes_pdf();
+    let clean = Copy::Clean(moonowl::markup::Leaving::ALL);
+    let copied = objects::copy(&notes, &at("clean.pdf"), &clean, true, None);
+    assert_eq!(copied.unwrap().unwrap().unwrap().left_out, 2);
+    assert!(render::open(&at("clean.pdf"))
+        .unwrap()
+        .notes_of(0)
+        .is_empty());
+
+    let locked = fixture::locked_pdf();
+    let unlock = Copy::Unlocked(Some(fixture::LOCKED_PASSWORD.into()));
+    assert!(matches!(
+        objects::copy(&locked, &at("open.pdf"), &unlock, true, None),
+        Some(Ok(Some(_)))
+    ));
+    assert!(!render::open(&at("open.pdf")).unwrap().encrypted());
+
+    let protect = Copy::Protected {
+        encrypted: false,
+        opened: None,
+        password: "owl".into(),
+        pages: render::open(&notes).unwrap().pages(),
+    };
+    assert!(matches!(
+        objects::copy(&notes, &at("shut.pdf"), &protect, true, None),
+        Some(Ok(Some(_)))
+    ));
+    assert!(
+        render::open(&at("shut.pdf")).is_err(),
+        "it needs the password"
+    );
+}
+
+/// **The other process copies only the draft it was asked of**: a file
+/// changed on disk since it was opened is neither copied nor flattened.
+#[test]
+fn a_file_changed_since_it_was_opened_is_not_copied_by_the_other_process() {
+    use moonowl::export::{Copy, COPY_CHANGED};
+    let dir = apart("changed");
+    let at = |name: &str| dir.join(name).to_string_lossy().into_owned();
+    let path = dir.join("draft.pdf");
+    fixture::draft(&path, 2);
+    let read = render::stamp_of(&path.to_string_lossy());
+    fixture::draft(&path, 3);
+    let from = path.to_string_lossy().into_owned();
+    let clean = Copy::Clean(moonowl::markup::Leaving::ALL);
+    let copied = objects::copy(&from, &at("clean.pdf"), &clean, true, read);
+    assert_eq!(
+        copied.map(|copied| copied.err()),
+        Some(Some(COPY_CHANGED.into()))
+    );
+    let flat = objects::flatten(&from, &at("flat.pdf"), read);
+    assert_eq!(flat.map(|flat| flat.err()), Some(Some(COPY_CHANGED.into())));
+    assert!(!dir.join("clean.pdf").exists() && !dir.join("flat.pdf").exists());
+}
+
+/// A picture on a page is saved by the other process, which keeps the
+/// memory a large picture takes, and not after the file has changed.
+#[test]
+fn a_picture_on_a_page_is_saved_by_the_other_process() {
+    let dir = apart("figure");
+    let path = dir.join("shared.pdf");
+    std::fs::copy(fixture::shared_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let document = render::open(&path).unwrap();
+    // The picture is on the second page.
+    assert!(!document.pictures_aside(1).is_empty());
+    let to = dir.join("picture.png").to_string_lossy().into_owned();
+    assert_eq!(objects::figure(&*document, 1, 0, &to), Some(Ok(())));
+    let saved = image::open(&to).unwrap();
+    assert_eq!((saved.width(), saved.height()), (128, 128));
+
+    // Replaced, as a compiler or a sync client replaces it: Windows lets no
+    // other program write into a file pdfium has open.
+    moonowl::fixture::draft(std::path::Path::new(&path), 2);
+    let again = dir.join("again.png").to_string_lossy().into_owned();
+    assert_eq!(
+        objects::figure(&*document, 1, 0, &again),
+        Some(Err(moonowl::export::FIGURE_CHANGED.to_string()))
+    );
+    assert!(!std::path::Path::new(&again).exists());
 }

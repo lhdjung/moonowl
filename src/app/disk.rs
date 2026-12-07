@@ -270,7 +270,8 @@ impl Viewer {
     }
 
     /// The pages (one-based) that can hold a highlight after a write: those
-    /// with a mark now, those one is being written on ([`Viewer::marking`]),
+    /// with a mark now, those one is being written on ([`Viewer::marking`]
+    /// and [`Viewer::inked`]),
     /// those `journals` name — for undo, the journal of either side of
     /// the step — and those with a file attached. The reopen after a write reads only these — see
     /// [`MarkupRead::of`].
@@ -281,6 +282,7 @@ impl Viewer {
         let pages: std::collections::BTreeSet<usize> = (self.markup.iter())
             .map(|mark| mark.page)
             .chain(self.marking.iter().map(|(page, ..)| *page))
+            .chain(self.inked.iter().map(|(page, ..)| *page))
             .chain(journals.map(|mark| mark.page as usize))
             // A page with a file attached is read again, or the file would
             // leave the sidebar's list.
@@ -629,9 +631,7 @@ impl Viewer {
         let typing = (own || self.reloading) && self.commenting.is_some();
         let kept_mark = (self.mark_open.clone()).filter(|_| typing).map(|open| {
             let old = match open.2 {
-                MarkKey::InFile(page, index) => (self.markup.iter())
-                    .find(|mark| mark.page == page && mark.index == index)
-                    .map(|mark| (mark.quads.clone(), mark.style, mark.color.clone())),
+                MarkKey::InFile(page, index) => self.mark_seen(page, index),
                 MarkKey::Beside(_) => None,
             };
             (old, open)
@@ -649,32 +649,7 @@ impl Viewer {
         // An annotation's index is its place in a list that was just
         // rewritten: a popover or a Sign window still holding one would take
         // the wrong annotation out of the file.
-        self.mark_open = kept_mark.and_then(|(old, mut open)| {
-            if let MarkKey::InFile(page, index) = &mut open.2 {
-                let (quads, style, color) = old?;
-                let same = |mark: &crate::markup::Mark| {
-                    mark.style == style
-                        && mark.quads.len() == quads.len()
-                        && (mark.quads.iter().zip(&quads)).all(|(a, b)| {
-                            [
-                                a.left - b.left,
-                                a.top - b.top,
-                                a.width - b.width,
-                                a.height - b.height,
-                            ]
-                            .iter()
-                            .all(|d| d.abs() < 0.01)
-                        })
-                };
-                // Of two marks over the same lines, the one in the same
-                // colour, and then the one nearer its old place in the list.
-                *index = (self.markup.iter())
-                    .filter(|mark| mark.page == *page && same(mark))
-                    .min_by_key(|mark| (mark.color != color, mark.index.abs_diff(*index)))?
-                    .index;
-            }
-            Some(open)
-        });
+        self.mark_open = kept_mark.and_then(|(old, open)| self.mark_again(open, old));
         self.markup_at = None;
         self.close_asking_of_document();
         // And a Remove waiting for its second press: the row it was armed on
@@ -690,12 +665,46 @@ impl Viewer {
             self.markup_at = at;
             self.selection = selection;
         }
+        // A sticky note's words, and the card of a note being read, follow
+        // its page when the pages moved, and stay otherwise: a new note has
+        // its place still, and one already in the document is found again
+        // by its rectangle and its words (see `markup::set_pinned`), which
+        // says so if the note has gone. If its page went, the note has nowhere to stand.
+        let pages = self.document.pages();
+        let follow = |page: usize| {
+            match paged.moved() {
+                Some(moved) => moved.page(page),
+                None => Some(page),
+            }
+            .filter(|&now| now <= pages)
+        };
+        if let Some(
+            Pinning::New { page, .. } | Pinning::Kept { page, .. } | Pinning::Picture { page, .. },
+        ) = &mut self.pinning
+        {
+            match follow(*page) {
+                Some(now) => *page = now,
+                None => self.pinning = None,
+            }
+        }
+        if let Some((page, _)) = &mut self.note_open {
+            match follow(*page) {
+                Some(now) => *page = now,
+                None => self.note_open = None,
+            }
+        }
         // If the comment's mark or passage did not survive, the field has
         // nowhere to stand, so the draft goes and the reader is told.
-        if self.commenting.is_some() && self.mark_open.is_none() && self.markup_at.is_none() {
-            self.commenting = None;
+        if self.commenting.is_some()
+            && self.mark_open.is_none()
+            && self.markup_at.is_none()
+            && self.pinning.is_none()
+        {
+            let words = self.commenting.clone().unwrap_or_default();
+            self.close_comment();
             self.comment_menu = false;
             self.notice = "The document changed while a comment was being written, so the comment was not saved.".into();
+            self.say_unwritten(&words);
         }
         // The reading line, and boxes clicked while a write was under way,
         // are places in the draft that was there. The line goes back under
@@ -708,6 +717,19 @@ impl Viewer {
                     "The document changed before the boxes clicked could be written, so they were not.".into();
             }
             self.reading = None;
+            self.stop_reading_aloud();
+        }
+        // Strokes and areas boxed are places on the pages of the draft that
+        // has gone, and on another draft they would land on something else.
+        // A redo of a page edit moves the pages under them as well.
+        if (self.reloading && !unchanged) || paged.moved().is_some() {
+            if let Some(drawing) = (self.drawing).take_if(|drawing| !drawing.strokes.is_empty()) {
+                self.notice = match drawing.redact {
+                    true => "The document changed on disk, so the areas boxed to black out were put away.",
+                    false => "The document changed on disk, so what was drawn and not yet written was put away.",
+                }
+                .into();
+            }
         }
         // Words typed into a field outlive a change that moved no page, if
         // the field has a name and its page is still there. The write finds
@@ -1116,6 +1138,9 @@ impl Viewer {
         // here: see [`Viewer::writing_own`].
         self.writing = None;
         self.marking.clear();
+        // A drawing just written was on the pages of the document put down.
+        self.inked.clear();
+        self.chosen.tell_landing(None);
         self.reload_owed = false;
         self.left = None;
         self.forget_steps();
@@ -1135,10 +1160,15 @@ impl Viewer {
         self.close_asking_of_document();
         self.markup_at = None;
         self.mark_open = None;
-        self.commenting = None;
+        self.close_comment();
         self.comment_menu = false;
         self.arming = None;
         self.signing = None;
+        self.sign_here = None;
+        self.protecting = None;
+        // Strokes and areas drawn while the document opened were drawn on
+        // the one put down.
+        self.drawing = None;
         // A signature armed for the last document would land on the first
         // click in this one, with nothing on screen saying it was armed.
         self.placing = None;
@@ -1146,6 +1176,7 @@ impl Viewer {
         self.selection = None;
         self.sweep_from = None;
         self.reading = None;
+        self.stop_reading_aloud();
         self.filling = None;
         self.clicks_owed.clear();
         self.fields_owed.clear();
@@ -1320,7 +1351,7 @@ impl Viewer {
     }
 
     /// [`Self::on_thread`] for work that does not read the open document,
-    /// such as writing the highlights out or saving an attachment through
+    /// such as saving an attachment through
     /// the lopdf process. A highlight or a form filled in meanwhile does
     /// not wait for it.
     pub(super) fn on_thread_without_document<T: Send + 'static>(

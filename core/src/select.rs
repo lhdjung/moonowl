@@ -416,7 +416,6 @@ pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
             ')' | ']' | '"' | '\'' | '\u{201d}' | '\u{2019}' | '\u{bb}'
         )
     };
-    let blank = |c: char| c.is_whitespace() || boxless_char(c);
     // Where the sentence that a terminator at `at` belongs to stops: past the
     // closers — or `None` when it does not end one.
     let ends = |at: usize| -> Option<usize> {
@@ -447,6 +446,12 @@ pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
     let start = (start..to).find(|&i| !blank(chars[i])).unwrap_or(start);
     let end = (at..to).find_map(ends).unwrap_or(to);
     (start, end.max(start))
+}
+
+/// Whether a character is blank to a sentence: a space, or one of
+/// [`boxless_char`].
+pub(crate) fn blank(c: char) -> bool {
+    c.is_whitespace() || boxless_char(c)
 }
 
 /// The characters pdfium puts in for a line's end and for a hyphen that only

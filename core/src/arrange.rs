@@ -552,7 +552,7 @@ fn reorder(bytes: Vec<u8>, order: &[usize]) -> Result<Vec<u8>, String> {
         now.insert(to, page);
     }
     let saved = match moved {
-        true => save_raw(bindings, document),
+        true => save_raw(bindings, document, 0),
         false => Err("The pages could not be put in order.".into()),
     };
     unsafe { bindings.FPDF_CloseDocument(document) };
@@ -616,22 +616,45 @@ fn read_whole_as(path: &str, whole: bool) -> Result<Source, String> {
             )
             .into_dimensions()
             .map_err(unread)?;
-            crate::objects::picture(&bytes, u64::from(width) * u64::from(height))
+            crate::objects::picture(&bytes, u64::from(width) * u64::from(height), u32::MAX)
                 .map(Source::Pdf)
-                .map_err(|why| match why {
-                    crate::objects::Why::TooLarge => {
-                        format!("{name} is too large a picture to be made into a page here.")
-                    }
-                    crate::objects::Why::Stopped => format!(
-                        "{name} could not be made into a page: it took too long, or the picture is too large."
-                    ),
-                    crate::objects::Why::Unreadable => {
-                        format!("{name} could not be made into a page.")
-                    }
-                })
+                .map_err(|why| unmade(&name, why))
         }
         _ => Err(format!("{name} is not a whole PDF or a picture.")),
     }
+}
+
+/// Why the picture called `name` could not be made into a page.
+fn unmade(name: &str, why: crate::objects::Why) -> String {
+    match why {
+        crate::objects::Why::TooLarge => {
+            format!("{name} is too large a picture to be made into a page here.")
+        }
+        crate::objects::Why::Stopped => format!(
+            "{name} could not be made into a page: it took too long, or the picture is too large."
+        ),
+        crate::objects::Why::Unreadable => format!("{name} could not be made into a page."),
+    }
+}
+
+/// A PNG's or a JPEG's width and height in pixels, as it is shown once its
+/// EXIF has turned it upright. Only the file's headers are read.
+pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
+    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
+    use image::ImageDecoder;
+    let name = crate::store::file_name(path);
+    let unread = |e: &dyn std::fmt::Display| format!("{name} could not be read as a picture: {e}");
+    let mut decoder = image::ImageReader::open(path)
+        .map_err(|e| unread(&e))?
+        .with_guessed_format()
+        .map_err(|e| unread(&e))?
+        .into_decoder()
+        .map_err(|e| unread(&e))?;
+    let (width, height) = decoder.dimensions();
+    Ok(match decoder.orientation() {
+        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) => (height, width),
+        _ => (width, height),
+    })
 }
 
 /// A picture as a PDF of one page, for the organiser to draw and copy. A
@@ -677,46 +700,98 @@ pub fn blank_pdf(width: f64, height: f64) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-/// A PNG as a PDF of one page, the size [`picture_page`] gives it. The
-/// picture is drawn onto white, since white paper is what a page has under
-/// it, and upright, as its EXIF says, if it has any. This decodes every
-/// pixel, so [`crate::objects::picture`] runs it in another process.
-pub fn picture_pdf(png: &[u8]) -> Option<Vec<u8>> {
+/// [`as_pdf`] of a PNG or a JPEG, made smaller to at most `longest`
+/// pixels along its longer side. A picture already that small is answered
+/// as [`as_pdf`] makes it, and so is a JPEG that cannot be made smaller
+/// here, since that goes in as it is. A PNG that cannot is refused: making
+/// it into a page whole would decode it again, and fail as this did.
+pub fn picture_as_pdf(path: &str, longest: u32) -> Result<Vec<u8>, String> {
+    let (width, height) = picture_pixels(path)?;
+    if width.max(height) <= longest {
+        return as_pdf(path);
+    }
+    let name = crate::store::file_name(path);
+    let bytes = std::fs::read(path).map_err(|e| format!("{name}: {e}"))?;
+    let pixels = u64::from(width) * u64::from(height);
+    match crate::objects::picture(&bytes, pixels, longest) {
+        Ok(smaller) => Ok(smaller),
+        Err(_) if image::guess_format(&bytes).ok() == Some(image::ImageFormat::Jpeg) => {
+            as_pdf(path)
+        }
+        Err(why) => Err(unmade(&name, why)),
+    }
+}
+
+/// A PNG or a JPEG as a PDF of one page, the size [`picture_page`] gives
+/// it, and at most `longest` pixels along its longer side. The picture is
+/// upright, as its EXIF says, if it has any, and where it is transparent
+/// its alpha is a soft mask, so that what is under it shows: the paper on
+/// a page of its own, and the page under a stamp. A JPEG made smaller is
+/// written as a JPEG again. This decodes every pixel, so
+/// [`crate::objects::picture`] runs it in another process.
+pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     use image::ImageDecoder;
     use lopdf::{dictionary, Document, Object, Stream};
-    let reader =
-        image::ImageReader::with_format(std::io::Cursor::new(png), image::ImageFormat::Png);
+    let reader = image::ImageReader::new(std::io::Cursor::new(bytes))
+        .with_guessed_format()
+        .ok()?;
+    let jpeg = reader.format() == Some(image::ImageFormat::Jpeg);
     let mut decoder = reader.into_decoder().ok()?;
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
-    let picture = picture.into_rgba8();
-    let (width, height) = picture.dimensions();
-    let mut rgb = Vec::with_capacity(width as usize * height as usize * 3);
-    for pixel in picture.pixels() {
-        let [red, green, blue, alpha] = pixel.0;
-        let over = |channel: u8| {
-            let (channel, alpha) = (u32::from(channel), u32::from(alpha));
-            ((channel * alpha + 255 * (255 - alpha)) / 255) as u8
-        };
-        rgb.extend([over(red), over(green), over(blue)]);
+    if picture.width().max(picture.height()) > longest {
+        picture = picture.resize(longest, longest, image::imageops::FilterType::Triangle);
     }
-    drop(picture);
+    let (width, height) = (picture.width(), picture.height());
+    let alpha = picture.color().has_alpha().then(|| {
+        let alpha: Vec<u8> = picture
+            .to_rgba8()
+            .pixels()
+            .map(|pixel| pixel.0[3])
+            .collect();
+        alpha
+    });
+    let alpha = alpha.filter(|alpha| alpha.iter().any(|&a| a < 255));
+    let rgb = image::DynamicImage::ImageRgb8(picture.into_rgb8());
+    let (rgb, filter) = match jpeg.then(|| crate::objects::as_jpeg(&rgb)).flatten() {
+        Some(jpeg) => (jpeg, Some("DCTDecode")),
+        None => (rgb.into_bytes(), None),
+    };
     let (across, down) = picture_page(width, height);
     let mut document = Document::with_version("1.7");
-    let image = document.add_object(Stream::new(
-        dictionary! {
-            "Type" => "XObject",
-            "Subtype" => "Image",
-            "Width" => i64::from(width),
-            "Height" => i64::from(height),
-            "ColorSpace" => "DeviceRGB",
-            "BitsPerComponent" => 8,
-        },
-        rgb,
-    ));
+    let mut image = dictionary! {
+        "Type" => "XObject",
+        "Subtype" => "Image",
+        "Width" => i64::from(width),
+        "Height" => i64::from(height),
+        "ColorSpace" => "DeviceRGB",
+        "BitsPerComponent" => 8,
+    };
+    if let Some(alpha) = alpha {
+        let mask = document.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject",
+                "Subtype" => "Image",
+                "Width" => i64::from(width),
+                "Height" => i64::from(height),
+                "ColorSpace" => "DeviceGray",
+                "BitsPerComponent" => 8,
+            },
+            alpha,
+        ));
+        image.set("SMask", mask);
+    }
+    let image = match filter {
+        Some(filter) => {
+            image.set("Filter", filter);
+            Stream::new(image, rgb).with_compression(false)
+        }
+        None => Stream::new(image, rgb),
+    };
+    let image = document.add_object(image);
     let content = format!("q {across} 0 0 {down} 0 0 cm /Picture Do Q");
     let content = document.add_object(Stream::new(dictionary! {}, content.into_bytes()));
     let pages = document.new_object_id();
@@ -828,10 +903,12 @@ fn load_source(
     made().map_err(|e| format!("{name} could not be made into a page: {e}"))
 }
 
-/// `FPDF_SaveAsCopy` into memory, with no flags: what `save_to_bytes` does.
+/// `FPDF_SaveAsCopy` into memory. With `flags` 0 this is what
+/// `save_to_bytes` does.
 pub(crate) fn save_raw(
     bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
     document: pdfium_render::prelude::FPDF_DOCUMENT,
+    flags: u32,
 ) -> Result<Vec<u8>, String> {
     #[repr(C)]
     struct Sink {
@@ -857,7 +934,7 @@ pub(crate) fn save_raw(
         },
         bytes: Vec::new(),
     };
-    let saved = unsafe { bindings.FPDF_SaveAsCopy(document, &mut sink.write, 0) };
+    let saved = unsafe { bindings.FPDF_SaveAsCopy(document, &mut sink.write, flags as _) };
     if bindings.is_true(saved) {
         Ok(sink.bytes)
     } else {
@@ -1447,20 +1524,26 @@ pub(crate) fn slim_pages(document: &mut lopdf::Document, indices: &[usize]) {
     // Every page has its own now, so what the page tree hands down is used
     // by nobody, and would keep everything it names in the file.
     if every_page {
-        let nodes: Vec<lopdf::ObjectId> = (document.objects.iter())
-            .filter(|(_, object)| {
-                object.as_dict().is_ok_and(|d| {
-                    d.get(b"Type")
-                        .and_then(|t| t.as_name())
-                        .is_ok_and(|t| t == b"Pages")
-                })
+        hand_nothing_down(document);
+    }
+}
+
+/// The resources taken out of every node of the page tree, once every page
+/// has its own.
+pub(crate) fn hand_nothing_down(document: &mut lopdf::Document) {
+    let nodes: Vec<lopdf::ObjectId> = (document.objects.iter())
+        .filter(|(_, object)| {
+            object.as_dict().is_ok_and(|d| {
+                d.get(b"Type")
+                    .and_then(|t| t.as_name())
+                    .is_ok_and(|t| t == b"Pages")
             })
-            .map(|(id, _)| *id)
-            .collect();
-        for node in nodes {
-            if let Ok(dictionary) = document.get_object_mut(node).and_then(|o| o.as_dict_mut()) {
-                dictionary.remove(b"Resources");
-            }
+        })
+        .map(|(id, _)| *id)
+        .collect();
+    for node in nodes {
+        if let Ok(dictionary) = document.get_object_mut(node).and_then(|o| o.as_dict_mut()) {
+            dictionary.remove(b"Resources");
         }
     }
 }
@@ -1532,17 +1615,12 @@ type Named = std::collections::BTreeMap<&'static [u8], std::collections::BTreeSe
 /// The resource dictionary `page` needs: its own, or the one its page tree
 /// hands down, with only the names its content uses. `None` when that cannot
 /// be said for certain.
-fn slimmed(document: &lopdf::Document, page: lopdf::ObjectId) -> Option<lopdf::Dictionary> {
+pub(crate) fn slimmed(
+    document: &lopdf::Document,
+    page: lopdf::ObjectId,
+) -> Option<lopdf::Dictionary> {
     use lopdf::Object;
-    // The page's own dictionary, or the nearest one up the page tree.
-    let mut node = document.get_dictionary(page).ok()?;
-    let resources = loop {
-        if let Ok(found) = node.get(b"Resources") {
-            break document.dereference(found).ok()?.1.as_dict().ok()?;
-        }
-        let parent = node.get(b"Parent").and_then(Object::as_reference).ok()?;
-        node = document.get_dictionary(parent).ok()?;
-    };
+    let resources = resources_of(document, page)?;
     // Every content stream has to decode: a filter lopdf does not know hands
     // back the raw bytes, which would read as content that names nothing.
     for stream in document.get_page_contents(page) {
@@ -1555,6 +1633,53 @@ fn slimmed(document: &lopdf::Document, page: lopdf::ObjectId) -> Option<lopdf::D
         }
     }
     let used = names_in(document.get_page_content(page))?;
+    let slim = keep_named(document, resources, &used)?;
+    // pdfium also draws an annotation's appearance that has no resources of
+    // its own with the page's.
+    let annotations = document.get_dictionary(page).ok()?.get(b"Annots");
+    if let Ok(annotations) = annotations {
+        for annotation in document.dereference(annotations).ok()?.1.as_array().ok()? {
+            let appearances = (document.dereference(annotation))
+                .and_then(|(_, annotation)| annotation.as_dict())
+                .and_then(|annotation| annotation.get(b"AP"));
+            let Ok(appearances) = appearances else {
+                continue;
+            };
+            for (_, appearance) in document
+                .dereference(appearances)
+                .ok()?
+                .1
+                .as_dict()
+                .ok()?
+                .iter()
+            {
+                // One appearance, or one for each state of the annotation.
+                let streams: Vec<&Object> = match document.dereference(appearance).ok()?.1 {
+                    Object::Dictionary(states) => states.iter().map(|(_, stream)| stream).collect(),
+                    stream => vec![stream],
+                };
+                for stream in streams {
+                    let stream = document.dereference(stream).ok()?.1.as_stream().ok()?;
+                    if takes_from_page(document, stream.dict.get(b"Resources").ok(), stream)? {
+                        return None;
+                    }
+                }
+            }
+        }
+    }
+    Some(slim)
+}
+
+/// The resources `resources` with only the names in `used`. `None` when
+/// what is kept would draw something that looks a name up outside its own
+/// resources: a form, a soft mask's group or a Type3 font's glyph with no
+/// resources of its own, which takes the names of whatever draws it.
+fn keep_named(
+    document: &lopdf::Document,
+    resources: &lopdf::Dictionary,
+    used: &Named,
+) -> Option<lopdf::Dictionary> {
+    use lopdf::Object;
     let mut slim = lopdf::Dictionary::new();
     for (key, value) in resources.iter() {
         if !NAMED.contains(&key.as_slice()) {
@@ -1579,8 +1704,8 @@ fn slimmed(document: &lopdf::Document, page: lopdf::ObjectId) -> Option<lopdf::D
             slim.set(key.clone(), Object::Dictionary(kept));
         }
     }
-    // A form drawn on the page that has no resources of its own takes the
-    // page's, so the page's must stay whole.
+    // A form drawn here that has no resources of its own takes these, so
+    // they must stay whole.
     if let Ok(forms) = slim.get(b"XObject").and_then(Object::as_dict) {
         for (_, form) in forms.iter() {
             let form = document.dereference(form).ok()?.1.as_stream().ok()?;
@@ -1644,59 +1769,73 @@ fn slimmed(document: &lopdf::Document, page: lopdf::ObjectId) -> Option<lopdf::D
             }
         }
     }
-    // pdfium also draws an annotation's appearance that has no resources of
-    // its own with the page's.
-    let annotations = document.get_dictionary(page).ok()?.get(b"Annots");
-    if let Ok(annotations) = annotations {
-        for annotation in document.dereference(annotations).ok()?.1.as_array().ok()? {
-            let appearances = (document.dereference(annotation))
-                .and_then(|(_, annotation)| annotation.as_dict())
-                .and_then(|annotation| annotation.get(b"AP"));
-            let Ok(appearances) = appearances else {
-                continue;
-            };
-            for (_, appearance) in document
-                .dereference(appearances)
-                .ok()?
-                .1
-                .as_dict()
-                .ok()?
-                .iter()
-            {
-                // One appearance, or one for each state of the annotation.
-                let streams: Vec<&Object> = match document.dereference(appearance).ok()?.1 {
-                    Object::Dictionary(states) => states.iter().map(|(_, stream)| stream).collect(),
-                    stream => vec![stream],
-                };
-                for stream in streams {
-                    let stream = document.dereference(stream).ok()?.1.as_stream().ok()?;
-                    if takes_from_page(document, stream.dict.get(b"Resources").ok(), stream)? {
-                        return None;
-                    }
-                }
+    Some(slim)
+}
+
+/// The resources of a form, a pattern, a soft mask's group or a Type3
+/// font, `own`, with only the names its content streams use. `None` when
+/// that cannot be said for certain.
+pub(crate) fn named_by(
+    document: &lopdf::Document,
+    own: &lopdf::Dictionary,
+    contents: &[&lopdf::Stream],
+) -> Option<lopdf::Dictionary> {
+    let mut used = Named::new();
+    for stream in contents {
+        let content = match stream.dict.has(b"Filter") {
+            true => stream.decompressed_content().ok()?,
+            false => stream.content.clone(),
+        };
+        for (category, names) in names_in(content)? {
+            // A category the stream's own resources do not have is looked
+            // up in whatever draws it.
+            if !own.has(category) {
+                return None;
             }
+            used.entry(category).or_default().extend(names);
         }
     }
-    Some(slim)
+    keep_named(document, own, &used)
+}
+
+/// The resource dictionary `page` draws with: its own, or the nearest one
+/// up the page tree. `None` when there is none, or it cannot be read.
+pub(crate) fn resources_of(
+    document: &lopdf::Document,
+    page: lopdf::ObjectId,
+) -> Option<&lopdf::Dictionary> {
+    let mut node = document.get_dictionary(page).ok()?;
+    loop {
+        if let Ok(found) = node.get(b"Resources") {
+            return document.dereference(found).ok()?.1.as_dict().ok();
+        }
+        let parent = node
+            .get(b"Parent")
+            .and_then(lopdf::Object::as_reference)
+            .ok()?;
+        node = document.get_dictionary(parent).ok()?;
+    }
 }
 
 /// Whether drawing `stream`, whose resources are `own`, may look a name up
 /// in the page's resources. pdfium does so for a stream with no resources
 /// of its own, and for a whole category that its own do not have, such as
-/// its fonts. `None` when that cannot be said for certain.
+/// its fonts. A stream that draws nothing, such as a check box's empty
+/// "Off" appearance, takes nothing. `None` when that cannot be said for
+/// certain.
 fn takes_from_page(
     document: &lopdf::Document,
     own: Option<&lopdf::Object>,
     stream: &lopdf::Stream,
 ) -> Option<bool> {
-    let Some(own) = own else {
-        return Some(true);
-    };
-    let own = document.dereference(own).ok()?.1.as_dict().ok()?;
     let content = match stream.dict.has(b"Filter") {
         true => stream.decompressed_content().ok()?,
         false => stream.content.clone(),
     };
+    let Some(own) = own else {
+        return Some(!content.iter().all(u8::is_ascii_whitespace));
+    };
+    let own = document.dereference(own).ok()?.1.as_dict().ok()?;
     Some(names_in(content)?.keys().any(|category| !own.has(category)))
 }
 
@@ -1737,12 +1876,33 @@ pub struct Chapter {
 /// chapter also takes the page where the next one begins is decided by
 /// [`cuts`].
 pub fn chapters(headings: &[crate::render::Heading], pages: usize) -> Vec<Chapter> {
-    let top = match headings.iter().filter(|h| h.depth == 0).count() {
-        1 => 1,
-        _ => 0,
+    // A heading at the top level counts only if it leads into the
+    // document: a web link, a folder of them, or a heading past the last
+    // page beside the title does not make the title one chapter of two. A
+    // heading that only groups others leads where the first of them does
+    // (`read_outline`), so a part that holds chapters counts.
+    let counts = |heading: &crate::render::Heading| {
+        heading.page.is_some_and(|page| (1..=pages).contains(&page))
     };
+    // The top level is the shallowest that counts. Where only one heading
+    // counts there, usually the document's title, the chapters are the
+    // headings a level down.
+    let shallowest = (headings.iter())
+        .filter(|heading| counts(heading))
+        .map(|heading| heading.depth)
+        .min()
+        .unwrap_or(0);
+    let top = match (headings.iter())
+        .filter(|heading| heading.depth == shallowest && counts(heading))
+        .count()
+    {
+        1 => shallowest + 1,
+        _ => shallowest,
+    };
+    // pdfium answers a destination written as a page number without
+    // checking it, so a heading can lead past the last page.
     let mut starts: Vec<(usize, &str, Option<Pin>)> = (headings.iter())
-        .filter(|heading| heading.depth == top)
+        .filter(|heading| heading.depth == top && counts(heading))
         .filter_map(|heading| Some((heading.page?, heading.title.as_str(), heading.spot)))
         .collect();
     // In page order, and one chapter to a page: two headings on one
@@ -2024,6 +2184,69 @@ mod tests {
         assert_eq!(super::file_safe("A/B: c"), "A-B-c");
     }
 
+    /// An untitled entry in the outline hides no chapters: its headings
+    /// stand in its place.
+    #[test]
+    fn chapters_under_an_untitled_entry_are_found() {
+        let document = crate::render::open(&crate::fixture::untitled_outline_pdf()).unwrap();
+        let found = super::chapters(&document.outline(), document.pages());
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
+    }
+
+    /// A heading that leads past the last page begins no chapter.
+    #[test]
+    fn a_heading_past_the_last_page_begins_no_chapter() {
+        let heading = |title: &str, page| crate::render::Heading {
+            title: title.into(),
+            depth: 0,
+            page: Some(page),
+            offset: 0.0,
+            spot: None,
+        };
+        let found = super::chapters(
+            &[heading("One", 1), heading("Two", 5), heading("Lost", 501)],
+            10,
+        );
+        let pages: Vec<_> = found.iter().map(|chapter| chapter.pages.clone()).collect();
+        assert_eq!(pages, [(1..5).collect::<Vec<_>>(), (5..11).collect()]);
+        // Nor does it make the title beside it a chapter of its own.
+        let under = |title: &str, page| crate::render::Heading {
+            depth: 1,
+            ..heading(title, page)
+        };
+        let found = super::chapters(
+            &[
+                heading("Title", 1),
+                under("One", 2),
+                under("Two", 6),
+                heading("Lost", 501),
+            ],
+            10,
+        );
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
+        // Nor does a folder of web links, which leads nowhere either.
+        let found = super::chapters(
+            &[
+                heading("Title", 1),
+                under("One", 2),
+                under("Two", 6),
+                crate::render::Heading {
+                    page: None,
+                    ..heading("Links", 1)
+                },
+                crate::render::Heading {
+                    page: None,
+                    ..under("Website", 1)
+                },
+            ],
+            10,
+        );
+        let titles: Vec<_> = found.iter().map(|chapter| chapter.title.as_str()).collect();
+        assert_eq!(titles, ["Front matter", "One", "Two"]);
+    }
+
     use super::*;
 
     /// Pages put in order by pdfium keep the box and the turn they took
@@ -2296,6 +2519,15 @@ mod tests {
             slimmed(&document, page).is_none(),
             "an appearance with no resources"
         );
+        let stream = document
+            .get_object_mut(bare)
+            .and_then(|o| o.as_stream_mut())
+            .unwrap();
+        stream.set_content(b" \n".to_vec());
+        assert!(
+            slimmed(&document, page).is_some(),
+            "an empty appearance takes nothing"
+        );
     }
 
     /// A form with resources of its own, but no fonts among them, takes a
@@ -2339,7 +2571,10 @@ mod tests {
         let plain =
             || dictionary! { "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica" };
         let (mut document, page) = page_with(plain());
-        let group = document.add_object(Stream::new(dictionary! { "Subtype" => "Form" }, vec![]));
+        let group = document.add_object(Stream::new(
+            dictionary! { "Subtype" => "Form" },
+            b"0 0 1 1 re f".to_vec(),
+        ));
         let mask = dictionary! { "S" => "Luminosity", "G" => group };
         let resources = document
             .get_object_mut(page)

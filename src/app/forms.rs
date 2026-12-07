@@ -217,6 +217,33 @@ impl Viewer {
     /// under way are written first, and the document stays until they are.
     /// Answers whether it stays.
     pub(super) fn keeps_typed_words(&mut self) -> bool {
+        // A drawing not yet written is written first, as typed words are.
+        // Areas boxed to black out are never written into the document, so
+        // they go with it, and so does a drawing the document refused.
+        if (self.drawing.as_ref()).is_some_and(|drawing| {
+            !drawing.redact && !drawing.refused && !drawing.strokes.is_empty()
+        }) {
+            self.finish_drawing();
+            // Otherwise `busy` has said why the pen is still out.
+            if self.drawing.is_none() {
+                self.notice = "Writing the drawing. Try again in a moment.".into();
+            }
+            return true;
+        }
+        // A picture is placed only when the reader says so, and its card
+        // is a comment's, which would otherwise be saved below.
+        self.drop_picture();
+        // Areas boxed go only once the window is sure to go: while words are
+        // still being written it stays, and the areas stay with it.
+        let stays = self.keeps_words_written();
+        if !stays {
+            self.drawing = None;
+        }
+        stays
+    }
+
+    /// The half of [`Viewer::keeps_typed_words`] for comments and form fields.
+    fn keeps_words_written(&mut self) -> bool {
         if self.commenting.is_some() && self.commenting != self.refused_comment {
             let idle = self.writing.is_none();
             // `false` when another write is under way; `busy` has said so.
@@ -363,6 +390,8 @@ impl Viewer {
                     viewer
                         .notice
                         .push_str(" Your words are still in the field.");
+                } else {
+                    viewer.say_unwritten(&typed.draft);
                 }
             },
         );
@@ -455,7 +484,9 @@ impl Viewer {
                 if locked {
                     viewer.fields_locked.push((page, spot));
                 }
-                if let Some(typed) = typed.filter(|_| viewer.filling.is_none()) {
+                if let Some(typed) = typed.as_ref().filter(|_| viewer.filling.is_some()) {
+                    viewer.say_unwritten(&typed.draft);
+                } else if let Some(typed) = typed {
                     let for_now = crate::markup::refused_for_now(&viewer.notice);
                     viewer.filling = Some(Filling {
                         refused: (!for_now).then(|| typed.draft.clone()),

@@ -370,7 +370,7 @@ fn forget_pages(document: &mut Document, places: &Places) {
     if removed.is_empty() {
         return;
     }
-    forget_structure(document, &removed);
+    forget_structure(document, &removed, &HashSet::new());
     forget_fields(document, &removed);
     // A destination is an array of its page and then how it is shown, such
     // as `/XYZ` or `/Fit`. Other arrays that begin with a page are left
@@ -506,14 +506,176 @@ fn forget_fields(document: &mut Document, removed: &HashSet<ObjectId>) {
     }
 }
 
+/// The structure tree without what it says about annotations that no page
+/// has any more, so that nothing in it keeps one in the file: a tagged
+/// document's annotations are each named in it. Replies and popups whose
+/// annotation no page has any more are taken off their pages first (see
+/// [`forget_replies`]), and actions stop naming them
+/// ([`forget_named`]). Answers how many replies were taken off.
+pub(crate) fn forget_annotations(document: &mut Document) -> usize {
+    let replies = forget_replies(document);
+    let gone = annotations_gone(document);
+    if !gone.is_empty() {
+        forget_structure(document, &HashSet::new(), &gone);
+        forget_named(document, &gone);
+    }
+    replies
+}
+
+/// Actions anywhere in `document` stop naming the annotations in `gone`:
+/// a `/Hide` action's `/T`, a `/Rendition` action's `/AN` and a `/Movie`
+/// action's `/Annotation`. Otherwise an annotation taken off its page
+/// stays in the file, with its words and its appearance.
+fn forget_named(document: &mut Document, gone: &HashSet<ObjectId>) {
+    fn visit(object: &mut Object, gone: &HashSet<ObjectId>) {
+        let entries = match object {
+            Object::Dictionary(entries) => entries,
+            Object::Stream(stream) => &mut stream.dict,
+            Object::Array(items) => return items.iter_mut().for_each(|item| visit(item, gone)),
+            _ => return,
+        };
+        let key: Option<&[u8]> = match entries.get(b"S").and_then(Object::as_name) {
+            Ok(b"Hide") => Some(b"T"),
+            Ok(b"Rendition") => Some(b"AN"),
+            Ok(b"Movie") => Some(b"Annotation"),
+            _ => None,
+        };
+        let names_gone = |item: &Object| item.as_reference().is_ok_and(|id| gone.contains(&id));
+        if let Some(key) = key {
+            if entries.get(key).is_ok_and(names_gone) {
+                entries.remove(key);
+            } else if let Ok(Object::Array(items)) = entries.get_mut(key) {
+                items.retain(|item| !names_gone(item));
+            }
+        }
+        entries.iter_mut().for_each(|(_, value)| visit(value, gone));
+    }
+    document
+        .trailer
+        .iter_mut()
+        .for_each(|(_, value)| visit(value, gone));
+    document
+        .objects
+        .values_mut()
+        .for_each(|object| visit(object, gone));
+}
+
+/// The annotations in `document` that no page has in its `/Annots`. pdfium
+/// keeps an annotation it took off a page in the file it saves.
+///
+/// ponytail: an annotation that was on no page in the original file counts
+/// too, so a reply to it is taken out and counted. Telling the two apart
+/// would mean reading the original file with lopdf as well. If documents
+/// with such replies turn up, pass the original's set in `Work`.
+fn annotations_gone(document: &Document) -> HashSet<ObjectId> {
+    let mut on_pages = HashSet::new();
+    for page in document.get_pages().into_values() {
+        on_pages.extend(annotations_of(document, page));
+    }
+    (document.objects.iter())
+        .filter(|(id, object)| {
+            !on_pages.contains(id)
+                && object
+                    .as_dict()
+                    .is_ok_and(|entries| entries.has(b"Subtype") && entries.has(b"Rect"))
+        })
+        .map(|(id, _)| *id)
+        .collect()
+}
+
+/// The annotations in the `/Annots` of `page`, by reference.
+fn annotations_of(document: &Document, page: ObjectId) -> Vec<ObjectId> {
+    let annotations = (document.get_dictionary(page).ok())
+        .and_then(|page| page.get(b"Annots").ok())
+        .and_then(|annotations| document.dereference(annotations).ok())
+        .and_then(|(_, annotations)| annotations.as_array().ok());
+    let ids = annotations.into_iter().flatten();
+    ids.filter_map(|annotation| annotation.as_reference().ok())
+        .collect()
+}
+
+/// Take off every page the replies (`/IRT`) and popups (`/Parent`) whose
+/// annotation no page has any more, and the replies to those in turn.
+/// pdfium takes them out with their annotation only where that annotation
+/// says `/Type /Annot`, which the specification leaves optional, since
+/// pdfium follows no link to a dictionary without it. Answers how many
+/// replies were taken off, leaving out the popups.
+fn forget_replies(document: &mut Document) -> usize {
+    let mut taken = 0;
+    loop {
+        let gone = annotations_gone(document);
+        let orphan = |id: &ObjectId| {
+            let Ok(entries) = document.get_dictionary(*id) else {
+                return false;
+            };
+            let names_gone = |key: &[u8]| {
+                (entries.get(key).and_then(Object::as_reference)).is_ok_and(|to| gone.contains(&to))
+            };
+            names_gone(b"IRT")
+                || (entries.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Popup")
+                    && names_gone(b"Parent"))
+        };
+        let mut left = Vec::new();
+        for page in document.get_pages().into_values() {
+            let listed = (document.get_dictionary(page).ok())
+                .and_then(|page| page.get(b"Annots").ok())
+                .and_then(|annotations| document.dereference(annotations).ok())
+                .and_then(|(_, annotations)| annotations.as_array().ok());
+            let Some(listed) = listed else {
+                continue;
+            };
+            let orphaned = |entry: &Object| entry.as_reference().is_ok_and(|id| orphan(&id));
+            let popup = |entry: &Object| {
+                (entry.as_reference().ok())
+                    .and_then(|id| document.get_dictionary(id).ok())
+                    .and_then(|entries| entries.get(b"Subtype").and_then(Object::as_name).ok())
+                    == Some(b"Popup".as_slice())
+            };
+            taken += (listed.iter())
+                .filter(|entry| orphaned(entry) && !popup(entry))
+                .count();
+            if listed.iter().any(orphaned) {
+                let kept: Vec<Object> = (listed.iter())
+                    .filter(|entry| !orphaned(entry))
+                    .cloned()
+                    .collect();
+                left.push((page, kept));
+            }
+        }
+        if left.is_empty() {
+            return taken;
+        }
+        for (page, kept) in left {
+            // The list may be an object of its own, which is changed in
+            // place, or written into the page.
+            let list = (document.get_dictionary(page).ok())
+                .and_then(|page| page.get(b"Annots").and_then(Object::as_reference).ok());
+            match list {
+                Some(list) => {
+                    document.objects.insert(list, Object::Array(kept));
+                }
+                None => {
+                    if let Ok(page) = document.get_dictionary_mut(page) {
+                        page.set("Annots", kept);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The structure tree, which screen readers read, without what it says
-/// about the `removed` pages, so that nothing in it keeps such a page in
-/// the file. A part of the tree whose content was all on removed pages is
-/// taken out. A part with content on a kept page too stays, without the
-/// content on removed pages.
+/// about the `removed` pages and the annotations `gone`, so that nothing in
+/// it keeps either in the file. A part of the tree whose content was all on
+/// removed pages, or in annotations gone, is taken out. A part with other
+/// content stays, without that.
 // ponytail: `/IDTree` still names the parts taken out; they are emptied, so
 // they keep nothing else in the file.
-fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
+fn forget_structure(
+    document: &mut Document,
+    removed: &HashSet<ObjectId>,
+    gone: &HashSet<ObjectId>,
+) {
     let Some(root) = (document.catalog().ok()).and_then(|catalog| {
         catalog
             .get(b"StructTreeRoot")
@@ -526,6 +688,12 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
     // its `/StructParents` or `/StructParent` number. Those of removed
     // pages go.
     let mut numbers = HashSet::new();
+    for annotation in gone {
+        let number = (document.get_dictionary(*annotation).ok())
+            .and_then(|annotation| annotation.get(b"StructParent").ok())
+            .and_then(|number| number.as_i64().ok());
+        numbers.extend(number);
+    }
     for page in removed {
         let Ok(page) = document.get_dictionary(*page) else {
             continue;
@@ -580,13 +748,14 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         kids: Object,
         page: Option<ObjectId>,
         removed: &HashSet<ObjectId>,
+        gone: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
     ) -> Option<Object> {
         let Object::Array(items) = kids else {
-            return kept_one(document, kids, page, removed, seen);
+            return kept_one(document, kids, page, removed, gone, seen);
         };
         let items: Vec<Object> = (items.into_iter())
-            .filter_map(|item| kept_one(document, item, page, removed, seen))
+            .filter_map(|item| kept_one(document, item, page, removed, gone, seen))
             .collect();
         (!items.is_empty()).then_some(Object::Array(items))
     }
@@ -597,15 +766,23 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         kid: Object,
         page: Option<ObjectId>,
         removed: &HashSet<ObjectId>,
+        gone_objects: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
     ) -> Option<Object> {
         let on = |entries: &Dictionary| {
             (entries.get(b"Pg").and_then(Object::as_reference).ok()).or(page)
         };
         let gone = |page: Option<ObjectId>| page.is_some_and(|page| removed.contains(&page));
+        // An object reference to an annotation that went.
+        let names_gone = |entries: &Dictionary| {
+            (entries.get(b"Obj").and_then(Object::as_reference))
+                .is_ok_and(|object| gone_objects.contains(&object))
+        };
         let id = match &kid {
             Object::Integer(_) => return (!gone(page)).then_some(kid),
-            Object::Dictionary(entries) => return (!gone(on(entries))).then_some(kid),
+            Object::Dictionary(entries) => {
+                return (!gone(on(entries)) && !names_gone(entries)).then_some(kid)
+            }
             Object::Reference(id) => *id,
             _ => return Some(kid),
         };
@@ -621,10 +798,11 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
         let content = (element.get(b"Type").and_then(Object::as_name).ok())
             .is_some_and(|kind| kind == b"MCR" || kind == b"OBJR");
         if content {
-            return (!gone(at)).then_some(kid);
+            return (!gone(at) && !names_gone(&element)).then_some(kid);
         }
         let kids = element.get(b"K").ok().cloned();
-        let left = (kids.clone()).and_then(|kids| kept(document, kids, at, removed, seen));
+        let left =
+            (kids.clone()).and_then(|kids| kept(document, kids, at, removed, gone_objects, seen));
         // What is left of the element names its own pages, so it no longer
         // needs the removed one.
         if gone(element.get(b"Pg").and_then(Object::as_reference).ok()) {
@@ -651,7 +829,7 @@ fn forget_structure(document: &mut Document, removed: &HashSet<ObjectId>) {
     else {
         return;
     };
-    let left = kept(document, kids, None, removed, &mut HashSet::new());
+    let left = kept(document, kids, None, removed, gone, &mut HashSet::new());
     if let Ok(root) = document.get_dictionary_mut(root) {
         match left {
             Some(left) => root.set("K", left),

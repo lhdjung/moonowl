@@ -375,6 +375,8 @@ pub(super) fn SignWindow(viewer: Signal<Viewer>) -> Element {
                                                 placed.by.clone()
                                             } else if placed.kind == crate::sign::Written::Hand {
                                                 "Ink".to_string()
+                                            } else if placed.kind == crate::sign::Written::Picture {
+                                                "A picture".to_string()
                                             } else {
                                                 "A stamp".to_string()
                                             }}
@@ -520,6 +522,13 @@ pub(super) fn SignWindow(viewer: Signal<Viewer>) -> Element {
                             onclick: move |_| viewer.write().clear_pad(),
                             "Clear"
                         }
+                        // A signature already on paper, photographed or
+                        // scanned, is placed as a picture.
+                        button {
+                            class: "chip action sign-picture",
+                            onclick: move |_| viewer.write().choose_signature_picture(),
+                            "Use a picture…"
+                        }
                         button {
                             class: "chip action primary",
                             onclick: move |_| { viewer.write().keep_signature(); },
@@ -582,9 +591,6 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
     let Some((asking, ink, danger)) = shown() else {
         return rsx! {};
     };
-    // The bullets the field shows, counted here because a format hole in
-    // `rsx!` cannot hold a string literal of its own. See the field.
-    let locked_shown = "\u{2022}".repeat(asking.typed.chars().count());
     rsx! {
         div {
             class: "window-scrim",
@@ -618,72 +624,7 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                             "It needs a password before it can be opened."
                         }}
                     }
-                    // **What is on screen is bullets and what is in the
-                    // field is the password.** Blitz reads
-                    // `type="password"`, builds a text editor and gives
-                    // it the right accessibility role — and does not
-                    // *mask* it, so a field left to itself shows
-                    // somebody's password to the room.
-                    //
-                    // So the ink is taken away (`color: transparent`
-                    // with its own `caret-color`) and a span above it
-                    // holds one bullet a character. The attribute stays
-                    // `password`, so the role is kept and the day Blitz
-                    // masks it this is a bullet under a bullet rather
-                    // than a fault.
-                    //
-                    // **The other way round does not work.** Bullets in
-                    // the field's own `value` work until a key is pressed
-                    // twice: `set_text`
-                    // touches the editor only when the string differs,
-                    // and setting it collapses the selection to the
-                    // front — so the caret is thrown to offset 0 after
-                    // every keystroke and "moonowl" is typed in as "lwonoom".
-                    // Backspace cannot be intercepted to work around it
-                    // either: on macOS it is a `doCommandBySelector:`
-                    // the editor answers directly.
-                    //
-                    // The cost is that the password is in the DOM while
-                    // the question is up, which is where a browser keeps
-                    // it too.
-                    span { class: "ask-field-wrap",
-                        input {
-                            class: "text-field ask-field",
-                            r#type: "password",
-                            value: "{asking.typed}",
-                            "aria-label": "Password",
-                            "data-keyboard": "password",
-                            onmounted: move |event| {
-                                let node = event.data();
-                                let task = node.set_focus(true);
-                                spawn(async move { let _ = task.await; });
-                            },
-                            oninput: move |event| {
-                                viewer.write().type_password(&event.value());
-                            },
-                            // [`field_keeps`], as every field has — a
-                            // plain key would otherwise scroll the
-                            // document behind the window — plus the
-                            // two keys this one is for.
-                            onkeydown: {
-                                move |event: KeyboardEvent| {
-                                    match event.key() {
-                                        Key::Enter => {
-                                            event.stop_propagation();
-                                            event.prevent_default();
-                                            viewer.write().unlock();
-                                        }
-                                        Key::Escape => {
-                                            event.stop_propagation();
-                                            viewer.write().stop_unlocking();
-                                        }
-                                        _ => field_keeps(&event),
-                                    }
-                                }
-                            },
-                        }
-                        span { class: "ask-bullets", "{locked_shown}" }
-                    }
+                    {password_field(viewer, asking.typed.clone(), Password::Unlock)}
                     div { class: "pane-actions ask-actions",
                         button {
                             class: "chip action",
@@ -700,6 +641,183 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                                 }
                             },
                             "Open"
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Which password a [`password_field`] is for.
+#[derive(Clone, Copy, PartialEq)]
+enum Password {
+    /// The one that opens a locked document.
+    Unlock,
+    /// The one a copy is given, and the same typed again.
+    Chosen,
+    Again,
+}
+
+/// A field for a password, which shows bullets.
+///
+/// **What is on screen is bullets and what is in the
+/// field is the password.** Blitz reads
+/// `type="password"`, builds a text editor and gives
+/// it the right accessibility role — and does not
+/// *mask* it, so a field left to itself shows
+/// somebody's password to the room.
+///
+/// So the ink is taken away (`color: transparent`
+/// with its own `caret-color`) and a span above it
+/// holds one bullet a character. The attribute stays
+/// `password`, so the role is kept and the day Blitz
+/// masks it this is a bullet under a bullet rather
+/// than a fault.
+///
+/// **The other way round does not work.** Bullets in
+/// the field's own `value` work until a key is pressed
+/// twice: `set_text`
+/// touches the editor only when the string differs,
+/// and setting it collapses the selection to the
+/// front — so the caret is thrown to offset 0 after
+/// every keystroke and "moonowl" is typed in as "lwonoom".
+/// Backspace cannot be intercepted to work around it
+/// either: on macOS it is a `doCommandBySelector:`
+/// the editor answers directly.
+///
+/// The cost is that the password is in the DOM while
+/// the question is up, which is where a browser keeps
+/// it too.
+fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) -> Element {
+    let label = match which {
+        Password::Again => "The same password again",
+        _ => "Password",
+    };
+    let mut on_type = move |typed: String| match which {
+        Password::Unlock => viewer.write().type_password(&typed),
+        Password::Chosen => viewer.write().type_protecting(&typed, false),
+        Password::Again => viewer.write().type_protecting(&typed, true),
+    };
+    let mut on_enter = move || match which {
+        Password::Unlock => viewer.write().unlock(),
+        // Enter in the first field before the second is typed is not yet
+        // an answer, and would only say the two differ.
+        Password::Chosen
+            if (viewer.read().protecting.as_ref()).is_some_and(|p| p.again.is_empty()) => {}
+        _ => viewer.write().protect(),
+    };
+    let mut on_escape = move || match which {
+        Password::Unlock => viewer.write().stop_unlocking(),
+        _ => viewer.write().stop_protecting(),
+    };
+    // The bullets the field shows, counted here because a format hole in
+    // `rsx!` cannot hold a string literal of its own.
+    let shown = "\u{2022}".repeat(typed.chars().count());
+    rsx! {
+        span { class: "ask-field-wrap",
+            input {
+                class: "text-field ask-field",
+                r#type: "password",
+                value: "{typed}",
+                "aria-label": label,
+                // The protect window's two fields are inside one element
+                // that asks for the keyboard, so that a click on the second
+                // does not hand the keys back to the first.
+                "data-keyboard": (which == Password::Unlock).then_some("password"),
+                onmounted: move |event| {
+                    if which != Password::Again {
+                        let node = event.data();
+                        let task = node.set_focus(true);
+                        spawn(async move { let _ = task.await; });
+                    }
+                },
+                oninput: move |event| on_type(event.value()),
+                // [`field_keeps`], as every field has — a plain key would
+                // otherwise scroll the document behind the window — plus
+                // the two keys this one is for.
+                onkeydown: move |event: KeyboardEvent| match event.key() {
+                    Key::Enter => {
+                        event.stop_propagation();
+                        event.prevent_default();
+                        on_enter();
+                    }
+                    Key::Escape => {
+                        event.stop_propagation();
+                        on_escape();
+                    }
+                    // A password is not copied out of its field, as a
+                    // browser's password field refuses to.
+                    key if crate::keymap::copies(&key, event.code(), event.modifiers()) => {
+                        event.stop_propagation();
+                        event.prevent_default();
+                    }
+                    _ => field_keeps(&event),
+                },
+            }
+            span { class: "ask-bullets", "{shown}" }
+        }
+    }
+}
+
+/// "With a password" under Export: the password a copy is given, typed
+/// twice, since a mistake in it would lock the reader out of the copy.
+#[component]
+pub(super) fn ProtectWindow(viewer: Signal<Viewer>) -> Element {
+    let shown = use_memo(move || {
+        let held = viewer.read();
+        let protecting = held.protecting.clone()?;
+        let (ink, danger) = shades(&held);
+        Some((protecting, ink, danger))
+    });
+    let Some((protecting, ink, danger)) = shown() else {
+        return rsx! {};
+    };
+    rsx! {
+        div {
+            class: "window-scrim",
+            onmousedown: move |event| event.stop_propagation(),
+            div {
+                class: "window ask-window",
+                role: "dialog",
+                "aria-modal": "true",
+                "aria-label": "Save a copy with a password",
+                onmousedown: move |event| {
+                    event.stop_propagation();
+                    window_menu(viewer, &event);
+                },
+                div { class: "window-bar",
+                    span { class: "window-title", "Save a copy with a password" }
+                    button {
+                        class: "chip window-close",
+                        "aria-label": "Close",
+                        onclick: move |_| { viewer.write().stop_protecting(); },
+                        Icon { name: "close", stroke: ink.clone(), class: "rest" }
+                        Icon { name: "close", stroke: danger.clone(), class: "hot" }
+                    }
+                }
+                div { class: "ask-body", "data-keyboard": "password",
+                    p { class: "pane-lede",
+                        {if protecting.differ {
+                            "The two passwords are not the same. Type it again."
+                        } else {
+                            "The copy will open only with this password. This document stays as it is."
+                        }}
+                    }
+                    {password_field(viewer, protecting.typed.clone(), Password::Chosen)}
+                    {password_field(viewer, protecting.again.clone(), Password::Again)}
+                    div { class: "pane-actions ask-actions",
+                        button {
+                            class: "chip action",
+                            "data-item": "not-now",
+                            onclick: move |_| { viewer.write().stop_protecting(); },
+                            "Cancel"
+                        }
+                        button {
+                            class: "chip action primary",
+                            "data-item": "protect",
+                            onclick: move |_| viewer.write().protect(),
+                            "Save…"
                         }
                     }
                 }

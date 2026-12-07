@@ -4,7 +4,9 @@
 //! like any other page's.
 //!
 //! The words are recognised by the engine the system already has: Vision on
-//! macOS, and Tesseract elsewhere when it is installed. Only the words where
+//! macOS, Windows' own text recognition (`Windows.Media.Ocr`) on Windows,
+//! and Tesseract elsewhere, or on a Windows without that, when it is
+//! installed. Only the words where
 //! a page has no text of its own are kept, so a page is never given a second
 //! copy of its text.
 
@@ -39,9 +41,17 @@ const DPI: f64 = 300.0;
 /// billions of them.
 const MOST_PIXELS: f64 = 12_000_000.0;
 
-/// Said where neither engine can be used.
+/// Said where no engine can be used.
+#[cfg(not(windows))]
 pub const NO_ENGINE: &str =
     "Recognising text needs Tesseract, which is not installed on this computer.";
+#[cfg(windows)]
+pub const NO_ENGINE: &str = "Recognising text needs Windows' text recognition for one of your languages, or Tesseract, and this computer has neither.";
+
+/// Said by [`windows_ocr`] where Windows cannot recognise text, either at
+/// all or in any of the reader's languages, and Tesseract is tried instead.
+#[cfg(windows)]
+const NO_WINDOWS_OCR: &str = "Windows cannot recognise text in your languages.";
 
 /// Said on a Mac whose system has no Vision to recognise text with.
 #[cfg(target_os = "macos")]
@@ -60,20 +70,51 @@ pub struct Found {
     pub failed: usize,
 }
 
+/// Why `found` holds no words, where it holds none: the document has no
+/// scanned pages, so its text is all there already, or the scanned pages it
+/// has gave no words.
+pub fn nothing_found(found: &Found) -> &'static str {
+    match found.pages.is_empty() {
+        true => "This document has no scanned pages, so its text can already be searched.",
+        false => "No text was found on this document's scanned pages.",
+    }
+}
+
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 
-/// The words on the pages of `document` that are not text already. A page is recognised if it has no text, or if
-/// pictures cover some of it: a scan with a line stamped on it, a scan
-/// recognised only in part, or a page of type with a scanned table in it.
-/// Only the words where the page has no text of its own are kept. A page
-/// of text is read only where its pictures are, and a page without text
-/// whole. A page that was read and where nothing new was found is listed
-/// with no words. A page the engine fails on, for example by taking too
-/// long, or that cannot be drawn, is counted and left out, so that one page
-/// does not cost the rest.
-/// The pages are drawn one at a time, between the pages drawn for the
-/// window. Recognising ends early when `stop` is set.
+/// Why no copy of `document` with recognised text can be made, if one
+/// cannot: an encrypted document, a signed one, whose signature would not
+/// hold in a copy with text written into its pages, or one with a page
+/// whose `/Type` is wrong, whose pages pdfium cannot write on.
+pub fn refused(document: &dyn PageSource) -> Option<String> {
+    if document.encrypted() {
+        return Some(
+            "This document is encrypted, so a copy of it with recognised text cannot be made."
+                .into(),
+        );
+    }
+    if document.sealed() || document.certified().is_some() {
+        return Some(
+            "This document is signed, and the signature would not hold in a copy \
+             with text written into its pages."
+                .into(),
+        );
+    }
+    document.mistyped().map(crate::pdfium::mistyped_refusal)
+}
+
+/// The words on the pages of `document` that are not text already. A page
+/// is recognised if it has no text, or if pictures cover some of it: a scan
+/// with a line stamped on it, a scan recognised only in part, or a page of
+/// type with a scanned table in it. Only the words where the page has no
+/// text of its own are kept. A page of text is read only where its pictures
+/// are, and a page without text whole. A page that was read and where
+/// nothing new was found is listed with no words. A page the engine fails
+/// on, for example by taking too long, or that cannot be drawn, is counted
+/// and left out, so that one page does not cost the rest. The pages are
+/// drawn one at a time, between the pages drawn for the window.
+/// Recognising ends early when `stop` is set.
 pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
     recognise_with(document, stop, words_in)
 }
@@ -100,6 +141,15 @@ fn recognise_on(
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
+    // The copy is written as a mark is, with the whole file in memory
+    // several times over, so it is held to the same limit.
+    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
+    if size > crate::markup::IN_FILE_LIMIT {
+        return Err(
+            "This document is very large, so a copy of it with recognised text cannot be made."
+                .into(),
+        );
+    }
     // Whether the reader stopped, or the app is ending. This is asked
     // before every part of a page and once more at the end, so that a stop
     // during the last page saves no copy either.
@@ -118,27 +168,51 @@ fn recognise_on(
     // takes it, so at most one picture more than there are threads exists
     // at a time.
     let mut read: Vec<Read> = Vec::new();
-    let mut pages: Vec<(usize, crate::render::PageText, crate::layout::Size)> = Vec::new();
+    // Each page's letters that lie over its pictures, since only a word
+    // found there can lie over text. The rest of its text is let go.
+    let mut pages: Vec<(usize, Vec<crate::render::Cell>, crate::layout::Size)> = Vec::new();
     let mut failures: std::collections::BTreeMap<usize, String> = Default::default();
     let missing = AtomicBool::new(false);
+    // The pages a part has failed on, whose other parts are then not read.
+    let failed = std::sync::Mutex::new(std::collections::BTreeSet::new());
+    let gave_up = |page: usize| {
+        let failed = failed.lock().unwrap_or_else(|e| e.into_inner());
+        failed.contains(&page)
+    };
     let (give, take) = std::sync::mpsc::sync_channel::<Job>(0);
     let take = std::sync::Mutex::new(take);
     std::thread::scope(|scope| -> Result<(), String> {
         let (answer, answers) = std::sync::mpsc::channel::<Read>();
         for _ in 0..threads.max(1) {
-            let (take, answer, engine, halted, missing) =
-                (&take, answer.clone(), &engine, &halted, &missing);
+            let (take, answer, engine, halted, missing, failed, gave_up) = (
+                &take,
+                answer.clone(),
+                &engine,
+                &halted,
+                &missing,
+                &failed,
+                &gave_up,
+            );
             scope.spawn(move || loop {
                 let job = take.lock().unwrap_or_else(|e| e.into_inner()).recv();
                 let Ok(job) = job else {
                     break;
                 };
-                if halted().is_err() || missing.load(Ordering::Relaxed) {
+                if halted().is_err() || missing.load(Ordering::Relaxed) || gave_up(job.page) {
                     continue;
                 }
-                let words = engine(&job.grey, job.width, job.height, job.dpi, stop);
-                if words.as_ref().is_err_and(|said| engine_missing(said)) {
-                    missing.store(true, Ordering::Relaxed);
+                // A thread that ended here would leave the pages still to
+                // be given waiting for it for ever.
+                let words = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    engine(&job.grey, job.width, job.height, job.dpi, stop)
+                }))
+                .unwrap_or_else(|_| Err("The text on the page could not be recognised.".into()));
+                if let Err(said) = &words {
+                    missing.fetch_or(engine_missing(said), Ordering::Relaxed);
+                    failed
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .insert(job.page);
                 }
                 let _ = answer.send(Read {
                     page: job.page,
@@ -175,9 +249,30 @@ fn recognise_on(
                         parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size)
                     }
                 };
-                pages.push((index, text, size));
+                let over = |cell: &crate::render::Cell, part: &Crop| {
+                    let (left, top) = (part.x * size.width, part.y * size.height);
+                    let (right, bottom) = (
+                        left + part.width * size.width,
+                        top + part.height * size.height,
+                    );
+                    f64::from(cell.left) < right
+                        && f64::from(cell.left + cell.width) > left
+                        && f64::from(cell.top) < bottom
+                        && f64::from(cell.top + cell.height) > top
+                };
+                let letters = (text.chars.iter().zip(&text.boxes))
+                    .filter(|(c, cell)| {
+                        !c.is_whitespace() && parts.iter().any(|part| over(cell, part))
+                    })
+                    .map(|(_, cell)| *cell)
+                    .collect();
+                drop(text);
+                pages.push((index, letters, size));
                 for (order, part) in parts.into_iter().enumerate() {
                     halted()?;
+                    if gave_up(index) {
+                        continue 'pages;
+                    }
                     let (across, down) = (part.width * size.width, part.height * size.height);
                     let scale = (DPI / 72.0).min((MOST_PIXELS / (across * down)).sqrt());
                     let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
@@ -217,11 +312,11 @@ fn recognise_on(
         read = answers.iter().collect();
         drawn
     })?;
-    // Without an engine, no page can be read.
-    if let Some(said) = (read.iter()).find_map(|read| read.words.as_ref().err()) {
-        if engine_missing(said) {
-            return Err(said.clone());
-        }
+    // Without an engine, no page can be read. The pages the threads passed
+    // over once that was known were not read either.
+    let mut errors = read.iter().filter_map(|read| read.words.as_ref().err());
+    if let Some(said) = errors.find(|said| engine_missing(said)) {
+        return Err(said.clone());
     }
     halted()?;
     read.sort_by_key(|read| (read.page, read.order));
@@ -278,7 +373,7 @@ struct Job {
     /// order of its parts.
     order: usize,
     part: Crop,
-    grey: Vec<u8>,
+    grey: crate::render::Pixels,
     width: u32,
     height: u32,
     dpi: f64,
@@ -296,9 +391,8 @@ struct Read {
 /// cores, so that the window keeps one, and at most four.
 ///
 /// ponytail: four, because each part waiting or being read is a picture of
-/// up to `MOST_PIXELS` bytes, and macOS keeps a freed block that size. If a
-/// machine with many cores reads scans slowly, raise it and measure the
-/// memory.
+/// up to `MOST_PIXELS` bytes held at once. If a machine with many cores
+/// reads scans slowly, raise it and measure the memory.
 fn engines() -> usize {
     std::thread::available_parallelism()
         .map_or(1, |cores| cores.get().saturating_sub(1))
@@ -377,14 +471,14 @@ fn parts_of(mut boxes: Vec<Rect>, size: crate::layout::Size) -> Vec<Crop> {
 /// box is seldom exactly where the letters are, and one shifted by half a
 /// letter misses every letter's middle, but it still covers much of them.
 /// Both are measured on the page as it is drawn, from its top left.
-fn over_text(word: &Word, text: &crate::render::PageText, size: crate::layout::Size) -> bool {
+fn over_text(word: &Word, letters: &[crate::render::Cell], size: crate::layout::Size) -> bool {
     let left = word.at.left * size.width;
     let top = word.at.top * size.height;
     let (right, bottom) = (
         left + word.at.width * size.width,
         top + word.at.height * size.height,
     );
-    let covered: f64 = (text.boxes.iter())
+    let covered: f64 = (letters.iter())
         .map(|cell| {
             let (x0, y0) = (f64::from(cell.left), f64::from(cell.top));
             let (x1, y1) = (x0 + f64::from(cell.width), y0 + f64::from(cell.height));
@@ -411,7 +505,21 @@ pub fn words_in(
         let _ = stop;
         vision(grey, width, height, dpi)
     }
-    #[cfg(not(target_os = "macos"))]
+    // Once Windows has said it cannot recognise text, it is not asked again
+    // until the app starts again, since asking costs half a second for every
+    // part of every page.
+    #[cfg(windows)]
+    {
+        static UNABLE: AtomicBool = AtomicBool::new(false);
+        if !UNABLE.load(Ordering::Relaxed) {
+            match windows_ocr(grey, width, height, dpi, stop) {
+                Err(said) if said == NO_WINDOWS_OCR => UNABLE.store(true, Ordering::Relaxed),
+                found => return found,
+            }
+        }
+        tesseract(grey, width, height, dpi, stop)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     return tesseract(grey, width, height, dpi, stop);
 }
 
@@ -511,7 +619,6 @@ pub fn tesseract_at(
     dpi: f64,
     stop: &AtomicBool,
 ) -> Result<Vec<Word>, String> {
-    use std::io::{Read, Write};
     use std::process::{Command, Stdio};
     let png = png(grey, width, height, dpi)?;
     let mut command = Command::new(program);
@@ -537,29 +644,52 @@ pub fn tesseract_at(
     // real one as its child.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
-    let mut child = command.spawn().map_err(|e| match e.kind() {
+    let child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NO_ENGINE.to_string(),
         _ => format!("Tesseract could not be started: {e}"),
     })?;
-    // The answer is read on a thread of its own, so that a long table does
-    // not fill the pipe and stop Tesseract before it has finished.
+    let (status, stdout) = answered(child, Some(png), limit, stop, "Tesseract")?;
+    if !status.success() {
+        return Err("Tesseract could not read the page.".into());
+    }
+    Ok(read_table(
+        &String::from_utf8_lossy(&stdout),
+        f64::from(width),
+        f64::from(height),
+    ))
+}
+
+/// What `child`, an engine named `who`, writes, once it has ended, and how
+/// it ended. It is given `input`, and is ended if it takes longer than
+/// `limit`, if the app is ending or if `stop` is set.
+fn answered(
+    mut child: std::process::Child,
+    input: Option<Vec<u8>>,
+    limit: std::time::Duration,
+    stop: &AtomicBool,
+    who: &str,
+) -> Result<(std::process::ExitStatus, Vec<u8>), String> {
+    use std::io::{Read, Write};
+    // The answer is read on a thread of its own, so that a long answer does
+    // not fill the pipe and stop the engine before it has finished.
     let answer = child.stdout.take().map(|mut out| {
         std::thread::spawn(move || {
             let mut bytes = Vec::new();
             out.read_to_end(&mut bytes).map(|_| bytes)
         })
     });
-    // The picture is given on a thread too, so that a Tesseract that never
+    // The picture is given on a thread too, so that an engine that never
     // reads it is given up on in time like one that never answers. Killing
     // it ends the write.
     let deadline = std::time::Instant::now() + limit;
-    let giving =
-        (child.stdin.take()).map(|mut input| std::thread::spawn(move || input.write_all(&png)));
+    let giving = (child.stdin.take())
+        .zip(input)
+        .map(|(mut pipe, input)| std::thread::spawn(move || pipe.write_all(&input)));
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
-            // Quitting waits for this thread, so it does not wait for
-            // Tesseract, and neither does the reader stopping it.
+            // Quitting waits for this thread, so it does not wait for the
+            // engine, and neither does the reader stopping it.
             Ok(None)
                 if std::time::Instant::now() < deadline
                     && !GIVE_UP.load(Ordering::Relaxed)
@@ -574,30 +704,193 @@ pub fn tesseract_at(
                 } else if stop.load(Ordering::Relaxed) {
                     STOPPED.into()
                 } else {
-                    "Tesseract did not answer in time.".into()
+                    format!("{who} did not answer in time.")
                 });
             }
             Err(e) => {
                 end(&mut child);
-                return Err(format!("Tesseract did not answer: {e}"));
+                return Err(format!("{who} did not answer: {e}"));
             }
         }
     };
     if let Some(Ok(Err(e))) = giving.map(std::thread::JoinHandle::join) {
-        return Err(format!("Tesseract could not be given the page: {e}"));
+        return Err(format!("{who} could not be given the page: {e}"));
     }
-    if !status.success() {
-        return Err("Tesseract could not read the page.".into());
-    }
-    let stdout = answer
-        .and_then(|reading| reading.join().ok())
+    // An answer that could not be read is a page that failed, not a page
+    // with no words on it.
+    let stdout = (answer.and_then(|reading| reading.join().ok()))
         .and_then(Result::ok)
-        .unwrap_or_default();
-    Ok(read_table(
-        &String::from_utf8_lossy(&stdout),
-        f64::from(width),
-        f64::from(height),
-    ))
+        .ok_or(format!("{who}'s answer could not be read."))?;
+    Ok((status, stdout))
+}
+
+/// Windows' own text recognition, run through Windows PowerShell, which can
+/// reach `Windows.Media.Ocr` with nothing installed. It reads the languages
+/// the reader has chosen in Windows' settings. The picture is handed over
+/// as a file, since the engine opens a picture by its path. It answers one
+/// line for each word: the number of its line, its left, top, width and
+/// height in pixels, and the word, apart by tabs.
+///
+/// ponytail: PowerShell starts again for every part of a page, about half
+/// a second each. If that is felt on long scans, keep one running and
+/// hand it the pictures one after another.
+#[cfg(windows)]
+const WINDOWS_OCR: &str = r#"
+$ErrorActionPreference = 'Stop'
+# Anything that fails before the engine is made means this Windows cannot
+# recognise text at all, as on a server without the Windows Runtime or under
+# a policy that restricts PowerShell, and the app then uses Tesseract.
+try {
+    [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+    Add-Type -AssemblyName System.Runtime.WindowsRuntime
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics, ContentType = WindowsRuntime]
+    $asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1'
+    } | Select-Object -First 1
+    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+} catch { exit 3 }
+if ($null -eq $asTask -or $null -eq $engine) { exit 3 }
+function Await($operation, [Type]$type) {
+    $task = $asTask.MakeGenericMethod($type).Invoke($null, @($operation))
+    $null = $task.Wait(-1)
+    $task.Result
+}
+$file = Await ([Windows.Storage.StorageFile]::GetFileFromPathAsync($env:MOONOWL_OCR_PICTURE)) ([Windows.Storage.StorageFile])
+$stream = Await ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+$decoder = Await ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+# The engine refuses a picture longer on either side than MaxImageDimension,
+# which a page drawn at 300 dpi is, so the picture is made smaller as it is
+# read, and the boxes are made larger again by the same amount.
+$scale = [Math]::Min(1.0, [Windows.Media.Ocr.OcrEngine]::MaxImageDimension / [Math]::Max($decoder.PixelWidth, $decoder.PixelHeight))
+$transform = New-Object Windows.Graphics.Imaging.BitmapTransform
+$transform.ScaledWidth = [uint32][Math]::Floor($decoder.PixelWidth * $scale)
+$transform.ScaledHeight = [uint32][Math]::Floor($decoder.PixelHeight * $scale)
+$transform.InterpolationMode = [Windows.Graphics.Imaging.BitmapInterpolationMode]::Fant
+$bitmap = Await ($decoder.GetSoftwareBitmapAsync([Windows.Graphics.Imaging.BitmapPixelFormat]::Bgra8, [Windows.Graphics.Imaging.BitmapAlphaMode]::Premultiplied, $transform, [Windows.Graphics.Imaging.ExifOrientationMode]::IgnoreExifOrientation, [Windows.Graphics.Imaging.ColorManagementMode]::DoNotColorManage)) ([Windows.Graphics.Imaging.SoftwareBitmap])
+$result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+$stream.Dispose()
+$invariant = [System.Globalization.CultureInfo]::InvariantCulture
+$number = 0
+foreach ($line in $result.Lines) {
+    foreach ($word in $line.Words) {
+        $box = $word.BoundingRect
+        [Console]::Out.WriteLine([string]::Format($invariant, "{0}`t{1}`t{2}`t{3}`t{4}`t{5}", $number, ($box.X / $scale), ($box.Y / $scale), ($box.Width / $scale), ($box.Height / $scale), $word.Text))
+    }
+    $number++
+}
+"#;
+
+/// The words Windows' own text recognition finds in a picture of a page.
+/// See [`WINDOWS_OCR`].
+#[cfg(windows)]
+fn windows_ocr(
+    grey: &[u8],
+    width: u32,
+    height: u32,
+    dpi: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<Word>, String> {
+    use std::io::Write;
+    use std::os::windows::process::CommandExt;
+    use std::process::{Command, Stdio};
+    static PICTURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let png = png(grey, width, height, dpi)?;
+    let path = std::env::temp_dir().join(format!(
+        "moonowl-ocr-{}-{}.png",
+        std::process::id(),
+        PICTURES.fetch_add(1, Ordering::Relaxed)
+    ));
+    // Made new, never opened through a name already there.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .and_then(|mut file| file.write_all(&png))
+        .map_err(|e| format!("The page could not be prepared for recognising: {e}"))?;
+    // Otherwise a console window opens for every page.
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let started = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", WINDOWS_OCR])
+        .env("MOONOWL_OCR_PICTURE", &path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .creation_flags(CREATE_NO_WINDOW)
+        .spawn();
+    let answer = match started {
+        Ok(child) => answered(
+            child,
+            None,
+            TESSERACT_LIMIT,
+            stop,
+            "Windows' text recognition",
+        ),
+        Err(_) => Err(NO_WINDOWS_OCR.to_string()),
+    };
+    let _ = std::fs::remove_file(&path);
+    let (status, stdout) = answer?;
+    match status.code() {
+        Some(0) => Ok(read_windows(
+            &String::from_utf8_lossy(&stdout),
+            f64::from(width),
+            f64::from(height),
+        )),
+        Some(3) => Err(NO_WINDOWS_OCR.into()),
+        _ => Err("Windows could not read the text on the page.".into()),
+    }
+}
+
+/// The words in [`WINDOWS_OCR`]'s answer for a picture `width` by `height`
+/// pixels, placed as fractions of the picture. Each word takes the top and
+/// height of its whole line, as Vision and Tesseract give them.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn read_windows(answer: &str, width: f64, height: f64) -> Vec<Word> {
+    let mut read: Vec<(&str, Rect, &str)> = Vec::new();
+    for line in answer.lines() {
+        let columns: Vec<&str> = line.trim_end_matches('\r').splitn(6, '\t').collect();
+        let [number, left, top, across, down, text] = columns[..] else {
+            continue;
+        };
+        let value = |column: &str| column.parse::<f64>().ok();
+        let (Some(left), Some(top), Some(across), Some(down)) =
+            (value(left), value(top), value(across), value(down))
+        else {
+            continue;
+        };
+        if !text.trim().is_empty() {
+            let at = Rect {
+                left,
+                top,
+                width: across,
+                height: down,
+            };
+            read.push((number, at, text.trim()));
+        }
+    }
+    read.iter()
+        .map(|(number, at, text)| {
+            let line = read.iter().filter(|(other, ..)| other == number);
+            let top = line
+                .clone()
+                .map(|(_, at, _)| at.top)
+                .fold(f64::MAX, f64::min);
+            let bottom = line
+                .map(|(_, at, _)| at.top + at.height)
+                .fold(f64::MIN, f64::max);
+            Word {
+                text: text.to_string(),
+                at: Rect {
+                    left: at.left / width,
+                    top: top / height,
+                    width: at.width / width,
+                    height: (bottom - top) / height,
+                },
+            }
+        })
+        .collect()
 }
 
 /// How sure Tesseract must be of a word, out of 100, for it to be kept. A
@@ -781,12 +1074,15 @@ fn vision(grey: &[u8], width: u32, height: u32, dpi: f64) -> Result<Vec<Word>, S
 
 /// The document at `from` written to `to` with the recognised words in it,
 /// each as a text object that is not drawn, stretched over the word in the
-/// picture. `read` is the stamp of the draft the words were found on.
+/// picture. `read` is the stamp of the draft the words were found on. With
+/// `new`, a file at `to` is never written over, even one that appears there
+/// while the copy is made.
 pub fn write(
     from: &str,
     read: Option<crate::render::Stamp>,
     found: &[(usize, Vec<Word>)],
     to: &str,
+    new: bool,
 ) -> Result<(), String> {
     let bytes = std::fs::read(from).map_err(|e| format!("{from}: {e}"))?;
     // The words are placed on the pages they were found on, and a compiler
@@ -799,44 +1095,21 @@ pub fn write(
                 .into(),
         );
     }
-    let (chosen, fonts) = fonts_for(found);
     let name = crate::store::file_name(from);
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
     let mut copy = pdfium
         .load_pdf_from_byte_vec(bytes, None)
         .map_err(|e| format!("{name} could not be read: {e}"))?;
+    if let Some(index) = crate::pdfium::mistyped(&copy) {
+        drop(copy);
+        return Err(crate::pdfium::mistyped_refusal(index));
+    }
     drop(held);
     // pdfium's lock is taken for one page at a time, as for a flattened
     // copy, so that the pages being drawn for the window go between them.
     let mut write = || -> Result<Vec<u8>, String> {
-        let failed = |e: pdfium_render::prelude::PdfiumError| {
-            format!("The fonts for the recognised text could not be loaded: {e}")
-        };
-        let held = crate::pdfium::library();
-        let helvetica = copy.fonts_mut().helvetica();
-        let mut loaded = std::collections::HashMap::new();
-        for (at, bytes) in &fonts {
-            let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
-            loaded.insert(*at, font.map_err(failed)?);
-        }
-        drop(held);
-        for ((index, words), chosen) in found.iter().zip(&chosen) {
-            if words.is_empty() {
-                continue;
-            }
-            if GIVE_UP.load(Ordering::Relaxed) {
-                return Err(GIVEN_UP.into());
-            }
-            let words: Vec<_> = (words.iter().zip(chosen))
-                .filter_map(|(word, chosen)| match (*chosen)? {
-                    None => Some((word, helvetica)),
-                    Some(at) => Some((word, loaded[&at])),
-                })
-                .collect();
-            let _held = crate::pdfium::library_when_free();
-            write_page(&mut copy, *index, words)?;
-        }
+        put_words(&mut copy, found)?;
         // Quitting waits for this thread, and saving and compacting a large
         // scan takes a while.
         if GIVE_UP.load(Ordering::Relaxed) {
@@ -855,13 +1128,59 @@ pub fn write(
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
+    // Where lopdf cannot compact it, the copy keeps Adobe's usage rights,
+    // as copies other free tools write do. Adobe Reader then turns off the
+    // features they gave, and the recognised text is worth more than them.
     let bytes = crate::objects::compact(made);
     // Compacting is given up on when the app is ending, and no copy is
     // written then.
     if GIVE_UP.load(Ordering::Relaxed) {
         return Err(GIVEN_UP.into());
     }
-    crate::atomic_write(std::path::Path::new(to), &bytes)
+    match new {
+        true => crate::config::atomic_write_new(std::path::Path::new(to), &bytes),
+        false => crate::atomic_write(std::path::Path::new(to), &bytes),
+    }
+}
+
+/// The words in `found` written into the pages of `copy`, each as a text
+/// object that is not drawn, stretched over the word. pdfium's lock must
+/// not be held: it is taken here for the fonts and then for one page at a
+/// time. A document with a page whose `/Type` is wrong must be refused
+/// first (`pdfium::mistyped`), since pdfium cannot write on its pages.
+pub(crate) fn put_words(
+    copy: &mut pdfium_render::prelude::PdfDocument<'static>,
+    found: &[(usize, Vec<Word>)],
+) -> Result<(), String> {
+    let (chosen, fonts) = fonts_for(found);
+    let failed = |e: pdfium_render::prelude::PdfiumError| {
+        format!("The fonts for the recognised text could not be loaded: {e}")
+    };
+    let held = crate::pdfium::library();
+    let helvetica = copy.fonts_mut().helvetica();
+    let mut loaded = std::collections::HashMap::new();
+    for (at, bytes) in &fonts {
+        let font = copy.fonts_mut().load_true_type_from_bytes(bytes, true);
+        loaded.insert(*at, font.map_err(failed)?);
+    }
+    drop(held);
+    for ((index, words), chosen) in found.iter().zip(&chosen) {
+        if words.is_empty() {
+            continue;
+        }
+        if GIVE_UP.load(Ordering::Relaxed) {
+            return Err(GIVEN_UP.into());
+        }
+        let words: Vec<_> = (words.iter().zip(chosen))
+            .filter_map(|(word, chosen)| match (*chosen)? {
+                None => Some((word, helvetica)),
+                Some(at) => Some((word, loaded[&at])),
+            })
+            .collect();
+        let _held = crate::pdfium::library_when_free();
+        write_page(copy, *index, words)?;
+    }
+    Ok(())
 }
 
 /// The font of each recognised word, chosen before pdfium's lock is taken,
@@ -1055,6 +1374,23 @@ mod tests {
         assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
     }
 
+    /// Windows' answer is read in any language, with a word given its
+    /// whole line's top and height, and a line it cannot read left out.
+    #[test]
+    fn windows_answer_is_read() {
+        let answer = "0\t100\t50\t300\t40\tMoonowl\r\n\
+            0\t450\t60\t350\t50\tliest\n\
+            1\t100\t200\t200\t40\tÜber Grün\n\
+            not a word\n";
+        let words = read_windows(answer, 1000.0, 500.0);
+        let said: Vec<&str> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(said, ["Moonowl", "liest", "Über Grün"]);
+        let at = words[1].at;
+        assert!((at.left - 0.45).abs() < 1e-9 && (at.width - 0.35).abs() < 1e-9);
+        assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
+        assert!((words[2].at.top - 0.4).abs() < 1e-9);
+    }
+
     /// A recognised word shifted down by half a line still lies over the
     /// letters it was read from, though it misses every letter's middle.
     #[test]
@@ -1065,10 +1401,7 @@ mod tests {
             width: 10.0,
             height: 20.0,
         };
-        let text = crate::render::PageText {
-            chars: vec!['O', 'w', 'l'],
-            boxes: vec![cell(100.0), cell(110.0), cell(120.0)],
-        };
+        let text = [cell(100.0), cell(110.0), cell(120.0)];
         let size = crate::layout::Size {
             width: 1000.0,
             height: 1000.0,
@@ -1151,7 +1484,7 @@ mod tests {
             },
         };
         let found = vec![(0, vec![word("Moonowl", 0.1), word(a, 0.4), word(b, 0.7)])];
-        write(&path, crate::render::stamp_of(&path), &found, &path).expect("written");
+        write(&path, crate::render::stamp_of(&path), &found, &path, false).expect("written");
         let document = crate::render::open(&path).unwrap();
         let text = document.text_of(0);
         let text: String = text.chars.iter().collect();

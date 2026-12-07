@@ -14,7 +14,9 @@ use std::time::Instant;
 use pdfium_render::prelude::*;
 
 use crate::layout::{Crop, Size, View};
-use crate::render::{Bitmap, Heading, Link, PageSource, PageText, Pin, Rect, Rendered, Target};
+use crate::render::{
+    Bitmap, Heading, Link, PageSource, PageText, Pin, Pixels, Rect, Rendered, Target,
+};
 
 /// The lock every call into pdfium is taken behind.
 ///
@@ -54,6 +56,16 @@ impl Drop for Held {
 
 static FREEING: Mutex<()> = Mutex::new(());
 static FREED: std::sync::Condvar = std::sync::Condvar::new();
+
+/// [`library`] if nobody holds it, or nothing: for the thread that draws
+/// the window, which must not wait behind a page being drawn or a save.
+fn try_library() -> Option<Held> {
+    match LIBRARY.try_lock() {
+        Ok(held) => Some(Held(Some(held))),
+        Err(std::sync::TryLockError::Poisoned(held)) => Some(Held(Some(held.into_inner()))),
+        Err(std::sync::TryLockError::WouldBlock) => None,
+    }
+}
 
 /// [`library`] for work nobody is looking at yet: taken only while nobody
 /// else is waiting for it. Work done a page at a time on a thread, such as
@@ -113,9 +125,16 @@ pub fn pdfium() -> Result<&'static Pdfium, String> {
 /// because the ones that are not there cost nothing.
 fn library_dir() -> String {
     let name = Pdfium::pdfium_platform_library_name();
+    // The executable itself, not a link to it, which on macOS is what
+    // `current_exe` names when the program was started through one: the
+    // library is beside the program, not beside the link. Where the path
+    // cannot be resolved, the path as `current_exe` gives it is used, so
+    // that the library is still looked for beside the program before the
+    // environment is asked.
     let exe = std::env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(Path::to_path_buf));
+        .map(|exe| exe.canonicalize().unwrap_or(exe))
+        .ok();
+    let exe = exe.and_then(|exe| exe.parent().map(Path::to_path_buf));
     if let Some(dir) = &exe {
         let beside = [
             dir.join("../Frameworks"),
@@ -185,6 +204,9 @@ pub struct Document {
     /// What the document says about itself, read at open with everything else
     /// that costs a page load. See [`PageSource::details`].
     details: Vec<(String, String)>,
+    /// When the document says it was created and last changed. See
+    /// [`PageSource::dates`].
+    dates: crate::render::Dates,
     /// Whether the file is encrypted, password or no password. See
     /// [`PageSource::encrypted`], which is the one thing that asks.
     encrypted: bool,
@@ -197,6 +219,9 @@ pub struct Document {
     /// What the signature that certifies the document allows, if one does.
     /// See [`PageSource::certified`].
     certified: Option<u8>,
+    /// The first page whose `/Type` is wrong, if one is. See
+    /// [`PageSource::mistyped`].
+    mistyped: Option<usize>,
     /// Taken before the file is read, so a draft that lands during the read
     /// makes it disagree rather than agree. See [`PageSource::stamp`].
     stamp: Option<crate::render::Stamp>,
@@ -306,7 +331,7 @@ impl Document {
             };
             let space = crate::markup::Space::of(&page);
             self.learn(number, space);
-            for (index, annotation) in page.annotations().iter().enumerate() {
+            for (index, annotation) in annotations_of(&page) {
                 if annotation.annotation_type() == PdfPageAnnotationType::FileAttachment {
                     let name = with_attached(&page, index, |bindings, file| {
                         Some(attached_name(bindings, file))
@@ -324,15 +349,20 @@ impl Document {
                 // An area has no runs, so its box is what it marks.
                 let runs: Vec<_> = match style {
                     crate::markup::Style::Area => annotation.bounds().ok().into_iter().collect(),
+                    crate::markup::Style::Ink => Vec::new(),
                     _ => (annotation.attachment_points().iter())
                         .map(|quad| quad.to_rect())
                         .collect(),
                 };
-                let quads: Vec<Rect> = runs
+                let mut quads: Vec<Rect> = runs
                     .iter()
                     .map(|rect| space.down(rect))
                     .filter(|quad| quad.width > 0.0 && quad.height > 0.0)
                     .collect();
+                // A drawing is where its strokes go, in small boxes.
+                if let Some(nib) = crate::markup::Nib::of(&annotation) {
+                    quads = crate::markup::ink_runs(&page, index, nib, &space);
+                }
                 if quads.is_empty() {
                     continue;
                 }
@@ -357,81 +387,27 @@ impl Document {
         (marks, files)
     }
 
-    /// A page's links, behind pdfium's lock. See [`PageSource::links_of`].
-    fn links_held(&self, index: usize) -> Vec<Link> {
-        let _library = library();
+    /// [`PageSource::pictures_of`], with pdfium's lock already held.
+    fn pictures_held(&self, index: usize) -> Vec<(Rect, f64)> {
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(document) = held.document.as_ref() else {
-            return Vec::new();
-        };
-        let Ok(page) = document.pages().get(index as i32) else {
+        let Some(page) = (held.document.as_ref()).and_then(|d| d.pages().get(index as i32).ok())
+        else {
             return Vec::new();
         };
         let space = crate::markup::Space::of(&page);
-        self.learn(index, space);
-        let mut links = Vec::new();
-        for link in page.links().iter() {
-            let Ok(rect) = link.rect() else { continue };
-            let area = space.down(&rect);
-            // A link with no area is not a link anybody can click, whatever
-            // it points at.
-            if area.width <= 0.0 || area.height <= 0.0 {
-                continue;
-            }
-            let action = link.action();
-            let away = action
-                .as_ref()
-                .and_then(|action| action.as_uri_action())
-                .and_then(|uri| uri.uri().ok())
-                .filter(|uri| !uri.is_empty());
-            let target = match away {
-                Some(uri) => Target::Away(uri),
-                None => {
-                    let place = link.destination().or_else(|| {
-                        action
-                            .as_ref()?
-                            .as_local_destination_action()?
-                            .destination()
-                            .ok()
-                    });
-                    let Some(place) = place else { continue };
-                    let Ok(page) = place.page_index() else {
-                        continue;
-                    };
-                    // Measured in the space of the page it points *at*,
-                    // which is what `/XYZ top` is measured in, and placed
-                    // when followed: see [`PageSource::place`].
-                    Target::Place {
-                        page: page as usize + 1,
-                        spot: spot_of(&place),
-                    }
-                }
-            };
-            links.push(Link { rect: area, target });
+        let objects = page.objects();
+        let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
+        let mut found = Vec::new();
+        for object in objects {
+            pictures_of(&object, None, 0, &mut |_, rect, _| found.push(rect));
         }
-        // **A link covers its words whole, top to bottom.** Word draws a
-        // `/Rect` from the ascender to the baseline, so a tint inside it would
-        // leave every p, g and j its printed blue below the line. Each link takes in
-        // the height of the characters centred inside it; its width is the
-        // file's.
-        if !links.is_empty() {
-            let text = read_text(&page);
-            for link in &mut links {
-                let r = link.rect;
-                let (mut top, mut bottom) = (r.top, r.top + r.height);
-                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
-                    let x = (cell.left + cell.width / 2.0) as f64;
-                    let y = (cell.top + cell.height / 2.0) as f64;
-                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
-                        top = top.min(cell.top as f64);
-                        bottom = bottom.max((cell.top + cell.height) as f64);
-                    }
-                }
-                link.rect.top = top;
-                link.rect.height = bottom - top;
-            }
-        }
-        links
+        (found.into_iter())
+            .map(|rect| {
+                let area = (rect.width().value * rect.height().value) as f64;
+                (space.down(&rect), area)
+            })
+            .filter(|(_, area)| *area > 0.0)
+            .collect()
     }
 
     /// [`PageSource::render_owned`], with pdfium's lock already held.
@@ -443,9 +419,8 @@ impl Document {
         view: View,
     ) -> Result<Rendered, String> {
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut bgra = Vec::new();
-        let (wanted, drew_in) = draw(&held, index, (width, height), view, BGRA, true, &mut bgra)?;
-        bgra.truncate(wanted);
+        let mut bgra = Pixels::zeroed(bytes_for(width, height, BGRA));
+        let drew_in = draw(&held, index, (width, height), view, BGRA, true, &mut bgra)?;
         Ok(Rendered {
             width,
             height,
@@ -571,13 +546,17 @@ impl Document {
                 instead
             }
         };
-        let sizes: Vec<Size> = (0..pages)
-            .map(|index| {
-                let size = document.pages().page_size(index as PdfPageIndex).ok();
-                Size {
-                    width: side(size.map_or(0.0, |size| size.width().value), 612.0),
-                    height: side(size.map_or(0.0, |size| size.height().value), 792.0),
-                }
+        let measured: Vec<Option<PdfRect>> = (0..pages)
+            .map(|index| document.pages().page_size(index as PdfPageIndex).ok())
+            .collect();
+        // Only a page that cannot be measured can be one whose `/Type` is
+        // wrong, so the others are not asked.
+        let mistyped =
+            (0..pages).find(|&index| measured[index].is_none() && mistyped_at(&document, index));
+        let sizes: Vec<Size> = (measured.iter())
+            .map(|size| Size {
+                width: side(size.map_or(0.0, |size| size.width().value), 612.0),
+                height: side(size.map_or(0.0, |size| size.height().value), 792.0),
             })
             .collect();
         let labels = (0..pages)
@@ -597,7 +576,7 @@ impl Document {
             .get(PdfDocumentMetadataTagType::Title)
             .map(|tag| tag.value().trim().to_string())
             .unwrap_or_default();
-        let details = read_details(&document, sizes.first(), path);
+        let (details, dates) = read_details(&document, sizes.first(), path);
         // **A signature field is not a signature.** `FPDF_GetSignatureCount`
         // counts every `/FT /Sig` field in the `/AcroForm`, signed or not, and
         // a great many documents ship with a blank one — the line at the foot
@@ -645,10 +624,12 @@ impl Document {
             spots,
             title,
             details,
+            dates,
             encrypted,
             password: password.map(str::to_string),
             sealed,
             certified,
+            mistyped,
             stamp,
             opened_in: began.elapsed().as_secs_f64() * 1000.0,
             inner: Mutex::new(Open {
@@ -729,6 +710,10 @@ impl PageSource for Document {
         self.details.clone()
     }
 
+    fn dates(&self) -> crate::render::Dates {
+        self.dates
+    }
+
     /// The links on one page. Three things about pdfium's answer:
     ///
     /// *A link's area comes from the annotation, not the action.*
@@ -749,10 +734,84 @@ impl PageSource for Document {
     /// contents page links to hundreds. Each carries its spot and is placed
     /// when followed: see [`PageSource::place`].
     fn links_of(&self, index: usize) -> Vec<Link> {
-        self.links_held(index)
+        let _library = library();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(document) = held.document.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(page) = document.pages().get(index as i32) else {
+            return Vec::new();
+        };
+        let space = crate::markup::Space::of(&page);
+        self.learn(index, space);
+        let mut links = Vec::new();
+        for link in page.links().iter() {
+            let Ok(rect) = link.rect() else { continue };
+            let area = space.down(&rect);
+            // A link with no area is not a link anybody can click, whatever
+            // it points at.
+            if area.width <= 0.0 || area.height <= 0.0 {
+                continue;
+            }
+            let action = link.action();
+            let away = action
+                .as_ref()
+                .and_then(|action| action.as_uri_action())
+                .and_then(|uri| uri.uri().ok())
+                .filter(|uri| !uri.is_empty());
+            let target = match away {
+                Some(uri) => Target::Away(uri),
+                None => {
+                    let place = link.destination().or_else(|| {
+                        action
+                            .as_ref()?
+                            .as_local_destination_action()?
+                            .destination()
+                            .ok()
+                    });
+                    let Some(place) = place else { continue };
+                    let Ok(page) = place.page_index() else {
+                        continue;
+                    };
+                    // Measured in the space of the page it points *at*,
+                    // which is what `/XYZ top` is measured in, and placed
+                    // when followed: see [`PageSource::place`].
+                    Target::Place {
+                        page: page as usize + 1,
+                        spot: spot_of(&place),
+                    }
+                }
+            };
+            links.push(Link { rect: area, target });
+        }
+        // **A link covers its words whole, top to bottom.** Word draws a
+        // `/Rect` from the ascender to the baseline, so a tint inside it would
+        // leave every p, g and j its printed blue below the line. Each link takes in
+        // the height of the characters centred inside it; its width is the
+        // file's.
+        if !links.is_empty() {
+            let text = read_text(&page);
+            for link in &mut links {
+                let r = link.rect;
+                let (mut top, mut bottom) = (r.top, r.top + r.height);
+                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
+                    let x = (cell.left + cell.width / 2.0) as f64;
+                    let y = (cell.top + cell.height / 2.0) as f64;
+                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
+                        top = top.min(cell.top as f64);
+                        bottom = bottom.max((cell.top + cell.height) as f64);
+                    }
+                }
+                link.rect.top = top;
+                link.rect.height = bottom - top;
+            }
+        }
+        links
     }
 
-    /// The notes on one page: any annotation with words in it.
+    /// The notes on one page: any annotation with words in it, and every
+    /// sticky note and text box, even one with no words, since a clean copy
+    /// takes those out too.
     ///
     /// **By whether there is anything to read rather than by subtype**: a
     /// sticky note and a comment on a highlighted sentence are the same thing
@@ -774,36 +833,33 @@ impl PageSource for Document {
         let space = crate::markup::Space::of(&page);
         self.learn(index, space);
         let mut notes = Vec::new();
-        for (at, annotation) in page.annotations().iter().enumerate() {
-            // A stamp or a text box says its words on the page already — a
-            // date or initials placed here are one — so they are not notes.
-            if matches!(
-                annotation,
-                PdfPageAnnotation::Link(_)
-                    | PdfPageAnnotation::Popup(_)
-                    | PdfPageAnnotation::Stamp(_)
-                    | PdfPageAnnotation::FreeText(_)
-            ) {
+        for (at, annotation) in annotations_of(&page) {
+            // A mark's comment, and every note.
+            if !crate::markup::is_note(&annotation)
+                && crate::markup::style_of(&annotation).is_none()
+            {
                 continue;
             }
             let text = annotation.contents().unwrap_or_default().trim().to_string();
-            if text.is_empty() {
+            if text.is_empty() && !crate::markup::is_note(&annotation) {
                 continue;
             }
-            let Ok(bounds) = annotation.bounds() else {
+            let Some(rect) = space.drawn(&annotation) else {
                 continue;
             };
-            let rect = space.down(&bounds);
             if rect.width <= 0.0 || rect.height <= 0.0 {
                 continue;
             }
             notes.push(crate::render::Note {
-                // Small in both directions is a marker; anything bigger is a
-                // comment sitting over words somebody may want to select —
-                // and so is a highlight on one short word.
-                icon: crate::markup::style_of(&annotation).is_none()
-                    && rect.width < width * 0.06
-                    && rect.height < height * 0.06,
+                // A sticky note is always drawn as an icon, whatever the
+                // size of the page. Anything else is a marker when it is
+                // small in both directions. A bigger one is a comment over
+                // words somebody may want to select, and so is a highlight
+                // on one short word.
+                icon: matches!(annotation, PdfPageAnnotation::Text(_))
+                    || (crate::markup::style_of(&annotation).is_none()
+                        && rect.width < width * 0.06
+                        && rect.height < height * 0.06),
                 rect,
                 by: annotation.creator().unwrap_or_default().trim().to_string(),
                 when: annotation
@@ -811,9 +867,15 @@ impl PageSource for Document {
                     .or_else(|| annotation.creation_date())
                     .map(|date| crate::markup::when(&date))
                     .unwrap_or_default(),
+                dates: [annotation.creation_date(), annotation.modification_date()]
+                    .map(|raw| crate::markup::shown_date(&raw?)),
                 colour: crate::markup::style_of(&annotation)
                     .and_then(|_| crate::markup::colour_of(&page, at)),
+                marked: crate::markup::style_of(&annotation).is_some(),
                 text,
+                index: at,
+                pinned: matches!(annotation, PdfPageAnnotation::Text(_)),
+                boxed: matches!(annotation, PdfPageAnnotation::FreeText(_)),
             });
         }
         notes
@@ -833,7 +895,7 @@ impl PageSource for Document {
         };
         let space = crate::markup::Space::of(&page);
         let mut fields = Vec::new();
-        for (at, annotation) in page.annotations().iter().enumerate() {
+        for (at, annotation) in annotations_of(&page) {
             // A widget that is not shown takes no clicks.
             if annotation.is_hidden() || annotation.is_printable_but_not_viewable() {
                 continue;
@@ -1011,17 +1073,32 @@ impl PageSource for Document {
             };
             let space = crate::markup::Space::of(&page);
             self.learn(number, space);
-            for (index, annotation) in page.annotations().iter().enumerate() {
+            for (index, annotation) in annotations_of(&page) {
                 // Ink is a hand and a stamp is a line of type — the two things
                 // this reader writes, listed together because they come off the
                 // page the same way and a reader taking one off does not think
                 // of them as two features.
+                // A drawing of the reader's own is one of their marks, and is
+                // listed with them.
                 let (kind, bounds, by) = match &annotation {
+                    PdfPageAnnotation::Ink(_) if crate::markup::Nib::of(&annotation).is_some() => {
+                        continue
+                    }
                     PdfPageAnnotation::Ink(ink) => (
                         crate::sign::Written::Hand,
                         ink.bounds(),
                         ink.creator().unwrap_or_default(),
                     ),
+                    PdfPageAnnotation::Stamp(stamp)
+                        if (stamp.name())
+                            .is_some_and(|name| name.starts_with(crate::sign::PICTURE_NAME)) =>
+                    {
+                        (
+                            crate::sign::Written::Picture,
+                            stamp.bounds(),
+                            stamp.contents().unwrap_or_default(),
+                        )
+                    }
                     PdfPageAnnotation::Stamp(stamp) => (
                         crate::sign::Written::Line,
                         stamp.bounds(),
@@ -1102,6 +1179,10 @@ impl PageSource for Document {
         self.certified
     }
 
+    fn mistyped(&self) -> Option<usize> {
+        self.mistyped
+    }
+
     fn opened_in(&self) -> f64 {
         self.opened_in
     }
@@ -1131,36 +1212,131 @@ impl PageSource for Document {
         self.text_held(index)
     }
 
+    fn pictures_of(&self, index: usize) -> Vec<(Rect, f64)> {
+        let _library = library();
+        self.pictures_held(index)
+    }
+
     fn pictures_aside(&self, index: usize) -> Vec<(Rect, f64)> {
         let _library = library_when_free();
+        self.pictures_held(index)
+    }
+
+    fn picture_aside(&self, index: usize, at: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        let _library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(page) = (held.document.as_ref()).and_then(|d| d.pages().get(index as i32).ok())
-        else {
-            return Vec::new();
-        };
-        let space = crate::markup::Space::of(&page);
+        let document = held
+            .document
+            .as_ref()
+            .ok_or("That document has been closed.")?;
+        let mut page = (document.pages().get(index as i32)).map_err(|e| e.to_string())?;
+        // pdfium-render reads a picture by changing where it sits on the page
+        // and putting it back. Left automatic, each change would rewrite the
+        // page's content in the document being read.
+        page.set_content_regeneration_strategy(PdfPageContentRegenerationStrategy::Manual);
+        let page_turn = Turn::clockwise(match page.rotation() {
+            Ok(PdfPageRenderRotation::Degrees90) => 1,
+            Ok(PdfPageRenderRotation::Degrees180) => 2,
+            Ok(PdfPageRenderRotation::Degrees270) => 3,
+            _ => 0,
+        });
         let objects = page.objects();
-        let objects = (0..objects.len()).filter_map(|at| objects.get(at).ok());
-        let mut found = Vec::new();
-        for object in objects {
-            pictures_of(&object, None, 0, &mut found);
+        let mut seen = 0;
+        let mut taken = None;
+        for object in (0..objects.len()).filter_map(|n| objects.get(n).ok()) {
+            pictures_of(&object, None, 0, &mut |object, rect, around| {
+                // Counted as `pictures_held` counts them, which leaves out
+                // a picture with no area.
+                if rect.width().value * rect.height().value <= 0.0 {
+                    return;
+                }
+                if seen == at {
+                    taken = object.as_image_object().map(|picture| {
+                        // pdfium draws the picture turned as it is on the
+                        // page, and pdfium-render scales what it drew to
+                        // the size asked for along the page's axes. A
+                        // picture turned a quarter is asked for turned, or
+                        // it would come out stretched.
+                        let (width, height) = (picture.width()?, picture.height()?);
+                        // A huge scan would exhaust memory.
+                        if width as f64 * height as f64 > crate::export::FIGURE_PIXELS {
+                            return Ok(None);
+                        }
+                        let matrix = picture.matrix()?;
+                        let (a, b, c, d) = (matrix.a(), matrix.b(), matrix.c(), matrix.d());
+                        let turned = b.abs() + c.abs() > a.abs() + d.abs();
+                        let (width, height) = match turned {
+                            true => (height, width),
+                            false => (width, height),
+                        };
+                        // pdfium draws the picture first at the size it has
+                        // on the page, one pixel a point, before pdfium-render
+                        // draws it again at the size asked for. A small
+                        // picture stretched over a poster would take far
+                        // more memory than its pixels in that first drawing,
+                        // and one smaller than a point none at all. Either is
+                        // read at its own pixels, without its mask.
+                        let drawn = f64::from((a.abs() + c.abs()) * (b.abs() + d.abs()));
+                        let whole = (1.0..=crate::export::FIGURE_PIXELS).contains(&drawn);
+                        let processed = match whole {
+                            true => picture.get_processed_bitmap_with_size(document, width, height),
+                            false => picture.get_raw_bitmap(),
+                        };
+                        // pdfium draws the picture as it sits in the form
+                        // around it, or on the page, but pdfium-render
+                        // makes `a` and `d` positive first, since pdfium
+                        // draws nothing otherwise. A picture read at its
+                        // own pixels is not turned at all. What is left of
+                        // its own turn is done here, then the turns of the
+                        // forms around it and the page's `/Rotate`.
+                        let own = match whole && turned {
+                            true => Turn::NONE,
+                            false => Turn::of(a, b, c, d),
+                        };
+                        let outer =
+                            around.map_or(Turn::NONE, |m| Turn::of(m.a(), m.b(), m.c(), m.d()));
+                        let seen = page_turn.after(outer.after(own));
+                        processed.and_then(|bitmap| {
+                            let (width, height) = (bitmap.width() as u32, bitmap.height() as u32);
+                            // pdfium hands back no bitmap at all for a
+                            // picture whose pixels it cannot decode.
+                            if width == 0 || height == 0 {
+                                return Err(PdfiumError::PdfiumLibraryInternalError(
+                                    PdfiumInternalError::Unknown,
+                                ));
+                            }
+                            // A grey picture read at its own pixels is one
+                            // byte a pixel, which pdfium-render hands back
+                            // as it is.
+                            let rgba = match bitmap.format() {
+                                Ok(PdfBitmapFormat::Gray) => {
+                                    grey_to_rgba(&bitmap.as_raw_bytes(), width, height)
+                                }
+                                _ => bitmap.as_rgba_bytes(),
+                            };
+                            Ok(Some(seen.apply(rgba, width, height)))
+                        })
+                    });
+                }
+                seen += 1;
+            });
         }
-        (found.into_iter())
-            .map(|rect| {
-                let area = (rect.width().value * rect.height().value) as f64;
-                (space.down(&rect), area)
-            })
-            .filter(|(_, area)| *area > 0.0)
-            .collect()
+        match taken {
+            Some(Ok(Some(picture))) => Ok(picture),
+            Some(Ok(None)) => Err("That picture is too large to be saved.".into()),
+            Some(Err(e)) => Err(format!("The picture could not be read: {e}")),
+            None => Err("That picture is no longer on the page.".into()),
+        }
     }
 
     fn try_text_of(&self, index: usize) -> Option<PageText> {
-        let _library = match LIBRARY.try_lock() {
-            Ok(held) => Held(Some(held)),
-            Err(std::sync::TryLockError::Poisoned(held)) => Held(Some(held.into_inner())),
-            Err(std::sync::TryLockError::WouldBlock) => return None,
-        };
+        let _library = try_library()?;
         Some(self.text_held(index).unwrap_or_default())
+    }
+
+    fn try_pictures_of(&self, index: usize) -> Option<Vec<(Rect, f64)>> {
+        let _library = try_library()?;
+        Some(self.pictures_held(index))
     }
 
     fn render(
@@ -1176,6 +1352,18 @@ impl PageSource for Document {
         let _library = library();
         let mut held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut scratch = std::mem::take(&mut held.scratch);
+        let wanted = bytes_for(width, height, BGRA);
+        // Grown, never shrunk: the margin sample's eight small probes run
+        // between full-size pages on another thread, and a buffer cut to fit
+        // each would free the 24MB block and take it back sixteen times an open.
+        //
+        // Grown as a new zeroed block rather than resized, because pdfium clears
+        // the bitmap itself: `resize` would write every byte of a page that pdfium
+        // then writes again, and a large zeroed block comes from the system already
+        // zeroed, without that write.
+        if scratch.len() < wanted {
+            scratch = vec![0; wanted];
+        }
         let drawn = draw(
             &held,
             index,
@@ -1183,9 +1371,9 @@ impl PageSource for Document {
             view,
             BGRA,
             true,
-            &mut scratch,
+            &mut scratch[..wanted],
         );
-        if let Ok((wanted, drew_in)) = drawn {
+        if let Ok(drew_in) = drawn {
             take(Bitmap {
                 width,
                 height,
@@ -1230,12 +1418,12 @@ impl PageSource for Document {
         width: u32,
         height: u32,
         crop: Option<Crop>,
-    ) -> Result<Vec<u8>, String> {
-        let _library = library_when_free();
+    ) -> Result<Pixels, String> {
+        let library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-        let mut grey = Vec::new();
-        let view = View { rotation: 0, crop };
         let format = PdfBitmapFormat::Gray;
+        let mut grey = Pixels::zeroed(bytes_for(width, height, format));
+        let view = View { rotation: 0, crop };
         // The words recognised go into the page as its own text, so what an
         // annotation or a form field shows over the page is not read.
         draw(
@@ -1248,19 +1436,150 @@ impl PageSource for Document {
             &mut grey,
         )?;
         drop(held);
+        drop(library);
         // pdfium pads each row to four bytes; the rows are closed up here.
         let (width, stride) = (width as usize, grey.len() / height.max(1) as usize);
-        if stride != width {
-            for row in 1..height as usize {
-                grey.copy_within(row * stride..row * stride + width, row * width);
-            }
+        if stride == width {
+            return Ok(grey);
         }
-        grey.truncate(width * height as usize);
-        Ok(grey)
+        let mut rows = Pixels::zeroed(width * height as usize);
+        for (row, padded) in rows.chunks_exact_mut(width).zip(grey.chunks_exact(stride)) {
+            row.copy_from_slice(&padded[..width]);
+        }
+        Ok(rows)
     }
 }
 
 const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
+
+/// Every annotation of `page` that pdfium can load, with its place in the
+/// page's `/Annots`. pdfium-render's own iterator stops at the first one
+/// it cannot load, such as a reference to nothing, and would miss every
+/// annotation after it.
+pub(crate) fn annotations_of<'b>(
+    page: &'b PdfPage,
+) -> impl Iterator<Item = (usize, PdfPageAnnotation<'b>)> + 'b {
+    let annotations = page.annotations();
+    (0..annotations.len()).filter_map(move |at| Some((at, annotations.get(at).ok()?)))
+}
+
+/// The first page (zero-based) of `document` whose `/Type` in the file is
+/// something other than `/Page`. pdfium counts such a page but will not
+/// load it, and when it writes the content of any page in that document it
+/// stops the whole process, so no page's content is written into one. The
+/// caller holds pdfium's lock.
+pub(crate) fn mistyped(document: &PdfDocument) -> Option<usize> {
+    let pages = document.pages();
+    (0..pages.len() as usize).find(|&index| {
+        pages.page_size(index as PdfPageIndex).is_err() && mistyped_at(document, index)
+    })
+}
+
+/// Why nothing can be written on the pages of a document whose page
+/// `index` (zero-based) has the wrong `/Type`.
+pub fn mistyped_refusal(index: usize) -> String {
+    format!(
+        "Page {} is not marked as a page in the file, so nothing can be written \
+         on the pages of this document.",
+        index + 1
+    )
+}
+
+/// Whether page `index` of `document`, which pdfium could not measure, is
+/// a page with the wrong `/Type`. pdfium can copy such a page into another
+/// document, where it is given the right one, but it cannot copy a page that
+/// is missing from the file.
+fn mistyped_at(document: &PdfDocument, index: usize) -> bool {
+    let bindings = document.bindings();
+    let index = index as i32;
+    unsafe {
+        let scratch = bindings.FPDF_CreateNewDocument();
+        if scratch.is_null() {
+            return false;
+        }
+        let from = bindings.get_handle_from_document(document);
+        let copied = bindings.FPDF_ImportPagesByIndex(scratch, from, &index, 1, 0);
+        bindings.FPDF_CloseDocument(scratch);
+        bindings.is_true(copied)
+    }
+}
+
+/// A grey bitmap of `width` by `height` pixels, whose rows may be padded,
+/// as RGBA.
+fn grey_to_rgba(grey: &[u8], width: u32, height: u32) -> Vec<u8> {
+    let stride = grey.len() / (height as usize).max(1);
+    (grey.chunks(stride.max(1)))
+        .take(height as usize)
+        .flat_map(|row| row.iter().take(width as usize))
+        .flat_map(|&value| [value, value, value, 255])
+        .collect()
+}
+
+/// A turn by quarters, mirrored or not, as a matrix of -1, 0 and 1. It
+/// takes a point `(x, y)`, with y upwards as PDF has it, to
+/// `(m[0][0] x + m[0][1] y, m[1][0] x + m[1][1] y)`.
+#[derive(Clone, Copy, PartialEq)]
+struct Turn([[i64; 2]; 2]);
+
+impl Turn {
+    const NONE: Turn = Turn([[1, 0], [0, 1]]);
+
+    /// The turn nearest a PDF matrix `[a b c d]`, which takes `(x, y)` to
+    /// `(a x + c y, b x + d y)`.
+    fn of(a: f32, b: f32, c: f32, d: f32) -> Turn {
+        let sign = |value: f32| if value < 0.0 { -1 } else { 1 };
+        match b.abs() + c.abs() > a.abs() + d.abs() {
+            true => Turn([[0, sign(c)], [sign(b), 0]]),
+            false => Turn([[sign(a), 0], [0, sign(d)]]),
+        }
+    }
+
+    /// A page's `/Rotate`: `quarters` quarter turns clockwise.
+    fn clockwise(quarters: u32) -> Turn {
+        (0..quarters).fold(Turn::NONE, |turn, _| Turn([[0, 1], [-1, 0]]).after(turn))
+    }
+
+    /// `first`, and then this turn.
+    fn after(self, first: Turn) -> Turn {
+        let (m, n) = (self.0, first.0);
+        Turn(std::array::from_fn(|i| {
+            std::array::from_fn(|j| m[i][0] * n[0][j] + m[i][1] * n[1][j])
+        }))
+    }
+
+    /// `rgba`, `width` by `height` pixels in rows from the top, turned, with
+    /// its new width and height.
+    fn apply(self, rgba: Vec<u8>, width: u32, height: u32) -> (Vec<u8>, u32, u32) {
+        if self == Turn::NONE {
+            return (rgba, width, height);
+        }
+        let (w, h) = (i64::from(width), i64::from(height));
+        let m = self.0;
+        let (across, down) = match m[0][0] == 0 {
+            true => (h, w),
+            false => (w, h),
+        };
+        // The least each coordinate becomes, taken off so that every pixel
+        // lands inside the picture.
+        let least = |row: [i64; 2]| row[0].min(0) * (w - 1) + row[1].min(0) * (h - 1);
+        let (left, bottom) = (least(m[0]), least(m[1]));
+        let mut turned = vec![0; (w * h * 4) as usize];
+        for (at, pixel) in rgba
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .take((w * h) as usize)
+            .enumerate()
+        {
+            let (x, y) = (at as i64 % w, h - 1 - at as i64 / w);
+            let to_x = m[0][0] * x + m[0][1] * y - left;
+            let to_y = m[1][0] * x + m[1][1] * y - bottom;
+            let to = ((down - 1 - to_y) * across + to_x) as usize * 4;
+            turned[to..to + 4].copy_from_slice(pixel);
+        }
+        (turned, across as u32, down as u32)
+    }
+}
 
 /// The pictures `object` draws, each as its box in the page's space: a
 /// picture's own box, or the box of every picture inside a form (a Form
@@ -1268,12 +1587,14 @@ const BGRA: PdfBitmapFormat = PdfBitmapFormat::BGRA;
 /// so those boxes are carried out through the matrix of each form around
 /// them, `around`. A page of type with a figure, drawn through one form
 /// as `\includepdf` draws it, is then only its figure. Forms nested deeper
-/// than eight are not looked into.
+/// than eight are not looked into. Each picture is handed to `found` with
+/// its box and the matrix of the forms around it, in the order the page
+/// draws them.
 fn pictures_of(
     object: &PdfPageObject,
     around: Option<PdfMatrix>,
     depth: usize,
-    found: &mut Vec<PdfRect>,
+    found: &mut dyn FnMut(&PdfPageObject, PdfRect, Option<PdfMatrix>),
 ) {
     if object.object_type() == PdfPageObjectType::Image {
         let Ok(quad) = object.bounds() else {
@@ -1293,12 +1614,8 @@ fn pictures_of(
         let ys = corners.map(|(_, y)| y.value);
         let least = |values: [f32; 4]| values.into_iter().fold(f32::INFINITY, f32::min);
         let most = |values: [f32; 4]| values.into_iter().fold(f32::NEG_INFINITY, f32::max);
-        found.push(PdfRect::new_from_values(
-            least(ys),
-            least(xs),
-            most(ys),
-            most(xs),
-        ));
+        let rect = PdfRect::new_from_values(least(ys), least(xs), most(ys), most(xs));
+        found(object, rect, around);
         return;
     }
     let Some(form) = object.as_x_object_form_object().filter(|_| depth < 8) else {
@@ -1320,10 +1637,18 @@ fn pictures_of(
     }
 }
 
-/// Draw one page into `into` in `format`, grown to fit; how many bytes of it
-/// are the page, and how long pdfium took. See [`PageSource::render`].
-/// With `annotations` false, only the page's own content is drawn, without
-/// its annotations or the values in its form fields.
+/// The bytes a bitmap takes. A row can be wider than the pixels in it, so
+/// pdfium is asked rather than assumed. (For BGRA it works out at exactly four
+/// bytes a pixel, because the stride is rounded up to a multiple of four and
+/// it is already one.)
+fn bytes_for(width: u32, height: u32, format: PdfBitmapFormat) -> usize {
+    PdfBitmap::bytes_required_for_size_and_format(width as i32, height as i32, format)
+}
+
+/// Draws one page into `into`, which is [`bytes_for`] the size and format,
+/// and answers how long pdfium took. See [`PageSource::render`]. With
+/// `annotations` false, only the page's own content is drawn, without its
+/// annotations or the values in its form fields.
 fn draw(
     held: &Open,
     index: usize,
@@ -1331,8 +1656,8 @@ fn draw(
     view: View,
     format: PdfBitmapFormat,
     annotations: bool,
-    into: &mut Vec<u8>,
-) -> Result<(usize, f64), String> {
+    into: &mut [u8],
+) -> Result<f64, String> {
     let page = held
         .document
         .as_ref()
@@ -1341,24 +1666,8 @@ fn draw(
         .get(index as i32)
         .map_err(|e| format!("page {index}: {e}"))?;
 
-    // A row can be wider than the pixels in it; ask rather than assume.
-    // (For BGRA it works out at exactly four bytes a pixel, because the
-    // stride is rounded up to a multiple of four and it is already one.)
-    let wanted = PdfBitmap::bytes_required_for_size_and_format(width as i32, height as i32, format);
-    // Grown, never shrunk: the margin sample's eight small probes run
-    // between full-size pages on another thread, and a buffer cut to fit
-    // each would free the 24MB block and take it back sixteen times an open.
-    //
-    // Grown as a new zeroed block rather than resized, because pdfium clears
-    // the bitmap itself: `resize` would write every byte of a page that pdfium
-    // then writes again, and a large zeroed block comes from the system already
-    // zeroed, without that write.
-    if into.len() < wanted {
-        *into = vec![0; wanted];
-    }
-    let mut bitmap =
-        PdfBitmap::from_bytes(width as i32, height as i32, format, &mut into[..wanted])
-            .map_err(|e| format!("page {index}: {e}"))?;
+    let mut bitmap = PdfBitmap::from_bytes(width as i32, height as i32, format, into)
+        .map_err(|e| format!("page {index}: {e}"))?;
 
     // **The crop is a window onto a page drawn whole, not a page drawn
     // small.** `start_x`/`start_y` are where the page's top-left corner goes
@@ -1442,7 +1751,7 @@ fn draw(
         .map_err(|e| format!("page {index}: {e}"))?;
     let drew_in = began.elapsed().as_secs_f64() * 1000.0;
     drop(bitmap);
-    Ok((wanted, drew_in))
+    Ok(drew_in)
 }
 
 /// How far down its page a destination sits, as a fraction of the page's
@@ -1639,12 +1948,13 @@ fn own_numbering(labels: Vec<String>) -> Vec<String> {
 /// the document does not name is left out rather than shown empty.
 ///
 /// Dates are PDF date strings (`D:20240131120000+01'00'`), which nobody reads
-/// as written, so this turns them into a date.
+/// as written, so this turns them into a date. They are also answered as
+/// dates, created and then changed, for a program to read.
 fn read_details(
     document: &PdfDocument<'_>,
     first: Option<&Size>,
     path: &str,
-) -> Vec<(String, String)> {
+) -> (Vec<(String, String)>, crate::render::Dates) {
     let metadata = document.metadata();
     let tag = |which: PdfDocumentMetadataTagType| {
         metadata
@@ -1672,17 +1982,12 @@ fn read_details(
             .strip_prefix("Pdf")
             .map(|number| number.replace('_', ".")),
     );
-    put(
-        "Created",
-        tag(PdfDocumentMetadataTagType::CreationDate).map(|raw| readable_date(&raw)),
-    );
-    put(
-        "Changed",
-        tag(PdfDocumentMetadataTagType::ModificationDate)
-            .or_else(|| mod_date(path))
-            .map(|raw| readable_date(&raw)),
-    );
-    out
+    let created = tag(PdfDocumentMetadataTagType::CreationDate);
+    let changed = tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path));
+    put("Created", created.as_deref().map(readable_date));
+    put("Changed", changed.as_deref().map(readable_date));
+    let dates = [created, changed].map(|raw| crate::markup::shown_date(&raw?));
+    (out, dates)
 }
 
 /// `/ModDate`, read out of the file, because pdfium will never be asked for it.
@@ -1787,55 +2092,21 @@ fn page_size(size: &Size) -> String {
     )
 }
 
-/// `D:20240131120000+01'00'` → `31 January 2024`. Anything that is not a PDF
+/// `D:20240131120000+01'00'` → `31 January 2024, 12:00`, on the reader's
+/// own clock (see [`crate::markup::shown`]). Anything that is not a PDF
 /// date string is passed through as written: a value nobody can parse is
 /// still a value somebody put there.
+///
+/// **And the time, where the document wrote one**, and the difference is not
+/// cosmetic: two drafts of a paper compiled the same afternoon are one row
+/// and the same row without it. The month is named in English, as every
+/// other date in this crate is, and the clock is 24-hour.
 fn readable_date(raw: &str) -> String {
-    const MONTHS: [&str; 12] = [
-        "January",
-        "February",
-        "March",
-        "April",
-        "May",
-        "June",
-        "July",
-        "August",
-        "September",
-        "October",
-        "November",
-        "December",
-    ];
-    let digits = raw.strip_prefix("D:").unwrap_or(raw);
-    // `get`, not a slice: a non-ASCII character inside the first eight bytes
-    // makes `[..8]` a boundary panic while opening the document.
-    let Some(date) = digits
-        .get(..8)
-        .filter(|date| date.bytes().all(|b| b.is_ascii_digit()))
-    else {
-        return raw.to_string();
-    };
-    let year = &date[0..4];
-    let month: usize = date[4..6].parse().unwrap_or(0);
-    let day: usize = date[6..8].parse().unwrap_or(0);
-    let Some(name) = MONTHS.get(month.wrapping_sub(1)) else {
-        return raw.to_string();
-    };
-    if !(1..=31).contains(&day) {
-        return raw.to_string();
+    match crate::markup::shown(raw) {
+        Some((at, true)) => at.format("%-d %B %Y, %H:%M").to_string(),
+        Some((at, false)) => at.format("%-d %B %Y").to_string(),
+        None => raw.to_string(),
     }
-    // **And the time, where the document wrote one**, and the difference is
-    // not cosmetic: two drafts of a paper compiled the same afternoon are one
-    // row and the same row without it. The month is named in English, as
-    // every other date in this crate is, and the clock is 24-hour.
-    let clock = digits
-        .get(8..12)
-        .filter(|time| time.bytes().all(|b| b.is_ascii_digit()))
-        .and_then(|time| {
-            let hour: usize = time[..2].parse().unwrap_or(24);
-            let minute: usize = time[2..].parse().unwrap_or(60);
-            (hour < 24 && minute < 60).then(|| format!(", {hour:02}:{minute:02}"))
-        });
-    format!("{day} {name} {year}{}", clock.unwrap_or_default())
 }
 
 /// `with` the file that the annotation at `index` on `page` attaches, if
@@ -1897,26 +2168,29 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
     let bookmarks = document.bookmarks();
     // `root()` is the *first top-level bookmark*, not a node above them all,
     // so the top level of the outline is that bookmark and its siblings.
-    let mut top = Vec::new();
-    let mut next = bookmarks.root();
-    while let Some(bookmark) = next {
-        next = bookmark.next_sibling();
-        top.push(bookmark);
-        if top.len() >= LIMIT {
-            break;
-        }
-    }
+    // `iter_siblings` leaves out the bookmark it starts from, and keeps a
+    // set of the bookmarks it has visited, so a top level whose entries name
+    // each other as the next is read once.
+    let top: Vec<_> = (bookmarks.root().into_iter())
+        .flat_map(|root| std::iter::once(root.clone()).chain(root.iter_siblings()))
+        .take(LIMIT)
+        .collect();
 
     let mut headings = Vec::new();
     let mut spots = Vec::new();
     // Depth-first. Children are pushed in reverse so that popping them comes
     // back to reading order, and the level above is pushed in reverse for the
     // same reason.
-    let mut stack: Vec<_> = top.into_iter().rev().map(|node| (node, 0usize)).collect();
+    // Each entry carries its depth in the list and how deeply it is nested
+    // in the file. An untitled entry is left out of the list, so its
+    // children take its depth there, as if they stood in its place.
+    let mut stack: Vec<_> = (top.into_iter().rev())
+        .map(|node| (node, 0usize, 0usize))
+        .collect();
     // Every entry read counts, titled or not: untitled entries whose
     // children lead back up their own chain are read again at every level.
     let mut read = 0;
-    while let Some((bookmark, depth)) = stack.pop() {
+    while let Some((bookmark, depth, nested)) = stack.pop() {
         read += 1;
         if read > LIMIT {
             break;
@@ -1940,7 +2214,8 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         let (page, spot) = place
             .and_then(|place| Some((Some(place.page_index().ok()? as usize + 1), spot_of(&place))))
             .unwrap_or((None, None));
-        if !title.is_empty() {
+        let titled = !title.is_empty();
+        if titled {
             headings.push(Heading {
                 title,
                 depth,
@@ -1953,10 +2228,11 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         // Only children, never siblings: `iter_direct_children` already walks
         // the sibling chain under a node, so following a sibling here as well
         // is how every entry but the first of its level gets listed twice.
-        if depth + 1 < DEPTH {
+        if nested + 1 < DEPTH {
             let children: Vec<_> = bookmark.iter_direct_children().collect();
+            let below = depth + usize::from(titled);
             for child in children.into_iter().rev() {
-                stack.push((child, depth + 1));
+                stack.push((child, below, nested + 1));
             }
         }
     }
@@ -1964,6 +2240,9 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
     // chapters, leads to the first entry under it that has one. It is greyed
     // out only if none of them has a page, because only then is its section
     // missing from the file.
+    // A page past the last, which pdfium answers for a destination written
+    // as a page number, is not one to lead to.
+    let pages = document.pages().len() as usize;
     for at in (0..headings.len()).rev() {
         if headings[at].page.is_some() {
             continue;
@@ -1972,7 +2251,7 @@ pub(crate) fn read_outline(document: &PdfDocument) -> (Vec<Heading>, Vec<Option<
         let first = headings[at + 1..]
             .iter()
             .take_while(|below| below.depth > depth)
-            .position(|below| below.page.is_some());
+            .position(|below| below.page.is_some_and(|page| (1..=pages).contains(&page)));
         if let Some(first) = first.map(|first| at + 1 + first) {
             headings[at].page = headings[first].page;
             headings[at].spot = headings[first].spot;
@@ -1996,6 +2275,35 @@ pub fn field_named(name: Option<&str>) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::{agreed_first_number, readable_date};
+
+    /// **A heading that only groups others leads to the first of them that
+    /// is in the document**, and not to one past the last page.
+    #[test]
+    fn a_grouping_heading_leads_to_a_page_the_document_has() {
+        use lopdf::Object;
+        let mut file = lopdf::Document::load(crate::fixture::untitled_outline_pdf()).unwrap();
+        let title = |dict: &lopdf::Dictionary, of: &[u8]| {
+            dict.get(b"Title").and_then(Object::as_str).ok() == Some(of)
+        };
+        for dict in (file.objects.values_mut()).filter_map(|object| object.as_dict_mut().ok()) {
+            if title(dict, b"Book") {
+                dict.remove(b"Dest");
+            } else if title(dict, b"One") {
+                dict.set(
+                    "Dest",
+                    vec![Object::Integer(8), Object::Name(b"Fit".to_vec())],
+                );
+            }
+        }
+        let path =
+            std::env::temp_dir().join(format!("moonowl-grouping-{}.pdf", std::process::id()));
+        file.save(&path).unwrap();
+        let outline = crate::render::open(path.to_str().unwrap())
+            .unwrap()
+            .outline();
+        assert_eq!(outline[0].title, "Book");
+        assert_eq!(outline[0].page, Some(3), "{outline:?}");
+    }
 
     /// **What is read by index is what a loaded page says**: the size turned
     /// and cropped, and the label. Opening reads both without loading a page.
@@ -2104,9 +2412,24 @@ mod tests {
     fn a_date_that_is_not_ascii_is_passed_through_rather_than_panicking() {
         assert_eq!(readable_date("D:2024０131120000"), "D:2024０131120000");
         assert_eq!(readable_date("D:20240131é0"), "31 January 2024");
+        assert_eq!(readable_date("D:20240131120000"), "31 January 2024, 12:00");
+    }
+
+    /// **A date that says its zone is shown on the reader's own clock**,
+    /// as the marks show theirs, and a day that does not exist is not a
+    /// date.
+    #[test]
+    fn a_date_with_a_zone_is_shown_on_the_readers_clock() {
+        use chrono::{Local, TimeZone, Utc};
+        let local = Utc
+            .with_ymd_and_hms(2024, 1, 31, 23, 30, 0)
+            .unwrap()
+            .with_timezone(&Local);
         assert_eq!(
-            readable_date("D:20240131120000+01'00'"),
-            "31 January 2024, 12:00"
+            readable_date("D:20240131233000Z"),
+            local.format("%-d %B %Y, %H:%M").to_string()
         );
+        assert_eq!(readable_date("D:20240231120000"), "D:20240231120000");
+        assert_eq!(readable_date("D:2024"), "D:2024");
     }
 }

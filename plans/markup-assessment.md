@@ -105,7 +105,7 @@ Each highlight carries its own colour, and can be given another
 (`markup::recolour`); the six of a highlight palette (`src/palettes.rs`, the one
 named by `highlight_palette`) are a shortcut, not a constraint. The colour
 written to `/C` is the one the reader picked, lifted only as far as black type
-under it needs to read at 4.5:1 (`palette::legible`) — that is what other
+under it needs to read at 7:1 (`palette::legible`) — that is what other
 applications show — and the colour *drawn* on a recolouring theme is that colour
 adapted for contrast against the theme's paper (`Palette::marked`). A highlight
 is "the red one" on every theme, and it is red in Preview.

@@ -58,6 +58,14 @@ pub enum Event {
     SheetTick(u64),
     /// The fingers stopped moving, for the zoom with this token.
     ZoomSettled(u64),
+    /// A page has been drawn again since the drawing with this token was
+    /// written into the file, or it was written long enough ago that its
+    /// strokes go from every page. See `Viewer::ink_drawn`.
+    InkDrawn(u64),
+    /// The voice has finished the sentence with this token: read it, or
+    /// failed, with why for the notice where the voice can say better than
+    /// the window, and nothing where it cannot. See `Viewer::read_aloud`.
+    Spoken(u64, Result<(), String>),
     /// The margins a thread measured off the document, and which asking this
     /// answers — see `Viewer::measure_crop`.
     CropMeasured(Option<crate::layout::Crop>, u64),
@@ -80,6 +88,9 @@ pub enum Event {
     /// The line a ⌘-clicked reference leads to. See
     /// `Viewer::follow_reference`.
     ReferenceFound,
+    /// The line a reference the pointer rests on leads to. See
+    /// `Viewer::hover_reference`.
+    ReferenceGlanced,
     /// The source line a ⇧⌘-click asked for. See `Viewer::source_at`.
     SourceFound,
     /// A theme or palette written or deleted on the scribe. See
@@ -121,6 +132,14 @@ pub enum Event {
     /// The window came forward, which is when its tabs may have changed,
     /// or, with `false`, lost the keyboard to another window or app.
     Focused(bool),
+    /// The window can be seen again, or, with `false`, cannot: it is
+    /// minimised, covered, or a tab that is not chosen. Windows says only
+    /// when a window is minimised, and Wayland says nothing. See
+    /// `Viewer::hide`.
+    Seen(bool),
+    /// A window that could not be seen for [`HIDDEN_FOR`] gives its pages
+    /// back, for the time it was hidden with this number.
+    PutAway(u64),
     /// The system asked this window to close (its close button), or, with
     /// `true`, asked the app to end through it (the application menu's
     /// Quit). The window answers with `Ask::Close` or `Ask::QuitAnswered` when it
@@ -308,6 +327,12 @@ thread_local! {
     static STOPPED: std::cell::RefCell<Option<Stopped>> = const { std::cell::RefCell::new(None) };
 }
 
+/// How long a window that cannot be seen keeps its pages. Each page is
+/// tens of megabytes of the graphics card's memory, and drawing them again
+/// takes a moment when the window is shown, so a window looked away from
+/// for a moment keeps them.
+pub const HIDDEN_FOR: std::time::Duration = std::time::Duration::from_secs(60);
+
 /// The time now, as the reader's timers count it: the harness's clock on a
 /// thread that has stopped one, and the real one everywhere else.
 pub fn now() -> std::time::Instant {
@@ -457,6 +482,17 @@ pub fn after(delay: std::time::Duration, post: Post, event: Event) {
     clock.ring.notify_one();
 }
 
+/// A password carried through a save dialog. It is never printed, so a
+/// failed test or a log does not show it.
+#[derive(Clone, PartialEq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Password(..)")
+    }
+}
+
 /// What a file is chosen for, carried through the dialog so the answer knows
 /// what to do with it.
 #[derive(Clone, Debug, PartialEq)]
@@ -466,12 +502,24 @@ pub enum Choosing {
     ExportHighlights,
     /// Where this page (one-based) is saved as a picture.
     SavePicture(usize),
+    /// Where picture `at` on this page (one-based) is saved, from the file
+    /// as it was when the dialog was opened. See
+    /// `PageSource::pictures_of`.
+    SaveFigure(usize, usize, Option<crate::render::Stamp>),
     /// Where the text of every page is saved.
     SaveText,
     /// Where a copy with the annotations drawn into the pages is saved.
     SaveFlattened,
     /// Where a copy without highlights, notes and comments is saved.
     SaveClean,
+    /// Where a copy of an encrypted document without its password is saved.
+    SaveUnlocked,
+    /// Where a copy with its large pictures scaled down is saved.
+    SaveSmaller,
+    /// Where a copy that opens only with this password is saved. The
+    /// password goes with the dialog, so a dialog the reader cancels takes
+    /// it away with it.
+    SaveProtected(Password),
     /// Where a copy with the text of its scanned pages recognised is saved.
     SaveRecognised,
     /// Where the file the document carries in this place, with this name,
@@ -489,6 +537,20 @@ pub enum Choosing {
     /// A file for A (0) or B (1) in the comparison window. See
     /// `Viewer::choose_report_side` in the app.
     ReportFile(usize),
+    /// A picture to put on this page (one-based), with its top left at this
+    /// point in the page's own points, in the document with this stamp.
+    /// See `Viewer::add_picture_at`.
+    PlacePicture(usize, (f64, f64), Option<crate::render::Stamp>),
+    /// A picture of a signature, to be placed as a drawn one is, in the
+    /// document with this stamp. See `Viewer::sign_with_picture`.
+    SignaturePicture(Option<crate::render::Stamp>),
+    /// Where a copy with these areas blacked out is saved: a page
+    /// (one-based) and a box on it in the page's own points, and the stamp
+    /// of the file they were drawn on. See `crate::redact`.
+    SaveRedacted(
+        Vec<(usize, crate::render::Rect)>,
+        Option<crate::render::Stamp>,
+    ),
 }
 
 impl Choosing {
@@ -519,10 +581,13 @@ impl Choosing {
                 ("Plain text", &["txt"]),
                 ("JSON", &["json"]),
             ],
-            Choosing::SavePicture(_) => &[("PNG picture", &["png"])],
+            Choosing::SavePicture(_) | Choosing::SaveFigure(..) => &[("PNG picture", &["png"])],
             Choosing::SaveText => &[("Plain text", &["txt"])],
             Choosing::SaveAttachment(..) => &[],
             Choosing::AddFiles => &[("PDF or picture", &["pdf", "jpg", "jpeg", "png"])],
+            Choosing::PlacePicture(..) | Choosing::SignaturePicture(_) => {
+                &[("Picture", &["jpg", "jpeg", "png"])]
+            }
             _ => &[("PDF", &["pdf"])],
         }
     }

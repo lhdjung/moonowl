@@ -1,12 +1,18 @@
 # moonowl
 
-What the Moonowl reader does to documents, from the command line: combining
-files, saving some pages as a new file, splitting a book at its chapters,
-comparing two versions with a PDF report, recognising text on scanned
-pages, and SyncTeX lookups. Every command is a thin layer over
-`moonowl-core` (`../core`), the same code the reader runs.
+What the Moonowl reader does with documents, from the command line:
+reading a document's text, searching it, describing it and saving a page as
+a picture; combining files, saving some pages as a new file, splitting a
+book at its chapters, comparing two versions with a PDF report, recognising
+text on scanned pages, listing annotations or saving a copy without them,
+and SyncTeX lookups. Every command is a thin layer over `moonowl-core`
+(`../core`), the same code the reader runs.
 
 ```sh
+moonowl text paper.pdf 5-9                  # the text of pages 5 to 9
+moonowl search paper.pdf "error rate"       # every place, with its sentence
+moonowl info paper.pdf                      # pages, details, contents, signatures
+moonowl render paper.pdf 7 page7.png        # a page as a picture
 moonowl combine all.pdf one.pdf two.pdf
 moonowl pages book.pdf 1-3,7,10- excerpt.pdf
 moonowl split --chapters book.pdf chapters/
@@ -15,11 +21,19 @@ moonowl ocr scans/                          # every PDF in it, each as NAME-sear
 moonowl ocr scans/ --skip-existing          # only the files without a copy yet
 moonowl ocr a.pdf b.pdf --into searchable/  # the copies in another folder
 moonowl ocr scan.pdf --to scan-text.pdf     # one copy, named
+moonowl annotations list paper.pdf          # every highlight and note
+moonowl annotations remove paper.pdf clean.pdf  # a copy without them
 moonowl synctex paper.pdf 3 120 400         # the source line of a place
 moonowl synctex paper.pdf paper.tex 57      # the place of a source line
+moonowl skill                               # instructions for AI agents
 ```
 
-No command writes over an existing file.
+No command writes over an existing file. Every command but `ocr` takes
+`--json` and then prints one JSON object, also when it fails. A locked
+document opens for the commands that read, with `--password-env NAME`
+naming an environment variable that holds the password. `moonowl --help`
+lists every command, its options and the exit codes, and `SKILL.md` says
+the same for agents.
 
 ## Installing
 

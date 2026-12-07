@@ -23,8 +23,15 @@ pub(super) struct DocumentFacts {
     bookmark: String,
     /// Whether the document has any highlights to export.
     highlighted: bool,
+    /// Whether the document is encrypted, so that an unlocked copy is
+    /// offered.
+    encrypted: bool,
     /// The job running that the menu offers to stop, if there is one.
     stopping: Option<Stoppable>,
+    /// The picture a right-click was on. See [`Context::figure`].
+    figure: Option<(usize, Option<crate::render::Stamp>)>,
+    /// Whether the voice is reading aloud.
+    aloud: bool,
 }
 
 impl DocumentFacts {
@@ -39,7 +46,12 @@ impl DocumentFacts {
                 None => "Bookmark this page".to_string(),
             },
             highlighted: held.has_highlights(),
+            encrypted: held.document.encrypted(),
             stopping: held.stoppable.as_ref().map(|(job, _)| *job),
+            figure: here
+                .and(held.context.as_ref())
+                .and_then(|context| context.figure),
+            aloud: held.aloud.is_some(),
         }
     }
 }
@@ -63,7 +75,10 @@ pub(super) fn document_items(
         marked,
         bookmark,
         highlighted,
+        encrypted,
         stopping,
+        figure,
+        aloud,
     } = facts.clone();
     let recognising = stopping == Some(Stoppable::Recognising);
     rsx! {
@@ -128,6 +143,60 @@ pub(super) fn document_items(
                 onclick: move |_| viewer.write().add_text_at(page, on),
                 Icon { name: "text", stroke: ink.clone() }
                 span { class: "menu-label", "Add text here…" }
+            }
+            // A picture where the click was. See
+            // [`Viewer::add_picture_at`].
+            button {
+                class: "menu-item",
+                "data-item": "add-picture",
+                onclick: move |_| viewer.write().add_picture_at(page, on),
+                Icon { name: "picture", stroke: ink.clone() }
+                span { class: "menu-label", "Add a picture here…" }
+            }
+            // A sticky note pinned where the click was. See
+            // [`Viewer::add_note_at`].
+            button {
+                class: "menu-item",
+                "data-item": "add-note",
+                onclick: move |_| viewer.write().add_note_at(page, on),
+                Icon { name: "comment", stroke: ink.clone() }
+                span { class: "menu-label", "Add a note here…" }
+            }
+        }
+        // The pen and the highlighter. See [`Viewer::begin_drawing`].
+        button {
+            class: "menu-item",
+            "data-item": "draw",
+            onclick: move |_| { viewer.write().begin_drawing(); },
+            Icon { name: "edit", stroke: ink.clone() }
+            span { class: "menu-label", "Draw" }
+        }
+        // Areas blacked out in a copy. See [`Viewer::begin_redacting`].
+        button {
+            class: "menu-item",
+            "data-item": "redact",
+            onclick: move |_| { viewer.write().begin_redacting(); },
+            Icon { name: "box", stroke: ink.clone() }
+            span { class: "menu-label", "Redact…" }
+        }
+        // The system's voice, a sentence at a time. See
+        // [`Viewer::read_aloud`].
+        button {
+            class: "menu-item",
+            "data-item": "read-aloud",
+            onclick: move |_| {
+                let from = here.and_then(|(page, on)| on.map(|on| (page, on)));
+                viewer.write().read_aloud(from);
+            },
+            Icon { name: "speak", stroke: ink.clone() }
+            span { class: "menu-label",
+                if aloud {
+                    "Stop reading aloud"
+                } else if matches!(here, Some((_, Some(_)))) {
+                    "Read aloud from here"
+                } else {
+                    "Read aloud"
+                }
             }
         }
         // Printing prints nothing: the document goes to a program that does.
@@ -252,13 +321,36 @@ pub(super) fn document_items(
                             onclick: move |_| viewer.write().save_clean(),
                             "Clean copy"
                         }
-                        if highlighted {
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "save-smaller",
+                            title: "A copy with its large pictures scaled down, for sending",
+                            onclick: move |_| viewer.write().save_smaller(),
+                            "Smaller copy"
+                        }
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "save-protected",
+                            title: "A copy that opens only with a password you choose",
+                            onclick: move |_| viewer.write().begin_protecting(),
+                            "With a password"
+                        }
+                        if encrypted {
                             button {
                                 class: "chip action menu-export-format",
-                                "data-item": "export-highlights",
-                                onclick: move |_| viewer.write().export_highlights(),
-                                "Highlights"
+                                "data-item": "save-unlocked",
+                                title: "A copy that opens without a password and has no restrictions",
+                                onclick: move |_| viewer.write().save_unlocked(),
+                                "Unlocked copy"
                             }
+                        }
+                        // Always offered, since whether there are notes is
+                        // known only once every page has been read.
+                        button {
+                            class: "chip action menu-export-format",
+                            "data-item": "export-highlights",
+                            onclick: move |_| viewer.write().export_highlights(),
+                            "Highlights and notes"
                         }
                     }
                 }
@@ -282,6 +374,35 @@ pub(super) fn document_items(
                 onclick: move |_| viewer.write().save_picture(page),
                 Icon { name: "picture", stroke: ink.clone() }
                 span { class: "menu-label", "Save the page as a picture…" }
+            }
+            button {
+                class: "menu-item",
+                "data-item": "copy-page",
+                onclick: {
+                    let clip = clip.clone();
+                    move |_| viewer.write().copy_page(page, clip.clone())
+                },
+                Icon { name: "copy", stroke: ink.clone() }
+                span { class: "menu-label", "Copy the page as a picture" }
+            }
+            if let Some((at, stamp)) = figure {
+                button {
+                    class: "menu-item",
+                    "data-item": "save-figure",
+                    onclick: move |_| viewer.write().save_figure(page, at, stamp),
+                    Icon { name: "picture", stroke: ink.clone() }
+                    span { class: "menu-label", "Save this picture…" }
+                }
+                button {
+                    class: "menu-item",
+                    "data-item": "copy-figure",
+                    onclick: {
+                        let clip = clip.clone();
+                        move |_| viewer.write().copy_figure(page, at, stamp, clip.clone())
+                    },
+                    Icon { name: "copy", stroke: ink.clone() }
+                    span { class: "menu-label", "Copy this picture" }
+                }
             }
         }
         div { class: "menu-rule" }
@@ -478,6 +599,10 @@ pub(super) struct MarkMenu {
     /// What kind of mark it is, where it is a mark on a passage, which can
     /// become another kind. Nothing for a box.
     style: Option<crate::markup::Style>,
+    /// Whether it is a line or a box, which is offered the palette's
+    /// colours as they are rather than made light enough to read words
+    /// through.
+    pub(super) lines: bool,
 }
 
 impl MarkMenu {
@@ -496,7 +621,7 @@ impl MarkMenu {
         let comment = held.comment_menu;
         let commenting = held.commenting.clone();
         let commentable = held.standing.into_file && matches!(key, MarkKey::InFile(..));
-        let style = match key {
+        let kind = match key {
             MarkKey::InFile(page, index) => held
                 .markup
                 .iter()
@@ -508,8 +633,22 @@ impl MarkMenu {
                 .iter()
                 .find(|held| held.id == *id)
                 .map(|held| held.style),
-        }
-        .filter(|style| *style != crate::markup::Style::Area);
+        };
+        // A drawing is offered the pen's colours, which are a highlight's.
+        let lines = kind.is_some_and(|kind| {
+            !matches!(
+                kind,
+                crate::markup::Style::Highlight | crate::markup::Style::Ink
+            )
+        });
+        // A box and a drawing are not marks on a passage, so they have no
+        // other kinds to become.
+        let style = kind.filter(|style| {
+            !matches!(
+                style,
+                crate::markup::Style::Area | crate::markup::Style::Ink
+            )
+        });
         let (rows, rules, card) = if comment {
             (4.0, 1.0, 0.0)
         } else {
@@ -560,6 +699,7 @@ impl MarkMenu {
             commenting,
             commentable,
             style,
+            lines,
         }
     }
 }
@@ -587,15 +727,23 @@ pub(super) fn mark_menu_rows(
         commenting,
         commentable,
         style,
+        lines,
     } = menu;
     let on_page = move |colour: &String| {
         crate::palette::read_colour(colour)
             .map(|rgb| crate::palette::hex(worn.on_page(rgb)))
             .unwrap_or_else(|| colour.clone())
     };
+    use crate::markup::Style;
+    // The swatches show the colour as this mark would be, a highlight or a
+    // line.
+    let mark_on_page = move |colour: &String| {
+        crate::palette::read_colour(colour)
+            .map(|rgb| crate::palette::hex(worn.style_on_page(rgb, !lines)))
+            .unwrap_or_else(|| colour.clone())
+    };
     let colours = colours.to_vec();
     let clip = clip.clone();
-    use crate::markup::Style;
     // The words on a highlight's sample, as the page's own ink would be.
     let mark_ink = if worn.recolor {
         ink.clone()
@@ -606,7 +754,7 @@ pub(super) fn mark_menu_rows(
     // menu was: over the menu's own card, where there is one, so that only
     // the field comes and the rest of the menu goes.
     if let Some(draft) = commenting {
-        let stripe = on_page(&colour);
+        let stripe = mark_on_page(&colour);
         return rsx! {
             div {
                 class: "note-card editing",
@@ -657,7 +805,7 @@ pub(super) fn mark_menu_rows(
         if !note.is_empty() && !comment {
             div {
                 class: "note-card mark-note",
-                style: "border-color: {on_page(&colour)};{tallest}",
+                style: "border-color: {mark_on_page(&colour)};{tallest}",
                 onclick: move |_| viewer.write().begin_comment(),
                 onwheel: move |event| if capped { keep_wheel(viewer, &event) },
                 if !said.is_empty() {
@@ -685,7 +833,7 @@ pub(super) fn mark_menu_rows(
                 class: if choice.eq_ignore_ascii_case(&colour) { "mark-swatch on" } else { "mark-swatch" },
                 "data-colour": "{choice}",
                 "aria-label": "Change to {choice}",
-                style: "background: {on_page(choice)};",
+                style: "background: {mark_on_page(choice)};",
                 onclick: {
                     let (key, choice) = (key.clone(), choice.clone());
                     move |_| {
@@ -880,7 +1028,13 @@ pub(super) fn context_menu(
     ink: &str,
 ) -> Element {
     let ink = ink.to_string();
-    let Context { at, page, on, over } = context;
+    let Context {
+        at,
+        page,
+        on,
+        over,
+        figure,
+    } = context;
     let held = viewer.read();
     let key = |action| held.chord_for(action);
     let (key_copy, key_quote, key_markup, key_full, key_mark, key_print) = (
@@ -907,8 +1061,14 @@ pub(super) fn context_menu(
     // `.body`'s space, which starts under the chrome.
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
-        Over::Link(_) => (10.0 + f64::from(u8::from(bar_away)), 3.0),
-        Over::Page => (8.0 + f64::from(u8::from(bar_away)), 2.0),
+        Over::Link(_) => (
+            16.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
+            3.0,
+        ),
+        Over::Page => (
+            14.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
+            2.0,
+        ),
     };
     let tall = rows * MENU_ROW + rules * MENU_RULE + 14.0;
     let (wide, high) = (held.window_width, held.layout.viewport.height);
@@ -1183,6 +1343,9 @@ pub(super) fn pages_menu(mut viewer: Signal<Viewer>) -> Element {
 
 /// ⌘C, and the Copy in the popover under a selection.
 pub(super) fn copy_selection(mut viewer: Signal<Viewer>, clip: &Clip) {
+    if viewer.write().copy_area(clip) {
+        return;
+    }
     let copied = viewer.read().selected_text();
     if copied.is_empty() {
         viewer.write().notice = "Select something first, and this copies it.".into();

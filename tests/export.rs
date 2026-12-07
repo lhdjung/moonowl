@@ -32,7 +32,12 @@ fn row(page: usize, quote: &str, note: &str, made: Option<&str>, key: MarkKey) -
         color: "#ffd60a".into(),
         quote: quote.into(),
         note: note.into(),
-        made: made.map(|made| chrono::DateTime::parse_from_rfc3339(made).unwrap()),
+        made: made.map(|made| moonowl::markup::PdfDate {
+            at: chrono::DateTime::parse_from_rfc3339(made).unwrap(),
+            zoned: true,
+            timed: true,
+        }),
+        style: markup::Style::Highlight,
         key,
     }
 }
@@ -55,6 +60,13 @@ fn highlights_are_written_as_markdown_text_or_json() {
             row(5, "in a haystack", "", None, MarkKey::Beside("x".into())),
             "5".to_string(),
         ),
+        (
+            MarkRow {
+                style: markup::Style::Area,
+                ..row(6, "", "The figure", None, MarkKey::InFile(6, 1))
+            },
+            "6".to_string(),
+        ),
     ];
     // The date in the reader's own time zone, which the test cannot fix.
     let day = chrono::DateTime::parse_from_rfc3339(made)
@@ -63,17 +75,19 @@ fn highlights_are_written_as_markdown_text_or_json() {
         .format("%-d %b %Y")
         .to_string();
     assert_eq!(
-        highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows),
+        highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "# Paper\n\n> A needle\n>\n> — p. iii · {day}\n\nLook this up.\n\n\
-             > in a haystack\n>\n> — p. 5 · only in Moonowl\n"
+             > in a haystack\n>\n> — p. 5 · only in Moonowl\n\n\
+             p. 6 · area\n\nThe figure\n"
         )
     );
     assert_eq!(
-        highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows),
+        highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows, &[]),
         format!(
             "Paper\n\n“A needle” — p. iii · {day}\nLook this up.\n\n\
-             “in a haystack” — p. 5 · only in Moonowl\n"
+             “in a haystack” — p. 5 · only in Moonowl\n\n\
+             p. 6 · area\nThe figure\n"
         )
     );
     let json: serde_json::Value = serde_json::from_str(&highlights_as(
@@ -81,6 +95,7 @@ fn highlights_are_written_as_markdown_text_or_json() {
         "Paper",
         "paper.pdf",
         &rows,
+        &[],
     ))
     .unwrap();
     assert_eq!(json["title"], "Paper");
@@ -88,12 +103,32 @@ fn highlights_are_written_as_markdown_text_or_json() {
     assert_eq!(
         json["highlights"][0],
         serde_json::json!({
-            "page": 3, "label": "iii", "quote": "A needle", "comment": "Look this up.",
+            "kind": "highlight", "page": 3, "label": "iii", "quote": "A needle",
+            "comment": "Look this up.",
             "created": made, "color": "#ffd60a", "in_file": true,
         })
     );
     assert_eq!(json["highlights"][1]["created"], serde_json::Value::Null);
     assert_eq!(json["highlights"][1]["in_file"], false);
+    assert_eq!(json["highlights"][2]["kind"], "area");
+
+    // A date the document wrote with no zone is given with none, as the
+    // command line gives it.
+    let mut unzoned = rows[0].clone();
+    unzoned.0.made = Some(moonowl::markup::PdfDate {
+        at: chrono::DateTime::parse_from_rfc3339("2026-10-27T12:00:00+05:00").unwrap(),
+        zoned: false,
+        timed: true,
+    });
+    let json: serde_json::Value = serde_json::from_str(&highlights_as(
+        HighlightFormat::Json,
+        "Paper",
+        "paper.pdf",
+        &[unzoned],
+        &[],
+    ))
+    .unwrap();
+    assert_eq!(json["highlights"][0]["created"], "2026-10-27T12:00:00");
 }
 
 #[test]
@@ -109,12 +144,18 @@ fn markdown_shows_the_readers_words_as_they_are() {
         "1".to_string(),
     )];
     assert_eq!(
-        highlights_as(HighlightFormat::Markdown, "*Paper*", "paper.pdf", &rows),
+        highlights_as(
+            HighlightFormat::Markdown,
+            "*Paper*",
+            "paper.pdf",
+            &rows,
+            &[]
+        ),
         "# \\*Paper\\*\n\n> x\\_y \\[a\\] \\<b> c\\|d \\~e\n>\n> — p. 1\n\n\
          \\# Not a heading\\\n\\- not a list\\\n2\\. nor this\n"
     );
     assert!(
-        highlights_as(HighlightFormat::Text, "*Paper*", "paper.pdf", &rows)
+        highlights_as(HighlightFormat::Text, "*Paper*", "paper.pdf", &rows, &[])
             .contains("“x_y [a] <b> c|d ~e” — p. 1\n# Not a heading\n"),
         "plain text is left as it is"
     );
@@ -123,7 +164,7 @@ fn markdown_shows_the_readers_words_as_they_are() {
         row(1, "", "ok\r# x\r\n- y", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows);
+    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]);
     assert!(
         markdown.ends_with("\nok\\\n\\# x\\\n\\- y\n"),
         "{markdown:?}"
@@ -133,16 +174,22 @@ fn markdown_shows_the_readers_words_as_they_are() {
         row(1, "", "first\n\n    x_y", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows);
+    let markdown = highlights_as(HighlightFormat::Markdown, "Paper", "paper.pdf", &rows, &[]);
     assert!(markdown.ends_with("\nfirst\n\nx\\_y\n"), "{markdown:?}");
-    let text = highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows);
+    let text = highlights_as(HighlightFormat::Text, "Paper", "paper.pdf", &rows, &[]);
     assert!(!text.contains('\r'), "{text:?}");
     // An entity is shown as typed, and a title is one heading.
     let rows = vec![(
         row(1, "", "&lt;b&gt; &amp;", None, MarkKey::InFile(1, 0)),
         "1".to_string(),
     )];
-    let markdown = highlights_as(HighlightFormat::Markdown, "Foo\nBar #", "paper.pdf", &rows);
+    let markdown = highlights_as(
+        HighlightFormat::Markdown,
+        "Foo\nBar #",
+        "paper.pdf",
+        &rows,
+        &[],
+    );
     assert!(markdown.starts_with("# Foo Bar \\#\n"), "{markdown:?}");
     assert!(
         markdown.ends_with("\n\\&lt;b\\&gt; \\&amp;\n"),
@@ -185,15 +232,101 @@ fn the_document_menu_exports_the_highlights_in_the_format_typed() {
     assert!(ago.num_minutes().abs() < 10, "made {ago} ago");
 }
 
+/// **Notes other programs left are exported too**, after the highlights,
+/// and a document with neither says so and writes nothing.
 #[test]
-fn a_document_without_highlights_offers_no_export() {
-    let (_dir, path) = draft_in("none");
-    let mut reader = Reader::open(&path);
+fn the_export_takes_the_notes_too() {
+    let to = draft_in("notes")
+        .0
+        .join("notes.md")
+        .to_string_lossy()
+        .into_owned();
+    let mut reader = Reader::open_with(
+        &moonowl::fixture::notes_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
     reader.click(".chip.title");
-    assert!(reader
-        .harness
-        .query_all("[data-item=export-highlights]")
-        .is_empty());
+    reader.click("[data-item=export-highlights]");
+    reader.settle();
+    let notice = reader.state().notice;
+    assert!(
+        notice.starts_with("Exported ") && notice.contains(" note"),
+        "{notice}"
+    );
+    let written = std::fs::read_to_string(&to).unwrap();
+    assert!(written.contains("\n## Notes\n"), "{written}");
+    // A highlight's comment is written with its highlight, and only there.
+    let comment = "This is the sentence the whole argument turns on.";
+    assert_eq!(written.matches(comment).count(), 1, "{written}");
+    assert_eq!(
+        written
+            .matches("Check this against the second edition.")
+            .count(),
+        1,
+        "{written}"
+    );
+
+    let (dir, path) = draft_in("none");
+    let to = dir.join("nothing.md").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.title");
+    reader.click("[data-item=export-highlights]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "This document has no highlights or notes to export."
+    );
+    assert!(!std::path::Path::new(&to).exists());
+}
+
+/// **A note's date is written as a highlight's is**, for a program to
+/// read: RFC 3339, not words.
+#[test]
+fn the_json_export_dates_a_note_as_a_highlight() {
+    let made = chrono::DateTime::parse_from_rfc3339("2026-09-28T21:09:00+02:00").unwrap();
+    let note = moonowl::render::Note {
+        rect: moonowl::render::Rect {
+            left: 0.0,
+            top: 0.0,
+            width: 10.0,
+            height: 10.0,
+        },
+        icon: true,
+        by: "A Reader".into(),
+        when: "28 Sep 2026, 21:09".into(),
+        dates: [
+            Some(moonowl::markup::PdfDate {
+                at: made,
+                zoned: true,
+                timed: true,
+            }),
+            None,
+        ],
+        colour: None,
+        marked: false,
+        text: "Check this.".into(),
+        index: 0,
+        pinned: true,
+        boxed: false,
+    };
+    let written = highlights_as(
+        HighlightFormat::Json,
+        "Title",
+        "a.pdf",
+        &[],
+        &[(note, 1, "1".into())],
+    );
+    let read: serde_json::Value = serde_json::from_str(&written).unwrap();
+    assert_eq!(read["notes"][0]["created"], "2026-09-28T21:09:00+02:00");
 }
 
 /// A page saved as a picture is the page at 300 dpi, in its own colours.
@@ -805,4 +938,822 @@ fn a_clean_copy_leaves_the_highlights_out() {
     let copy = render::open(&to).expect("the copy opens");
     assert_eq!(copy.pages(), 3);
     assert!(copy.markup().is_empty());
+}
+
+/// **A picture on the page is saved at its own resolution** from a
+/// right-click on it, and a right-click on type does not offer one.
+#[test]
+fn a_right_click_on_a_picture_saves_it() {
+    let (dir, path) = draft_in("figure");
+    let to = dir.join("scan.png").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &moonowl::fixture::scanned_pdf(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=save-figure]");
+    reader.settle();
+    let (asked, _) = reader.dialogs().pop().expect("a save dialog");
+    assert!(
+        matches!(asked, Choosing::SaveFigure(1, 0, Some(_))),
+        "{asked:?}"
+    );
+    assert_eq!(reader.state().notice, "Saved the picture as scan.png.");
+    let decoder = png::Decoder::new(std::io::BufReader::new(std::fs::File::open(&to).unwrap()));
+    let info = decoder.read_info().expect("a PNG");
+    assert_eq!((info.info().width, info.info().height), (1224, 1584));
+    let mut reader = Reader::open_with(&path, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.2));
+    assert!(reader.harness.query("[data-item=save-picture]").is_some());
+    assert!(reader.harness.query("[data-item=save-figure]").is_none());
+}
+
+/// **A page, or a picture on it, is copied as a picture** from a
+/// right-click: the page at 200 dpi, the picture at its own resolution.
+#[test]
+fn a_right_click_copies_the_page_or_its_picture() {
+    let scan = moonowl::fixture::scanned_pdf();
+    let size = render::open(&scan).unwrap().size_of(0);
+    let dots = |points: f64| (points * 200.0 / 72.0).round();
+    let mut reader = Reader::open_with(&scan, Options::default());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=copy-page]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied page 1 as a picture.");
+    let page = format!("picture {}×{} ", dots(size.width), dots(size.height));
+    let copied = reader.copied();
+    assert!(copied.last().unwrap().starts_with(&page), "{copied:?}");
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click("[data-item=copy-figure]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied the picture.");
+    let copied = reader.copied();
+    assert!(
+        copied.last().unwrap().starts_with("picture 1224×1584 "),
+        "{copied:?}"
+    );
+}
+
+/// **A copied page keeps its colours in their order**: red stays red, as
+/// the clipboard reads RGBA and pdfium draws BGRA.
+#[test]
+fn a_copied_page_is_red_where_the_page_is() {
+    let (dir, _) = draft_in("copied-red");
+    let path = dir.join("red.pdf");
+    picture_pdf(&path, b"0.9 0.1 0.2 rg 0 0 200 200 re f");
+    let document = render::open(path.to_str().unwrap()).unwrap();
+    let (rgba, width, height) = moonowl::export::copied(
+        &*document,
+        0,
+        moonowl::layout::View {
+            rotation: 0,
+            crop: None,
+        },
+    )
+    .unwrap();
+    assert_eq!((width, height), (556, 556));
+    let middle = 4 * (278 * 556 + 278);
+    let [r, g, b] = [0, 1, 2].map(|at| i32::from(rgba[middle + at]));
+    assert!(
+        (r - 230).abs() < 3 && (g - 26).abs() < 3 && (b - 51).abs() < 3,
+        "{r} {g} {b}"
+    );
+}
+
+/// **An area boxed with ⌥ is copied as a picture** by the popover's Copy,
+/// as it is seen on a page turned a quarter.
+#[test]
+fn a_boxed_area_is_copied_as_a_picture() {
+    let prose = moonowl::fixture::prose_pdf();
+    let size = render::open(&prose).unwrap().size_of(0);
+    let mut reader = Reader::open_with(&prose, Options::default());
+    reader.press_action(moonowl::keymap::Action::RotateRight);
+    reader.settle();
+    reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+    reader.click(".markup-copy");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Copied the area as a picture.");
+    let copied = reader.copied();
+    let last = copied.last().unwrap();
+    let (width, height) = last
+        .strip_prefix("picture ")
+        .and_then(|rest| rest.split(' ').next())
+        .and_then(|size| size.split_once('×'))
+        .map(|(w, h)| (w.parse::<f64>().unwrap(), h.parse::<f64>().unwrap()))
+        .unwrap_or_else(|| panic!("{copied:?}"));
+    // Turned, the page is as wide as it was high.
+    let dots = |points: f64| points * 200.0 / 72.0;
+    assert!((width - dots(0.4 * size.height)).abs() < 4.0, "{last}");
+    assert!((height - dots(0.3 * size.width)).abs() < 4.0, "{last}");
+}
+
+/// **A picture is not saved once the file has changed since the
+/// right-click**, even when the menu stays open through the reload: the
+/// same place among the page's pictures is another picture.
+#[test]
+fn a_picture_is_not_saved_from_a_changed_file() {
+    let (dir, _) = draft_in("figure-changed");
+    let path = dir.join("scan.pdf");
+    std::fs::copy(moonowl::fixture::scanned_pdf(), &path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let to = dir.join("scan.png").to_string_lossy().into_owned();
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    let mut bytes = std::fs::read(&path).unwrap();
+    bytes.extend_from_slice(b"\n% A comment, so that the file has changed.\n");
+    std::fs::write(&path, bytes).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    reader.click("[data-item=save-figure]");
+    reader.settle();
+    assert!(
+        reader.state().notice.starts_with("The document changed"),
+        "{}",
+        reader.state().notice
+    );
+    assert!(!std::path::Path::new(&to).exists());
+}
+
+/// **A picture turned a quarter turn is saved too**, as it is seen.
+#[test]
+fn a_turned_picture_is_saved() {
+    let (dir, _) = draft_in("turned");
+    let from = dir.join("turned.pdf");
+    picture_pdf(&from, b"q 0 200 -200 0 200 0 cm /Im0 Do Q");
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    assert_eq!(document.pictures_aside(0).len(), 1);
+    let (pixels, width, height) = document.picture_aside(0, 0).expect("the picture is read");
+    assert_eq!((width, height), (1000, 1000));
+    assert_eq!(pixels.len(), 1000 * 1000 * 4);
+    // A picture twice as wide as it is high, turned a quarter, is saved
+    // twice as high as it is wide, as it is seen, and not stretched.
+    let from = dir.join("turned-wide.pdf");
+    let content = b"q 0 200 -100 0 100 0 cm /Im0 Do Q";
+    picture_pdf_sized(&from, content, (1000, 500));
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    let (_, width, height) = document.picture_aside(0, 0).expect("the picture is read");
+    assert_eq!((width, height), (500, 1000));
+}
+
+/// **A picture the page mirrors or turns a half is saved as it is seen.**
+/// Red grows to the right in the picture, and green downwards.
+#[test]
+fn a_mirrored_picture_is_saved_as_it_is_seen() {
+    let (dir, _) = draft_in("mirrored");
+    for (name, content, right, down) in [
+        (
+            "upright.pdf",
+            &b"q 200 0 0 200 0 0 cm /Im0 Do Q"[..],
+            true,
+            true,
+        ),
+        (
+            "across.pdf",
+            &b"q -200 0 0 200 200 0 cm /Im0 Do Q"[..],
+            false,
+            true,
+        ),
+        (
+            "down.pdf",
+            &b"q 200 0 0 -200 0 200 cm /Im0 Do Q"[..],
+            true,
+            false,
+        ),
+        (
+            "half.pdf",
+            &b"q -200 0 0 -200 200 200 cm /Im0 Do Q"[..],
+            false,
+            false,
+        ),
+    ] {
+        let from = dir.join(name);
+        picture_pdf(&from, content);
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+        let at = |x: u32, y: u32| &rgba[((y * width + x) * 4) as usize..][..3];
+        let (near, far) = (at(10, 10), at(width - 10, height - 10));
+        assert_eq!(far[0] > near[0], right, "{name}: red");
+        assert_eq!(far[1] > near[1], down, "{name}: green");
+    }
+}
+
+/// **A picture on a turned page, or in a turned form, is saved as it is
+/// seen.** Red grows to the right in the picture, and green downwards.
+/// Turned a quarter clockwise, by the page's `/Rotate` or by the matrix of
+/// the form around it, red grows downwards and green to the left.
+#[test]
+fn a_picture_on_a_turned_page_is_saved_as_it_is_seen() {
+    use lopdf::{dictionary, Object, Stream};
+    let (dir, _) = draft_in("turned-page");
+    let drawn = b"q 200 0 0 100 0 0 cm /Im0 Do Q";
+    for name in ["page.pdf", "form.pdf"] {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, drawn, (1000, 500));
+        let mut file = lopdf::Document::load(&from).unwrap();
+        let page = *file.get_pages().get(&1).unwrap();
+        if name == "page.pdf" {
+            let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+            page.set("Rotate", 90);
+        } else {
+            let resources = file
+                .get_dictionary(page)
+                .unwrap()
+                .get(b"Resources")
+                .unwrap();
+            let resources = resources.as_dict().unwrap().clone();
+            let form = file.add_object(Stream::new(
+                dictionary! {
+                    "Type" => "XObject", "Subtype" => "Form",
+                    "BBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+                    "Matrix" => vec![0.into(), (-1).into(), 1.into(), 0.into(), 0.into(), 200.into()],
+                    "Resources" => resources,
+                },
+                drawn.to_vec(),
+            ));
+            let content = file.add_object(Stream::new(dictionary! {}, b"/Fm0 Do".to_vec()));
+            let page = file.get_object_mut(page).unwrap().as_dict_mut().unwrap();
+            page.set("Contents", content);
+            page.set(
+                "Resources",
+                dictionary! { "XObject" => dictionary! { "Fm0" => Object::Reference(form) } },
+            );
+        }
+        file.save(&from).unwrap();
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        let (rgba, width, height) = document.picture_aside(0, 0).expect(name);
+        assert_eq!((width, height), (500, 1000), "{name}");
+        let at = |x: u32, y: u32| &rgba[((y * width + x) * 4) as usize..][..3];
+        assert!(
+            at(10, height - 10)[0] > at(10, 10)[0],
+            "{name}: red grows downwards"
+        );
+        assert!(
+            at(10, 10)[1] > at(width - 10, 10)[1],
+            "{name}: green grows to the left"
+        );
+    }
+}
+
+/// **A picture too large to hold is refused**, and nothing is drawn.
+#[test]
+fn a_picture_too_large_is_refused() {
+    let (dir, _) = draft_in("huge-picture");
+    let from = dir.join("huge.pdf");
+    large_picture_pdf(&from);
+    // Only the size the picture says it has is read before the refusal.
+    let mut document = lopdf::Document::load(&from).unwrap();
+    for object in document.objects.values_mut() {
+        if let Ok(stream) = object.as_stream_mut() {
+            if stream.dict.has(b"Width") {
+                stream.dict.set("Width", 6000);
+                stream.dict.set("Height", 6000);
+            }
+        }
+    }
+    document.save(&from).unwrap();
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    assert_eq!(document.pictures_aside(0).len(), 1);
+    assert_eq!(
+        document
+            .picture_aside(0, 0)
+            .map(|(_, width, height)| (width, height)),
+        Err("That picture is too large to be saved.".to_string())
+    );
+}
+
+/// **A picture drawn far larger or smaller than its pixels is saved at its
+/// own pixels.** pdfium would first draw a stretched one at its size on the
+/// page, and a picture smaller than a point not at all.
+#[test]
+fn a_stretched_or_tiny_picture_is_saved_at_its_own_pixels() {
+    let (dir, _) = draft_in("stretched-picture");
+    for (name, content) in [
+        ("stretched.pdf", &b"q 7000 0 0 7000 0 0 cm /Im0 Do Q"[..]),
+        ("tiny.pdf", &b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q"[..]),
+    ] {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, content, (10, 10));
+        let document = render::open(from.to_str().unwrap()).unwrap();
+        assert_eq!(
+            (document.picture_aside(0, 0)).map(|(_, width, height)| (width, height)),
+            Ok((10, 10)),
+            "{name}"
+        );
+    }
+}
+
+/// **A grey picture read at its own pixels is saved in colour**, since
+/// pdfium hands it back one byte a pixel and the PNG is written in RGBA.
+/// Ten pixels a row is padded to twelve.
+#[test]
+fn a_grey_picture_read_at_its_own_pixels_is_saved() {
+    let (dir, _) = draft_in("grey-picture");
+    let from = dir.join("grey.pdf");
+    picture_pdf_sized(&from, b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q", (10, 10));
+    let mut file = lopdf::Document::load(&from).unwrap();
+    let grey: Vec<u8> = (0..100).map(|at| at as u8 * 2).collect();
+    for object in file.objects.values_mut() {
+        if let Ok(picture) = object.as_stream_mut() {
+            if picture.dict.has(b"Width") {
+                picture.dict.set("ColorSpace", "DeviceGray");
+                picture.dict.remove(b"Filter");
+                picture.set_content(grey.clone());
+            }
+        }
+    }
+    file.save(&from).unwrap();
+    let document = render::open(from.to_str().unwrap()).unwrap();
+    let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+    assert_eq!((width, height), (10, 10));
+    let red: Vec<u8> = rgba.chunks(4).map(|pixel| pixel[0]).collect();
+    assert_eq!(red, grey);
+    let to = dir.join("grey.png").to_string_lossy().into_owned();
+    moonowl::export::save_figure(&*document, 0, 0, &to).unwrap();
+}
+
+/// **A picture in indexed colour read at its own pixels is saved in its
+/// colours**, not as the numbers of its colours. A picture whose pixels
+/// cannot be decoded is refused, not saved.
+#[test]
+fn an_indexed_or_broken_picture_read_at_its_own_pixels() {
+    use lopdf::Object;
+    let (dir, _) = draft_in("indexed-picture");
+    let tiny = b"q 0.5 0 0 0.5 10 10 cm /Im0 Do Q";
+    let rewrite = |name: &str, change: &dyn Fn(&mut lopdf::Stream)| {
+        let from = dir.join(name);
+        picture_pdf_sized(&from, tiny, (10, 10));
+        let mut file = lopdf::Document::load(&from).unwrap();
+        for object in file.objects.values_mut() {
+            if let Ok(picture) = object.as_stream_mut() {
+                if picture.dict.has(b"Width") {
+                    change(picture);
+                }
+            }
+        }
+        file.save(&from).unwrap();
+        render::open(from.to_str().unwrap()).unwrap()
+    };
+    // Two colours: 0 is red and 1 is blue.
+    let document = rewrite("indexed.pdf", &|picture| {
+        picture.dict.set(
+            "ColorSpace",
+            vec![
+                Object::Name(b"Indexed".to_vec()),
+                Object::Name(b"DeviceRGB".to_vec()),
+                1.into(),
+                Object::string_literal(vec![255u8, 0, 0, 0, 0, 255]),
+            ],
+        );
+        picture.dict.remove(b"Filter");
+        picture.set_content((0..100).map(|at| (at % 2) as u8).collect());
+    });
+    let (rgba, width, height) = document.picture_aside(0, 0).unwrap();
+    assert_eq!((width, height), (10, 10));
+    assert_eq!(&rgba[..8], [255, 0, 0, 255, 0, 0, 255, 255]);
+
+    let document = rewrite("broken.pdf", &|picture| {
+        picture.dict.set("Filter", "DCTDecode");
+        picture.set_content(b"not a JPEG".to_vec());
+    });
+    assert!(document.picture_aside(0, 0).is_err());
+}
+
+/// One page 200 points square, covered by a colour picture of 1,000 pixels
+/// a side stored with Flate: 360 dpi, more than a smaller copy keeps.
+fn large_picture_pdf(path: &std::path::Path) {
+    picture_pdf(path, b"q 200 0 0 200 0 0 cm /Im0 Do Q");
+}
+
+/// [`large_picture_pdf`], with the picture drawn by `content`.
+fn picture_pdf(path: &std::path::Path, content: &[u8]) {
+    picture_pdf_sized(path, content, (1000, 1000));
+}
+
+/// [`picture_pdf`], with a picture of `size` pixels.
+fn picture_pdf_sized(path: &std::path::Path, content: &[u8], size: (u32, u32)) {
+    use lopdf::{dictionary, Object, Stream};
+    let mut state = 1u64;
+    let pixels: Vec<u8> = (0..size.0 * size.1)
+        .flat_map(|at| {
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let grain = (state >> 60) as u8;
+            let (x, y) = (at % size.0, at / size.0);
+            [
+                (x / 4) as u8 / 2 + grain,
+                (y / 4) as u8 / 2 + grain,
+                128 + grain,
+            ]
+        })
+        .collect();
+    let mut document = lopdf::Document::with_version("1.7");
+    let mut picture = Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => size.0, "Height" => size.1,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        pixels,
+    );
+    picture.compress().unwrap();
+    let picture = document.add_object(picture);
+    let content = document.add_object(Stream::new(dictionary! {}, content.to_vec()));
+    let tree = document.new_object_id();
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => tree, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 200.into(), 200.into()],
+        "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => picture } },
+    });
+    let pages = dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 };
+    document.objects.insert(tree, Object::Dictionary(pages));
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    document.trailer.set("Root", catalog);
+    document.save(path).unwrap();
+}
+
+/// **A copy is not made from a document still being written**, as a
+/// compiler leaves it halfway through: it would be a copy of half of it.
+#[test]
+fn a_copy_is_not_made_from_half_a_document() {
+    use moonowl::export::{write_copy, Copy};
+    let (dir, _) = draft_in("half-written");
+    let from = dir.join("half.pdf");
+    large_picture_pdf(&from);
+    let bytes = std::fs::read(&from).unwrap();
+    std::fs::write(&from, &bytes[..bytes.len() / 2]).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    for copy in [Copy::Smaller(200.0), Copy::Unlocked(None)] {
+        let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+        let refused = write_copy(&from, &to, &copy, true, None)
+            .map(drop)
+            .unwrap_err();
+        assert!(refused.contains("being written"), "{copy:?}: {refused}");
+    }
+}
+
+/// **A picture whose predictor lopdf would not undo is not made smaller.**
+/// With its `/DecodeParms`, or one of the values in them, in an object of
+/// its own, lopdf hands back rows still under a TIFF predictor, which are
+/// as long as the picture's pixels and would be written as a scrambled
+/// JPEG.
+#[test]
+fn a_smaller_copy_leaves_a_picture_under_a_predictor_it_cannot_read() {
+    use lopdf::{dictionary, Object};
+    let (dir, _) = draft_in("smaller-predictor");
+    for apart in [true, false] {
+        let from = dir.join(format!("predicted-{apart}.pdf"));
+        large_picture_pdf(&from);
+        let mut document = lopdf::Document::load(&from).unwrap();
+        let params = match apart {
+            true => Object::Reference(document.add_object(dictionary! {
+                "Predictor" => 2, "Columns" => 1000, "Colors" => 3, "BitsPerComponent" => 8,
+            })),
+            false => {
+                let predictor = document.add_object(Object::Integer(2));
+                Object::Dictionary(dictionary! {
+                    "Predictor" => predictor, "Columns" => 1000, "Colors" => 3, "BitsPerComponent" => 8,
+                })
+            }
+        };
+        for object in document.objects.values_mut() {
+            if let Ok(picture) = object.as_stream_mut() {
+                if picture.dict.has(b"Width") {
+                    picture.dict.set("DecodeParms", params.clone());
+                }
+            }
+        }
+        document.save(&from).unwrap();
+        let work = moonowl::objects::Work {
+            shrink: Some(200.0),
+            ..Default::default()
+        };
+        let bytes = std::fs::read(&from).unwrap();
+        let written = match moonowl::objects::rework(bytes, &work) {
+            Ok((written, _)) => written,
+            Err(refused) => refused.bytes,
+        };
+        let written = lopdf::Document::load_mem(&written).unwrap();
+        let filters: Vec<_> = (written.objects.values())
+            .filter_map(|object| object.as_stream().ok())
+            .filter(|stream| stream.dict.has(b"Width"))
+            .map(|stream| {
+                stream
+                    .dict
+                    .get(b"Filter")
+                    .unwrap()
+                    .as_name()
+                    .unwrap()
+                    .to_vec()
+            })
+            .collect();
+        assert_eq!(filters, [b"FlateDecode".to_vec()], "{apart}");
+    }
+}
+
+/// **A smaller copy made in the app's own process decodes no picture past
+/// `objects::LIMIT`**, since that process keeps the memory it has used.
+/// The other process has no such limit.
+#[test]
+fn a_smaller_copy_made_here_leaves_a_picture_past_the_limit() {
+    let (dir, _) = draft_in("smaller-limit");
+    let from = dir.join("large.pdf");
+    let side = 2000;
+    picture_pdf_sized(&from, b"q 200 0 0 200 0 0 cm /Im0 Do Q", (side, side));
+    assert!((side * side * 3) as usize > moonowl::objects::LIMIT);
+    let work = moonowl::objects::Work {
+        shrink: Some(200.0),
+        ..Default::default()
+    };
+    let bytes = std::fs::read(&from).unwrap();
+    assert!(bytes.len() < moonowl::objects::LIMIT);
+    let left = moonowl::objects::rework(bytes, &work).is_err();
+    assert!(left, "nothing was made smaller");
+}
+
+/// **A picture's soft mask is not made smaller**, though the picture is:
+/// JPEG would blur the edge it draws.
+#[test]
+fn a_smaller_copy_leaves_soft_masks_alone() {
+    use lopdf::{dictionary, Object, Stream};
+    let (dir, _) = draft_in("smaller-mask");
+    let from = dir.join("masked.pdf");
+    large_picture_pdf(&from);
+    let mut document = lopdf::Document::load(&from).unwrap();
+    let mask = Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 1000, "Height" => 1000,
+            "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+        },
+        (0..1000 * 1000).map(|at| (at % 251) as u8).collect(),
+    );
+    let mask = document.add_object(mask);
+    // The colour picture is given a mask; a masked picture is left alone
+    // too, so a second, unmasked one shows that the copy shrinks pictures.
+    let picture = (document.objects.iter())
+        .find(|(_, object)| object.as_stream().is_ok_and(|s| s.dict.has(b"Width")))
+        .map(|(id, _)| *id)
+        .unwrap();
+    let mut masked = document
+        .get_object(picture)
+        .unwrap()
+        .as_stream()
+        .unwrap()
+        .clone();
+    masked.dict.set("SMask", Object::Reference(mask));
+    let masked = document.add_object(masked);
+    let page = *document.get_pages().get(&1).unwrap();
+    let content = document.add_object(Stream::new(
+        dictionary! {},
+        b"q 100 0 0 100 0 0 cm /Im0 Do Q q 100 0 0 100 100 100 cm /Im1 Do Q".to_vec(),
+    ));
+    let page = document
+        .get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap();
+    page.set("Contents", content);
+    page.set(
+        "Resources",
+        dictionary! { "XObject" => dictionary! { "Im0" => picture, "Im1" => masked } },
+    );
+    document.save(&from).unwrap();
+    let from = from.to_string_lossy().into_owned();
+    let to = dir
+        .join("masked-smaller.pdf")
+        .to_string_lossy()
+        .into_owned();
+    moonowl::export::smaller(&*render::open(&from).unwrap(), &to)
+        .expect("a smaller copy")
+        .expect("one that is smaller");
+    let read = lopdf::Document::load(&to).unwrap();
+    let widths: Vec<(i64, bool)> = (read.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .filter(|stream| stream.dict.has(b"Width"))
+        .map(|stream| {
+            let gray = stream
+                .dict
+                .get(b"ColorSpace")
+                .and_then(|c| c.as_name())
+                .ok()
+                == Some(b"DeviceGray");
+            (stream.dict.get(b"Width").unwrap().as_i64().unwrap(), gray)
+        })
+        .collect();
+    assert!(widths.contains(&(1000, true)), "the mask {widths:?}");
+    assert!(
+        widths.contains(&(1000, false)),
+        "the masked picture {widths:?}"
+    );
+    assert!(
+        widths.contains(&(417, false)),
+        "the other picture {widths:?}"
+    );
+}
+
+/// **A signed document gets no copy written whole**, smaller or with a
+/// password, since its signature would not hold in it.
+#[test]
+fn a_signed_document_gets_no_copy_written_whole() {
+    let (dir, _) = draft_in("signed-copies");
+    let document = render::open(&moonowl::fixture::signed_pdf()).unwrap();
+    let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+    let smaller = moonowl::export::smaller(&*document, &to).unwrap_err();
+    assert!(smaller.contains("signed"), "{smaller}");
+    let protected = moonowl::export::protected(&*document, "sesame", &to).unwrap_err();
+    assert!(protected.contains("signed"), "{protected}");
+    assert!(!std::path::Path::new(&to).exists());
+}
+
+/// **A password longer than other readers read is refused**, since the
+/// copy would not open with it there.
+#[test]
+fn a_password_too_long_is_refused() {
+    let (dir, path) = draft_in("long-password");
+    let document = render::open(&path).unwrap();
+    let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+    assert_eq!(
+        moonowl::export::protected(&*document, &"é".repeat(64), &to),
+        Err(moonowl::export::PASSWORD_TOO_LONG.to_string())
+    );
+    moonowl::export::protected(&*document, &format!("a{}", "é".repeat(63)), &to)
+        .expect("127 bytes is enough");
+    assert_eq!(
+        moonowl::export::protected(&*document, "ｓｅｓａｍｅ", &to),
+        Err(moonowl::export::PASSWORD_UNUSABLE.into())
+    );
+}
+
+/// **An unlocked copy drops Adobe's usage rights**, since it is written
+/// whole and their signature would not hold in it.
+#[test]
+fn an_unlocked_copy_drops_usage_rights() {
+    let (dir, _) = draft_in("unlocked-rights");
+    let source = moonowl::fixture::usage_rights_pdf();
+    let given = lopdf::Document::load(&source).expect("lopdf reads the fixture");
+    assert!(
+        given.catalog().unwrap().get(b"Perms").is_ok(),
+        "the fixture has usage rights"
+    );
+    let document = render::open(&source).unwrap();
+    let to = dir.join("unlocked.pdf").to_string_lossy().into_owned();
+    moonowl::export::unlocked(&*document, &to).expect("an unlocked copy");
+    let bytes = std::fs::read(&to).unwrap();
+    // Read through lopdf, since the catalog can be packed into a
+    // compressed object stream, where its bytes do not show.
+    let read = lopdf::Document::load_mem(&bytes).expect("lopdf reads the copy");
+    let catalog = read.catalog().expect("a catalog");
+    assert!(
+        catalog.get(b"Perms").is_err(),
+        "the usage rights are still in"
+    );
+    assert!(render::open(&to).is_ok());
+}
+
+/// **An unlocked copy too large to drop its usage rights here is not
+/// made**, rather than made with rights whose signature no longer holds.
+/// Under `cargo test` there is no other process, so lopdf works here, up
+/// to `objects::LIMIT`.
+#[test]
+fn a_large_unlocked_copy_that_keeps_usage_rights_is_refused() {
+    let (dir, _) = draft_in("unlocked-rights-large");
+    let mut padded = lopdf::Document::load(moonowl::fixture::usage_rights_pdf()).unwrap();
+    // Bytes that do not compress, so that the copy pdfium saves is large too.
+    let mut seed = 1u64;
+    let noise: Vec<u8> = (0..moonowl::objects::LIMIT + 1024 * 1024)
+        .map(|_| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1);
+            (seed >> 56) as u8
+        })
+        .collect();
+    let stream = padded.add_object(lopdf::Stream::new(lopdf::Dictionary::new(), noise));
+    let root = padded.trailer.get(b"Root").unwrap().as_reference().unwrap();
+    (padded.get_object_mut(root).unwrap().as_dict_mut().unwrap()).set("Padding", stream);
+    let from = dir.join("large.pdf");
+    padded.save(&from).unwrap();
+    let document = render::open(&from.to_string_lossy()).unwrap();
+    let to = dir.join("unlocked.pdf");
+    let made = moonowl::export::unlocked(&*document, &to.to_string_lossy());
+    assert_eq!(
+        made.unwrap_err(),
+        "large.pdf is too large to be unlocked here."
+    );
+    assert!(!to.exists());
+}
+
+/// **A copy is made only of the draft it was asked of.** What was checked
+/// of the document, such as that it is not signed, was checked of the one
+/// open, and a file replaced on disk since is not copied.
+#[test]
+fn a_copy_of_a_document_changed_on_disk_is_refused() {
+    let (dir, _) = draft_in("smaller-changed");
+    let from = dir.join("scan.pdf");
+    large_picture_pdf(&from);
+    let document = render::open(&from.to_string_lossy()).unwrap();
+    moonowl::fixture::draft(&from, 2);
+    let to = dir.join("scan-smaller.pdf");
+    let refused = moonowl::export::smaller(&*document, &to.to_string_lossy()).unwrap_err();
+    assert_eq!(refused, moonowl::export::COPY_CHANGED);
+    assert!(!to.exists());
+}
+
+/// **A smaller copy scales a large picture down** to 150 dpi as a JPEG,
+/// and looks the same.
+#[test]
+fn a_smaller_copy_scales_its_pictures_down() {
+    let (dir, _) = draft_in("smaller");
+    let from = dir.join("scan.pdf");
+    large_picture_pdf(&from);
+    let from = from.to_string_lossy().into_owned();
+    let to = dir.join("scan-smaller.pdf").to_string_lossy().into_owned();
+    let document = render::open(&from).unwrap();
+    let (was, now) = moonowl::export::smaller(&*document, &to)
+        .expect("a smaller copy")
+        .expect("one that is smaller");
+    assert!(now * 2 < was, "{now} bytes from {was}");
+    let read = lopdf::Document::load(&to).unwrap();
+    let picture = (read.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .find(|stream| stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Image"))
+        .expect("the picture");
+    assert_eq!(picture.dict.get(b"Width").unwrap().as_i64().unwrap(), 417);
+    assert_eq!(
+        picture.dict.get(b"Filter").unwrap().as_name().unwrap(),
+        b"DCTDecode"
+    );
+    let view = moonowl::layout::View {
+        rotation: 0,
+        crop: None,
+    };
+    let middle = |path: &str| {
+        let drawn = render::open(path)
+            .unwrap()
+            .render_owned(0, 100, 100, view)
+            .unwrap();
+        drawn.bgra[(50 * 100 + 50) * 4..][..3].to_vec()
+    };
+    let (before, after) = (middle(&from), middle(&to));
+    for (a, b) in before.iter().zip(&after) {
+        assert!(a.abs_diff(*b) < 12, "{before:?} became {after:?}");
+    }
+    // Nothing is written where it would not be smaller.
+    let again = dir.join("again.pdf").to_string_lossy().into_owned();
+    let copy = render::open(&to).unwrap();
+    assert_eq!(moonowl::export::smaller(&*copy, &again), Ok(None));
+    assert!(!std::path::Path::new(&again).exists());
+}
+
+/// **A signed document refuses a copy written whole at once**, before a
+/// password or a file has been asked for.
+#[test]
+fn a_signed_document_refuses_a_copy_before_asking() {
+    let mut reader = Reader::open(&moonowl::fixture::signed_pdf());
+    for item in ["save-smaller", "save-protected", "save-clean"] {
+        reader.click(".chip.title");
+        reader.click(&format!("[data-item={item}]"));
+        assert!(
+            reader.state().notice.starts_with("This document is signed"),
+            "{item}: {}",
+            reader.state().notice
+        );
+    }
+    assert!(reader.harness.query(".ask-window").is_none());
+    assert!(reader.dialogs().is_empty());
+}
+
+/// **Escape closes the window for a copy with a password**, also when the
+/// keyboard is no longer in one of its fields.
+#[test]
+fn escape_closes_the_password_window() {
+    let mut reader = Reader::open(&moonowl::fixture::prose_pdf());
+    reader.click(".chip.title");
+    reader.click("[data-item=save-protected]");
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.click(".ask-window .window-title");
+    reader.press("Escape");
+    assert!(reader.harness.query(".ask-window").is_none());
+}
+
+/// **A document pdfium opened is copied even where it does not read as
+/// whole**, such as a download cut off before its end marker, as long as
+/// it is still the draft that was opened.
+#[test]
+fn a_document_with_no_end_marker_is_copied() {
+    let (dir, path) = draft_in("no-end");
+    let bytes = std::fs::read(&path).unwrap();
+    let end = (bytes.windows(5).rposition(|w| w == b"%%EOF")).expect("an end marker");
+    std::fs::write(&path, &bytes[..end]).unwrap();
+    let document = render::open(&path).unwrap();
+    let to = dir.join("shut.pdf").to_string_lossy().into_owned();
+    moonowl::export::protected(&*document, "owl", &to).expect("a copy with a password");
+    assert!(render::open_with(&to, Some("owl")).is_ok());
+    let flat = dir.join("flat.pdf").to_string_lossy().into_owned();
+    moonowl::export::flattened(&*document, &flat).expect("a flattened copy");
+    assert_eq!(render::open(&flat).unwrap().pages(), document.pages());
 }

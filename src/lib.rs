@@ -46,6 +46,7 @@ pub mod windows;
 pub use moonowl_core::fixture;
 pub use moonowl_core::{
     arrange, atomic_write, compare, config, crop, emit, export, forms, keys, labels, layout,
-    library, markup, objects, ocr, outline, palette, palettes, pdfium, recolor, refs, render,
-    report, search, select, settings, shelf, sign, stats, store, synctex, theme, watch,
+    library, markup, objects, ocr, outline, palette, palettes, pdfium, recolor, redact, refs,
+    render, report, search, select, settings, shelf, sign, speech, stats, store, synctex, theme,
+    watch,
 };

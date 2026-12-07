@@ -200,6 +200,7 @@ fn a_signature_dropped_on_a_page_is_ink_in_the_file() {
             width: 0.0,
             height: 48.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -227,7 +228,7 @@ fn a_signature_and_its_date_are_printed() {
         width: 0.0,
         height: 40.0,
     };
-    sign::place(file, 1, at(400.0), &scrawl().trimmed(), sign::INK).expect("signed");
+    sign::place(file, 1, at(400.0), 0, &scrawl().trimmed(), sign::INK).expect("signed");
     sign::place_text(file, 1, at(500.0), 0, "14 March 2024", sign::INK).expect("dated");
 
     let bytes = String::from_utf8_lossy(&std::fs::read(&path).expect("the file")).into_owned();
@@ -260,7 +261,7 @@ fn a_signature_lists_its_strokes() {
         height: 40.0,
     };
     let signature = scrawl().trimmed();
-    sign::place(file, 1, at, &signature, sign::INK).expect("signed");
+    sign::place(file, 1, at, 0, &signature, sign::INK).expect("signed");
     let bytes = String::from_utf8_lossy(&std::fs::read(&path).expect("the file")).into_owned();
     let list = bytes
         .split("/InkList")
@@ -335,7 +336,7 @@ fn the_signature_lands_where_it_was_dropped() {
         width: 0.0,
         height: 48.0,
     };
-    sign::place(file, 1, wanted, &scrawl().trimmed(), sign::INK).expect("written");
+    sign::place(file, 1, wanted, 0, &scrawl().trimmed(), sign::INK).expect("written");
 
     let again = render::open(file).expect("reopened");
     let landed = again.signatures()[0].at;
@@ -379,6 +380,7 @@ fn a_signature_can_be_taken_off_again() {
             width: 0.0,
             height: 40.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -414,6 +416,7 @@ fn a_second_signature_joins_the_first() {
                 width: 0.0,
                 height: 40.0,
             },
+            0,
             &mark,
             sign::INK,
         )
@@ -539,7 +542,10 @@ mod through_the_reader {
         );
         assert_eq!(
             reader.text_all(".sign-seal .sign-where"),
-            vec!["signed 14 March 2024 · I agree to the terms".to_string()],
+            vec![format!(
+                "signed {} · I agree to the terms",
+                super::signed_day()
+            )],
         );
     }
 
@@ -1014,6 +1020,7 @@ fn a_signature_and_a_date_sit_side_by_side() {
             width: 0.0,
             height: 40.0,
         },
+        0,
         &scrawl().trimmed(),
         sign::INK,
     )
@@ -1105,7 +1112,7 @@ fn ink_on_a_signed_document_leaves_the_signed_bytes_alone() {
         width: 0.0,
         height: 40.0,
     };
-    sign::place(file, 1, at, &scrawl().trimmed(), sign::INK).expect("signed");
+    sign::place(file, 1, at, 0, &scrawl().trimmed(), sign::INK).expect("signed");
     let after = std::fs::read(file).expect("read");
     assert!(
         after.starts_with(&before),
@@ -1156,11 +1163,11 @@ fn a_signature_says_when_and_why() {
         .seals();
     assert_eq!(seals.len(), 1);
     assert!(seals[0].filled);
-    assert_eq!(seals[0].when, "14 March 2024");
+    assert_eq!(seals[0].when, signed_day());
     assert_eq!(seals[0].reason, "I agree to the terms");
     assert_eq!(
         seals[0].says(),
-        "signed 14 March 2024 · I agree to the terms"
+        format!("signed {} · I agree to the terms", signed_day())
     );
 }
 
@@ -1169,12 +1176,19 @@ fn a_signature_says_when_and_why() {
 /// guessed at.
 #[test]
 fn a_date_is_shown_in_words_or_as_it_was_written() {
-    assert_eq!(sign::in_words("D:20240314093000+01'00'"), "14 March 2024");
-    assert_eq!(sign::in_words("D:19991231235959Z"), "31 December 1999");
+    assert_eq!(sign::in_words("D:20240314093000+01'00'"), signed_day());
+    assert_eq!(
+        sign::in_words("D:19991231120000Z"),
+        day_of("1999-12-31T12:00:00Z")
+    );
+    // A day with no time stays the day it is, whatever its zone.
+    assert_eq!(sign::in_words("D:20240131Z"), "31 January 2024");
     // No `D:`, which a good many writers leave off.
     assert_eq!(sign::in_words("20240101000000"), "1 January 2024");
     // Month 13 is not a month, and the string is the only honest answer left.
     assert_eq!(sign::in_words("D:20241301000000"), "D:20241301000000");
+    // And neither is the 31st of February.
+    assert_eq!(sign::in_words("D:20240231000000"), "D:20240231000000");
     assert_eq!(sign::in_words("last Tuesday"), "last Tuesday");
     assert_eq!(sign::in_words(""), "");
 }
@@ -1187,4 +1201,19 @@ fn an_ordinary_document_carries_no_signatures() {
         .expect("it opens")
         .seals()
         .is_empty());
+}
+
+/// The day a moment falls on by the reader's own clock, which is what a
+/// date with a zone is shown as: 8:30 UTC is still the day before west of
+/// UTC−8:30.
+fn day_of(rfc3339: &str) -> String {
+    (chrono::DateTime::parse_from_rfc3339(rfc3339).expect("a moment"))
+        .with_timezone(&chrono::Local)
+        .format("%-d %B %Y")
+        .to_string()
+}
+
+/// The day the fixture's signature was made, `D:20240314093000+01'00'`.
+fn signed_day() -> String {
+    day_of("2024-03-14T09:30:00+01:00")
 }

@@ -2,6 +2,15 @@
 //! and undoing a write to the document.
 
 use super::*;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// How many replies a write on its thread took out, for the notice when it
+/// lands.
+type Replies = std::sync::Arc<AtomicUsize>;
+
+/// What a mark in the file looked like: its lines, its style and its
+/// colour. See [`Viewer::mark_seen`].
+pub(super) type MarkSeen = (Vec<Rect>, crate::markup::Style, String);
 
 /// The smallest box, in points on each side, that is an area rather than a
 /// click.
@@ -108,10 +117,13 @@ impl Viewer {
     /// The quotes are read once, with the marks: the folded copy compares,
     /// the plain one is written. Answers how many marks this reading lost.
     pub(super) fn sync_journal(&mut self) -> usize {
+        // A drawing is not journalled: its strokes are only in the file, so
+        // a rebuild that takes it leaves nothing to put back.
         let inside: Vec<(String, String, crate::markup::Mark)> = self
             .markup
             .iter()
             .zip(&self.quotes)
+            .filter(|(mark, _)| mark.style != crate::markup::Style::Ink)
             .map(|(mark, quote)| (mark.color.to_lowercase(), quote.clone(), mark.clone()))
             .collect();
         let mut next = Vec::new();
@@ -139,7 +151,8 @@ impl Viewer {
             }
         }
         // Whether any passage the file carried a mark on last time still
-        // carries one, in any colour, since a recolour is a new mark. A
+        // carries one, in any colour, since the journal knows a mark by its
+        // colour and a recolour changes it. A
         // rebuild takes them all, even when the new file brings highlights
         // of its own.
         let any_kept = (self.store.journal().iter()).any(|held| {
@@ -364,6 +377,7 @@ impl Viewer {
                 quote: quote.clone(),
                 note: mark.note.clone(),
                 made: mark.made,
+                style: mark.style,
                 key: MarkKey::InFile(mark.page, mark.index),
             })
             .collect();
@@ -382,7 +396,12 @@ impl Viewer {
                 made: (held.at > 0)
                     .then(|| chrono::DateTime::from_timestamp(held.at, 0))
                     .flatten()
-                    .map(|at| at.with_timezone(&chrono::Local).fixed_offset()),
+                    .map(|at| crate::markup::PdfDate {
+                        at: at.with_timezone(&chrono::Local).fixed_offset(),
+                        zoned: true,
+                        timed: true,
+                    }),
+                style: held.style,
                 key: MarkKey::Beside(held.id.clone()),
             }
         }));
@@ -398,10 +417,6 @@ impl Viewer {
         if self.busy() {
             return;
         }
-        if self.markup_rows().is_empty() {
-            self.notice = "This document has no highlights to export.".into();
-            return;
-        }
         if self.refuses_job(Reads::Nothing) {
             return;
         }
@@ -413,7 +428,9 @@ impl Viewer {
         );
     }
 
-    /// The highlights written to `to`. See [`highlights_as`].
+    /// The highlights written to `to`, and the notes other programs left,
+    /// which are read from every page on the thread that writes them. See
+    /// [`highlights_as`].
     pub(super) fn write_highlights(&mut self, to: String) {
         // The document may have been reloaded while the reader chose where
         // the list goes.
@@ -431,22 +448,50 @@ impl Viewer {
         let title = Some(self.store.title())
             .filter(|title| !title.is_empty())
             .unwrap_or_else(|| file.clone());
-        let written = highlights_as(format, &title, &file, &rows);
-        let count = rows.len();
-        self.on_thread_without_document(
+        let labels: Vec<String> = (1..=self.document.pages())
+            .map(|page| self.label(page))
+            .collect();
+        let document = self.document.clone();
+        self.on_thread(
             {
                 let to = to.clone();
-                move || crate::atomic_write(std::path::Path::new(&to), written.as_bytes())
+                move || {
+                    // Only notes of their own with words in them: a
+                    // highlight's comment is in its row, and a text box says
+                    // its words on the page.
+                    let notes: Vec<(crate::render::Note, usize, String)> = (0..document.pages())
+                        .flat_map(|index| {
+                            let label = labels.get(index).cloned().unwrap_or_default();
+                            (document.notes_of(index).into_iter())
+                                .filter(|note| !note.marked && !note.boxed && !note.text.is_empty())
+                                .map(move |note| (note, index + 1, label.clone()))
+                        })
+                        .collect();
+                    if rows.is_empty() && notes.is_empty() {
+                        return Err("This document has no highlights or notes to export.".into());
+                    }
+                    let written = highlights_as(format, &title, &file, &rows, &notes);
+                    crate::atomic_write(std::path::Path::new(&to), written.as_bytes())
+                        .map(|()| (rows.len(), notes.len()))
+                }
             },
             move |viewer, wrote| match wrote {
-                Ok(()) => {
+                Ok((highlights, notes)) => {
                     let name = crate::store::file_name(&to);
-                    let what = if count == 1 {
-                        "highlight"
-                    } else {
-                        "highlights"
+                    let count = |n: usize, one: &str, many: &str| match n {
+                        1 => format!("1 {one}"),
+                        n => format!("{n} {many}"),
                     };
-                    viewer.notice = format!("Exported {count} {what} to {name}.");
+                    let what = match (highlights, notes) {
+                        (_, 0) => count(highlights, "highlight", "highlights"),
+                        (0, _) => count(notes, "note", "notes"),
+                        _ => format!(
+                            "{} and {}",
+                            count(highlights, "highlight", "highlights"),
+                            count(notes, "note", "notes")
+                        ),
+                    };
+                    viewer.notice = format!("Exported {what} to {name}.");
                 }
                 Err(said) => viewer.notice = said,
             },
@@ -459,23 +504,34 @@ impl Viewer {
     /// itself — letting go of a sweep — can stay silent while the key says
     /// something.
     pub fn open_markup(&mut self) -> bool {
-        let Some(sweep) = self.selection.filter(|sweep| !sweep.is_empty()) else {
-            return false;
-        };
         // Where the sweep *ends*, which is where the reader's pointer is: the
         // last rectangle of the range, not the first. That is on the last page
         // the sweep has words on, since a sweep can end at the very start of
         // the next page.
-        let Some((page, area)) = sweep
-            .pages()
-            .rev()
-            .find_map(|page| Some((page, self.selected_areas(page).last().copied()?)))
-        else {
+        let target = |viewer: &Self| {
+            let sweep = viewer.selection.filter(|sweep| !sweep.is_empty())?;
+            sweep
+                .pages()
+                .rev()
+                .find_map(|page| Some((page, viewer.selected_areas(page).last().copied()?)))
+        };
+        if target(self).is_none() {
+            return false;
+        }
+        // Words typed into a comment or a note are written before the
+        // popover takes the field's place. While a write is under way they
+        // are owed, and the field stays. A comment written onto the
+        // selection as a new mark takes the selection with it, and then
+        // there is nothing to put the popover over.
+        if !self.save_comment() {
+            return false;
+        }
+        let Some((page, area)) = target(self) else {
             return false;
         };
         self.menu = None;
         self.mark_open = None;
-        self.commenting = None;
+        self.close_comment();
         self.area = None;
         self.markup_at = Some((page, area));
         self.markup_styles = false;
@@ -510,7 +566,301 @@ impl Viewer {
             }
             None => String::new(),
         };
+        self.pinning = None;
         self.commenting = Some(had);
+    }
+
+    /* -------------------------------------------------------- sticky notes */
+
+    /// "Add a note here…" on a page's right-click: the comment card comes up
+    /// where the click was, and Done pins a sticky note there. `on` is in
+    /// the page's box, as the right-click gives it.
+    pub fn add_note_at(&mut self, page: usize, on: (f64, f64)) {
+        self.close_menu();
+        if !self.may_pin() || !self.save_comment() {
+            return;
+        }
+        let (x, y) = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        // The icon's top left on the page, chosen so that its top left as
+        // the page is turned on screen is where the click was.
+        let side = crate::markup::NOTE_SIDE;
+        let at = match self.layout.rotation {
+            90 => (x, y - side),
+            180 => (x - side, y - side),
+            270 => (x - side, y),
+            _ => (x, y),
+        };
+        self.note_open = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.pinning = Some(Pinning::New { page, at });
+        self.commenting = Some(String::new());
+    }
+
+    /// Edit on a sticky note's card: its words, in the same card.
+    pub fn edit_pinned(&mut self, page: usize, note: crate::render::Note) {
+        if !self.may_pin() || !self.save_comment() {
+            return;
+        }
+        self.note_open = None;
+        self.commenting = Some(note.text.clone());
+        self.pinning = Some(Pinning::Kept { page, note });
+    }
+
+    /// Remove on a sticky note's card. ⌘Z puts it back.
+    pub fn remove_pinned(&mut self, page: usize, note: &crate::render::Note) {
+        self.note_open = None;
+        let kept = Pinning::Kept {
+            page,
+            note: note.clone(),
+        };
+        self.write_pinned(kept, String::new(), false);
+    }
+
+    /// Puts the comment field away, and with it the words a write refused
+    /// for good, which belong to that field alone. Left behind, they would
+    /// keep the same words typed into another field from being written.
+    /// The sticky note the field was for goes too: if it stayed, the next
+    /// comment on a highlight would be written as that note.
+    pub(super) fn close_comment(&mut self) {
+        self.commenting = None;
+        self.refused_comment = None;
+        self.pinning = None;
+    }
+
+    /// Says what was taken out along with a mark or a note, and the chord
+    /// that puts it back.
+    pub(super) fn say_also_removed(&mut self, said: &str) {
+        let undo = self.chord_for(Action::Undo);
+        self.notice = if undo.is_empty() {
+            said.into()
+        } else {
+            format!("{said}\nPress {undo} to undo.")
+        };
+    }
+
+    /// Whether a sticky note can be written into this document, said when
+    /// it cannot.
+    fn may_pin(&mut self) -> bool {
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return false;
+        }
+        if !self.standing.into_file {
+            self.notice = format!(
+                "{}, so a note cannot be written into it.",
+                self.standing.refused
+            );
+            return false;
+        }
+        true
+    }
+
+    /// The sticky note being written on page `page`, if there is one: where
+    /// its icon is in the page's box, and its words.
+    ///
+    /// The last is whether the card is a picture's, whose words are its
+    /// description: the card is then put under the point the picture goes
+    /// at. See [`Viewer::add_picture_at`].
+    pub fn pinning_on(&self, page: usize) -> Option<(Rect, String, bool)> {
+        let draft = self.commenting.clone()?;
+        let pinning = self.pinning.as_ref()?;
+        let rect = match pinning {
+            Pinning::New { page: on, at } if *on == page => Rect {
+                left: at.0,
+                top: at.1,
+                width: crate::markup::NOTE_SIDE,
+                height: crate::markup::NOTE_SIDE,
+            },
+            Pinning::Kept { page: on, note } if *on == page => note.rect,
+            Pinning::Picture { page: on, at, .. } if *on == page => Rect {
+                left: at.0,
+                top: at.1,
+                width: 0.0,
+                height: 0.0,
+            },
+            _ => return None,
+        };
+        let picture = matches!(pinning, Pinning::Picture { .. });
+        Some((self.layout.place_on(page - 1, rect), draft, picture))
+    }
+
+    /// "Add a picture here…" on a page's right-click: asks which picture.
+    /// Its top left goes where the click was. See [`Viewer::describe_picture`].
+    pub fn add_picture_at(&mut self, page: usize, on: (f64, f64)) {
+        self.close_menu();
+        if self.markup_reading.is_some() {
+            self.notice = "Still reading this document. Try again in a moment.".into();
+            return;
+        }
+        if !self.standing.into_file {
+            self.notice = format!(
+                "{}, so a picture cannot be put on it.",
+                self.standing.refused
+            );
+            return;
+        }
+        let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
+        let stamp = self.document.stamp();
+        self.choose
+            .ask(Choosing::PlacePicture(page, at, stamp), None);
+    }
+
+    /// The picture for "Add a picture here…" has been chosen: the card
+    /// asks for a description of it, which a screen reader reads out in its
+    /// place, and Place puts it on the page.
+    pub fn describe_picture(&mut self, page: usize, at: (f64, f64), file: String) {
+        // `save_comment` has said why the other card stays.
+        if !self.save_comment() {
+            self.notice
+                .push_str(" The picture was not placed; add it again then.");
+            return;
+        }
+        self.note_open = None;
+        self.markup_at = None;
+        self.mark_open = None;
+        self.pinning = Some(Pinning::Picture { page, at, file });
+        self.commenting = Some(String::new());
+    }
+
+    /// Escape in the card, or the document or its window going: a picture
+    /// chosen and not yet placed is not placed. Answers whether there was
+    /// one.
+    pub(super) fn drop_picture(&mut self) -> bool {
+        if !matches!(self.pinning, Some(Pinning::Picture { .. })) {
+            return false;
+        }
+        self.close_comment();
+        true
+    }
+
+    /// A sticky note written into the document: a new one with `text`, or a
+    /// kept one changed to say it, or taken out when `text` is empty. Words
+    /// whose write is refused are put back into the card, or said in the
+    /// notice if another card is open by then. With `emptied`,
+    /// the reader took its words out rather than choosing Remove, and is
+    /// told that the note went with them.
+    fn write_pinned(&mut self, pinning: Pinning, text: String, emptied: bool) {
+        if self.busy() {
+            self.notice = "Still writing to this document. Try again in a moment.".into();
+            return;
+        }
+        // A picture is chosen in a file dialog, and a reload while it is
+        // open can take the page away.
+        if let Pinning::Picture { page, .. } = &pinning {
+            if *page == 0 || *page > self.document.pages() {
+                self.notice = format!(
+                    "Page {page} is no longer in the document, so the picture was not placed."
+                );
+                return;
+            }
+        }
+        let author = self.author();
+        // A picture is at most this large: two fifths of its page each way,
+        // as the reader has the page turned.
+        let turn = self.layout.rotation;
+        let most = match &pinning {
+            Pinning::Picture { page, .. } => {
+                let size = self.document.size_of(page - 1);
+                let (wide, high) = (size.width * 0.4, size.height * 0.4);
+                if turn % 180 == 90 {
+                    (high, wide)
+                } else {
+                    (wide, high)
+                }
+            }
+            _ => (0.0, 0.0),
+        };
+        let (writing, words) = (pinning.clone(), text.clone());
+        let replies = Replies::default();
+        let counted = replies.clone();
+        self.write_step(
+            self.store.journal().to_vec(),
+            move |path| match writing {
+                Pinning::New { page, at } => {
+                    crate::markup::add_pinned(path, page, at, &text, &author)
+                }
+                Pinning::Picture { page, at, file } => {
+                    crate::sign::place_picture(path, page, at, most, turn, &file, &text, false)
+                }
+                Pinning::Kept { page, note } => {
+                    let taken = crate::markup::set_pinned(path, page, &note, &text, &author)?;
+                    counted.store(taken, Ordering::Relaxed);
+                    Ok(())
+                }
+            },
+            move |viewer, written| {
+                let picture = matches!(pinning, Pinning::Picture { .. });
+                let Err(refused) = written else {
+                    // The picture on the page is the answer.
+                    if picture {
+                        return;
+                    }
+                    // An edit of this same note, begun during this write,
+                    // read the words the note had before it. It is saved
+                    // over the words just written, which the note now has.
+                    // If its field still holds the old words untouched, it
+                    // holds the new ones, so that a press elsewhere does not
+                    // write the old words back.
+                    if let (
+                        Pinning::Kept { page, note },
+                        Some(Pinning::Kept {
+                            page: on,
+                            note: owed,
+                        }),
+                    ) = (&pinning, &mut viewer.pinning)
+                    {
+                        if page == on
+                            && note.index == owed.index
+                            && note.rect == owed.rect
+                            && note.text == owed.text
+                        {
+                            owed.text = words.clone();
+                            if viewer.commenting.as_ref() == Some(&note.text) {
+                                viewer.commenting = Some(words.clone());
+                            }
+                        }
+                    }
+                    // So does a card opened on it during this write, as a
+                    // click on its icon while its words were edited opens
+                    // one.
+                    if let (Pinning::Kept { page, note }, Some((on, open))) =
+                        (&pinning, &mut viewer.note_open)
+                    {
+                        if page == on
+                            && note.index == open.index
+                            && note.rect == open.rect
+                            && note.text == open.text
+                        {
+                            open.text = words.clone();
+                        }
+                    }
+                    let replied = replies.load(Ordering::Relaxed) > 0;
+                    let said = match (emptied && words.is_empty(), replied) {
+                        (false, false) => return,
+                        (true, false) => "With its words taken out, the note was removed.",
+                        (false, true) => "Replies also removed.",
+                        (true, true) => {
+                            "With its words taken out, the note and its replies were removed."
+                        }
+                    };
+                    viewer.say_also_removed(said);
+                    return;
+                };
+                let for_now = crate::markup::refused_for_now(&refused);
+                viewer.notice = refused;
+                if (picture || !words.is_empty()) && viewer.commenting.is_none() {
+                    viewer.pinning = Some(pinning);
+                    viewer.refused_comment = (!for_now).then(|| words.clone());
+                    viewer.commenting = Some(words);
+                    viewer
+                        .notice
+                        .push_str(" Your words are still in the field.");
+                } else {
+                    viewer.say_unwritten(&words);
+                }
+            },
+        );
     }
 
     pub fn type_comment(&mut self, typed: &str) {
@@ -528,12 +878,39 @@ impl Viewer {
     /// field stays up with the words in it, and the notice says why; `false`
     /// then, so that a press elsewhere does not go on to put the mark away
     /// under it. The comment is saved when that write lands. Words whose
-    /// write is refused are put back into the field ([`Viewer::note_markup`]).
+    /// write is refused are put back into the field ([`Viewer::note_markup`]),
+    /// or said in the notice if another field is open by then.
+    /// Words refused for good are not written again: the reader was told,
+    /// and had the field open to copy them, so the field is put away.
     pub fn save_comment(&mut self) -> bool {
         let Some(typed) = &self.commenting else {
             return true;
         };
+        if self.refused_comment.take().as_ref() == Some(typed) {
+            self.close_comment();
+            self.mark_open = None;
+            return true;
+        }
         let note = typed.trim().to_string();
+        // A sticky note's words go into the note.
+        if let Some(pinning) = self.pinning.clone() {
+            let writes = match &pinning {
+                Pinning::New { .. } => !note.is_empty(),
+                Pinning::Kept { note: was, .. } => was.text != note,
+                // A picture is placed with no description, if none is
+                // typed.
+                Pinning::Picture { .. } => true,
+            };
+            self.comment_owed = writes && self.busy();
+            if self.comment_owed {
+                return false;
+            }
+            self.close_comment();
+            if writes {
+                self.write_pinned(pinning, note, true);
+            }
+            return true;
+        }
         let writes = match &self.mark_open {
             Some((_, _, MarkKey::InFile(page, index), _)) => self.note_of(*page, *index) != note,
             _ => self.markup_at.is_some() && !note.is_empty(),
@@ -542,14 +919,14 @@ impl Viewer {
         if self.comment_owed {
             return false;
         }
-        self.commenting = None;
+        self.close_comment();
         let open = self.mark_open.take();
         if let Some((_, _, MarkKey::InFile(page, index), _)) = open {
             self.note_markup(page, index, note, open);
         } else if self.markup_at.is_some() && !note.is_empty() {
             // The last colour only if the palette still has it: another
             // palette chosen since names the colours new marks are made in.
-            let colours = self.markup_colors();
+            let colours = self.markup_colors(self.marking_style());
             let colour = self
                 .last_colour
                 .clone()
@@ -614,21 +991,51 @@ impl Viewer {
         note: String,
         typed: Option<(usize, Rect, MarkKey, String)>,
     ) {
-        if self.note_of(page, index) == note || self.busy() {
+        let was = self.note_of(page, index);
+        if was == note || self.busy() {
             return;
         }
         self.mark_open = None;
         let words = note.clone();
         let author = self.author();
+        // The file may be read again before the refusal arrives, which can
+        // move the mark in the page's list, so it is found again by what it
+        // looked like.
+        let seen = self.mark_seen(page, index);
+        let replies = Replies::default();
+        let counted = replies.clone();
         self.write_step(
             self.store.journal().to_vec(),
-            move |path| crate::markup::set_note(path, page, index, &note, &author),
+            move |path| {
+                let taken = crate::markup::set_note(path, page, index, &note, &author)?;
+                counted.store(taken, Ordering::Relaxed);
+                Ok(())
+            },
             move |viewer, written| {
-                let Err(refused) = written else { return };
+                let Err(refused) = written else {
+                    // A comment opened on this mark during this write read
+                    // the words it had before. If its field still holds
+                    // them untouched, it holds the words just written, so
+                    // that a press elsewhere does not write the old words
+                    // back.
+                    if let Some(open) = viewer.mark_open.clone() {
+                        let ours = (open.0, open.1, MarkKey::InFile(page, index), String::new());
+                        let ours = viewer.mark_again(ours, seen.clone()).map(|ours| ours.2);
+                        if ours == Some(open.2) && viewer.commenting.as_ref() == Some(&was) {
+                            viewer.commenting = Some(words.clone());
+                        }
+                    }
+                    if replies.load(Ordering::Relaxed) > 0 {
+                        viewer.say_also_removed("Replies also removed.");
+                    }
+                    return;
+                };
                 let for_now = crate::markup::refused_for_now(&refused);
                 viewer.notice = refused;
-                if viewer.mark_open.is_none() && viewer.commenting.is_none() {
-                    if let Some(open) = typed {
+                let free = viewer.mark_open.is_none() && viewer.commenting.is_none();
+                let typed = typed.filter(|_| free);
+                match typed.and_then(|open| viewer.mark_again(open, seen)) {
+                    Some(open) => {
                         viewer.mark_open = Some(open);
                         viewer.refused_comment = (!for_now).then(|| words.clone());
                         viewer.commenting = Some(words);
@@ -636,9 +1043,62 @@ impl Viewer {
                             .notice
                             .push_str(" Your words are still in the field.");
                     }
+                    None => viewer.say_unwritten(&words),
                 }
             },
         );
+    }
+
+    /// Words whose write was refused, and that have no field to go back
+    /// into because another is open, are said in the notice, so that they
+    /// can still be copied.
+    pub(super) fn say_unwritten(&mut self, words: &str) {
+        if !words.is_empty() {
+            self.notice
+                .push_str(&format!(" Your words were not written: “{words}”"));
+        }
+    }
+
+    /// The lines, style and colour of the mark at `index` on `page`, by
+    /// which [`Viewer::mark_again`] finds it after the file is read again.
+    pub(super) fn mark_seen(&self, page: usize, index: usize) -> Option<MarkSeen> {
+        (self.markup.iter())
+            .find(|mark| mark.page == page && mark.index == index)
+            .map(|mark| (mark.quads.clone(), mark.style, mark.color.clone()))
+    }
+
+    /// `open` with the index of its mark as it is now. A mark made again or
+    /// taken out moves every mark after it in the page's list, so the mark
+    /// is found by its lines and its style (`seen`). Of two marks over the
+    /// same lines, the one in the same colour is taken, and then the one
+    /// nearer its old place in the list. `None` when the mark is gone.
+    pub(super) fn mark_again(
+        &self,
+        mut open: (usize, Rect, MarkKey, String),
+        seen: Option<MarkSeen>,
+    ) -> Option<(usize, Rect, MarkKey, String)> {
+        if let MarkKey::InFile(page, index) = &mut open.2 {
+            let (quads, style, color) = seen?;
+            let same = |mark: &crate::markup::Mark| {
+                mark.style == style
+                    && mark.quads.len() == quads.len()
+                    && (mark.quads.iter().zip(&quads)).all(|(a, b)| {
+                        [
+                            a.left - b.left,
+                            a.top - b.top,
+                            a.width - b.width,
+                            a.height - b.height,
+                        ]
+                        .iter()
+                        .all(|d| d.abs() < 0.01)
+                    })
+            };
+            *index = (self.markup.iter())
+                .filter(|mark| mark.page == *page && same(mark))
+                .min_by_key(|mark| (mark.color != color, mark.index.abs_diff(*index)))?
+                .index;
+        }
+        Some(open)
     }
 
     /// Take it down again. `false` when it was not up, which is what lets
@@ -1031,17 +1491,33 @@ impl Viewer {
         }
     }
 
-    /// The six colours the popover offers, in the order the swatches show
-    /// them: the palette being edited, else the one in use. Each as it goes
-    /// into the file — see [`crate::palette::offered`].
-    pub fn markup_colors(&self) -> Vec<String> {
+    /// The six colours the popover offers for a mark in `style`, in the
+    /// order the swatches show them: the palette being edited, else the one
+    /// in use. Each is given as it goes into the file. A highlight lies
+    /// under the words, so its colours are made light enough to read them
+    /// through ([`crate::palette::offered`]). A line or a box is offered
+    /// each colour as it is.
+    pub fn markup_colors(&self, style: crate::markup::Style) -> Vec<String> {
         self.palette_draft
             .as_ref()
             .unwrap_or_else(|| self.store.highlight_palette())
             .colors
             .iter()
-            .map(|colour| crate::palette::offered(colour))
+            .map(|colour| match crate::palette::read_colour(colour) {
+                Some(rgb) => crate::palette::hex(crate::markup::written(rgb, style)),
+                None => colour.clone(),
+            })
             .collect()
+    }
+
+    /// What the swatches mark now: the boxed area, while its colours are
+    /// up, else the selection in the chosen style. See
+    /// [`Viewer::mark_selection`].
+    pub fn marking_style(&self) -> crate::markup::Style {
+        match self.area.is_some() && self.markup_at.is_some() {
+            true => crate::markup::Style::Area,
+            false => self.markup_style(),
+        }
     }
 
     /* ------------------------------------------------------ highlighting */
@@ -1149,7 +1625,16 @@ impl Viewer {
         if let Some(rgb) = crate::palette::read_colour(color) {
             self.marking = runs
                 .iter()
-                .map(|(page, quads)| (*page, crate::markup::painted(style, quads), None, Some(rgb)))
+                .map(|(page, quads)| {
+                    let runs = crate::markup::abutting(style, quads);
+                    let inked = crate::page::Inked::new(style, rgb);
+                    (
+                        *page,
+                        crate::markup::painted(style, &runs),
+                        None,
+                        Some(inked),
+                    )
+                })
                 .collect();
         }
         let writing = runs;
@@ -1332,25 +1817,34 @@ impl Viewer {
                     .iter()
                     .filter(|mark| mark.page == page && mark.index == index)
                     .filter_map(|mark| {
-                        let rgb = crate::palette::read_colour(&mark.color)?;
+                        let inked = crate::page::Inked::read(mark.style, &mark.color)?;
                         let painted = crate::markup::painted(mark.style, &mark.quads);
-                        Some((page, painted, Some(rgb), None))
+                        Some((page, painted, Some(inked), None))
                     })
                     .collect();
+                // Replies to it go too, and only the file knows of them.
+                let replies = Replies::default();
+                let counted = replies.clone();
                 self.write_step(
                     journal,
-                    move |path| crate::markup::remove(path, page, index),
-                    move |viewer, taken| match taken {
-                        Err(refused) => viewer.notice = refused,
-                        Ok(()) if noted => {
-                            let undo = viewer.chord_for(Action::Undo);
-                            viewer.notice = if undo.is_empty() {
-                                "Comment also removed.".into()
-                            } else {
-                                format!("Comment also removed.\nPress {undo} to undo.")
-                            };
+                    move |path| {
+                        let taken = crate::markup::remove(path, page, index)?;
+                        counted.store(taken, Ordering::Relaxed);
+                        Ok(())
+                    },
+                    move |viewer, taken| {
+                        if let Err(refused) = taken {
+                            viewer.notice = refused;
+                            return;
                         }
-                        Ok(()) => {}
+                        let replied = replies.load(Ordering::Relaxed) > 0;
+                        let said = match (noted, replied) {
+                            (false, false) => return,
+                            (true, false) => "Comment also removed.",
+                            (false, true) => "Replies also removed.",
+                            (true, true) => "Comment and replies also removed.",
+                        };
+                        viewer.say_also_removed(said);
                     },
                 );
             }
@@ -1408,14 +1902,15 @@ impl Viewer {
                     );
                     return;
                 }
-                // The journal needs nothing: the old mark's entry is last
-                // time's reading of a file that still carries marks, which
-                // `sync_journal` lets go of, and the new mark is read in.
+                // The journal needs nothing: the mark's entry in its old
+                // colour is last time's reading of a file that still carries
+                // marks, which `sync_journal` lets go of, and the mark is
+                // read in again in its new colour.
                 self.marking = vec![(
                     mark.page,
                     crate::markup::painted(mark.style, &mark.quads),
-                    crate::palette::read_colour(&mark.color),
-                    crate::palette::read_colour(colour),
+                    crate::page::Inked::read(mark.style, &mark.color),
+                    crate::page::Inked::read(mark.style, colour),
                 )];
                 let (page, index, colour) = (*page, *index, colour.to_string());
                 self.write_step(
@@ -1494,19 +1989,20 @@ impl Viewer {
                 }
                 // The old mark painted back to plain page, and the new one
                 // painted on, until the new draft is drawn.
-                let rgb = crate::palette::read_colour(&mark.color);
                 self.marking = vec![
                     (
                         mark.page,
                         crate::markup::painted(mark.style, &mark.quads),
-                        rgb,
+                        crate::page::Inked::read(mark.style, &mark.color),
                         None,
                     ),
                     (
                         mark.page,
                         crate::markup::painted(style, &mark.quads),
                         None,
-                        rgb,
+                        crate::palette::read_colour(&mark.color).map(|rgb| {
+                            crate::page::Inked::new(style, crate::markup::written(rgb, style))
+                        }),
                     ),
                 ];
                 let (page, index) = (*page, *index);
@@ -1552,7 +2048,7 @@ impl Viewer {
                 .to_string()
         } else {
             format!(
-                "This removes all {count} highlights in this document, and any comments on them."
+                "This removes all {count} highlights in this document, and any comments and replies on them."
             )
         };
         let undo = self.chord_for(Action::Undo);
@@ -1595,9 +2091,9 @@ impl Viewer {
             .markup
             .iter()
             .filter_map(|mark| {
-                let rgb = crate::palette::read_colour(&mark.color)?;
+                let inked = crate::page::Inked::read(mark.style, &mark.color)?;
                 let painted = crate::markup::painted(mark.style, &mark.quads);
-                Some((mark.page, painted, Some(rgb), None))
+                Some((mark.page, painted, Some(inked), None))
             })
             .collect();
         self.write_step(
@@ -1824,16 +2320,30 @@ impl HighlightFormat {
 }
 
 /// The rows of the Highlights panel, each with its page's label, as a file.
-/// Every format gives each highlight's quote, page, date, comment, and
-/// whether it is only in Moonowl. JSON also gives its colour, which is of
-/// use to a program but not to a person reading the notes.
+/// Every format gives each mark's quote, page, date, comment, its kind if
+/// it is not a highlight, and whether it is only in Moonowl. JSON gives the
+/// kind of every mark, with the names the command line uses, and its
+/// colour, which is of use to a program but not to a person reading the
+/// notes.
 pub fn highlights_as(
     format: HighlightFormat,
     title: &str,
     file: &str,
     rows: &[(MarkRow, String)],
+    notes: &[(crate::render::Note, usize, String)],
 ) -> String {
     if format == HighlightFormat::Json {
+        let notes: Vec<serde_json::Value> = (notes.iter())
+            .map(|(note, page, label)| {
+                serde_json::json!({
+                    "page": page,
+                    "label": label,
+                    "author": note.by,
+                    "created": note.dates[0].or(note.dates[1]).map(|made| made.rfc3339()),
+                    "text": note.text,
+                })
+            })
+            .collect();
         let highlights: Vec<serde_json::Value> = (rows.iter())
             .map(|(row, label)| {
                 // Through the parser: a row held beside the document is
@@ -1841,10 +2351,9 @@ pub fn highlights_as(
                 let colour = crate::palette::read_colour(&row.color)
                     .map(crate::palette::hex)
                     .unwrap_or_default();
-                let created = row
-                    .made
-                    .map(|made| made.to_rfc3339_opts(chrono::SecondsFormat::Secs, true));
+                let created = row.made.map(|made| made.rfc3339());
                 serde_json::json!({
+                    "kind": row.style.kind(),
                     "page": row.page,
                     "label": label,
                     "quote": row.quote,
@@ -1855,7 +2364,12 @@ pub fn highlights_as(
                 })
             })
             .collect();
-        let whole = serde_json::json!({ "title": title, "file": file, "highlights": highlights });
+        let whole = serde_json::json!({
+            "title": title,
+            "file": file,
+            "highlights": highlights,
+            "notes": notes,
+        });
         return serde_json::to_string_pretty(&whole).unwrap_or_default() + "\n";
     }
     let markdown = format == HighlightFormat::Markdown;
@@ -1877,14 +2391,17 @@ pub fn highlights_as(
         format!("{title}\n")
     };
     for (row, label) in rows {
-        // The page, the date in the reader's own time zone, and a word for
-        // a highlight the file does not have.
+        // The page, the kind of mark if it is not a highlight, the date in
+        // the reader's own time zone, and a word for a mark the file does
+        // not have.
         let mut cite = vec![format!("p. {label}")];
-        cite.extend(row.made.map(|made| {
-            made.with_timezone(&chrono::Local)
-                .format("%-d %b %Y")
-                .to_string()
-        }));
+        if row.style != crate::markup::Style::Highlight {
+            cite.push(row.style.kind().into());
+        }
+        cite.extend(
+            row.made
+                .map(|made| made.local().format("%-d %b %Y").to_string()),
+        );
         if matches!(row.key, MarkKey::Beside(_)) {
             cite.push("only in Moonowl".into());
         }
@@ -1904,6 +2421,26 @@ pub fn highlights_as(
             }
             out += &format!("{}\n", words(&row.note));
         }
+    }
+    // The notes other programs left, after the highlights, with who left
+    // each and when.
+    if !notes.is_empty() {
+        out += if markdown {
+            "\n## Notes\n"
+        } else {
+            "\nNotes\n"
+        };
+    }
+    for (note, _, label) in notes {
+        let cite = [format!("p. {label}"), note.by.clone(), note.when.clone()];
+        let cite: Vec<&str> = (cite.iter().map(String::as_str))
+            .filter(|part| !part.is_empty())
+            .collect();
+        out += &format!("\n{}\n", words(&cite.join(" · ")));
+        if markdown {
+            out.push('\n');
+        }
+        out += &format!("{}\n", words(&note.text));
     }
     out
 }

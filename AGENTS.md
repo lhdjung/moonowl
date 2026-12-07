@@ -109,7 +109,7 @@ src/              the app: the interface, the windows, the keyboard
                   (`perform`), listen.rs (the mailbox), toolbar.rs,
                   dialogs.rs (Details, the report window, Sign, the password), ink.rs,
                   markup.rs, forms.rs, search.rs, synctex.rs, reading.rs (the
-                  reading line), compare.rs, disk.rs, pages.rs (writing page edits),
+                  reading line), aloud.rs (reading aloud), compare.rs, disk.rs, pages.rs (writing page edits),
                   organise.rs (the organiser's Viewer half), focus.rs
                   (the keyboard and the focus after a click) — child
                   modules, so they see the Viewer's private fields
@@ -136,6 +136,7 @@ src/              the app: the interface, the windows, the keyboard
   harness.rs      the reader driven with no window and no screen
 build.rs          the app's icon in the Windows executable
 core/src/         moonowl-core: documents, settings and themes
+  lib.rs          the core's modules, and `atomic_write`
   layout.rs       where each page sits, and what is on screen
   render.rs       the renderer trait pdfium sits behind
   pdfium.rs       the one pdfium instance, behind the one lock it needs
@@ -155,18 +156,24 @@ core/src/         moonowl-core: documents, settings and themes
                   `assemble` for new files
   search.rs       the full-document index, the fold, and match stepping
   refs.rs         "[12]" and "Figure 3" with no link, and the line each
-                  leads to (⌘-click; `Viewer::follow_reference`)
+                  leads to (⌘-click, `Viewer::follow_reference`; resting
+                  on one shows the link preview, `Viewer::hover_reference`)
   compare.rs      two versions compared word by word ("Compare with…")
   report.rs       a comparison saved as a PDF: both files' pages side by
                   side, marked, and every difference in words
   forms.rs        form fields filled in through pdfium's form-fill
                   environment
-  ocr.rs          words recognised on scanned pages (Vision, or Tesseract),
+  ocr.rs          words recognised on scanned pages (Vision, Windows' own,
+                  or Tesseract),
                   written in as text that is not drawn
   synctex.rs      LaTeX's SyncTeX file, read both ways, the editor started,
                   and `--synctex-forward` across the socket
-  export.rs       a page saved as a picture, and the document's text
+  export.rs       a page or one of its pictures saved as a PNG, the
+                  document's text, and the smaller, unlocked and
+                  password copies
   sign.rs         a drawn signature as the specification's own /Ink annotation
+  speech.rs       the system's voice, and the sentences it reads
+  redact.rs       a copy with areas blacked out, the safe way
   config.rs       the config directory and `atomic_write`
   stats.rs        counters for what a session costs
   fixture.rs      every test PDF, written in Rust
@@ -175,8 +182,9 @@ core/src/         moonowl-core: documents, settings and themes
                   themes and highlight palettes share, as one trait
   palettes.rs     highlight palettes, kept on the shelf
   theme.rs settings.rs keys.rs library.rs watch.rs
-cli/              the `moonowl` command: the core's page edits,
-                  comparisons, text recognition and SyncTeX
+cli/              the `moonowl` command: the core's reading, page
+                  edits, comparisons, text recognition and SyncTeX, with
+                  `--json` and an agents' SKILL.md
 core/build.rs     the shipped theme and palette tables, generated from
                   themes/ and palettes/ and checked
 themes/*.toml     the packaged themes, embedded with include_str!
@@ -186,7 +194,7 @@ icons/            generated from the two SVGs by scripts/icons.sh; never edited
 tests/            `cargo test`; one test file per thing the reader does
 examples/         `fixture.rs` from the command line — packaging's smoke document
 plans/            the tour (ARCHITECTURE.md), the overview for readers
-                  (ABOUT.md), the assessments, reviews, todo, and the
+                  (ABOUT.md), the assessments, reviews, and the
                   roadmap of features not yet built
   dormant/        what is finished: the port's PROGRESS.md and Phase 0
                   spikes, the audit
@@ -320,8 +328,8 @@ array of tables lands inside the last table. Two tests say so.
   before touching relayout.
 - *Only pages near the viewport are mounted* (`OVERSCAN`), at most
   `MOUNTED_MOST` of them, rendered nearest-the-middle first.
-- *A page is drawn whole under `MAX_PIXELS`, and past it only what is on
-  screen is sharp*: a second widget per page (`PageWidget::detail`) draws the
+- *A page is drawn whole up to `WHOLE_MOST`, and past it at `MAX_PIXELS`
+  with only what is on screen sharp*: a second widget per page (`PageWidget::detail`) draws the
   visible part plus a margin at full size, as a tighter crop, over the page
   stretched. It keeps its part until the next lands, and renders after every
   whole page in the queue. `Ramped::shown` is what it reads.
@@ -339,7 +347,7 @@ cost of 4%-grey code blocks merging into the background. The constant in
 `recolor.rs` is the only place to change that trade: `recolor::shader` and
 `recolor::regions` put it, and `COLOUR_FLOOR`, in front of the WGSL. The GPU
 and CPU paths must agree; `tests/recolor.rs` says so, and CI runs it on Linux
-on Mesa's software Vulkan. "Recolour pictures too" is on by default.
+on Mesa's software Vulkan. "Keep colours in pictures" is on by default.
 
 **Selected words and links are painted from the page's own pixels** by the
 shader — real glyphs through the duotone ramp — never from a text layer.
@@ -354,17 +362,28 @@ pages and the thumbnail column (only its mounted band of rows) hold pixels; the 
 holds text (`search::INDEX_BUDGET`; past it, a page with matches keeps only
 what its matches need), and the
 pages waiting for their links and notes are a queue (`ANNOTATIONS_QUEUED`),
-and at most `ANNOTATED_KEPT` pages keep theirs. `stats.rs` and `tests/cost.rs` are the
-instruments — measure with the Pages tab open and scrolled.
+and at most `ANNOTATED_KEPT` pages keep theirs. A window that cannot be seen
+(minimised, covered, or a tab not chosen) mounts no pages once it has been
+hidden for `emit::HIDDEN_FOR`, a minute (`Viewer::hide`): a page at a
+maximised window's size is about 50MB of graphics memory. macOS and X11 say
+when a window is covered (`WindowEvent::Occluded`), and macOS also when one
+is minimised; on Windows and X11 the shell asks whether the window is
+minimised when it moves or its focus changes. Wayland tells a window
+neither, and a window there keeps its pages. `stats.rs` and
+`tests/cost.rs` are the instruments — measure with the Pages tab open and
+scrolled.
 
 **A page's pixels exist once.** `PageSource::render` *lends* the pixels
 (pdfium's `scratch` buffer, for the length of the call); anything that has to
 keep them or send them to another thread uses `render_owned`, which pdfium
-draws straight into a buffer the caller keeps. Copying out of `render` instead
-(`bitmap.bgra.to_vec()`) passes every test and costs a whole page, up to 48MB,
-for the life of the process: macOS keeps a freed block that size as dirty
-`MALLOC_LARGE (empty)`. Trace one with `MallocStackLogging=1` and
-`malloc_history <pid> <address>` on the debug build (release is stripped).
+draws straight into a buffer the caller keeps. That buffer is a
+`render::Pixels`, mapped from the system and unmapped when dropped, and never
+a `Vec`: macOS keeps a freed block the size of a page as dirty
+`MALLOC_LARGE (empty)` for the life of the process, and with a `Vec` per page
+drawn that was 80 to 140MB after opening a paper. A fresh mapping costs about
+5ms a page in page faults, against a render of about 70ms. Trace a block
+left behind with `MallocStackLogging=1` and `malloc_history <pid> <address>`
+on the debug build (release is stripped).
 
 ## Windows
 
@@ -408,10 +427,32 @@ appearance stream, readable by Preview, Acrobat and Zotero. The popover's
 Underline and Strike out make the swatches write `/Underline` or
 `/StrikeOut` instead (`markup_style`), and a drag with ⌥ (Alt) held boxes
 an area, for a figure or a scan, which the swatches write as a `/Square`
-(`Viewer::begin_area`). All four text markups, squiggly included, and the
+(`Viewer::begin_area`), and which Copy or ⌘C puts on the clipboard as a
+picture at 200 dpi (`Viewer::copy_area`, `export::copied`). A page's
+right-click copies the page, or a picture on it, the same way. All four text markups, squiggly included, and the
 square are read, listed, recoloured and removed alike (`markup::style_of`).
 A square counts only if its `/NM` begins `moonowl-area`; another program's
 square is a review comment, not one of the reader's marks.
+
+"Draw" in the Document menu and a page's right-click takes out the pen
+(`Viewer::begin_drawing`): while it is out, a drag on a page draws, and a
+bar along the bottom offers the pen, the highlighter, the palette's colours,
+Undo and Done. Nothing is written until Done or Escape, which writes the
+strokes on a page with one colour and nib as one `/Ink` (`markup::add_drawing`), whose
+`/NM` begins `moonowl-ink-pen` or `moonowl-ink-highlighter`; other ink is
+a signature. Its appearance is drawn by us with round ends and corners, and
+the highlighter's multiplied into the page, since pdfium's own appearance
+for ink has mitred corners that spike on a wide stroke; a recolour therefore
+makes it again from its `/InkList` rather than letting pdfium draw it. It is
+read as boxes along its strokes (`markup::ink_runs`), so a click opens it
+only near them. A drawing is never journalled: only the file can carry it.
+A drawing the file refuses goes back to the pen, to be written again, and
+a new draft on disk puts away one not yet written, since its places are on
+the pages that went.
+Until pdfium has drawn it, the strokes are an `<svg>` over the page
+(`Viewer::inked`), taken off each page once the page is on screen with the
+drawing in it (`Chosen::landed`, which sends `Event::InkDrawn` as each page
+lands), and off every page after `INK_STAYS`.
 
 - **pdfium writes it, and the save is a full rewrite** (`FPDF_SaveAsCopy`,
   flags 0). A signed document is the exception: `objects::incremental`
@@ -430,6 +471,11 @@ square is a review comment, not one of the reader's marks.
   ends past a byte (`recolor::End`), so it is the real mark's colour.
 - **A comment is the highlight's own `/Contents`** — what Preview and
   Acrobat write — so it exists only in the file, never beside it.
+- **A note pinned to a point** ("Add a note here…" on a page's
+  right-click) is a sticky note (`/Text`), written by
+  `markup::add_pinned` and edited or removed from its card by
+  `markup::set_pinned`, which also takes other programs' sticky notes.
+  Its words are typed in the comment card (`Viewer::pinning`).
 - **Undo puts the whole file back** from a copy taken before the change
   (`markup::Before`, in the config dir), with the journal as it was. Every
   write of the reader's own — highlights, signatures, passages put back —
@@ -456,12 +502,21 @@ square is a review comment, not one of the reader's marks.
   automatic: this app does not write to somebody's file without being asked.
   What is not found stays in the journal and is counted out loud.
 - **A clean copy** ("Clean copy" under Export, `markup::copy_without`) is
-  a copy for sharing without the reader's marks and other programs' sticky
-  notes and text boxes, with their popups and replies. Links, form fields,
+  a copy for sharing without the reader's marks and the notes in the
+  document (sticky notes, text boxes, and words another program left on a
+  shape, `markup::is_note`, which the CLI lists by too, and the sidebar
+  but for text boxes, whose words are on the page),
+  with their popups and replies. Links, form fields,
   drawn and typed signatures and every other annotation stay. It is
-  written through the same path as a mark, into a new file, so a signed
-  document's copy is appended to its signed bytes. `Leaving` chooses
-  highlights, notes or both; the menu offers both.
+  always written whole, into a new file, since an appended copy keeps the
+  earlier version and what was left out with it: a signed document is
+  refused, and usage rights are taken out where lopdf can read the copy.
+  pdfium's save keeps the annotations left out as objects nothing refers
+  to, and a tagged document names each one in its structure tree, so lopdf
+  takes both out, and an action that names one (a `/Hide` action, say)
+  stops naming it, and a copy it cannot write is not made at all.
+  `Leaving` chooses highlights,
+  notes or both; the menu offers both.
 
 ## Forms (`forms.rs`, `app/forms.rs`)
 
@@ -481,6 +536,110 @@ the app goes (`Viewer::keeps_typed_words`).
 "Add text here…" in a page's right-click menu opens the same field where
 the click was, and writes the words as the Sign window's typed line
 (`sign::place_text`), for a form that is only a scan or a flat page.
+"Add a picture here…" asks for a PNG or a JPEG and then, in the sticky
+note's card (`Pinning::Picture`), for a description, which is the stamp's
+`/Contents` and what a screen reader reads out. Place, or a press
+elsewhere, puts it on the page; Escape, or the document or its window
+going, puts it away unplaced (`Viewer::drop_picture`). `sign::place_picture`
+makes the picture a page as the organiser does and draws that page into a
+`/Stamp` as a form, at three quarters of a point a pixel and at most two
+fifths of the page as the reader has it turned, moved onto the page where
+it would run off. A picture with more than 300 pixels to the inch at that
+size is made smaller in the other process first (`arrange::picture_as_pdf`),
+and a JPEG stays a JPEG. A JPEG that cannot be made smaller goes in as it
+is, and a PNG that cannot is refused. Its `/NM` begins `moonowl-picture`, so the Sign window
+lists it. "Use a picture…" in the Sign window places a picture of a
+signature as a drawn one is, multiplied into the page so that the paper
+it was signed on does not cover the page.
+
+## Reading aloud (`speech.rs`, `app/aloud.rs`)
+
+"Read aloud" in the Document menu reads from the selection, or from the
+top of the page in view, and "Read aloud from here" on a page's
+right-click reads from the start of the sentence clicked. The system's
+voice reads one sentence at a time (`say` on macOS, PowerShell's
+`System.Speech` on Windows, which has not been run yet, and
+speech-dispatcher on Linux), and the next begins when it ends
+(`Event::Spoken`). A sentence the voice fails to read stops the reading, with a notice, and so do
+twenty pages in a row with no text (`aloud::SILENT_PAGES`), since they
+are read on the window's thread. The sentence
+being read is painted as the selection is (`Viewer::aloud`, read by
+`selected_areas`) and kept in sight. The voice is a door (`Voice`), which
+the harness replaces with a list of what it was asked to read. Escape, the
+menu item, a new document, a new draft on disk or a page edit stops it,
+and so does the window going.
+
+On Linux each window's voice is a connection of its own to
+speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
+speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
+a Unix socket, else `speech-dispatcher/speechd.sock` in
+`$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
+nothing listens there, it starts `speech-dispatcher --spawn` and connects
+again, at most once for each sentence asked for, since only a sentence
+connects. If that fails too, the reading stops and says that
+speech-dispatcher could not be started or reached; where it is not
+installed, reading is refused at once. A
+stop is `CANCEL self`, so a screen reader's speech is never cancelled,
+and the window going cancels and closes the connection, waiting up to a
+second for the cancel so that quitting does not leave it reading. The
+words travel only inside SPEAK's block of text, with a line that begins
+with a dot given a second one. A sentence another program cancels (a
+screen reader speaks at a higher priority) stops the reading too. The
+module is compiled on macOS as well, so that its tests, against a fake
+speech-dispatcher on a Unix socket, run there.
+
+The words are pdfium's order on the page, so a
+page with two columns is read in whatever order its text was written.
+
+## Redaction (`redact.rs`)
+
+"Redact…" in the Document menu and a page's right-click is the drawing
+mode with `Drawing::redact` set: a drag boxes an area, shown black over
+the page, and "Save redacted copy…" writes a new file
+(`Choosing::SaveRedacted`). The document is never changed, and the copy
+is made only from the file the areas were drawn on: one that has changed
+on disk since is refused, and nothing is copied while a write of our own
+is under way. Each page with
+an area is drawn by pdfium at 300 dpi (less for a page larger than
+`redact::MOST_PIXELS` allows) without its annotations, the areas
+are filled black in the picture, and the picture replaces every object the
+page drew. pdfium holds each picture whole until it saves, about 25MB a
+page, so the copy is saved and read again every eight pages
+(`redact::AT_ONCE`), which compresses them. The page's own words wholly outside the areas go back in as
+text that is not drawn, through `ocr::put_words`; a character with no
+size counts by where it begins. Words the crop box hides do not, and
+neither does text that cannot be seen: the page is drawn with its text
+and without it, and a character whose glyph changes nothing is left out
+(`redact::seen`). That is a scan's recognised text, which may be offset
+from the picture, and text under a box drawn over it, the colour of the
+page or clipped away. The notice then says "Recognise text…" can find
+it again. Annotations in an area,
+by where they are drawn as well as by their rectangle in the file (a
+sticky note stays upright on a turned page), are taken out, and a form
+field in one refuses the copy. lopdf then
+gives every page of the copy only the resources its content uses, and
+the page tree none to hand down, since a dictionary shared with a
+redacted page would keep its picture. Every form, pattern, soft mask and
+Type3 font drawn is cut down the same way, since one can name the shared
+dictionary as its own. It takes out the redacted pages'
+thumbnails, metadata, associated files and actions, and the document's
+structure tree and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
+copy lopdf cannot do that for is not saved. A page whose content lopdf
+cannot read keeps all its resources, and if they still reach a picture,
+form or tiling pattern a redacted page could draw, found by its object number in the
+document read again, the copy is refused, as it is when lopdf counts
+the pages differently from pdfium (a page the page tree counts but the
+file does not have). pdfium rewrites only the content streams it took
+something out of, so a redacted page that still has a stream it made
+nothing of, such as one it could not parse, refuses the copy if that
+stream draws anything.
+The copy is read back, and refused if a character lies in an area or an
+annotation is drawn over one. What is outside the pages' content is left
+as it was: the headings, the document's details, the words of comments
+and notes outside the areas, form fields and attached files. Any of them
+can repeat what was blacked out and only the reader can tell, so the
+notice names those the copy has (`redact::Redacted::kept`). Encrypted and
+signed documents are refused, as for the other copies written whole.
 
 ## Recognising text (`ocr.rs`)
 
@@ -498,10 +657,24 @@ the engine on up to four threads at once (`ocr::engines`), each Tesseract
 limited to one thread of its own. On 40 scanned pages that took Tesseract
 from 13 seconds to 4, and Vision, which shares the Neural Engine, from 7
 to 5.4. The copy is then written on another thread, from the file only if it has not changed on disk
-since. The engine is Vision on macOS (through `objc2`, with no
-crate of its own) and the `tesseract` command elsewhere; a box is the
-word's width and its line's height on both. A signed document is refused,
-since the text changes its pages.
+since, and compacted, which takes Adobe's usage rights out of it. Where
+lopdf cannot compact it, the copy is written with them, as qpdf and
+pikepdf write a copy unless asked to take them out: Adobe Reader then turns off only the extra
+features the rights gave, and says so, and the recognised text matters
+more. The engine is Vision on macOS (through `objc2`, with no
+crate of its own), `Windows.Media.Ocr` on Windows, through Windows
+PowerShell, in the reader's own languages (`ocr::windows_ocr`, which has
+not been run yet), and the `tesseract` command elsewhere, or on a Windows
+with no recognition for the reader's languages; a box is the word's width
+and its line's height on all three. CI installs Tesseract on Linux and sets
+`MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
+Tesseract fails the tests rather than skipping them. A signed document is refused,
+since the text changes its pages. So is a document with a page whose
+`/Type` is not `/Page`, here and in redaction: pdfium counts such a page
+but will not load it, and writing the content of any page of that
+document stops the process (`pdfium::mistyped`, found at open as
+`PageSource::mistyped`). Annotations do not rewrite a page's content and
+are written as usual.
 
 ## Page edits (`arrange.rs`, `organiser.rs`, `app/organise.rs`, `app/pages.rs`, `plans/page-edits.md`)
 
@@ -587,7 +760,11 @@ since the text changes its pages.
   chapter, and the reader sees the cuts before anything is written.
   - The chapters are the headings at the top level of the contents. Where
     the top level has only one heading, usually the document's title, the
-    headings under it are the chapters. Two chapters that begin on the
+    headings under it are the chapters. A heading that leads nowhere in
+    the document, such as a web link or a folder of them, is not counted;
+    one that only groups others leads where the first of them in the
+    document does.
+    Two chapters that begin on the
     same page are one, under the first one's name. The pages before the
     first chapter are "Front matter".
   - A chapter runs to the page before the next one begins. It also takes
@@ -636,11 +813,23 @@ change any object in the file, and does so after pdfium has saved:
   comparing pdfium's save with the file. Marking a large file is no
   faster, since pdfium still loads and saves all of it; an annotation
   written by lopdf alone would be.
-- *Smaller files*: page edits and new files.
+- *Smaller files*: page edits and new files, and "Smaller copy" under
+  Export, which scales pictures down to 150 dpi of the longest page and
+  writes them as JPEG (`Work::shrink`).
+- *A copy with a password* (`export::protected`): AES-256, with the
+  password typed twice, and at most 127 bytes, since other readers use no
+  more. It is read back with the password, and every object must decrypt
+  to what it was. An unlocked copy is pdfium's (`FPDF_REMOVE_SECURITY`), and must open
+  with no password and as many pages before it is written. A signed
+  document gets no smaller, unlocked or password copy, since each is
+  written whole and the signature would not hold in it. Usage rights are
+  taken out of them, except where lopdf cannot read the copy. A copy
+  too large for lopdf in the app's own process, when the other process
+  cannot be started, is refused rather than written with them.
 - *The document's details*: Title, Author and Subject in the Information
   window write `/Info` (`objects::write_details`). XMP is left alone.
 - *A PNG made into a page* for the organiser's "Add files…" (`arrange::picture_pdf`),
-  decoded in the other process (`objects::picture`). A JPEG goes in through
+  with its transparency as a soft mask, decoded in the other process (`objects::picture`). A JPEG goes in through
   pdfium as it is, and its EXIF orientation is the image's matrix, so it is
   never decoded or encoded again.
 - *A file the document carries*, saved from the sidebar
@@ -666,10 +855,14 @@ change any object in the file, and does so after pdfium has saved:
   own process, and only up to `objects::LIMIT` (10MB), except for the
   incremental update of a signed document, which has no other way to be
   written. The same process makes a flattened copy
-  (`objects::flatten`) and a comparison report (`objects::report`) with a
-  pdfium of its own, since pdfium holds its lock for the whole save, and a
-  large book takes it a second. It writes each to the disk itself, so the
-  app never holds it.
+  (`objects::flatten`), a comparison report (`objects::report`) and the
+  copies Export writes whole (clean, unlocked, smaller and with a
+  password: `objects::copy`) with a pdfium of its own, since pdfium holds
+  its lock for the whole save, and a large book takes it a second. It
+  reads the document and writes each copy to the disk itself, so the app
+  never holds either. It also saves a picture from a page
+  (`objects::figure`), which can take hundreds of megabytes while it is
+  converted.
   `tests/apart.rs` drives the real binary.
 
 ## The keyboard (`keymap.rs`, `keys.rs`)
@@ -835,6 +1028,7 @@ cargo run -- FILE                  # …opened on a document
 cargo test                         # the whole interface, headlessly, and the core
 cargo test -p moonowl-core         # the core alone, in seconds
 cargo clippy --all-targets -- -D warnings
+sh scripts/time-to-page.sh FILE    # how long a launch takes to show a page
 cargo about generate --locked about.hbs -o licenses/rust-crates.txt
 cargo packager --release           # the installers, into target/release
 ```

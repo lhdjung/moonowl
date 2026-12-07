@@ -54,6 +54,24 @@ pub enum HighlightStyle {
     /// A box around a figure or a part of a scan, which has no text to
     /// mark.
     Area,
+    /// Strokes drawn by hand with the pen or the highlighter, in an `/Ink`
+    /// annotation. A drawing is never kept in the journal, since only the
+    /// file can carry its strokes.
+    Ink,
+}
+
+impl HighlightStyle {
+    /// The word for this kind of mark in an export and on the command line.
+    pub fn kind(self) -> &'static str {
+        match self {
+            HighlightStyle::Highlight => "highlight",
+            HighlightStyle::Underline => "underline",
+            HighlightStyle::Strikeout => "strikeout",
+            HighlightStyle::Squiggly => "squiggly",
+            HighlightStyle::Area => "area",
+            HighlightStyle::Ink => "drawing",
+        }
+    }
 }
 
 /// Coloured markup the reader drew on a passage.

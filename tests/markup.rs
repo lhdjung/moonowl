@@ -167,14 +167,14 @@ fn the_mark_is_drawn_on_the_page() {
     let before = sample(&document);
     drop(document);
 
-    markup::add(&name, &[(1, quads.clone())], "#ff0000", "Moonowl").expect("written");
+    markup::add(&name, &[(1, quads.clone())], "#ffd60a", "Moonowl").expect("written");
     let after = sample(&render::open(&name).expect("reopened"));
     assert_ne!(before, after, "the page under the mark changed");
     // BGRA, as `Bitmap` says and as `render` asks for — see `pdfium.rs`: the
-    // mark is `#ff0000`, so what comes back is the *last* of the three
-    // channels.
+    // mark is `#ffd60a`, a yellow light enough to go in as it is, so what
+    // comes back is high in the last two channels and low in the first.
     assert!(
-        after[2] > 200 && after[1] < 60 && after[0] < 60,
+        after[2] > 200 && after[1] > 180 && after[0] < 60,
         "the pixel came back as {after:?}, which is not the colour it was marked in",
     );
 
@@ -213,10 +213,41 @@ fn a_dark_mark_goes_in_light_enough_to_read_through() {
         .clone();
     let rgb = moonowl::palette::read_colour(&written).expect("a colour");
     assert!(
-        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= 4.5,
+        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= moonowl::palette::MARK_READS,
         "a black mark went in as {written}, which black type does not read on",
     );
     assert_eq!(moonowl::palette::offered("#ff6b6b"), "#ff6b6b");
+}
+
+/// **A dark line keeps its colour, and is lightened only when it becomes a
+/// highlight**, which lies under the words.
+#[test]
+fn a_dark_line_made_a_highlight_is_lightened() {
+    let path = scratch("dark-line");
+    let name = path.to_str().unwrap().to_string();
+    let (quads, _) = first_line(&render::open(&name).expect("opens"), 1);
+    markup::add_noted(
+        &name,
+        &[(1, quads)],
+        "#1c3d8f",
+        markup::Style::Underline,
+        "",
+        "",
+    )
+    .expect("written");
+    let colour = || {
+        render::open(&name).expect("reopened").markup()[0]
+            .color
+            .clone()
+    };
+    assert!(colour().eq_ignore_ascii_case("#1c3d8f"), "{}", colour());
+    markup::restyle(&name, 1, 0, markup::Style::Highlight).expect("restyled");
+    let rgb = moonowl::palette::read_colour(&colour()).expect("a colour");
+    assert!(
+        moonowl::palette::contrast_ratio(rgb, [0; 3]) >= moonowl::palette::MARK_READS,
+        "the underline became a highlight in {}, which black type does not read on",
+        colour()
+    );
 }
 
 /* ------------------------------------------------------------ the gesture */
@@ -265,6 +296,25 @@ fn the_swatches_offer_to_copy_the_passage() {
     reader.click(".markup-copy");
     assert_eq!(reader.copied(), vec!["A needle in the first page."]);
     assert_eq!(reader.state().notice, "Copied.");
+}
+
+/// **A word or two can be looked up**, and a whole sentence is not
+/// offered.
+#[test]
+fn the_swatches_offer_to_look_up_a_word() {
+    let mut reader = open(&readable("looked-up"));
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    assert!(reader.harness.query(".markup-look-up").is_none());
+    reader.sweep_page(1, (0.10, LINE), (0.20, LINE));
+    reader.click(".markup-look-up");
+    let address = reader.opened().pop().expect("an address");
+    let looked_up = if cfg!(target_os = "macos") {
+        "dict://A%20needle"
+    } else {
+        "https://duckduckgo.com/?q=define+A%20needle"
+    };
+    assert_eq!(address, looked_up);
+    assert!(reader.harness.query(".markup-popover").is_none());
 }
 
 #[test]
@@ -572,12 +622,155 @@ fn a_comment_that_is_refused_stays_in_its_field() {
     );
 }
 
-/// **A comment goes onto the mark it was typed on**, while a mark before it
-/// on the page is being made again in another colour. The recoloured mark
-/// goes to the end of the page's list, so the mark the comment was opened on
-/// is no longer at the place it was.
+/// **A comment refused while the file is read again goes back to its own
+/// mark.** Another program put a highlight before it in the page's list,
+/// so the mark the comment was typed on has moved, and the card is opened
+/// on it again where it now is.
 #[test]
-fn a_comment_stays_with_its_mark_while_another_is_recoloured() {
+fn a_refused_comment_returns_to_its_mark_where_it_moved() {
+    use lopdf::{dictionary, Object};
+    let path = readable("comment-refused-moved");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("Worth a second look");
+
+    // Somebody else's highlight, first in the page's list, written before
+    // the watch has said so.
+    let mut file = lopdf::Document::load(&path).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let theirs = file.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Highlight",
+        "Rect" => vec![72.into(), 100.into(), 200.into(), 112.into()],
+        "QuadPoints" => vec![72.into(), 112.into(), 200.into(), 112.into(), 72.into(), 100.into(), 200.into(), 100.into()],
+        "C" => vec![0.5.into(), 0.75.into(), 1.into()],
+    });
+    let listed = file
+        .get_dictionary(page)
+        .unwrap()
+        .get(b"Annots")
+        .unwrap()
+        .clone();
+    let mut annots = file
+        .dereference(&listed)
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .clone();
+    annots.insert(0, Object::Reference(theirs));
+    match listed {
+        Object::Reference(list) => {
+            file.objects.insert(list, Object::Array(annots));
+        }
+        _ => file.get_dictionary_mut(page).unwrap().set("Annots", annots),
+    }
+    file.save(&path).unwrap();
+
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+enter");
+        reader.document_changed(&path);
+    });
+    assert_eq!(reader.field(".note-card-field"), "Worth a second look");
+    // Done again writes the words, onto the mark they were typed on.
+    reader.press_chord("mod+enter");
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(marks.len(), 2, "{marks:?}");
+    let noted: Vec<_> = (marks.iter())
+        .map(|mark| (mark.index, mark.note.as_str()))
+        .collect();
+    // Theirs is first in the list, and ours after it.
+    assert_eq!(noted, [(0, ""), (1, "Worth a second look")]);
+}
+
+/// **A comment opened again during its own write, and left as it was,
+/// keeps the words written.** Its field opened with the words from before
+/// that write, and is not written back over the words that landed.
+#[test]
+fn a_comment_reopened_during_its_write_keeps_the_edit() {
+    let path = readable("comment-reopened");
+    // With the page fitted, the comment has a card beside it.
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            settings: vec![("fit_mode".into(), "page".into())],
+            ..Options::default()
+        },
+    );
+    reader.sweep_page(1, (0.10, LINE), (0.30, LINE));
+    reader.click(".markup-swatch");
+    reader.settle();
+    reader.click_on_page(1, (0.20, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("First");
+    reader.press_chord("mod+enter");
+    reader.settle();
+    reader.click(".note-card-edit");
+    reader.type_text(" and second");
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+enter");
+        reader.click(".note-card-edit");
+        assert_eq!(reader.field(".note-card-field"), "First");
+    });
+    assert_eq!(reader.field(".note-card-field"), "First and second");
+    reader.press_chord("mod+enter");
+    reader.settle();
+    let marks = render::open(&path).expect("reopens").markup();
+    let noted: Vec<_> = marks.iter().map(|mark| mark.note.as_str()).collect();
+    assert_eq!(noted, ["First and second"], "{}", reader.state().notice);
+}
+
+/// **⌘⇧H over a comment typed on a new mark writes it and opens
+/// nothing.** The mark takes the selection with it, so there is nothing
+/// left to put the colours over.
+#[test]
+fn the_key_after_a_comment_on_a_new_mark_opens_nothing() {
+    let path = readable("comment-then-key");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-comment");
+    reader.type_text("Written first");
+    reader.while_writing(|reader| {
+        reader.press_chord("mod+shift+h");
+        assert!(reader.harness.query(".markup-popover").is_none());
+        assert_eq!(reader.state().notice, "");
+    });
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(marks.len(), 1);
+    assert_eq!(marks[0].note, "Written first");
+}
+
+/// **⌘⇧H over a selection that is not on screen says so**, rather than
+/// doing nothing.
+#[test]
+fn the_key_over_a_selection_off_screen_says_so() {
+    let mut reader = Reader::open_with(
+        &readable("selection-off-screen"),
+        Options {
+            settings: vec![("scroll_mode".into(), "paged".into())],
+            ..Options::default()
+        },
+    );
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.press("Escape");
+    reader.press("l");
+    reader.settle();
+    assert_eq!(reader.state().page, 2);
+    reader.press_chord("mod+shift+h");
+    assert_eq!(
+        reader.state().notice,
+        "The selection is not on screen, so it cannot be highlighted from here."
+    );
+}
+
+/// **A comment goes onto the mark it was typed on**, while a mark before it
+/// on the page is being made again as another kind of mark. The restyled
+/// mark goes to the end of the page's list, so the mark the comment was
+/// opened on is no longer at the place it was.
+#[test]
+fn a_comment_stays_with_its_mark_while_another_is_restyled() {
     let path = readable("comment-moved");
     let marks = || render::open(&path).expect("reopens").markup();
     let mut reader = open(&path);
@@ -588,7 +781,7 @@ fn a_comment_stays_with_its_mark_while_another_is_recoloured() {
     assert_eq!(marks().len(), 2);
     reader.while_writing(|reader| {
         reader.click_on_page(1, (0.20, LINE));
-        reader.click_nth(".mark-swatch", 2);
+        reader.click(".mark-style[data-style='underline']");
         reader.click_on_page(1, (0.42, LINE));
         reader.click(".mark-comment");
         reader.type_text("On the second");
@@ -1376,7 +1569,7 @@ fn every_highlight_comes_out_at_once_after_asking() {
     assert_eq!(
         reader.harness.text_content(".ask-body .pane-lede"),
         format!(
-            "This removes all 2 highlights in this document, and any comments on them. Press {undo} to undo."
+            "This removes all 2 highlights in this document, and any comments and replies on them. Press {undo} to undo."
         ),
     );
     reader.press("Escape");
@@ -2530,9 +2723,9 @@ fn a_sweep_that_ends_at_the_top_of_the_next_page_can_be_highlighted() {
     );
 }
 
-/// **A highlight's popup comes out with it**, by any of the three ways a
-/// highlight is taken out or made again. Left behind, it is a note on the
-/// page that points at nothing.
+/// **A highlight's popup comes out with it**, by either way a highlight is
+/// taken out. Left behind, it is a note on the page that points at nothing.
+/// A recoloured highlight is changed in place and keeps its popup.
 #[test]
 fn a_highlight_takes_its_popup_with_it() {
     // Whether the file still has a popup, and how many highlights page one
@@ -2572,7 +2765,7 @@ fn a_highlight_takes_its_popup_with_it() {
 
     let path = copy("recoloured");
     markup::recolour(&path, 1, comment(&path), "#00ff00").expect("recoloured");
-    assert_eq!(left(&path), (false, 1), "recoloured");
+    assert_eq!(left(&path), (true, 1), "recoloured");
 
     let path = copy("all");
     markup::remove_all(&path, &[1]).expect("all taken out");
@@ -2790,8 +2983,8 @@ fn an_area_boxed_with_alt_is_kept_as_a_square() {
     );
     assert!(
         reader.harness.query(".markup-style").is_none()
-            && reader.harness.query(".markup-copy").is_none(),
-        "and only the colours are offered for it"
+            && reader.harness.query(".markup-copy").is_some(),
+        "and only the colours and Copy are offered for it"
     );
     assert_eq!(reader.harness.query_all(".markup-swatch.boxed").len(), 6);
     let chosen = reader
@@ -3183,6 +3376,9 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("Contents", "A note."),
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
+        ("RC", "<body><p>A note.</p></body>"),
+        ("CreationDate", "D:20240131"),
+        ("M", "D:20240201120000"),
     ] {
         mark.set(key, lopdf::Object::string_literal(value));
     }
@@ -3198,10 +3394,16 @@ fn a_mark_changes_kind_and_keeps_its_colour() {
         ("Contents", "A note."),
         ("NM", "zotero-1234"),
         ("Subj", "Method"),
+        ("RC", "<body><p>A note.</p></body>"),
+        // The day it was made stays the day written, with no time or zone
+        // added.
+        ("CreationDate", "D:20240131"),
     ] {
         let kept = lopdf::decode_text_string(mark.get(key.as_bytes()).unwrap()).unwrap();
         assert_eq!(kept, value, "{key}");
     }
+    let changed = lopdf::decode_text_string(mark.get(b"M").unwrap()).unwrap();
+    assert_ne!(changed, "D:20240201120000", "a new kind is a change");
 
     // A subject that only names the old kind, as Acrobat writes one, goes.
     let mut file = lopdf::Document::load(&path).unwrap();
@@ -3310,6 +3512,146 @@ fn subtypes(path: &str) -> Vec<String> {
         .collect()
 }
 
+/// **A clean copy keeps no appearance of what it left out**, since a
+/// note's appearance can hold its words. pdfium's whole save leaves out
+/// what nothing refers to any more.
+#[test]
+fn a_clean_copy_keeps_no_appearance_of_what_it_left_out() {
+    use lopdf::{dictionary, Object, Stream};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-ap-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let appearance = file.add_object(Stream::new(
+        dictionary! { "Type" => "XObject", "Subtype" => "Form", "BBox" => vec![0.into(), 0.into(), 20.into(), 20.into()] },
+        b"BT /Helv 4 Tf 0 0 Td (Secret words) Tj ET".to_vec(),
+    ));
+    let page = *file.get_pages().get(&1).unwrap();
+    let page = file.get_dictionary(page).unwrap();
+    let sticky = file
+        .dereference(page.get(b"Annots").unwrap())
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let sticky = file.get_object_mut(sticky).unwrap().as_dict_mut().unwrap();
+    sticky.set("AP", dictionary! { "N" => Object::Reference(appearance) });
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap();
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let words = |stream: &Stream| {
+        stream
+            .decompressed_content()
+            .unwrap_or_else(|_| stream.content.clone())
+    };
+    assert!(!(copy.objects.values())
+        .filter_map(|object| object.as_stream().ok())
+        .any(|stream| words(stream)
+            .windows(12)
+            .any(|window| window == b"Secret words")));
+}
+
+/// **A clean copy of a tagged document keeps nothing it left out**: the
+/// structure tree names each annotation, and would otherwise keep a note's
+/// words in the file.
+#[test]
+fn a_clean_copy_of_a_tagged_document_keeps_nothing_it_left_out() {
+    use lopdf::{dictionary, Object};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-tagged-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("tagged.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let sticky = (file.get_dictionary(page).unwrap())
+        .get(b"Annots")
+        .and_then(|annots| file.dereference(annots))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()[0]
+        .as_reference()
+        .unwrap();
+    let root = file.new_object_id();
+    let element = file.add_object(dictionary! {
+        "Type" => "StructElem", "S" => "Annot", "P" => root, "Pg" => page,
+        "K" => dictionary! { "Type" => "OBJR", "Obj" => sticky, "Pg" => page },
+    });
+    let parents = file.add_object(dictionary! { "Nums" => vec![0.into(), element.into()] });
+    file.objects.insert(
+        root,
+        Object::Dictionary(dictionary! {
+            "Type" => "StructTreeRoot", "K" => vec![element.into()], "ParentTree" => parents,
+        }),
+    );
+    (file.get_object_mut(sticky).unwrap().as_dict_mut().unwrap()).set("StructParent", 0);
+    file.catalog_mut().unwrap().set("StructTreeRoot", root);
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap();
+    let copy = lopdf::Document::load(&copy).unwrap();
+    let kept = (copy.objects.values()).any(|object| {
+        object.as_dict().is_ok_and(|entries| {
+            entries.get(b"Contents").and_then(|said| said.as_str()).ok()
+                == Some(b"Check this against the second edition.")
+        })
+    });
+    assert!(!kept, "the note is still in the file");
+}
+
+/// **A `/Popup` that names a link takes nothing with it.** Only a popup
+/// is taken out with its highlight; a link named there by a careless
+/// program stays.
+#[test]
+fn a_popup_that_names_a_link_leaves_the_link() {
+    let dir = std::env::temp_dir().join(format!("moonowl-bad-popup-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("notes.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    let page = *file.get_pages().get(&1).unwrap();
+    let annots: Vec<lopdf::ObjectId> = (file.get_dictionary(page).unwrap())
+        .get(b"Annots")
+        .and_then(|annots| file.dereference(annots))
+        .unwrap()
+        .1
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|annot| annot.as_reference().unwrap())
+        .collect();
+    // Text, Highlight, Popup, Square, Link.
+    let (highlight, link) = (annots[1], annots[4]);
+    (file
+        .get_object_mut(highlight)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap())
+    .set("Popup", lopdf::Object::Reference(link));
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let highlights = markup::Leaving {
+        highlights: true,
+        notes: false,
+    };
+    assert_eq!(
+        markup::copy_without(&path, &copy, highlights, true, None),
+        Ok(1)
+    );
+    // The highlight's own popup still names it as its `/Parent`, so it goes
+    // too, from the copy and from the document.
+    assert_eq!(subtypes(&copy), ["Text", "Square", "Link"]);
+    markup::remove_all(&path, &[1]).unwrap();
+    assert_eq!(subtypes(&path), ["Text", "Square", "Link"]);
+}
+
 /// **A copy without annotations leaves out what it is asked to**, with
 /// each one's popup, and keeps the link and a square another program drew.
 /// The document itself is not changed.
@@ -3328,7 +3670,7 @@ fn a_copy_leaves_out_highlights_and_notes() {
         notes: true,
     };
     assert_eq!(
-        markup::copy_without(&notes, &at("notes.pdf"), only_notes),
+        markup::copy_without(&notes, &at("notes.pdf"), only_notes, true, None),
         Ok(1)
     );
     assert_eq!(
@@ -3337,45 +3679,152 @@ fn a_copy_leaves_out_highlights_and_notes() {
     );
 
     assert_eq!(
-        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL),
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true, None),
         Ok(2)
     );
     assert_eq!(subtypes(&at("all.pdf")), ["Square", "Link"]);
     assert_eq!(subtypes(&notes), before, "the document is as it was");
+    // What was left out is not in the file at all, not even in an earlier
+    // version of it.
+    let said = |path: &str| {
+        let document = lopdf::Document::load(path).expect("lopdf reads it");
+        let mut strings = Vec::new();
+        let mut waiting: Vec<&lopdf::Object> = document.objects.values().collect();
+        while let Some(object) = waiting.pop() {
+            match object {
+                lopdf::Object::String(bytes, _) => {
+                    strings.push(String::from_utf8_lossy(bytes).into_owned())
+                }
+                lopdf::Object::Array(items) => waiting.extend(items),
+                lopdf::Object::Dictionary(entries) => {
+                    waiting.extend(entries.iter().map(|(_, v)| v))
+                }
+                lopdf::Object::Stream(stream) => waiting.extend(stream.dict.iter().map(|(_, v)| v)),
+                _ => {}
+            }
+        }
+        strings
+    };
+    let comment = "Check this against the second edition.";
+    assert!(said(&notes).iter().any(|s| s == comment));
+    assert!(!said(&at("all.pdf")).iter().any(|s| s == comment));
+    assert!(!said(&at("all.pdf")).iter().any(|s| s == "A Reader"));
 
-    // Nothing is written over, and nothing is written when there is nothing
-    // to leave out.
-    assert!(markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL).is_err());
+    // Nothing is written over when that is asked, and nothing is written
+    // when there is nothing to leave out.
+    assert!(
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, true, None).is_err()
+    );
+    // Unless it is asked to, as after the save dialog asked about it.
+    assert_eq!(
+        markup::copy_without(&notes, &at("all.pdf"), markup::Leaving::ALL, false, None),
+        Ok(2)
+    );
     let plain = at("plain.pdf");
     moonowl::fixture::draft(std::path::Path::new(&plain), 2);
     assert_eq!(
-        markup::copy_without(&plain, &at("plain-copy.pdf"), markup::Leaving::ALL),
+        markup::copy_without(
+            &plain,
+            &at("plain-copy.pdf"),
+            markup::Leaving::ALL,
+            true,
+            None
+        ),
         Ok(0)
     );
     assert!(!dir.join("plain-copy.pdf").exists());
 }
 
-/// **A signed document's copy keeps its signed bytes**, with the removal
-/// appended to them.
+/// **A signed document has no clean copy**, since the signed part of the
+/// file would still hold what the copy leaves out.
 #[test]
-fn a_copy_of_a_signed_document_is_appended_to_it() {
+fn a_signed_document_has_no_clean_copy() {
     let dir = std::env::temp_dir().join(format!("moonowl-without-{}-signed", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).expect("a directory to write in");
     let path = dir.join("signed.pdf");
     std::fs::copy(moonowl::fixture::signed_pdf(), &path).expect("a copy of the fixture");
     let path = path.to_string_lossy().into_owned();
-    let signed = std::fs::read(&path).expect("read");
     let document = render::open(&path).expect("opens");
     let (quads, _) = first_line(&document, 1);
     drop(document);
     markup::add(&path, &[(1, quads)], "#ffd60a", "Moonowl").expect("the mark is appended");
 
     let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap_err();
+    assert!(refused.contains("signed"), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
+/// **A clean copy that lopdf cannot finish is not made**, because pdfium's
+/// save alone would keep what was left out in the file. Under `cargo test`
+/// lopdf works in this process, which refuses a document over
+/// `objects::LIMIT`.
+#[test]
+fn a_clean_copy_lopdf_cannot_finish_is_not_made() {
+    use lopdf::{dictionary, Object, Stream};
+    let dir = std::env::temp_dir().join(format!("moonowl-without-large-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("large.pdf");
+    let mut file = lopdf::Document::load(moonowl::fixture::notes_pdf()).unwrap();
+    // pdfium compresses a stream with no filter when it saves, so the
+    // padding is bytes that do not compress.
+    let mut seed = 1u32;
+    let noise = (0..=moonowl::objects::LIMIT)
+        .map(|_| {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (seed >> 24) as u8
+        })
+        .collect();
+    let padding = file.add_object(Stream::new(dictionary! {}, noise));
+    file.catalog_mut()
+        .unwrap()
+        .set("Padding", Object::Reference(padding));
+    file.save(&path).unwrap();
+    let path = path.to_string_lossy().into_owned();
+    let copy = dir.join("clean.pdf").to_string_lossy().into_owned();
+    let refused = markup::copy_without(&path, &copy, markup::Leaving::ALL, true, None).unwrap_err();
+    assert!(refused.contains("too large"), "{refused}");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
+/// **The swatches offer a line its colour as it is**, and a highlight its
+/// colour made light enough to read black words through, from a palette of
+/// the reader's own with a dark blue in it.
+#[test]
+fn the_swatches_offer_a_line_its_own_colour() {
+    let config = std::env::temp_dir().join(format!("moonowl-dark-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&config);
+    std::fs::create_dir_all(config.join("palettes")).expect("a palettes directory");
+    std::fs::write(
+        config.join("palettes/dark.toml"),
+        "name = \"Dark\"\ncolors = [\"#1c3d8f\", \"#b5dcb4\", \"#f2b8b0\", \"#b3d4ef\", \"#f6c99a\", \"#d3c2ec\"]\n",
+    )
+    .expect("a palette of the reader's own");
+    let path = readable("dark-swatches");
+    let options = Options {
+        config: config.clone(),
+        settings: vec![
+            ("highlight_palette".into(), serde_json::json!("dark")),
+            ("markup_style".into(), serde_json::json!("underline")),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    let first = || reader.attribute_all(".markup-swatch", "data-colour")[0].clone();
     assert_eq!(
-        markup::copy_without(&path, &copy, markup::Leaving::ALL),
-        Ok(1)
+        first(),
+        "#1c3d8f",
+        "an underline is offered the colour as it is"
     );
-    assert!(std::fs::read(&copy).expect("read").starts_with(&signed));
-    assert!(render::open(&copy).expect("opens").markup().is_empty());
+    reader.click_nth(".markup-swatch", 0);
+    reader.settle();
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(
+        (marks[0].style, marks[0].color.as_str()),
+        (markup::Style::Underline, "#1c3d8f")
+    );
+    let _ = std::fs::remove_dir_all(&config);
 }

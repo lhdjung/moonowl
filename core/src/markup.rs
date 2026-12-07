@@ -26,7 +26,7 @@
 
 use pdfium_render::prelude::{
     PdfColor, PdfDocument, PdfPage, PdfPageAnnotation, PdfPageAnnotationCommon, PdfPageAnnotations,
-    PdfQuadPoints, PdfRect, PdfiumLibraryBindingsAccessor,
+    PdfQuadPoints, PdfRect, PdfiumLibraryBindingsAccessor, FS_POINTF,
 };
 
 pub use crate::library::HighlightStyle as Style;
@@ -67,7 +67,7 @@ pub struct Mark {
     pub note: String,
     /// When it was made: its `/CreationDate`, or `/M` if the file gives no
     /// creation date. Nothing if the file gives neither.
-    pub made: Option<DateTime<FixedOffset>>,
+    pub made: Option<PdfDate>,
     /// A highlight, an underline, a strike-out or a squiggly line.
     pub style: Style,
 }
@@ -250,8 +250,10 @@ pub fn add_noted(
     if runs.iter().all(|(_, quads)| quads.is_empty()) {
         return Err("There is nothing there to highlight.".into());
     }
-    let [red, green, blue] =
-        crate::palette::legible(crate::palette::read_colour(color).ok_or("That is not a colour.")?);
+    let [red, green, blue] = written(
+        crate::palette::read_colour(color).ok_or("That is not a colour.")?,
+        style,
+    );
     edit(path, |document| {
         for (page, quads) in runs {
             if quads.is_empty() {
@@ -271,6 +273,18 @@ pub fn add_noted(
     })
 }
 
+/// A mark's colour as it goes into the file. Only a highlight lies under
+/// the words, so only a highlight is made light enough to read them through
+/// ([`crate::palette::legible`]); a line under or through them, or a box
+/// around an area, keeps the colour it was given.
+pub fn written(colour: crate::recolor::Rgb, style: Style) -> crate::recolor::Rgb {
+    if style == Style::Highlight {
+        crate::palette::legible(colour)
+    } else {
+        colour
+    }
+}
+
 /// Several highlights, each in its own colour and style and with its own
 /// comment, put into the document in one save, so either all of them go in or
 /// none does.
@@ -281,8 +295,9 @@ pub fn add_each(
 ) -> Result<(), String> {
     let mut coloured = Vec::with_capacity(marks.len());
     for (page, quads, color, note, style) in marks {
-        let [red, green, blue] = crate::palette::legible(
+        let [red, green, blue] = written(
             crate::palette::read_colour(color).ok_or("That is not a colour.")?,
+            *style,
         );
         coloured.push((*page, quads, (red, green, blue), note, *style));
     }
@@ -354,14 +369,171 @@ fn mark_one(
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
         // An area is only its box, so it has no runs to add.
         if style != Style::Area {
-            for quad in quads {
+            for quad in &abutting(style, quads) {
                 append(&mut annotation, corners(quad, &space))?;
             }
         } else {
             finish_area(&page);
         }
-        appear(&page)
+        appear(&page, page.annotations().len().saturating_sub(1))
     }
+}
+
+/// A mark's runs, with each line's run ending where the next line's begins.
+///
+/// The runs of two lines set close together overlap, because a line's run
+/// reaches from the top of its tallest letter to the bottom of its lowest.
+/// pdfium draws a highlight one run at a time, multiplied into the page, so
+/// where two runs overlap the colour is laid down twice and shows as a darker
+/// band between the lines. Here the two runs meet halfway through the
+/// overlap instead. Runs on the same line are left as they are. The
+/// stand-in painted while a new mark is written uses the same runs, or the
+/// part of a line's run that reaches into a line only partly marked would
+/// show there until the write lands.
+///
+/// Only a highlight's runs are changed. A line under or through the words is
+/// drawn from its run's edge or middle, and a shorter run would move it.
+pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
+    let mut runs = quads.to_vec();
+    if style != Style::Highlight {
+        return runs;
+    }
+    for upper in 0..runs.len() {
+        for lower in 0..runs.len() {
+            let (a, b) = (runs[upper], runs[lower]);
+            let shared = (a.top + a.height) - b.top;
+            let below = b.top > a.top && b.top + b.height > a.top + a.height;
+            let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
+            // Sharing half the shorter run or more, the two are one line.
+            if !below || !side_by_side || shared <= 0.0 || shared >= a.height.min(b.height) / 2.0 {
+                continue;
+            }
+            let middle = b.top + shared / 2.0;
+            runs[upper].height = middle - a.top;
+            runs[lower].top = middle;
+            runs[lower].height = b.top + b.height - middle;
+        }
+    }
+    runs
+}
+
+/// The side of a pinned note's icon, in points, about the size Acrobat and
+/// Preview draw one.
+pub const NOTE_SIDE: f64 = 20.0;
+
+/// A note pinned to a point on page `page` (one-based): a sticky note
+/// (`/Text`) saying `text`, whose icon has its top left at `at`, in the
+/// page's own points from the top left. For a figure or a scan, which has
+/// no words to highlight.
+pub fn add_pinned(
+    path: &str,
+    page: usize,
+    at: (f64, f64),
+    text: &str,
+    author: &str,
+) -> Result<(), String> {
+    edit(path, |document| {
+        let mut page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let space = Space::of(&page);
+        let mut note = (page.annotations_mut().create_text_annotation(text))
+            .map_err(|e| format!("the note could not be made: {e}"))?;
+        if !author.is_empty() {
+            let _ = note.set_creator(author);
+        }
+        let _ = note.set_creation_date(Utc::now());
+        let _ = note.set_modification_date(Utc::now());
+        let _ = note.set_is_printed(true);
+        // An icon stays upright on a turned page, and the same size at any
+        // zoom, as the specification asks of a sticky note. Its top left
+        // corner is then where the reader asked for it.
+        let _ = note.set_is_rotatable(false);
+        let _ = note.set_is_zoomable(false);
+        // The icon's colour. pdfium draws a note with none as an outline
+        // with nothing in it.
+        let _ = note.set_stroke_color(PdfColor::new(255, 214, 10, 255));
+        let icon = Rect {
+            left: at.0,
+            top: at.1,
+            width: NOTE_SIDE,
+            height: NOTE_SIDE,
+        };
+        note.set_bounds(space.upright_up(&icon))
+            .map_err(|e| format!("the note could not be placed: {e}"))?;
+        appear(&page, page.annotations().len().saturating_sub(1))
+    })
+}
+
+/// The words of sticky note `note` on page `page` made `text`, or the note
+/// taken out, with its popup, when `text` is empty.
+///
+/// The note is found by its rectangle and its words, nearest its place
+/// among the page's annotations, since the place moves when an annotation
+/// before it comes or goes, and a card can be open over a note while that
+/// happens. The words must match: a reply usually has the rectangle of the
+/// note it answers, and a note taken out by another program must not have
+/// its reply written over.
+///
+/// Answers how many replies were taken out with a note taken out.
+pub fn set_pinned(
+    path: &str,
+    page: usize,
+    note: &crate::render::Note,
+    text: &str,
+    author: &str,
+) -> Result<usize, String> {
+    let mut replies = 0;
+    edit(path, |document| {
+        let mut page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let gone = || "That note is no longer there.".to_string();
+        let space = Space::of(&page);
+        let annotations = page.annotations();
+        let same = |at: usize| {
+            matches!(annotations.get(at), Ok(ref found @ PdfPageAnnotation::Text(_))
+            if space.drawn(found).is_some_and(|rect| {
+                [
+                    rect.left - note.rect.left,
+                    rect.top - note.rect.top,
+                    rect.width - note.rect.width,
+                    rect.height - note.rect.height,
+                ]
+                .iter()
+                .all(|d| d.abs() < 0.5)
+            }))
+        };
+        // `Note::text` is the note's `/Contents`, trimmed, as read.
+        let words = |at: usize| {
+            (annotations.get(at).ok())
+                .and_then(|found| found.contents())
+                .unwrap_or_default()
+                .trim()
+                == note.text
+        };
+        let index = (0..annotations.len())
+            .filter(|&at| same(at) && words(at))
+            .min_by_key(|&at| at.abs_diff(note.index))
+            .ok_or_else(gone)?;
+        if text.is_empty() {
+            replies = take_out(&mut page, index, "the note")?;
+            return Ok(());
+        }
+        let annotations = page.annotations_mut();
+        let mut note = annotations.get(index).map_err(|_| gone())?;
+        note.set_contents(text)
+            .map_err(|e| format!("the note was refused: {e}"))?;
+        set_rich_text(&page, index, text);
+        if !author.is_empty() && note.creator().is_none_or(|by| by.trim().is_empty()) {
+            let _ = note.set_creator(author);
+        }
+        let _ = note.set_modification_date(Utc::now());
+        Ok(())
+    })?;
+    Ok(replies)
 }
 
 /// The style of mark `annotation` is, if it is one of the marks this reader
@@ -381,7 +553,28 @@ pub(crate) fn style_of(annotation: &PdfPageAnnotation) -> Option<Style> {
         {
             Some(Style::Area)
         }
+        // A drawing, but not a signature, which is ink too.
+        PdfPageAnnotation::Ink(_) if Nib::of(annotation).is_some() => Some(Style::Ink),
         _ => None,
+    }
+}
+
+/// Whether `annotation` is a note: a sticky note, a text box, or words
+/// another program left on a shape (a square, a circle, a line, a polygon
+/// or a caret), such as a reviewer's comment. A mark's comment belongs to
+/// the mark. Nothing else is a note, whatever words it carries: a link, a
+/// file attached, a stamp or a form field says what it is.
+/// The listing and the clean copy both go by this, so that what is listed
+/// as a note is what a copy without notes leaves out.
+pub(crate) fn is_note(annotation: &PdfPageAnnotation) -> bool {
+    use pdfium_render::prelude::PdfPageAnnotationType as Kind;
+    match annotation.annotation_type() {
+        Kind::Text | Kind::FreeText => true,
+        Kind::Square | Kind::Circle | Kind::Line | Kind::Polygon | Kind::Polyline | Kind::Caret => {
+            style_of(annotation).is_none()
+                && !annotation.contents().unwrap_or_default().trim().is_empty()
+        }
+        _ => false,
     }
 }
 
@@ -406,6 +599,9 @@ fn create<'a>(
         Style::Area => annotations
             .create_square_annotation()
             .map(PdfPageAnnotation::Square),
+        Style::Ink => annotations
+            .create_ink_annotation()
+            .map(PdfPageAnnotation::Ink),
     }
     .map_err(|e| {
         let mark = match style {
@@ -414,6 +610,7 @@ fn create<'a>(
             Style::Strikeout => "strike-out",
             Style::Squiggly => "squiggly underline",
             Style::Area => "box",
+            Style::Ink => "drawing",
         };
         format!("the {mark} could not be made: {e}")
     })
@@ -467,6 +664,269 @@ fn finish_area(page: &PdfPage) {
     }
 }
 
+/* ------------------------------------------------------------ drawings */
+
+/// How the `/NM` of a drawing begins. The nib follows it, as in
+/// `moonowl-ink-pen-…`. See [`Nib::of`].
+const INK_NAME: &str = "moonowl-ink";
+
+/// What a drawing is made with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Nib {
+    /// A fine line, for writing and circling.
+    #[default]
+    Pen,
+    /// A wide stroke laid under the type, as a highlighter pen marks paper.
+    Highlighter,
+}
+
+impl Nib {
+    /// How wide the stroke is, in points. The pen is as wide as an area's
+    /// border, and the highlighter as tall as a line of ordinary type.
+    pub fn width(self) -> f64 {
+        match self {
+            Nib::Pen => AREA_BORDER as f64,
+            Nib::Highlighter => 12.0,
+        }
+    }
+
+    /// The word for it in a drawing's `/NM`.
+    fn word(self) -> &'static str {
+        match self {
+            Nib::Pen => "pen",
+            Nib::Highlighter => "highlighter",
+        }
+    }
+
+    /// The nib a drawing was made with, read off its `/NM`, or nothing for
+    /// ink that Moonowl did not draw, such as a signature.
+    pub(crate) fn of(annotation: &PdfPageAnnotation) -> Option<Nib> {
+        let name = annotation.name()?;
+        let rest = name.strip_prefix(INK_NAME)?.strip_prefix('-')?;
+        [Nib::Pen, Nib::Highlighter]
+            .into_iter()
+            .find(|nib| rest.starts_with(nib.word()))
+    }
+}
+
+/// One drawing: its page (one-based), its strokes, each a list of points in
+/// the page's own points from the top left, its colour and its nib.
+pub type Drawn = (usize, Vec<Vec<[f64; 2]>>, String, Nib);
+
+/// Put drawings into the document, each as one `/Ink` annotation, all of
+/// them in one save.
+pub fn add_drawing(path: &str, drawings: &[Drawn], author: &str) -> Result<(), String> {
+    if drawings.iter().all(|(_, strokes, ..)| strokes.is_empty()) {
+        return Err("There is nothing drawn to put on the page.".into());
+    }
+    let mut coloured = Vec::with_capacity(drawings.len());
+    for (page, strokes, color, nib) in drawings {
+        let rgb = crate::palette::read_colour(color).ok_or("That is not a colour.")?;
+        coloured.push((*page, strokes, rgb, *nib));
+    }
+    edit(path, |document| {
+        for &(page, strokes, [red, green, blue], nib) in &coloured {
+            if strokes.is_empty() {
+                continue;
+            }
+            let mut page_ref = document
+                .pages()
+                .get(page.saturating_sub(1) as i32)
+                .map_err(|e| format!("page {page}: {e}"))?;
+            let space = Space::of(&page_ref);
+            let up: Vec<Vec<FS_POINTF>> = (strokes.iter())
+                .map(|stroke| {
+                    (stroke.iter())
+                        .map(|&[x, y]| {
+                            let (x, y) = space.point_up(x, y);
+                            FS_POINTF {
+                                x: x as f32,
+                                y: y as f32,
+                            }
+                        })
+                        .collect()
+                })
+                .collect();
+            let mut annotation = create(page_ref.annotations_mut(), Style::Ink)?;
+            annotation
+                .set_stroke_color(PdfColor::new(red, green, blue, 255))
+                .map_err(|e| format!("the colour was refused: {e}"))?;
+            if !author.is_empty() {
+                let _ = annotation.set_creator(author);
+            }
+            let _ = annotation.set_creation_date(Utc::now());
+            let _ = annotation.set_modification_date(Utc::now());
+            let _ = annotation.set_is_printed(true);
+            annotation
+                .set_bounds(ink_bounds(&up, nib))
+                .map_err(|e| format!("the drawing could not be placed: {e}"))?;
+            drop(annotation);
+            let name = format!(
+                "{INK_NAME}-{}-{}",
+                nib.word(),
+                Utc::now().timestamp_micros()
+            );
+            set_string_values(&page_ref, &[("NM", name)]);
+            ink_last(&page_ref, &up, (red, green, blue), nib)?;
+        }
+        Ok(())
+    })
+}
+
+/// The box around strokes in the page's own space, with half a stroke's
+/// width on every side, since a stroke is drawn centred on its points.
+fn ink_bounds(strokes: &[Vec<FS_POINTF>], nib: Nib) -> PdfRect {
+    let pad = nib.width() as f32 / 2.0 + 1.0;
+    let points = || strokes.iter().flatten();
+    let least = |f: fn(&FS_POINTF) -> f32| points().map(f).fold(f32::MAX, f32::min);
+    let most = |f: fn(&FS_POINTF) -> f32| points().map(f).fold(f32::MIN, f32::max);
+    PdfRect::new_from_values(
+        least(|p| p.y) - pad,
+        least(|p| p.x) - pad,
+        most(|p| p.y) + pad,
+        most(|p| p.x) + pad,
+    )
+}
+
+/// Draw `strokes`, in the page's own space, into the last annotation on the
+/// page, which is a drawing, and list them in its `/InkList`.
+///
+/// **The appearance is drawn here, not left to pdfium.** pdfium draws an
+/// ink annotation with mitred corners, and a wide stroke that doubles back
+/// on itself, as a hand does, then grows spikes many times its width. So
+/// each stroke is a path with round ends and corners, and the highlighter's
+/// is multiplied into the page, as a highlight is, so that the type under it
+/// stays as dark as it was.
+fn ink_last(
+    page: &PdfPage,
+    strokes: &[Vec<FS_POINTF>],
+    (red, green, blue): (u8, u8, u8),
+    nib: Nib,
+) -> Result<(), String> {
+    // FPDF_LINEJOIN_ROUND, FPDF_LINECAP_ROUND and FPDF_FILLMODE_NONE.
+    const ROUND: i32 = 1;
+    const NO_FILL: i32 = 0;
+    let width = nib.width() as f32;
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    unsafe {
+        let count = bindings.FPDFPage_GetAnnotCount(handle);
+        let annotation = bindings.FPDFPage_GetAnnot(handle, count - 1);
+        if annotation.is_null() {
+            return Err("the drawing could not be made".into());
+        }
+        // For readers that draw the strokes from the list themselves. Set
+        // first, because pdfium takes out the appearance when the border
+        // changes, and the appearance is the strokes appended below.
+        bindings.FPDFAnnot_SetBorder(annotation, 0.0, 0.0, width);
+        let mut drawn = true;
+        for stroke in strokes {
+            let Some(&first) = stroke.first() else {
+                continue;
+            };
+            // A path of one point draws nothing, so a dot is given a second
+            // point a hair away, which the round ends make into a dot. The
+            // list has it too, for readers that draw from the list.
+            let dot = [
+                first,
+                FS_POINTF {
+                    x: first.x + 0.01,
+                    ..first
+                },
+            ];
+            let stroke = match stroke.len() {
+                1 => &dot[..],
+                _ => &stroke[..],
+            };
+            let path = bindings.FPDFPageObj_CreateNewPath(first.x, first.y);
+            for point in &stroke[1..] {
+                bindings.FPDFPath_LineTo(path, point.x, point.y);
+            }
+            bindings.FPDFPageObj_SetStrokeColor(path, red.into(), green.into(), blue.into(), 255);
+            bindings.FPDFPageObj_SetStrokeWidth(path, width);
+            bindings.FPDFPath_SetDrawMode(path, NO_FILL, 1);
+            bindings.FPDFPageObj_SetLineJoin(path, ROUND);
+            bindings.FPDFPageObj_SetLineCap(path, ROUND);
+            if nib == Nib::Highlighter {
+                bindings.FPDFPageObj_SetBlendMode(path, "Multiply");
+            }
+            if !bindings.is_true(bindings.FPDFAnnot_AppendObject(annotation, path)) {
+                bindings.FPDFPageObj_Destroy(path);
+                drawn = false;
+                break;
+            }
+            drawn &=
+                bindings.FPDFAnnot_AddInkStroke(annotation, stroke.as_ptr(), stroke.len() as _)
+                    >= 0;
+        }
+        bindings.FPDFPage_CloseAnnot(annotation);
+        if !drawn {
+            return Err("a stroke of the drawing was refused".into());
+        }
+    }
+    Ok(())
+}
+
+/// The strokes of the drawing at `index`, in the page's own space, from its
+/// `/InkList`.
+fn ink_list(page: &PdfPage, index: usize) -> Vec<Vec<FS_POINTF>> {
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    unsafe {
+        let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+        if annotation.is_null() {
+            return Vec::new();
+        }
+        let strokes = (0..bindings.FPDFAnnot_GetInkListCount(annotation))
+            .map(|at| {
+                let length =
+                    bindings.FPDFAnnot_GetInkListPath(annotation, at, std::ptr::null_mut(), 0);
+                let mut points = vec![FS_POINTF { x: 0.0, y: 0.0 }; length as usize];
+                bindings.FPDFAnnot_GetInkListPath(annotation, at, points.as_mut_ptr(), length);
+                points
+            })
+            .collect();
+        bindings.FPDFPage_CloseAnnot(annotation);
+        strokes
+    }
+}
+
+/// Where the drawing at `index` is, as small boxes along its strokes, in
+/// the page's own points from the top left. A click finds a drawing only
+/// near its strokes, so a circle drawn round a paragraph leaves the words
+/// inside it to be selected.
+pub(crate) fn ink_runs(page: &PdfPage, index: usize, nib: Nib, space: &Space) -> Vec<Rect> {
+    // A few points at a time, and never thinner than a finger's aim.
+    const POINTS: usize = 6;
+    let pad = (nib.width() / 2.0).max(4.0);
+    ink_list(page, index)
+        .iter()
+        .flat_map(|stroke| {
+            // Each run shares its last point with the next, so a long
+            // segment between them is covered.
+            let step = POINTS - 1;
+            (0..stroke.len().max(1))
+                .step_by(step)
+                .filter_map(move |from| {
+                    let run = &stroke[from..(from + POINTS).min(stroke.len())];
+                    let down: Vec<(f64, f64)> = (run.iter())
+                        .map(|p| space.point_down(p.x as f64, p.y as f64))
+                        .collect();
+                    let least =
+                        |f: fn(&(f64, f64)) -> f64| down.iter().map(f).fold(f64::MAX, f64::min);
+                    let most =
+                        |f: fn(&(f64, f64)) -> f64| down.iter().map(f).fold(f64::MIN, f64::max);
+                    (!down.is_empty()).then(|| Rect {
+                        left: least(|p| p.0) - pad,
+                        top: least(|p| p.1) - pad,
+                        width: most(|p| p.0) - least(|p| p.0) + pad * 2.0,
+                        height: most(|p| p.1) - least(|p| p.1) + pad * 2.0,
+                    })
+                })
+        })
+        .collect()
+}
+
 /// Where a mark of this style puts its colour on the page, for the moment
 /// before pdfium draws it: the runs themselves for a highlight, a line
 /// under or through each run where pdfium draws its own line one point
@@ -501,6 +961,10 @@ pub fn painted(style: Style, quads: &[Rect]) -> Vec<Rect> {
                     ..*quad
                 },
             ],
+            // A drawing's boxes hold paper and type as well as its strokes,
+            // so there is nothing to paint over them. While a drawing is
+            // being written, the app shows the strokes themselves.
+            Style::Ink => Vec::new(),
         })
         .collect()
 }
@@ -510,17 +974,23 @@ pub fn painted(style: Style, quads: &[Rect]) -> Vec<Rect> {
 /// zone is shown as written. Anything else is handed back unchanged — see
 /// [`crate::sign::in_words`] for why.
 pub fn when(raw: &str) -> String {
-    let digits = digits_of(raw);
-    let format = if digits.len() >= 12 {
-        "%-d %b %Y, %H:%M"
-    } else {
-        "%-d %b %Y"
-    };
-    match (read_date(raw), naive(&digits)) {
-        (Some(at), _) => at.with_timezone(&Local).format(format).to_string(),
-        (None, Some(at)) => at.format(format).to_string(),
-        _ => raw.trim().to_string(),
+    match shown(raw) {
+        Some((at, true)) => at.format("%-d %b %Y, %H:%M").to_string(),
+        Some((at, false)) => at.format("%-d %b %Y").to_string(),
+        None => raw.trim().to_string(),
     }
+}
+
+/// **Every PDF date the reader is shown is read here**, so that the marks,
+/// the Information window and the Sign window agree. A date that says its
+/// zone is shown as the reader's own clock says it, and one with no zone as
+/// written, and so is a day with no time, which is not a moment. With it,
+/// whether the date has a time. `None` where `raw` does not give at least a
+/// day, since a date shown from a year alone would show a day nobody wrote
+/// down.
+pub(crate) fn shown(raw: &str) -> Option<(NaiveDateTime, bool)> {
+    let date = shown_date(raw)?;
+    Some((date.local(), date.timed))
 }
 
 fn digits_of(raw: &str) -> String {
@@ -564,52 +1034,138 @@ pub(crate) fn read_date(raw: &str) -> Option<DateTime<FixedOffset>> {
     offset.from_local_datetime(&at).single()
 }
 
-/// A PDF date as the reader reads it. One with no zone is taken to be in
-/// the reader's own time, so it shows the day and hour it says.
-pub(crate) fn shown_date(raw: &str) -> Option<DateTime<FixedOffset>> {
-    read_date(raw).or_else(|| {
-        let at = naive(&digits_of(raw))?;
-        Some(Local.from_local_datetime(&at).earliest()?.fixed_offset())
-    })
+/// A date a PDF gives, for a program to read.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PdfDate {
+    /// The moment. A date written with no zone is placed in the reader's own
+    /// time, so that it shows the day and hour it says.
+    pub at: DateTime<FixedOffset>,
+    /// Whether the document wrote the date's zone.
+    pub zoned: bool,
+    /// Whether the document wrote a time of day, and not only a day.
+    pub timed: bool,
 }
 
-/// A date carried from one mark to its remake. One with no zone is common
-/// (`D:20240101120000`) and taken as UTC, so its digits go back as they came.
-fn carried(raw: &str) -> Option<DateTime<FixedOffset>> {
-    read_date(raw).or_else(|| Some(naive(&digits_of(raw))?.and_utc().fixed_offset()))
+impl PdfDate {
+    /// The date as the reader's own clock shows it, or as written where
+    /// the document gave no zone.
+    pub fn local(&self) -> NaiveDateTime {
+        match self.zoned {
+            true => self.at.with_timezone(&Local).naive_local(),
+            false => self.at.naive_local(),
+        }
+    }
+
+    /// The date in RFC 3339, to the second. A date written with no zone is
+    /// given without an offset (`2024-01-01T12:00:00`), as the document
+    /// wrote it, since its zone is not known, and a day with no time as the
+    /// day alone (`2024-01-31`). Neither is strict RFC 3339, which has no
+    /// way to say what the document did not.
+    pub fn rfc3339(&self) -> String {
+        let format = match self.timed {
+            true => "%Y-%m-%dT%H:%M:%S",
+            false => "%Y-%m-%d",
+        };
+        match self.zoned {
+            true => (self.at).to_rfc3339_opts(chrono::SecondsFormat::Secs, true),
+            false => self.at.naive_local().format(format).to_string(),
+        }
+    }
+}
+
+/// A PDF date as the reader reads it. One with no zone is taken to be in
+/// the reader's own time, so it shows the day and hour it says, and so is
+/// a day with no time, whatever its zone. In an hour the reader's clock
+/// skips, it is put on UTC, which keeps its digits. Less than a whole day,
+/// such as a year alone, is not read as a date.
+pub(crate) fn shown_date(raw: &str) -> Option<PdfDate> {
+    let digits = digits_of(raw);
+    if digits.len() < 8 {
+        return None;
+    }
+    // An hour is enough for a zone to say something.
+    let timed = digits.len() >= 10;
+    if let Some(at) = read_date(raw).filter(|_| timed) {
+        return Some(PdfDate {
+            at,
+            zoned: true,
+            timed,
+        });
+    }
+    let at = naive(&digits)?;
+    let at = (Local.from_local_datetime(&at).earliest())
+        .map_or_else(|| at.and_utc().fixed_offset(), |at| at.fixed_offset());
+    Some(PdfDate {
+        at,
+        zoned: false,
+        timed,
+    })
 }
 
 /// Take one highlight out of the document, by where it sits.
 ///
 /// **The whole of what the app needed a backup file, a detached document, a
 /// replay and a refusal path for.** See this module's own note.
-pub fn remove(path: &str, page: usize, index: usize) -> Result<(), String> {
+///
+/// Answers how many replies to it were taken out with it.
+pub fn remove(path: &str, page: usize, index: usize) -> Result<usize, String> {
+    let mut replies = 0;
     edit(path, |document| {
         let mut page = document
             .pages()
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
-        let popup = popup_of(&page, index);
-        let annotations = page.annotations_mut();
-        let annotation = annotations
-            .get(index)
-            .map_err(|_| "That highlight is no longer there.".to_string())?;
         // An index is a place in a list, and a list can have moved under
         // whoever is holding one. Only what this reader writes comes out by
         // it: never somebody's link or comment that slid into the place.
-        if style_of(&annotation).is_none()
-            && !matches!(
-                annotation,
-                PdfPageAnnotation::Ink(_) | PdfPageAnnotation::Stamp(_)
-            )
-        {
+        let ours = page.annotations().get(index).is_ok_and(|annotation| {
+            style_of(&annotation).is_some()
+                || matches!(
+                    annotation,
+                    PdfPageAnnotation::Ink(_) | PdfPageAnnotation::Stamp(_)
+                )
+        });
+        if !ours {
             return Err("That highlight is no longer there.".to_string());
         }
-        annotations
-            .delete_annotation(annotation)
-            .map_err(|e| format!("the highlight could not be taken out: {e}"))?;
-        drop_popup(annotations, popup, index)
-    })
+        replies = take_out(&mut page, index, "the highlight")?;
+        Ok(())
+    })?;
+    Ok(replies)
+}
+
+/// Annotation `index` taken out of `page`, with its popup and the replies
+/// to it. `what` names it in the error, as "the note". Answers how many
+/// replies were taken out.
+fn take_out(page: &mut PdfPage, index: usize, what: &str) -> Result<usize, String> {
+    let doomed = with_replies(page, [(index, true)].into());
+    let replies = doomed
+        .iter()
+        .filter(|(at, counted)| *counted && *at != index)
+        .count();
+    delete_from_end(
+        page.annotations_mut(),
+        doomed.iter().map(|&(at, _)| at),
+        what,
+    )?;
+    Ok(replies)
+}
+
+/// Takes the annotations at `doomed`, in order, off the page. They go from
+/// the end, so that taking one out moves none still to come.
+fn delete_from_end(
+    annotations: &mut PdfPageAnnotations,
+    doomed: impl DoubleEndedIterator<Item = usize>,
+    what: &str,
+) -> Result<(), String> {
+    for at in doomed.rev() {
+        if let Ok(annotation) = annotations.get(at) {
+            annotations
+                .delete_annotation(annotation)
+                .map_err(|e| format!("{what} could not be taken out: {e}"))?;
+        }
+    }
+    Ok(())
 }
 
 /// Whether a mark's subject is only the name of its kind, as other readers
@@ -649,6 +1205,40 @@ fn string_value(page: &PdfPage, index: usize, key: &str) -> Option<String> {
     }
 }
 
+/// The rich text (`/RC`) of annotation `index` on `page` made to say `text`,
+/// where it has one. Acrobat writes it beside `/Contents` and shows it in
+/// its place, so words changed only in `/Contents` would not change there.
+fn set_rich_text(page: &PdfPage, index: usize, text: &str) {
+    let bindings = page.bindings();
+    let handle = bindings.get_handle_from_page(page);
+    // Without the characters XML does not allow, such as a form feed
+    // pasted from a PDF, which would leave the whole of it unreadable.
+    let allowed = |c: &char| !matches!(c, '\0'..='\x08' | '\x0b' | '\x0c' | '\x0e'..='\x1f' | '\u{fffe}' | '\u{ffff}');
+    let text: String = text.chars().filter(allowed).collect();
+    let lines: String = (text.lines())
+        .map(|line| {
+            let line = (line.replace('&', "&amp;"))
+                .replace('<', "&lt;")
+                .replace('>', "&gt;");
+            format!("<p>{line}</p>")
+        })
+        .collect();
+    let rich = format!(
+        "<?xml version=\"1.0\"?><body xmlns=\"http://www.w3.org/1999/xhtml\">{lines}</body>"
+    );
+    // SAFETY: the annotation is closed again before this returns.
+    unsafe {
+        let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+        if annotation.is_null() {
+            return;
+        }
+        if bindings.is_true(bindings.FPDFAnnot_HasKey(annotation, "RC")) {
+            bindings.FPDFAnnot_SetStringValue_str(annotation, "RC", &rich);
+        }
+        bindings.FPDFPage_CloseAnnot(annotation);
+    }
+}
+
 /// Each `(key, value)` written as a text value of the last annotation on
 /// `page`, which is the one just made.
 fn set_string_values(page: &PdfPage, values: &[(&str, String)]) {
@@ -677,13 +1267,24 @@ fn set_string_values(page: &PdfPage, values: &[(&str, String)]) {
 /// pointing at nothing.
 ///
 /// This asks pdfium directly, because `pdfium-render` does not read an
-/// annotation's links.
+/// annotation's links. A `/Popup` that names an annotation of another kind,
+/// as some programs write, is not followed, and neither is a popup that
+/// belongs to another annotation (its `/Parent`), so that nothing but this
+/// annotation's own popup is taken out with it.
 fn popup_of(page: &PdfPage, index: usize) -> Option<usize> {
     linked(page, index, "Popup")
+        .filter(|&at| matches!(page.annotations().get(at), Ok(PdfPageAnnotation::Popup(_))))
+        .filter(|&at| linked(page, at, "Parent").is_none_or(|parent| parent == index))
 }
 
 /// The place in the page's annotations of the one that annotation `index`
 /// names under `key`: its `/Popup`, or with `IRT` the note it replies to.
+///
+/// ponytail: pdfium follows no link to a dictionary without `/Type /Annot`,
+/// which the specification leaves optional, and offers no other way to
+/// follow one. A reply to such an annotation stays in the reader's own file
+/// when the annotation is taken out. A clean copy, which lopdf finishes,
+/// leaves it out (`outline::forget_replies`).
 fn linked(page: &PdfPage, index: usize, key: &str) -> Option<usize> {
     let bindings = page.bindings();
     let handle = bindings.get_handle_from_page(page);
@@ -758,38 +1359,21 @@ pub(crate) fn colour_of(page: &PdfPage, index: usize) -> Option<[u8; 3]> {
     }
 }
 
-/// Take out the popup [`popup_of`] found, once the annotation that was at
-/// `gone` has been taken out of the list before it.
-fn drop_popup(
-    annotations: &mut PdfPageAnnotations,
-    popup: Option<usize>,
-    gone: usize,
-) -> Result<(), String> {
-    let Some(at) = popup else {
-        return Ok(());
-    };
-    let at = if at > gone { at - 1 } else { at };
-    if let Ok(popup @ PdfPageAnnotation::Popup(_)) = annotations.get(at) {
-        annotations
-            .delete_annotation(popup)
-            .map_err(|e| format!("the highlight's comment could not be taken out: {e}"))?;
-    }
-    Ok(())
-}
-
 /// Write a comment on one highlight, by where it sits; an empty one takes
 /// the comment off — the mark made again without one, as [`recolour`] makes
 /// it, because pdfium has no call that takes a key out, and `/Contents ()`
 /// is a mark Preview and Acrobat show with an empty note.
+///
+/// Answers how many replies were taken out with a comment taken off.
 pub fn set_note(
     path: &str,
     page: usize,
     index: usize,
     note: &str,
     author: &str,
-) -> Result<(), String> {
+) -> Result<usize, String> {
     if note.is_empty() {
-        return remake(path, page, index, None, true, None);
+        return remake(path, page, index, true, None);
     }
     edit(path, |document| {
         let mut page = document
@@ -804,6 +1388,7 @@ pub fn set_note(
         }
         mark.set_contents(note)
             .map_err(|e| format!("the comment was refused: {e}"))?;
+        set_rich_text(&page, index, note);
         // A mark that names nobody is signed by whoever writes on it; one
         // that names somebody keeps them.
         if !author.is_empty() && mark.creator().is_none_or(|by| by.trim().is_empty()) {
@@ -811,56 +1396,172 @@ pub fn set_note(
         }
         let _ = mark.set_modification_date(Utc::now());
         Ok(())
-    })
+    })?;
+    Ok(0)
 }
 
 /// Give one highlight another colour, by where it sits.
 ///
-/// **Made again rather than painted over.** `FPDFAnnot_SetColor` refuses an
-/// annotation that carries an appearance stream — every highlight another
-/// reader wrote does — and pdfium-render's fallback then hands the
-/// annotation to a call meant for page objects. So a new mark goes over the
-/// same runs, with the old one's author and note, and the old one comes out:
-/// one write, as a removal is.
-///
-/// ponytail: replies (`/IRT`) are not carried over, and a popup of the old
-/// mark comes out with it. Recolouring in place wants `FPDFAnnot_SetAP` on
-/// the annotation's handle, which pdfium-render keeps to itself.
+/// The mark is changed in place, so its replies, its popup, its opacity and
+/// its name stay with it. `FPDFAnnot_SetColor` refuses an annotation that
+/// carries an appearance stream, as every highlight another reader wrote
+/// does, so the appearance is taken off first and drawn again by
+/// [`appear`] in the new colour. A recoloured mark is printed, as every
+/// mark the reader makes is.
 pub fn recolour(path: &str, page: usize, index: usize, color: &str) -> Result<(), String> {
-    let rgb =
-        crate::palette::legible(crate::palette::read_colour(color).ok_or("That is not a colour.")?);
-    remake(path, page, index, Some(rgb), false, None)
+    let chosen = crate::palette::read_colour(color).ok_or("That is not a colour.")?;
+    edit(path, |document| {
+        let number = page;
+        let page = document
+            .pages()
+            .get(page.saturating_sub(1) as i32)
+            .map_err(|e| format!("page {page}: {e}"))?;
+        let gone = || "That highlight is no longer there.".to_string();
+        // By index, so only a highlight: see [`remove`].
+        let old = page.annotations().get(index).map_err(|_| gone())?;
+        let style = style_of(&old).ok_or_else(gone)?;
+        drop(old);
+        // pdfium would draw a drawing again with mitred corners, so it is
+        // made again from its strokes instead. It lies over the type rather
+        // than under it, so its colour is taken as chosen.
+        if style == Style::Ink {
+            drop(page);
+            return remake_on(document, number, index, false, None, Some(chosen)).map(drop);
+        }
+        let [red, green, blue] = written(chosen, style);
+        // FPDF_ANNOT_APPEARANCEMODE_NORMAL, FPDFANNOT_COLORTYPE_Color (`/C`)
+        // and FPDF_ANNOT_FLAG_PRINT.
+        const NORMAL: i32 = 0;
+        const COLOUR: u32 = 0;
+        const PRINT: i32 = 4;
+        let bindings = page.bindings();
+        let handle = bindings.get_handle_from_page(&page);
+        let painted = unsafe {
+            let annotation = bindings.FPDFPage_GetAnnot(handle, index as i32);
+            if annotation.is_null() {
+                return Err(gone());
+            }
+            // pdfium writes the alpha it is given as `/CA`, so the mark's
+            // own opacity is given back to it.
+            let mut opacity = 1.0;
+            bindings.FPDFAnnot_GetNumberValue(annotation, "CA", &mut opacity);
+            let alpha = (opacity.clamp(0.0, 1.0) * 255.0).round() as u32;
+            let painted = bindings.is_true(bindings.FPDFAnnot_SetAP(
+                annotation,
+                NORMAL as _,
+                std::ptr::null(),
+            )) && bindings.is_true(bindings.FPDFAnnot_SetColor(
+                annotation,
+                COLOUR as _,
+                red.into(),
+                green.into(),
+                blue.into(),
+                alpha,
+            ));
+            let flags = bindings.FPDFAnnot_GetFlags(annotation);
+            bindings.FPDFAnnot_SetFlags(annotation, flags | PRINT);
+            bindings.FPDFPage_CloseAnnot(annotation);
+            painted
+        };
+        if !painted {
+            return Err("The highlight's colour could not be changed.".into());
+        }
+        appear(&page, index)
+    })
 }
 
 /// Make one mark on a passage another kind of mark: a highlight, an
-/// underline or a strike-out. It keeps its colour and its comment, and it is
-/// made again as [`recolour`] makes it. A box is not a mark on a passage, so
-/// it cannot become one, and no mark can become a box.
+/// underline or a strike-out. It keeps its colour and its comment. A box is
+/// not a mark on a passage, so it cannot become one, and no mark can become
+/// a box.
 pub fn restyle(path: &str, page: usize, index: usize, style: Style) -> Result<(), String> {
-    remake(path, page, index, None, false, Some(style))
+    remake(path, page, index, false, Some(style)).map(drop)
 }
 
-/// One highlight made again over the same runs, in `rgb` or its own colour,
-/// with or without its comment, and in `style` or its own. See [`recolour`].
+/// One highlight made again over the same runs, with or without its
+/// comment, and in `style` or its own.
+///
+/// **Made again rather than changed.** pdfium cannot change an
+/// annotation's subtype, so a new mark goes over the same runs, with the
+/// old one's colour, author and note, and the old one comes out: one
+/// write, as a removal is. pdfium cannot set `/IRT` either, so a mark with
+/// replies is not made again with its comment, since the replies would
+/// then answer nothing. A popup of the old mark comes out with it, and its
+/// opacity (`/CA`) is not carried.
 fn remake(
     path: &str,
     page: usize,
     index: usize,
-    rgb: Option<[u8; 3]>,
     unnoted: bool,
     style: Option<Style>,
-) -> Result<(), String> {
+) -> Result<usize, String> {
+    let mut replies = 0;
     edit(path, |document| {
+        replies = remake_on(document, page, index, unnoted, style, None)?;
+        Ok(())
+    })?;
+    Ok(replies)
+}
+
+/// [`remake`], inside a document already open, and in `colour` rather than
+/// the mark's own where one is given. Answers how many replies were taken
+/// out.
+fn remake_on(
+    document: &mut PdfDocument<'static>,
+    page: usize,
+    index: usize,
+    unnoted: bool,
+    style: Option<Style>,
+    colour: Option<[u8; 3]>,
+) -> Result<usize, String> {
+    let mut replies = 0;
+    {
         let mut page = document
             .pages()
             .get(page.saturating_sub(1) as i32)
             .map_err(|e| format!("page {page}: {e}"))?;
-        let popup = popup_of(&page, index);
-        let kept_colour = colour_of(&page, index);
-        // What other programs name the mark by and file it under.
-        let kept: Vec<(&str, String)> = (["NM", "Subj"].into_iter())
-            .filter_map(|key| Some((key, string_value(&page, index, key)?)))
+        // A comment taken off takes the replies to it too, as a removal
+        // does. Otherwise only the mark and its popups go with it.
+        let all = with_replies(&page, [(index, true)].into());
+        let doomed: std::collections::BTreeSet<usize> = (all.iter())
+            .filter(|(at, counted)| unnoted || *at == index || !counted)
+            .map(|(at, _)| *at)
             .collect();
+        if unnoted {
+            replies = (all.iter())
+                .filter(|(at, counted)| *counted && *at != index)
+                .count();
+        }
+        if !unnoted && all.len() > doomed.len() {
+            return Err(match style {
+                Some(_) => {
+                    "This highlight has replies, which would be lost if it became \
+                            another kind of mark."
+                }
+                None => {
+                    "This drawing has replies, which would be lost if its colour \
+                         changed."
+                }
+            }
+            .into());
+        }
+        let kept_colour = colour_of(&page, index);
+        // What other programs name the mark by and file it under, the
+        // comment as styled text, as Acrobat shows it, while it stays, and
+        // the dates exactly as the document wrote them, since pdfium-render
+        // would write a date with no zone back as one in UTC.
+        let keys: &[&str] = match unnoted {
+            true => &["NM", "Subj", "CreationDate"],
+            false => &["NM", "Subj", "RC", "CreationDate", "M"],
+        };
+        let kept: Vec<(&str, String)> = (keys.iter())
+            .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
+            .collect();
+        // A drawing is made again from its strokes.
+        let strokes = match (page.annotations().get(index).ok()).and_then(|old| style_of(&old)) {
+            Some(Style::Ink) => ink_list(&page, index),
+            _ => Vec::new(),
+        };
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
         let old = annotations.get(index).map_err(|_| gone())?;
@@ -870,28 +1571,41 @@ fn remake(
         if (was == Style::Area) != (style == Style::Area) {
             return Err("A boxed area cannot be changed into a highlight on text, or a highlight into a box.".into());
         }
+        if (was == Style::Ink) != (style == Style::Ink) {
+            return Err("A drawing cannot be changed into another kind of mark.".into());
+        }
+        // A drawing is made again from its strokes, with the nib it was
+        // drawn with.
+        let nib = Nib::of(&old).unwrap_or_default();
         let bounds = old
             .bounds()
             .map_err(|e| format!("the highlight could not be read: {e}"))?;
         let quads: Vec<PdfQuadPoints> = old.attachment_points().iter().collect();
         let (creator, note) = (old.creator(), old.contents().filter(|_| !unnoted));
-        let (made, changed) = (old.creation_date(), old.modification_date());
         let (printed, hidden) = (old.is_printed(), old.is_hidden());
-        let [red, green, blue] = rgb
+        let chosen = colour
             .or(kept_colour)
             .ok_or("the highlight's colour could not be read")?;
+        // A line made into a highlight then lies under the words, so it is
+        // made light enough to read them through, as a new highlight is. A
+        // mark that stays the kind it was keeps its colour.
+        let [red, green, blue] = if style != was {
+            written(chosen, style)
+        } else {
+            chosen
+        };
         let colour = PdfColor::new(red, green, blue, 255);
         let mut new = create(annotations, style)?;
         // `/C`, as in [`mark_one`].
         new.set_stroke_color(colour)
             .map_err(|e| format!("the colour was refused: {e}"))?;
-        // `/F`, as far as pdfium-render reaches. `/NM` and `/Subj` are
-        // carried below. ponytail: `/CA` and `/IRT` are not, since pdfium
-        // can set neither; pdfium draws the new mark's appearance itself.
-        // A mark given another colour or another kind is printed, as every
-        // mark the reader makes is, whatever the old one said. A comment taken out changes nothing
-        // else about the mark.
-        let _ = new.set_is_printed(printed || rgb.is_some() || style != was);
+        // `/F`, as far as pdfium-render reaches. `/NM`, `/Subj` and `/RC` are
+        // carried below. ponytail: `/CA` is not, since pdfium-render sets
+        // it with the colour; pdfium draws the new mark's appearance itself.
+        // A mark given another kind is printed, as every mark the reader
+        // makes is, whatever the old one said. A comment taken out changes
+        // nothing else about the mark.
+        let _ = new.set_is_printed(printed || style != was);
         let _ = new.set_is_hidden(hidden);
         if let Some(creator) = creator {
             let _ = new.set_creator(&creator);
@@ -899,27 +1613,25 @@ fn remake(
         if let Some(note) = note.filter(|note| !note.is_empty()) {
             let _ = new.set_contents(&note);
         }
-        if let Some(at) = made.as_deref().and_then(carried) {
-            let _ = new.set_creation_date(at.with_timezone(&Utc));
-        }
         if unnoted || style != was {
             let _ = new.set_modification_date(Utc::now());
-        } else if let Some(at) = changed.as_deref().and_then(carried) {
-            let _ = new.set_modification_date(at.with_timezone(&Utc));
         }
         new.set_bounds(bounds)
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
         for quad in quads {
             append(&mut new, quad)?;
         }
-        annotations
-            .delete_annotation(old)
-            .map_err(|e| format!("the old highlight could not be taken out: {e}"))?;
-        drop_popup(annotations, popup, index)?;
+        drop(old);
+        // The new mark is after all of them, so it does not move.
+        delete_from_end(annotations, doomed.iter().copied(), "the old highlight")?;
         // A subject that only names the kind, as Acrobat's "Highlight"
         // and "Cross-Out" do, would name the old kind.
         let kept: Vec<(&str, String)> = (kept.into_iter())
-            .filter(|(key, value)| style == was || *key != "Subj" || !names_a_kind(value))
+            .filter(|(key, value)| match *key {
+                "Subj" => style == was || !names_a_kind(value),
+                "M" => style == was,
+                _ => true,
+            })
             .collect();
         // The new mark is still the last on the page. A box is given its
         // border and a name of its own first, and then the name it had.
@@ -927,8 +1639,13 @@ fn remake(
             finish_area(&page);
         }
         set_string_values(&page, &kept);
-        appear(&page)
-    })
+        if style == Style::Ink {
+            ink_last(&page, &strokes, (red, green, blue), nib)?;
+        } else {
+            appear(&page, page.annotations().len().saturating_sub(1))?;
+        }
+    }
+    Ok(replies)
 }
 
 /// **pdfium makes no appearance stream for a highlight it creates.** It
@@ -941,11 +1658,11 @@ fn remake(
 /// has no appearance of its own: comments, their pop-ups, the text markups,
 /// squares, circles, ink and form fields. The other annotations of those
 /// kinds, which somebody else wrote, are given an empty appearance while the
-/// page is drawn and have it taken away afterwards. Only the new mark, the
-/// last on the page, keeps one. The empty appearances stay in the file as
+/// page is drawn and have it taken away afterwards. Only the mark at
+/// `index`, the one just made or changed, keeps one. The empty appearances stay in the file as
 /// objects that nothing refers to, which is why a link, the commonest
 /// annotation by far and one pdfium draws nothing for, is left alone.
-fn appear(page: &PdfPage) -> Result<(), String> {
+fn appear(page: &PdfPage, index: usize) -> Result<(), String> {
     // FPDF_ANNOT_APPEARANCEMODE_NORMAL.
     const NORMAL: i32 = 0;
     // The subtypes pdfium makes an appearance for, by their FPDF_ANNOT_
@@ -956,9 +1673,10 @@ fn appear(page: &PdfPage) -> Result<(), String> {
     let handle = bindings.get_handle_from_page(page);
     let held: Vec<_> = unsafe {
         let count = bindings.FPDFPage_GetAnnotCount(handle);
-        (0..count - 1)
-            .filter_map(|index| {
-                let annotation = bindings.FPDFPage_GetAnnot(handle, index);
+        (0..count)
+            .filter(|&at| at as usize != index)
+            .filter_map(|at| {
+                let annotation = bindings.FPDFPage_GetAnnot(handle, at);
                 if annotation.is_null() {
                     return None;
                 }
@@ -987,8 +1705,8 @@ fn appear(page: &PdfPage) -> Result<(), String> {
     drawn
 }
 
-/// Take every highlight on `pages` out of the document, in one write. Links,
-/// comments and signatures stay.
+/// Take every highlight on `pages` out of the document, with the replies to
+/// them, in one write. Links, other comments and signatures stay.
 pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
     edit(path, |document| {
         for &number in pages {
@@ -996,42 +1714,35 @@ pub fn remove_all(path: &str, pages: &[usize]) -> Result<(), String> {
                 .pages()
                 .get(number.saturating_sub(1) as i32)
                 .map_err(|e| format!("page {number}: {e}"))?;
-            // Every highlight, and the popup of each that has one.
-            let mut doomed = std::collections::BTreeSet::new();
-            for index in 0..page.annotations().len() {
-                if (page.annotations().get(index).ok().as_ref())
-                    .is_some_and(|a| style_of(a).is_some())
-                {
-                    doomed.insert(index);
-                    doomed.extend(popup_of(&page, index));
-                }
-            }
-            let annotations = page.annotations_mut();
-            // From the end, so that taking one out moves none still to come.
-            for index in doomed.into_iter().rev() {
-                if let Ok(annotation) = annotations.get(index) {
-                    annotations
-                        .delete_annotation(annotation)
-                        .map_err(|e| format!("a highlight could not be taken out: {e}"))?;
-                }
-            }
+            // Every highlight, with the replies to it and their popups.
+            let highlights = (0..page.annotations().len())
+                .filter(|&index| {
+                    (page.annotations().get(index).ok().as_ref())
+                        .is_some_and(|a| style_of(a).is_some())
+                })
+                .map(|index| (index, true))
+                .collect();
+            let doomed = with_replies(&page, highlights);
+            let doomed = doomed.into_iter().map(|(index, _)| index);
+            delete_from_end(page.annotations_mut(), doomed, "a highlight")?;
         }
         Ok(())
     })
 }
 
 /// What a copy without annotations leaves out.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Leaving {
-    /// The reader's marks: the four text markups and the areas this app
-    /// boxes in.
+    /// The reader's marks: the four text markups, and the areas this app
+    /// boxes in and the drawings it makes.
     pub highlights: bool,
-    /// Sticky notes and text boxes, which other programs write.
+    /// Notes: sticky notes, text boxes, and words other programs left on
+    /// shapes (see [`is_note`]).
     pub notes: bool,
 }
 
 impl Leaving {
-    /// Both.
+    /// The highlights and the notes.
     pub const ALL: Leaving = Leaving {
         highlights: true,
         notes: true,
@@ -1041,35 +1752,85 @@ impl Leaving {
 /// A copy of the document at `from`, written to `to`, without the
 /// annotations `leaving` names, and without their popups and the replies to
 /// them. Links, form fields, drawn and typed signatures and every other kind
-/// of annotation stay, and the document itself is not changed. A signed
-/// document's copy is appended to its signed bytes, as a mark is, so its
-/// signature still holds. Answers how many annotations were left out, not
-/// counting popups. When there are none, nothing is written.
-pub fn copy_without(from: &str, to: &str, leaving: Leaving) -> Result<usize, String> {
-    let mut count = 0;
-    let written = changed(from, Update::Annotations, |bytes| {
-        saved_by_pdfium(from, bytes, |document| {
-            for mut page in document.pages().iter() {
-                let doomed = leaving_out(&page, leaving);
-                count += doomed.iter().filter(|(_, counted)| *counted).count();
-                let annotations = page.annotations_mut();
-                // From the end, so that taking one out moves none still to come.
-                for &(index, _) in doomed.iter().rev() {
-                    if let Ok(annotation) = annotations.get(index) {
-                        annotations
-                            .delete_annotation(annotation)
-                            .map_err(|e| format!("an annotation could not be taken out: {e}"))?;
-                    }
-                }
-            }
-            Ok(())
-        })
-    })?;
-    if count > 0 {
-        crate::config::atomic_write_new(std::path::Path::new(to), &written)?;
-    }
-    Ok(count)
+/// of annotation stay, and the document itself is not changed. Answers how
+/// many annotations were left out, not counting popups. When there are none,
+/// nothing is written. With `new`, a file at `to` is never written over.
+///
+/// The copy is for sharing, so nothing that was left out may remain in the
+/// file. A document is usually changed by appending to it, which would keep
+/// the earlier version, and the annotations with it. So the copy is always
+/// written whole: a signed document is refused, since only appending keeps
+/// its signature, and Adobe's usage rights are taken out, since their
+/// signature no longer holds. A copy that lopdf cannot write is not made.
+/// See [`crate::export::write_copy`] for where it is made, and for `read`.
+pub fn copy_without(
+    from: &str,
+    to: &str,
+    leaving: Leaving,
+    new: bool,
+    read: Option<crate::render::Stamp>,
+) -> Result<usize, String> {
+    let copy = crate::export::Copy::Clean(leaving);
+    let copied = crate::export::write_copy(from, to, &copy, new, read)?;
+    Ok(copied.map_or(0, |copied| copied.left_out))
 }
+
+/// The bytes of [`copy_without`]'s copy, and how many annotations it left
+/// out, made in this process, with lopdf's part on at most `limit` bytes
+/// (see [`crate::objects::rework_within`]). `None` when there are none to
+/// leave out.
+pub(crate) fn without_at(
+    from: &str,
+    leaving: Leaving,
+    limit: usize,
+) -> Result<Option<(Vec<u8>, usize)>, String> {
+    let bytes = whole_document(from)?;
+    let mut count = 0;
+    let Saved { bytes, signed } = saved_by_pdfium(from, bytes, |document| {
+        for mut page in document.pages().iter() {
+            let doomed = leaving_out(&page, leaving);
+            count += doomed.iter().filter(|(_, counted)| *counted).count();
+            let doomed = doomed.iter().map(|&(index, _)| index);
+            delete_from_end(page.annotations_mut(), doomed, "an annotation")?;
+        }
+        Ok(())
+    })?;
+    if signed {
+        return Err(SIGNED_COPY.into());
+    }
+    if count == 0 {
+        return Ok(None);
+    }
+    // pdfium's save keeps what was left out as objects nothing refers to,
+    // and a tagged document names each annotation in its structure tree.
+    // lopdf takes both out, so a copy it cannot write is not made at all.
+    // Adobe's usage rights no longer hold in a copy written whole.
+    let work = crate::objects::Work {
+        untag: true,
+        unrights: usage_rights(&bytes),
+        ..Default::default()
+    };
+    match crate::objects::rework_within(bytes, &work, limit) {
+        Ok((bytes, done)) => Ok(Some((bytes, count + done.replies))),
+        Err(refused) => Err(match refused.why {
+            crate::objects::Why::TooLarge => CLEAN_TOO_LARGE.into(),
+            _ => CLEAN_NOT_MADE.into(),
+        }),
+    }
+}
+
+/// Said when a clean copy is too large for this process to finish.
+const CLEAN_TOO_LARGE: &str = "This document is too large for a copy without \
+     its highlights and notes to be made here.";
+
+/// Said when what a clean copy left out could not be taken out of the file.
+const CLEAN_NOT_MADE: &str = "A copy without the highlights and notes could not \
+     be made, because they could not be taken out of the file completely.";
+
+/// Said when a clean copy of a signed document is asked for.
+const SIGNED_COPY: &str = "This document is signed, and the signed part of the file \
+     holds the highlights and notes, so a copy without them cannot be made \
+     without breaking the signature.";
 
 /// The annotations on `page` that a copy without `leaving` leaves out, in
 /// order, each with whether it counts: a popup goes with its annotation and
@@ -1081,14 +1842,22 @@ fn leaving_out(page: &PdfPage, leaving: Leaving) -> Vec<(usize, bool)> {
         let Ok(annotation) = annotations.get(index) else {
             continue;
         };
-        let note = matches!(
-            annotation,
-            PdfPageAnnotation::Text(_) | PdfPageAnnotation::FreeText(_)
-        );
+        let note = is_note(&annotation);
         if (leaving.highlights && style_of(&annotation).is_some()) || (leaving.notes && note) {
             doomed.insert(index, true);
         }
     }
+    with_replies(page, doomed)
+}
+
+/// The annotations in `doomed`, by their places on `page`, with the replies
+/// to them and their popups, in order. Each says whether it counts: a popup
+/// does not, and an annotation in `doomed` counts as `doomed` says.
+fn with_replies(
+    page: &PdfPage,
+    mut doomed: std::collections::BTreeMap<usize, bool>,
+) -> Vec<(usize, bool)> {
+    let annotations = page.annotations();
     // Replies to what goes, and replies to those, until there are no more.
     loop {
         let replies: Vec<usize> = (0..annotations.len())
@@ -1100,9 +1869,17 @@ fn leaving_out(page: &PdfPage, leaving: Leaving) -> Vec<(usize, bool)> {
         }
         doomed.extend(replies.into_iter().map(|index| (index, true)));
     }
-    let popups: Vec<usize> = doomed
-        .keys()
+    // Each one's popup, and any popup that names one of them as its parent,
+    // since a file can link the two in only that direction.
+    let parented = (0..annotations.len())
+        .filter(|at| !doomed.contains_key(at))
+        .filter(|&at| matches!(annotations.get(at), Ok(PdfPageAnnotation::Popup(_))))
+        .filter(|&at| {
+            linked(page, at, "Parent").is_some_and(|parent| doomed.contains_key(&parent))
+        });
+    let popups: Vec<usize> = (doomed.keys())
         .filter_map(|&index| popup_of(page, index))
+        .chain(parented)
         .collect();
     for popup in popups {
         doomed.entry(popup).or_insert(false);
@@ -1168,7 +1945,7 @@ pub(crate) fn signed(
 /// in Reader. pdfium counts only the signatures in form fields, so this looks
 /// for the rights' signature in the bytes. That signature is never inside an
 /// object stream, since its `/ByteRange` counts bytes of the file around it.
-fn usage_rights(bytes: &[u8]) -> bool {
+pub(crate) fn usage_rights(bytes: &[u8]) -> bool {
     const METHOD: &[u8] = b"/TransformMethod";
     (bytes.windows(METHOD.len()).enumerate())
         .filter(|(_, window)| *window == METHOD)
@@ -1242,6 +2019,40 @@ pub(crate) fn rewrite(
     write_over(std::path::Path::new(path), &written)
 }
 
+/// The document at `path`, read only if it is whole.
+///
+/// The check on the stamp that `write` makes comes a moment before this
+/// read, and a compiler starting in that moment would hand pdfium half a
+/// draft, which it repairs, and which would then be renamed over the draft
+/// still being written. A file that is still the draft that was opened is
+/// not being written, even if it does not read as whole: pdfium opened it as
+/// it is, with its end marker missing or out of place.
+///
+/// If the file is unchanged since it was opened, both just before it is
+/// read and just after, then the bytes read are the document on screen, and
+/// they are used at once. Only a file that has changed waits for
+/// `watch::whole`, which takes 150ms to make sure the file has stopped
+/// growing.
+pub(crate) fn whole_document(path: &str) -> Result<Vec<u8>, String> {
+    let unchanged = || {
+        let draft = DRAFT.with(std::cell::Cell::get);
+        draft.is_some() && crate::render::stamp_of(path) == draft
+    };
+    let unread = |e: std::io::Error| format!("{}: {e}", crate::store::file_name(path));
+    // A file that is not there is said to be gone, not to be being written.
+    std::fs::metadata(path).map_err(unread)?;
+    if unchanged() {
+        let bytes = std::fs::read(path).map_err(unread)?;
+        if unchanged() {
+            return Ok(bytes);
+        }
+    }
+    if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
+        return Err(BEING_WRITTEN.into());
+    }
+    std::fs::read(path).map_err(unread)
+}
+
 /// The document at `path` as [`rewrite`] would write it, without writing
 /// it: changed by `change`, and appended to its signed bytes where it is
 /// signed.
@@ -1250,21 +2061,7 @@ fn changed(
     update: crate::objects::Update,
     change: impl FnOnce(Vec<u8>) -> Result<Saved, String>,
 ) -> Result<Vec<u8>, String> {
-    // **A whole document or none.** The check on the stamp that `write`
-    // makes comes a moment before this read, and a compiler starting in that
-    // moment would hand pdfium half a draft — which it repairs, and which
-    // would then be renamed over the draft still being written.
-    // A file that is still the draft that was opened is not being written,
-    // even if it does not read as whole: pdfium opened it as it is, with its
-    // end marker missing or out of place.
-    let unchanged = || {
-        let draft = DRAFT.with(std::cell::Cell::get);
-        draft.is_some() && crate::render::stamp_of(path) == draft
-    };
-    if crate::watch::whole(std::path::Path::new(path)).is_none() && !unchanged() {
-        return Err(BEING_WRITTEN.into());
-    }
-    let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
+    let bytes = whole_document(path)?;
     // What was read, as a hash, since pdfium takes the bytes themselves.
     let digest = |bytes: &[u8]| {
         use std::hash::{Hash, Hasher};
@@ -1568,6 +2365,12 @@ fn fill_in_place(target: &std::path::Path, body: &[u8]) -> Result<(), String> {
     }
     let _ = std::fs::remove_file(&aside);
     Ok(())
+}
+
+/// The words `mark` marks, read off `text`, its page's. A drawing marks
+/// none: the words its strokes cross are not the words it marks.
+pub fn quote_of(text: &PageText, mark: &Mark) -> Option<String> {
+    (mark.style != Style::Ink).then(|| quote_under(text, &mark.quads))
 }
 
 /// The words under a mark, read off the page rather than out of the file.
@@ -2041,6 +2844,42 @@ impl Space {
         }
     }
 
+    /// Where an annotation is on the page as drawn, whether it turns with
+    /// the page or not.
+    pub(crate) fn drawn(&self, annotation: &PdfPageAnnotation) -> Option<Rect> {
+        let bounds = annotation.bounds().ok()?;
+        Some(match annotation.is_rotatable() {
+            true => self.down(&bounds),
+            false => self.upright_down(&bounds),
+        })
+    }
+
+    /// An annotation that does not turn with its page (`NoRotate`), on the
+    /// page as drawn: the specification keeps its top left corner where it
+    /// is and draws it upright from there.
+    fn upright_down(&self, rect: &PdfRect) -> Rect {
+        let (left, top) = self.point_down(rect.left().value as f64, rect.top().value as f64);
+        Rect {
+            left,
+            top,
+            width: rect.width().value as f64,
+            height: rect.height().value as f64,
+        }
+    }
+
+    /// [`Space::upright_down`] the other way: the rectangle of an upright
+    /// annotation whose top left corner is at `left`, `top` on the page as
+    /// drawn.
+    pub(crate) fn upright_up(&self, upright: &Rect) -> PdfRect {
+        let (left, top) = self.point_up(upright.left, upright.top);
+        PdfRect::new_from_values(
+            (top - upright.height) as f32,
+            left as f32,
+            top as f32,
+            (left + upright.width) as f32,
+        )
+    }
+
     /// A rectangle counted from the top of the page, said in pdfium's terms.
     pub(crate) fn up(&self, quad: &Rect) -> PdfRect {
         let one = self.point_up(quad.left, quad.top);
@@ -2154,6 +2993,41 @@ mod space {
 }
 
 #[cfg(test)]
+mod runs {
+    use super::*;
+
+    fn run(left: f64, top: f64, width: f64, height: f64) -> Rect {
+        Rect {
+            left,
+            top,
+            width,
+            height,
+        }
+    }
+
+    /// Two lines whose runs overlap meet halfway through the overlap, so no
+    /// part of the page is coloured twice. Two runs on one line stay as
+    /// they were, and so do an underline's.
+    #[test]
+    fn the_runs_of_two_lines_meet_without_overlapping() {
+        let met = abutting(
+            Style::Highlight,
+            &[run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)],
+        );
+        assert_eq!(met[0].top, 100.0);
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!(met[1].top, 112.0);
+        assert_eq!(met[1].top + met[1].height, 124.0);
+
+        let line = [run(10.0, 100.0, 50.0, 14.0), run(60.0, 101.0, 50.0, 12.0)];
+        assert_eq!(abutting(Style::Highlight, &line), line.to_vec());
+
+        let lines = [run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)];
+        assert_eq!(abutting(Style::Underline, &lines), lines.to_vec());
+    }
+}
+
+#[cfg(test)]
 mod undo {
     use super::*;
 
@@ -2206,17 +3080,20 @@ mod dates {
         assert_eq!(when("D:202609282109"), "28 Sep 2026, 21:09");
         assert_eq!(when("D:20260928"), "28 Sep 2026");
         assert_eq!(when("last Tuesday"), "last Tuesday");
-        assert_eq!(
-            carried("D:20240101120000")
-                .unwrap()
-                .with_timezone(&Utc)
-                .to_rfc3339(),
-            "2024-01-01T12:00:00+00:00",
-            "a date with no zone is carried, not dropped",
-        );
         let shown = shown_date("D:20240101120000").unwrap();
+        assert_eq!(shown.rfc3339(), "2024-01-01T12:00:00");
+        assert_eq!(shown_date("D:2024"), None, "a year is not a day");
+        assert_eq!(shown_date("D:20240131").unwrap().rfc3339(), "2024-01-31");
         assert_eq!(
-            shown
+            shown_date("D:20240131").unwrap().rfc3339(),
+            shown_date("D:20240131Z").unwrap().rfc3339(),
+            "a day keeps its digits whatever its zone"
+        );
+        let hour = shown_date("D:2024013112+01'00'").unwrap();
+        assert!(hour.zoned, "an hour keeps its zone");
+        assert_eq!(hour.rfc3339(), "2024-01-31T12:00:00+01:00");
+        assert_eq!(
+            (shown.at)
                 .with_timezone(&Local)
                 .format("%-d %b %Y %H:%M")
                 .to_string(),

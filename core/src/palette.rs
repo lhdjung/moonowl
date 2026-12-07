@@ -40,7 +40,7 @@ pub struct Palette {
     pub recolor: bool,
     /// Whether a pixel that has a colour of its own keeps it. On by default,
     /// and the reason the ramp is HSL rather than a flatten. It is a setting
-    /// (`recolor_images`) rather than a property of a theme.
+    /// (`keep_colour`, "Keep colours in pictures") rather than a property of a theme.
     pub keep_colour: bool,
 }
 
@@ -426,13 +426,24 @@ pub fn luminance(colour: Rgb) -> f64 {
 /// about the page — so anything showing a highlight's colour shows this.
 impl Palette {
     /// **And then the words on it made to read, at 7:1, on a recoloured
-    /// page.** The recolouring puts a highlight between the theme's ink and
-    /// paper by its lightness, and a mid-tone mark under the theme's ink
-    /// reads at no better than 4.5:1 whichever way it is moved. So the words
-    /// on a mark take whichever of the theme's ink and paper stands further
-    /// off it, and the mark is then moved away from them until the two read
-    /// at 7:1, or as well as ink on paper does where that is less. The page
-    /// paints both: see `PageWidget::mark_ramp`.
+    /// page.** The words on a mark stay in the theme's ink, as a highlighter
+    /// leaves the words it is drawn over, and the mark is moved away from
+    /// the ink, towards the paper's side, until the two read at 7:1, or as
+    /// well as ink on paper does where that is less. A mid-tone mark is
+    /// never turned into a band of the other polarity, dark under paper-
+    /// coloured words on a light theme. The page paints both: see
+    /// `PageWidget::mark_ramp`.
+    ///
+    /// **The mark keeps its hue, and stands off the paper.** Its colour is
+    /// what the reader chose it to mean, so it takes the hue it was chosen
+    /// in, and some of its colour, even where "Keep colours in pictures" is
+    /// off and the page's own colours are flattened, and on a near-black
+    /// theme, where it is made lighter to have room for it ([`hued`],
+    /// [`roomier`]). A pale yellow on Sepia's or Solarized Light's paper comes
+    /// out as the paper itself, so a mark too close to the paper is made
+    /// more colourful, at the same lightness, until the two are
+    /// [`MARK_SEEN`] apart. More colour leaves the words as readable as
+    /// they were.
     ///
     /// A page left as it is shows a mark as every other reader does: the
     /// colour in the file, under black words. [`legible`] is what makes those
@@ -441,15 +452,54 @@ impl Palette {
         if !self.recolor {
             return (colour, BLACK);
         }
-        let ground = self.drawn(colour);
+        // Working a mark out takes up to 40µs, and the page asks for every
+        // run of every mark on every frame, so each answer is kept. Only the
+        // theme's ink and paper go into it. A reader uses a few colours, so
+        // the table is emptied only if it ever grows large.
+        thread_local! {
+            static KNOWN: std::cell::RefCell<std::collections::HashMap<[Rgb; 3], (Rgb, Rgb)>> =
+                std::cell::RefCell::default();
+        }
+        let key = [self.text, self.background, colour];
+        if let Some(known) = KNOWN.with_borrow(|known| known.get(&key).copied()) {
+            return known;
+        }
+        let pair = self.work_out_mark(colour);
+        KNOWN.with_borrow_mut(|known| {
+            if known.len() >= 256 {
+                known.clear();
+            }
+            known.insert(key, pair);
+        });
+        pair
+    }
+
+    /// [`Palette::marked`] on a recoloured page, worked out afresh.
+    fn work_out_mark(&self, colour: Rgb) -> (Rgb, Rgb) {
+        let ground = Palette {
+            keep_colour: true,
+            ..*self
+        }
+        .drawn(colour);
         let (paper, ink) = (self.background, self.text);
-        let words = if contrast_ratio(ground, paper) > contrast_ratio(ground, ink) {
-            paper
-        } else {
-            ink
-        };
-        let ground = lift(ground, words, contrast_ratio(paper, ink).min(7.0));
-        (ground, words)
+        let words = ink;
+        // Where the ink reads at less than 7:1 on the paper, as on both
+        // Solarized themes, the words ask the mark to be as light (or as
+        // dark) as the paper itself, and no colour there stands off it. The
+        // words then give up a little of their contrast, down to 4.5:1, to
+        // make room for the mark.
+        let shaped =
+            |ground: Rgb, target: f64| lift(apart(hued(ground, colour).0, paper), words, target);
+        let mut target = contrast_ratio(paper, ink).min(7.0);
+        let mut shown = shaped(
+            roomier(lift(ground, words, target), words, target, colour),
+            target,
+        );
+        while distance(shown, paper) < MARK_SEEN && target > 4.5 {
+            target = (target - 0.25).max(4.5);
+            shown = shaped(lower(ground, words, target), target);
+        }
+        (shown, words)
     }
 
     /// The selection pair as the interface paints it, read at 4.5:1 whatever
@@ -475,6 +525,33 @@ impl Palette {
     /// highlight shows.
     pub fn on_page(&self, colour: Rgb) -> Rgb {
         self.marked(colour).0
+    }
+
+    /// A line under or through words, or a box around an area, as the page
+    /// shows it: as the recolouring draws it, keeping its hue even where
+    /// "Keep colours in pictures" is off, and made more colourful where it
+    /// would be lost against the paper. No words lie on it, so it is not
+    /// moved away from the ink as a highlight is.
+    pub fn line_on_page(&self, colour: Rgb) -> Rgb {
+        if !self.recolor {
+            return colour;
+        }
+        let drawn = Palette {
+            keep_colour: true,
+            ..*self
+        }
+        .drawn(colour);
+        apart(drawn, self.background)
+    }
+
+    /// [`Palette::on_page`] for a mark under the words, and
+    /// [`Palette::line_on_page`] for any other.
+    pub fn style_on_page(&self, colour: Rgb, highlight: bool) -> Rgb {
+        if highlight {
+            self.on_page(colour)
+        } else {
+            self.line_on_page(colour)
+        }
     }
 
     /// One of a palette's colours as a swatch shows it: as it goes into the
@@ -513,11 +590,121 @@ fn lift(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
     mix(ground, pole, amount.min(1.0))
 }
 
+/// How far apart a highlight and the paper are, at least, in OKLab: about
+/// as far as the selection stands from a light theme's paper.
+pub const MARK_SEEN: f64 = 0.08;
+
+/// `ground` made more colourful, keeping its lightness and hue, until it is
+/// [`MARK_SEEN`] from `paper`, or as far as the screen's colours go. A grey
+/// has no hue to strengthen and is left as it is.
+fn apart(ground: Rgb, paper: Rgb) -> Rgb {
+    let [l, a, b] = oklab(ground);
+    if a.hypot(b) < 1e-3 {
+        return ground;
+    }
+    let mut gain = 1.0;
+    let mut out = ground;
+    while gain < 8.0 && distance(out, paper) < MARK_SEEN {
+        gain += 0.1;
+        out = from_oklab([l, a * gain, b * gain]);
+    }
+    out
+}
+
+/// How much colour a mark keeps, at least, in OKLab chroma, wherever it
+/// had that much to begin with. Near black there is little room for colour,
+/// and without this a yellow, an orange and a pink mark come out as one
+/// brown on Amber Night.
+pub const MARK_CHROMA: f64 = 0.06;
+
+/// `ground` given the hue of `colour`, the mark as it was chosen, and at
+/// least [`MARK_CHROMA`] of colour, or as much as `colour` had where that
+/// is less. Its lightness stays. Where the screen has no colour that
+/// strong at that lightness, it gets as much as the screen has. A grey
+/// mark stays grey.
+///
+/// Also says whether it got all the colour it asked for.
+fn hued(ground: Rgb, colour: Rgb) -> (Rgb, bool) {
+    let [l, a, b] = oklab(ground);
+    let [_, own_a, own_b] = oklab(colour);
+    let own = own_a.hypot(own_b);
+    if own < 1e-3 {
+        return (ground, true);
+    }
+    let (cos, sin) = (own_a / own, own_b / own);
+    let asked = a.hypot(b).max(MARK_CHROMA.min(own));
+    let mut chroma = asked;
+    loop {
+        let wanted = [l, chroma * cos, chroma * sin];
+        let made = from_oklab(wanted);
+        let [ml, ma, mb] = oklab(made);
+        let off = (ml - l).abs() + (ma - wanted[1]).abs() + (mb - wanted[2]).abs();
+        if off < 0.01 || chroma <= 0.0 {
+            return (made, chroma >= asked);
+        }
+        chroma = (chroma - 0.005).max(0.0);
+    }
+}
+
+/// `ground` made lighter, where it lies under lighter words, until it has
+/// room for the colour [`hued`] asks of it for `colour`, or until it is no
+/// more than `target` from the words. Near black there is room for little
+/// colour, and a mark on a near-black theme is otherwise as dark as the
+/// paper allows. Under darker words, and wherever there is room already, it
+/// stays as it is.
+fn roomier(ground: Rgb, words: Rgb, target: f64, colour: Rgb) -> Rgb {
+    if luminance(words) <= luminance(ground) {
+        return ground;
+    }
+    let [l, a, b] = oklab(ground);
+    let mut shown = ground;
+    let mut at = l;
+    while !hued(shown, colour).1 && at < 1.0 {
+        at += 0.005;
+        let next = from_oklab([at, a, b]);
+        if contrast_ratio(next, words) < target {
+            break;
+        }
+        shown = next;
+    }
+    shown
+}
+
+/// `ground` made lighter or darker, towards `ink`, until the two are no
+/// more than `target` apart. Only its lightness moves, so it keeps its
+/// colour.
+fn lower(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
+    let [l, a, b] = oklab(ground);
+    let step = if oklab(ink)[0] > l { 0.005 } else { -0.005 };
+    let mut shown = ground;
+    let mut at = l;
+    loop {
+        at += step;
+        let next = from_oklab([at, a, b]);
+        if !(0.0..=1.0).contains(&at) || contrast_ratio(next, ink) < target {
+            return shown;
+        }
+        shown = next;
+    }
+}
+
+/// The distance between two colours in OKLab.
+pub fn distance(one: Rgb, two: Rgb) -> f64 {
+    let ([l, a, b], [m, c, d]) = (oklab(one), oklab(two));
+    ((l - m).powi(2) + (a - c).powi(2) + (b - d).powi(2)).sqrt()
+}
+
+/// How well black type reads on a highlight as it goes into the file. 4.5:1
+/// is not enough: WCAG's ratio overrates black on a saturated mid-tone, and
+/// a mid blue at 4.6:1 is heavy to read through. 7:1 is also what a
+/// recoloured page asks of the words on a mark.
+pub const MARK_READS: f64 = 7.0;
+
 /// **A highlight's colour as it goes into the file**: light enough that black
-/// type under it reads at 4.5:1. Every reader multiplies a highlight into the
-/// page, pdfium included, so under a black or a dark brown mark the words are
-/// gone in Preview and Acrobat too, and no recolouring can bring back what
-/// the pixels no longer hold.
+/// type under it reads at [`MARK_READS`]. Every reader multiplies a highlight
+/// into the page, pdfium included, so under a black or a dark brown mark the
+/// words are gone in Preview and Acrobat too, and no recolouring can bring
+/// back what the pixels no longer hold.
 ///
 /// **Brighter first, paler only after.** The colour keeps its hue and
 /// saturation and gains value — straight up the picker's square — and only a
@@ -525,18 +712,18 @@ fn lift(ground: Rgb, ink: Rgb, target: f64) -> Rgb {
 /// towards white. Washed from the start, a more saturated colour would be
 /// lifted paler, and the picker's knob would go left as the pointer goes right.
 pub fn legible(colour: Rgb) -> Rgb {
-    let reads = |c: Rgb| contrast_ratio(c, BLACK) >= 4.5;
+    let reads = |c: Rgb| contrast_ratio(c, BLACK) >= MARK_READS;
     if reads(colour) {
         return colour;
     }
     let top = colour.iter().copied().max().unwrap_or(0);
     if top == 0 {
-        return lift(colour, BLACK, 4.5);
+        return lift(colour, BLACK, MARK_READS);
     }
     let scaled = |by: f64| colour.map(|c| (f64::from(c) * by).round().min(255.0) as u8);
     let most = 255.0 / f64::from(top);
     if !reads(scaled(most)) {
-        return lift(scaled(most), BLACK, 4.5);
+        return lift(scaled(most), BLACK, MARK_READS);
     }
     // The least brightening that reads: luminance only rises with it.
     let (mut low, mut high) = (1.0, most);
@@ -669,7 +856,7 @@ pub fn unreadable(theme: &crate::theme::Theme) -> Vec<&'static str> {
 ///
 /// Every absent colour is derived here and nowhere else, so the renderer, the
 /// stylesheet and anything that shows a swatch are looking at the same
-/// numbers. `keep_colour` is not a theme's to say — it is the `recolor_images`
+/// numbers. `keep_colour` is not a theme's to say — it is the `keep_colour`
 /// setting — so it is passed in.
 pub fn resolve(theme: &crate::theme::Theme, keep_colour: bool) -> Palette {
     let read = |value: &Option<String>| value.as_deref().and_then(read_colour);
@@ -903,7 +1090,7 @@ mod tests {
     }
 
     /// **Words under a highlight read as well as words on the paper**, up to
-    /// 7:1 on a recoloured page and at 4.5:1 on one left as it is, in the six
+    /// 7:1 on a recoloured page and on one left as it is, in the six
     /// defaults and in dark and mid-tone marks — black, a
     /// saturated blue, a grey, a brown, as they go into the file — on every
     /// shipped theme and on a purple one of a reader's own, with a purple
@@ -916,11 +1103,11 @@ mod tests {
             let theme: theme::Theme = toml::from_str(source).expect("parses");
             for keep_colour in [false, true] {
                 let palette = resolve(&theme, keep_colour);
-                // A page left as it is reads as the file does, at 4.5:1.
+                // A page left as it is reads as the file does.
                 let target = if palette.recolor {
                     contrast_ratio(palette.background, palette.text).min(7.0)
                 } else {
-                    4.5
+                    MARK_READS
                 } - 0.05;
                 for value in [
                     "#ffd60a", "#7bed9f", "#ff6b6b", "#74c0fc", "#ffa94d", "#da77f2", "#000000",
@@ -928,29 +1115,135 @@ mod tests {
                 ] {
                     let (ground, words) = palette.marked(legible(read_colour(value).unwrap()));
                     let ratio = contrast_ratio(ground, words);
-                    assert!(ratio >= target, "{}: {value} at {ratio:.2}", theme.name);
+                    // Where the ink reads at less than 7:1 on the paper, a
+                    // mark as light as the paper cannot stand off it, and
+                    // its words give up some of their contrast, down to
+                    // 4.5:1, to make room. See the test below.
+                    let room = contrast_ratio(palette.background, palette.text) < 7.0;
+                    assert!(
+                        ratio >= target || (room && ratio >= 4.45),
+                        "{}: {value} at {ratio:.2}",
+                        theme.name
+                    );
+                }
+            }
+        }
+    }
+
+    /// **A line under or through words, or a box, keeps its colour on a
+    /// recoloured page**: its hue, and its distance from the paper, on
+    /// every shipped theme that recolours.
+    #[test]
+    fn a_line_keeps_its_colour_on_a_recoloured_page() {
+        for (id, source) in theme::BUILT_IN {
+            let theme: theme::Theme = toml::from_str(source).expect("parses");
+            for keep_colour in [false, true] {
+                let palette = resolve(&theme, keep_colour);
+                if !palette.recolor {
+                    continue;
+                }
+                // A dark blue line is as far from the paper as the
+                // recolouring puts a dark blue, not lifted off the ink
+                // into a pale band as a highlight is.
+                let navy = read_colour("#1c3d8f").unwrap();
+                let line = palette.line_on_page(navy);
+                let drawn = Palette {
+                    keep_colour: true,
+                    ..palette
+                }
+                .drawn(navy);
+                assert!(
+                    distance(line, palette.background) >= distance(drawn, palette.background),
+                    "{id}, {keep_colour}: {line:?} is nearer the paper than {drawn:?}"
+                );
+                assert!(
+                    distance(line, palette.background)
+                        > distance(palette.on_page(navy), palette.background),
+                    "{id}, {keep_colour}: the line is as faint as a highlight"
+                );
+                // And it keeps its hue: more blue than red.
+                assert!(line[2] > line[0], "{id}, {keep_colour}: {line:?}");
+            }
+        }
+    }
+
+    /// **A highlight can be seen on the page**, on every shipped theme that
+    /// recolours, in every shipped palette, whether pictures are recoloured
+    /// or not: [`MARK_SEEN`] from the paper, or else as far as words at 4.5:1
+    /// leave room for. Solarized Light's paper is so light that only the
+    /// second holds there. And the six colours stay six: no two of the
+    /// default palette come out as one grey, or as one brown on Amber
+    /// Night.
+    #[test]
+    fn a_highlight_stands_off_the_paper() {
+        let palettes: Vec<(&str, Vec<String>)> = crate::palettes::BUILT_IN
+            .iter()
+            .map(|(id, source)| {
+                let read: crate::palettes::HighlightPalette =
+                    toml::from_str(source).expect("parses");
+                (*id, read.colors)
+            })
+            .collect();
+        for (id, source) in theme::BUILT_IN {
+            let theme: theme::Theme = toml::from_str(source).expect("parses");
+            for keep_colour in [false, true] {
+                let palette = resolve(&theme, keep_colour);
+                if !palette.recolor {
+                    continue;
+                }
+                for (set, colours) in &palettes {
+                    let shown: Vec<(Rgb, Rgb)> = colours
+                        .iter()
+                        .map(|value| palette.marked(legible(read_colour(value).unwrap())))
+                        .collect();
+                    for (value, &(ground, words)) in colours.iter().zip(&shown) {
+                        let apart = distance(ground, palette.background);
+                        let reads = contrast_ratio(ground, words);
+                        assert!(
+                            apart >= MARK_SEEN - 0.005 || reads < 4.6,
+                            "{id}, {set}, {keep_colour}: {value} is {apart:.3} from the paper"
+                        );
+                    }
+                    if *set != crate::palettes::DEFAULT {
+                        continue;
+                    }
+                    for one in 0..shown.len() {
+                        for other in 0..one {
+                            let apart = distance(shown[one].0, shown[other].0);
+                            assert!(
+                                apart >= 0.02,
+                                "{id}, {keep_colour}: {} and {} come out {apart:.3} apart",
+                                colours[one],
+                                colours[other]
+                            );
+                        }
+                    }
                 }
             }
         }
     }
 
     /// **A dark colour goes in brighter, not paler**, where brighter is
-    /// enough: the same hue and saturation, more value. A deep blue that is
-    /// too dark even at full value is then washed, and reads all the same.
+    /// enough: the same hue and saturation, more value. A blue that is too
+    /// dark even at full value is then washed, and reads all the same.
     #[test]
     fn a_dark_colour_is_brightened_before_it_is_washed() {
         let saturation = |c: Rgb| {
             let (top, bottom) = (*c.iter().max().unwrap(), *c.iter().min().unwrap());
             f64::from(top - bottom) / f64::from(top.max(1))
         };
-        for value in ["#20204f", "#3c3024", "#401010", "#000000", "#0a25ff"] {
+        for value in [
+            "#20204f", "#3c3024", "#401010", "#404010", "#000000", "#0a25ff",
+        ] {
             let given = read_colour(value).unwrap();
             let taken = legible(given);
             assert!(
-                contrast_ratio(taken, BLACK) >= 4.5,
+                contrast_ratio(taken, BLACK) >= MARK_READS,
                 "{value} went in as {taken:?}"
             );
-            if value != "#0a25ff" {
+            let top = f64::from(*given.iter().max().unwrap()).max(1.0);
+            let full = given.map(|c| (f64::from(c) * 255.0 / top).round() as u8);
+            if contrast_ratio(full, BLACK) >= MARK_READS {
                 assert!(
                     (saturation(taken) - saturation(given)).abs() < 0.02,
                     "{value} went in as {taken:?}, paler than it was",

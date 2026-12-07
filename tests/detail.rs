@@ -1,11 +1,11 @@
 //! A page too big to draw whole is sharp where the reader is looking.
 //!
-//! A page is drawn whole under `MAX_PIXELS` and stretched past it; over it, a
-//! detail widget draws what is on screen at the box's own pixels. The document
-//! here is a checkerboard of single pixels *of the page drawn whole at the
-//! size asked*, so a part drawn at full size and put exactly where it belongs
-//! shows every neighbour black against white, and the page drawn under the
-//! ceiling and stretched shows greys.
+//! A page is drawn whole up to `WHOLE_MOST`, and past it at `MAX_PIXELS` and
+//! stretched; over it, a detail widget draws what is on screen at the box's
+//! own pixels. The document here is a checkerboard of single pixels *of the
+//! page drawn whole at the size asked*, so a part drawn at full size and put
+//! exactly where it belongs shows every neighbour black against white, and
+//! the page drawn under the ceiling and stretched shows greys.
 
 use std::sync::Arc;
 

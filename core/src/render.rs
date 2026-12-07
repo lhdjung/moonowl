@@ -37,8 +37,111 @@ pub struct Bitmap<'a> {
 pub struct Rendered {
     pub width: u32,
     pub height: u32,
-    pub bgra: Vec<u8>,
+    pub bgra: Pixels,
     pub drew_in: f64,
+}
+
+/// A page's pixels, in memory that goes back to the system when they are
+/// dropped.
+///
+/// **Not a `Vec`, because of macOS.** Its allocator keeps a freed block the
+/// size of a page as dirty memory that counts against the app, and asking it
+/// to let go (`malloc_zone_pressure_relief`) frees nothing. Every page drawn
+/// left one behind: after a page or two, 80 to 140MB of the app was pages
+/// already on the GPU. So on Unix the pixels are mapped from the system for
+/// themselves alone, and unmapped when dropped. The pages arrive zeroed,
+/// which is what pdfium wants anyway, since it clears the bitmap itself.
+/// On Windows a `Vec` already does this, since Windows hands a block this
+/// large straight back.
+pub struct Pixels {
+    #[cfg(unix)]
+    start: std::ptr::NonNull<u8>,
+    #[cfg(unix)]
+    len: usize,
+    #[cfg(not(unix))]
+    bytes: Vec<u8>,
+}
+
+// The mapping belongs to this value alone, as a `Vec`'s memory does.
+#[cfg(unix)]
+unsafe impl Send for Pixels {}
+#[cfg(unix)]
+unsafe impl Sync for Pixels {}
+
+impl Pixels {
+    /// `len` bytes, all zero.
+    #[cfg(unix)]
+    pub fn zeroed(len: usize) -> Pixels {
+        if len == 0 {
+            return Pixels {
+                start: std::ptr::NonNull::dangling(),
+                len,
+            };
+        }
+        // SAFETY: a new private mapping, at an address the system chooses,
+        // of memory nothing else refers to.
+        let mapped = unsafe {
+            libc::mmap(
+                std::ptr::null_mut(),
+                len,
+                libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANON,
+                -1,
+                0,
+            )
+        };
+        match std::ptr::NonNull::new(mapped.cast::<u8>()) {
+            Some(start) if mapped != libc::MAP_FAILED => Pixels { start, len },
+            _ => std::alloc::handle_alloc_error(
+                std::alloc::Layout::array::<u8>(len).expect("a page's size"),
+            ),
+        }
+    }
+
+    /// `len` bytes, all zero.
+    #[cfg(not(unix))]
+    pub fn zeroed(len: usize) -> Pixels {
+        Pixels {
+            bytes: vec![0; len],
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Pixels {
+    fn drop(&mut self) {
+        if self.len > 0 {
+            // SAFETY: the mapping `zeroed` made, unmapped once.
+            unsafe { libc::munmap(self.start.as_ptr().cast(), self.len) };
+        }
+    }
+}
+
+impl std::ops::Deref for Pixels {
+    type Target = [u8];
+    fn deref(&self) -> &[u8] {
+        #[cfg(unix)]
+        // SAFETY: `len` bytes mapped readable and writable, or none.
+        return unsafe { std::slice::from_raw_parts(self.start.as_ptr(), self.len) };
+        #[cfg(not(unix))]
+        return &self.bytes;
+    }
+}
+
+impl std::ops::DerefMut for Pixels {
+    fn deref_mut(&mut self) -> &mut [u8] {
+        #[cfg(unix)]
+        // SAFETY: as in `deref`, and borrowed mutably through `self`.
+        return unsafe { std::slice::from_raw_parts_mut(self.start.as_ptr(), self.len) };
+        #[cfg(not(unix))]
+        return &mut self.bytes;
+    }
+}
+
+impl AsRef<[u8]> for Pixels {
+    fn as_ref(&self) -> &[u8] {
+        self
+    }
 }
 
 /// One line of a document's own table of contents.
@@ -159,10 +262,25 @@ pub struct Note {
     pub by: String,
     /// When, in words — see [`crate::markup::when`] — or empty.
     pub when: String,
+    /// When it was made and last changed, as dates for an export that a
+    /// program reads: its `/CreationDate` and its `/M`.
+    pub dates: Dates,
     /// The colour of the highlight it is on, as written; `None` for any
-    /// other kind of note.
+    /// other kind of note, and for a highlight whose colour cannot be read.
     pub colour: Option<[u8; 3]>,
+    /// Whether it is the comment of one of the reader's marks, which a list
+    /// of the marks shows with its mark.
+    pub marked: bool,
     pub text: String,
+    /// Where its annotation sits among the annotations of its page.
+    pub index: usize,
+    /// Whether it is a sticky note (`/Text`), which the reader can edit and
+    /// remove. See [`crate::markup::set_pinned`].
+    pub pinned: bool,
+    /// Whether it is a text box (`/FreeText`), whose words are on the page
+    /// already, so that the reader shows no card for it. A list of what a
+    /// clean copy leaves out names it.
+    pub boxed: bool,
 }
 
 /// A field of a form, which the reader can fill in.
@@ -356,10 +474,12 @@ pub trait PageSource: Send + Sync {
     ) -> Result<Rendered, String> {
         let mut drawn = None;
         self.render(index, width, height, view, &mut |bitmap| {
+            let mut bgra = Pixels::zeroed(bitmap.bgra.len());
+            bgra.copy_from_slice(bitmap.bgra);
             drawn = Some(Rendered {
                 width: bitmap.width,
                 height: bitmap.height,
-                bgra: bitmap.bgra.to_vec(),
+                bgra,
                 drew_in: bitmap.drew_in,
             });
         })?;
@@ -388,14 +508,15 @@ pub trait PageSource: Send + Sync {
         width: u32,
         height: u32,
         crop: Option<crate::layout::Crop>,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<Pixels, String> {
         let view = View { rotation: 0, crop };
         let drawn = self.render_aside(index, width, height, view)?;
-        Ok((drawn.bgra.as_chunks::<4>().0.iter())
-            .map(|[b, g, r, _]| {
-                ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8
-            })
-            .collect())
+        let colour = drawn.bgra.as_chunks::<4>().0;
+        let mut grey = Pixels::zeroed(colour.len());
+        for (grey, [b, g, r, _]) in grey.iter_mut().zip(colour) {
+            *grey = ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8;
+        }
+        Ok(grey)
     }
 
     /// Where the document was opened from.
@@ -488,12 +609,30 @@ pub trait PageSource: Send + Sync {
         Some(self.text_of(index))
     }
 
-    /// The pictures on page `index`, read as [`PageSource::text_aside`]
-    /// reads the text: where each is on the page as drawn, and how many
-    /// square points of that the picture covers. A scanned page is one
-    /// picture over the whole of it.
-    fn pictures_aside(&self, _index: usize) -> Vec<(Rect, f64)> {
+    /// The pictures on page `index`: where each is on the page as drawn,
+    /// and how many square points of that the picture covers. A scanned
+    /// page is one picture over the whole of it.
+    fn pictures_of(&self, _index: usize) -> Vec<(Rect, f64)> {
         Vec::new()
+    }
+
+    /// The same, or nothing when reading it now would mean waiting for the
+    /// renderer, as [`PageSource::try_text_of`].
+    fn try_pictures_of(&self, index: usize) -> Option<Vec<(Rect, f64)>> {
+        Some(self.pictures_of(index))
+    }
+
+    /// [`PageSource::pictures_of`], read as [`PageSource::text_aside`]
+    /// reads the text.
+    fn pictures_aside(&self, index: usize) -> Vec<(Rect, f64)> {
+        self.pictures_of(index)
+    }
+
+    /// Picture `at` of [`PageSource::pictures_of`] on page `index`, at
+    /// its own resolution, with its mask and its turn: RGBA, its width and
+    /// its height.
+    fn picture_aside(&self, _index: usize, _at: usize) -> Result<(Vec<u8>, u32, u32), String> {
+        Err("This document's pictures cannot be read.".into())
     }
 
     /// The links on one page, in the order the document lists them.
@@ -565,6 +704,12 @@ pub trait PageSource: Send + Sync {
     /// name, the page count and the path, which are the reader's own.
     fn details(&self) -> Vec<(String, String)> {
         Vec::new()
+    }
+
+    /// When the document says it was created and when it was last changed,
+    /// where it says so in a form that can be read, for a program to read.
+    fn dates(&self) -> Dates {
+        [None, None]
     }
 
     /// Every highlight in the document, in reading order.
@@ -695,6 +840,14 @@ pub trait PageSource: Send + Sync {
         None
     }
 
+    /// The first page (zero-based) whose `/Type` in the file is not
+    /// `/Page`, if one is. pdfium shows no such page, and cannot write the
+    /// content of any page in a document that has one. See
+    /// `pdfium::mistyped`.
+    fn mistyped(&self) -> Option<usize> {
+        None
+    }
+
     /// Take the file up again after [`PageSource::release`], for a write
     /// that failed and left nothing new to reopen.
     fn retake(&self) {}
@@ -757,6 +910,10 @@ pub fn open(path: &str) -> Result<Arc<dyn PageSource>, Refusal> {
 // ponytail: on Windows, two rewrites in place of one length inside one tick
 // look the same; hash the bytes if that is ever seen.
 pub type Stamp = (u64, std::time::SystemTime, u64);
+
+/// When a document says it was created and when it was last changed. See
+/// [`PageSource::dates`].
+pub type Dates = [Option<crate::markup::PdfDate>; 2];
 
 pub fn stamp_of(path: &str) -> Option<Stamp> {
     let meta = std::fs::metadata(path).ok()?;

@@ -132,3 +132,32 @@ fn a_reference_looked_up_during_a_highlight_is_looked_up_after_it() {
         reader.state().notice
     );
 }
+
+/// **Resting on a reference shows where it leads**, as resting on a link
+/// does: a card with the line it leads to, which goes where it leads when
+/// clicked. A reference that leads nowhere shows no card.
+#[test]
+fn resting_on_a_reference_shows_where_it_leads() {
+    let mut reader = Reader::open(&fixture::references_pdf());
+    let (x, y) = reader.point_on(1, (78.0 / 612.0, 188.0 / 792.0));
+    reader.point_to(x, y);
+    assert!(reader.harness.query(".glance").is_none(), "not at once");
+    reader.later(0.5);
+    assert!(reader.settled(|reader| reader.harness.query(".glance").is_some()));
+    assert_eq!(reader.attribute_all(".glance", "data-shows"), ["5"]);
+    assert_eq!(reader.state().page, 1, "and nothing moved");
+    reader.click(".glance-strip");
+    assert!(reader.harness.query(".glance").is_none());
+    assert_eq!(reader.state().page, 5, "the click went where it leads");
+
+    let mut reader = Reader::open(&fixture::references_pdf());
+    let (x, y) = reader.point_on(1, (100.0 / 612.0, 268.0 / 792.0));
+    reader.point_to(x, y);
+    reader.later(0.5);
+    reader.settle();
+    assert!(
+        reader.harness.query(".glance").is_none(),
+        "Table 7 is nowhere"
+    );
+    assert!(reader.state().notice.is_empty(), "and nothing is said");
+}

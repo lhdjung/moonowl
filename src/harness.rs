@@ -337,15 +337,22 @@ pub struct Reader {
     /// leaves full screen" are tests rather than things somebody checked once
     /// by hand in a running app.
     asks: Rc<RefCell<Vec<crate::app::Ask>>>,
-    /// Everything this reader has copied, in order. See [`crate::app::Clip`]:
-    /// the real one is the machine's clipboard, and a suite that took it would
-    /// empty the clipboard of whoever is running `cargo test`.
-    copied: Rc<RefCell<Vec<String>>>,
+    /// Everything this reader has copied, in order: what the app copied
+    /// (see [`crate::app::Clip`]: the real one is the machine's clipboard,
+    /// and a suite that took it would empty the clipboard of whoever is
+    /// running `cargo test`), and what a text field copied through the
+    /// shell (see [`FieldClipboard`]).
+    copied: Arc<std::sync::Mutex<Vec<String>>>,
     /// Every document this reader handed over to print. See
     /// [`crate::app::Printer`].
     printed: Rc<RefCell<Vec<String>>>,
     /// Every file dialog a page edit opened, with the name it suggested.
     dialogs: Rc<RefCell<Vec<Dialog>>>,
+    /// Every sentence the voice was asked to read aloud, with its token.
+    spoken: Rc<RefCell<Vec<(String, u64)>>>,
+    /// Whether the voice is reading: it was last given words, and not told
+    /// to stop since.
+    voice_on: Rc<std::cell::Cell<bool>>,
     /// Whether only the answers of threads are held, by
     /// [`Reader::while_answering`], and writes and reloads land.
     answers_only: bool,
@@ -364,7 +371,7 @@ fn a_write(event: &Event) -> bool {
 fn an_answer(event: &Event) -> bool {
     matches!(
         event,
-        Event::Shelved | Event::ReferenceFound | Event::SourceFound
+        Event::Shelved | Event::ReferenceFound | Event::ReferenceGlanced | Event::SourceFound
     )
 }
 
@@ -547,7 +554,12 @@ impl Reader {
     /// …twice, with a third draft written after the reload the first began
     /// has read the file and before it lands: the second news arrives while
     /// the reload is in flight, which is the moment it is easiest to drop.
+    ///
+    /// The reload's landing is held until the draft is on the disk. Without
+    /// that, a fast machine finished both reloads before the draft was
+    /// written, and nothing was left to read it.
     pub fn document_changed_during_reload(&mut self, path: &str, draft: impl FnOnce()) {
+        self.hold_writes();
         self.post.send(Self::changed(path));
         self.post.send(Self::changed(path));
         for _ in 0..3 {
@@ -557,6 +569,9 @@ impl Reader {
             std::thread::sleep(std::time::Duration::from_millis(1));
         }
         draft();
+        for news in self.post.release() {
+            self.post.send(news);
+        }
         self.settle();
     }
 
@@ -576,6 +591,18 @@ impl Reader {
     /// is done, as on a slow disk, for a document opened during `act`.
     pub fn while_reading_marks(&mut self, act: impl FnOnce(&mut Self)) {
         self.post.hold(|event| matches!(event, Event::MarkupRead));
+        act(self);
+        for news in self.post.release() {
+            self.post.send(news);
+        }
+        self.settle();
+    }
+
+    /// `act` with a document being opened held back until it is done, as a
+    /// large book is while it is measured.
+    pub fn while_opening(&mut self, act: impl FnOnce(&mut Self)) {
+        self.post
+            .hold(|event| matches!(event, Event::DocumentOpened));
         act(self);
         for news in self.post.release() {
             self.post.send(news);
@@ -669,6 +696,44 @@ impl Reader {
         self.dialogs.borrow().clone()
     }
 
+    /// Every sentence the voice was asked to read aloud, in order.
+    pub fn spoken(&self) -> Vec<String> {
+        self.spoken
+            .borrow()
+            .iter()
+            .map(|(words, _)| words.clone())
+            .collect()
+    }
+
+    /// Whether the voice is reading: it was last given words, and has not
+    /// been told to stop since.
+    pub fn voice_reading(&self) -> bool {
+        self.voice_on.get()
+    }
+
+    /// The voice finishes the sentence it was last asked to read, as the
+    /// system's voice says when it has.
+    pub fn finish_speaking(&mut self) {
+        let last = self.spoken.borrow().len().saturating_sub(1);
+        self.voice_answers(last, true);
+    }
+
+    /// The voice says it has finished sentence `sentence` (counted from 0
+    /// in [`Reader::spoken`]), and whether it read it or failed.
+    pub fn voice_answers(&mut self, sentence: usize, read: bool) {
+        let Some(&(_, token)) = self.spoken.borrow().get(sentence) else {
+            return;
+        };
+        self.post.send(crate::emit::News {
+            event: crate::emit::Event::Spoken(
+                token,
+                if read { Ok(()) } else { Err(String::new()) },
+            ),
+            target: None,
+        });
+        self.settle();
+    }
+
     /// Everything this reader has asked of the window it does not have.
     pub fn asks(&self) -> Vec<crate::app::Ask> {
         self.asks.borrow().clone()
@@ -681,16 +746,18 @@ impl Reader {
         self.opened.borrow().clone()
     }
 
-    /// Everything this reader has copied, in order — see [`crate::app::Clip`].
-    /// Nothing reaches the machine's own clipboard.
     /// Every document this reader handed to a program that prints, in order.
     /// Nothing was opened; see [`crate::app::Printer`].
     pub fn printed(&self) -> Vec<String> {
         self.printed.borrow().clone()
     }
 
+    /// Everything this reader has copied, in order, whether the app copied
+    /// it or a text field did. A picture is "picture 400×300 #ffffff": its
+    /// size and the colour in its middle. Nothing reaches the machine's own
+    /// clipboard.
     pub fn copied(&self) -> Vec<String> {
-        self.copied.borrow().clone()
+        self.copied.lock().unwrap().clone()
     }
 
     /// Whether the pointer is on the screen: whether the root is not wearing
@@ -800,7 +867,7 @@ impl Reader {
         let asked = asks.clone();
         // …and what it copied, for the same reason and with more at stake: a
         // clipboard is somebody's and taking it is worse than adding a window.
-        let copied: Rc<RefCell<Vec<String>>> = Rc::new(RefCell::new(Vec::new()));
+        let copied: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
         let copying = copied.clone();
         // …and what it handed to a program that prints, for the same reason
         // one step further again: a clipboard takes something away, a picker
@@ -818,6 +885,11 @@ impl Reader {
             Rc::new(RefCell::new(options.chooses.iter().cloned().collect()));
         let dialogs: Rc<RefCell<Vec<Dialog>>> = Rc::default();
         let asking_for = dialogs.clone();
+        // …and what the voice was asked to read aloud.
+        let spoken: Rc<RefCell<Vec<(String, u64)>>> = Rc::default();
+        let speaking = spoken.clone();
+        let voice_on: Rc<std::cell::Cell<bool>> = Rc::default();
+        let voicing = voice_on.clone();
         let choosing_post = post.clone();
         let desk = options.desk.clone();
         let tabbed = options.tabbed;
@@ -844,8 +916,22 @@ impl Reader {
             // to hide the pointer would hide the pointer of whoever is running
             // the tests.
             provide_context(crate::app::Pointer::new(|_| {}));
-            provide_context(crate::app::Clip::new(move |text| {
-                copying.borrow_mut().push(text.to_string());
+            // A picture is written down by its size and its colour in the
+            // middle, which is enough to tell one part of a page from another.
+            provide_context(crate::app::Clip::new(move |clipped| {
+                copying.lock().unwrap().push(match clipped {
+                    crate::app::Clipped::Text(text) => text.to_string(),
+                    crate::app::Clipped::Picture {
+                        width,
+                        height,
+                        rgba,
+                    } => {
+                        let middle =
+                            4 * (height as usize / 2 * width as usize + width as usize / 2);
+                        let (r, g, b) = (rgba[middle], rgba[middle + 1], rgba[middle + 2]);
+                        format!("picture {width}×{height} #{r:02x}{g:02x}{b:02x}")
+                    }
+                });
                 true
             }));
             provide_context(crate::app::Printer::new(move |path| {
@@ -866,6 +952,13 @@ impl Reader {
                         target: None,
                     });
                 }
+            }));
+            provide_context(crate::app::Voice::new(move |words, token| {
+                voicing.set(words.is_some());
+                if let Some(words) = words {
+                    speaking.borrow_mut().push((words, token));
+                }
+                Ok(())
             }));
             provide_context(crate::app::Pick::new(move |opening| {
                 let Some(path) = picking.borrow_mut().pop_front() else {
@@ -891,6 +984,7 @@ impl Reader {
         let mut doc = DioxusDocument::new(
             vdom,
             DocumentConfig {
+                shell_provider: Some(Arc::new(FieldClipboard(copied.clone())) as _),
                 viewport: Some(Viewport::new(
                     options.width,
                     options.height,
@@ -923,6 +1017,8 @@ impl Reader {
             copied,
             printed,
             dialogs,
+            spoken,
+            voice_on,
             answers_only: false,
         };
         reader.focus_root();
@@ -2124,4 +2220,15 @@ fn parse_key(key: &str) -> Key {
     }
     key.parse()
         .unwrap_or_else(|_| panic!("no key called {key:?}"))
+}
+
+/// The shell, as far as a text field's own ⌘C and ⌘X reach it: what they
+/// copy is written down here, where a window would put it on the clipboard.
+struct FieldClipboard(Arc<std::sync::Mutex<Vec<String>>>);
+
+impl blitz_traits::shell::ShellProvider for FieldClipboard {
+    fn set_clipboard_text(&self, text: String) -> Result<(), blitz_traits::shell::ClipboardError> {
+        self.0.lock().unwrap().push(text);
+        Ok(())
+    }
 }

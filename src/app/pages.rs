@@ -5,6 +5,7 @@
 
 use super::*;
 use crate::arrange::Edit;
+use crate::render::Stamp;
 
 impl Viewer {
     /* ------------------------------------------- new files from old ones */
@@ -19,7 +20,11 @@ impl Viewer {
         // reader's own has undo.
         let writes = !matches!(
             choosing,
-            Choosing::AddFiles | Choosing::ReportFile(_) | Choosing::SaveParts
+            Choosing::AddFiles
+                | Choosing::ReportFile(_)
+                | Choosing::SaveParts
+                | Choosing::PlacePicture(..)
+                | Choosing::SignaturePicture(_)
         );
         // The window's own document is open by its resolved path, so only
         // the chosen one is resolved.
@@ -44,9 +49,13 @@ impl Viewer {
         match choosing {
             Choosing::ExportHighlights => self.write_highlights(first),
             Choosing::SavePicture(page) => self.write_picture(page, first),
+            Choosing::SaveFigure(page, at, stamp) => self.write_figure(page, at, stamp, first),
             Choosing::SaveText => self.write_text(first),
             Choosing::SaveFlattened => self.write_flattened(first),
             Choosing::SaveClean => self.write_clean(first),
+            Choosing::SaveUnlocked => self.write_unlocked(first),
+            Choosing::SaveSmaller => self.write_smaller(first),
+            Choosing::SaveProtected(password) => self.write_protected(first, password.0),
             Choosing::SaveRecognised => self.write_recognised(first),
             Choosing::SaveAttachment(carried, name) => self.write_attachment(carried, &name, first),
             Choosing::AddFiles => self.take_files(paths),
@@ -54,6 +63,18 @@ impl Viewer {
             Choosing::SaveParts => self.write_parts(first),
             Choosing::SaveReport => self.write_report(first),
             Choosing::ReportFile(side) => self.report_side_chosen(side, first),
+            // A place chosen on a page is a place in the document as it was.
+            Choosing::PlacePicture(_, _, stamp) | Choosing::SignaturePicture(stamp)
+                if self.document.stamp() != stamp =>
+            {
+                self.sign_here = None;
+                self.notice = "The document changed while the picture was being chosen, \
+                               so it was not placed. Add it again."
+                    .into();
+            }
+            Choosing::PlacePicture(page, at, _) => self.describe_picture(page, at, first),
+            Choosing::SignaturePicture(_) => self.sign_with_picture(first),
+            Choosing::SaveRedacted(areas, read) => self.write_redacted(areas, read, first),
         }
     }
 
@@ -79,13 +100,144 @@ impl Viewer {
         );
     }
 
+    /// "Save this picture…" on a page's right-click: asks where picture
+    /// `at` on page `page` (one-based) goes. `stamp` is the document's when
+    /// the right-click found the picture.
+    pub fn save_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>) {
+        self.close_menu();
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        let suggested = crate::arrange::beside(
+            self.document.path(),
+            &format!("picture on page {}", self.label(page)),
+        );
+        let suggested = std::path::Path::new(&suggested).with_extension("png");
+        self.choose.ask(
+            Choosing::SaveFigure(page, at, stamp),
+            Some(suggested.to_string_lossy().into_owned()),
+        );
+    }
+
+    /// "Copy the page as a picture" on a page's right-click: the whole page,
+    /// turned as the reader has it.
+    pub fn copy_page(&mut self, page: usize, clip: Clip) {
+        self.close_menu();
+        let view = crate::layout::View {
+            rotation: self.layout.rotation,
+            crop: None,
+        };
+        let done = format!("Copied page {} as a picture.", self.label(page));
+        self.copy_drawn(page, view, clip, done);
+    }
+
+    /// ⌘C, or Copy, over a boxed area: the area as a picture, which is how
+    /// a figure drawn as lines rather than as one picture is copied. False
+    /// when no area is boxed.
+    pub fn copy_area(&mut self, clip: &Clip) -> bool {
+        let Some((page, rect)) = self.area.filter(|_| self.markup_at.is_some()) else {
+            return false;
+        };
+        let view = crate::layout::View {
+            rotation: self.layout.rotation,
+            crop: Some(self.layout.turned_crop(page - 1, rect)),
+        };
+        self.copy_drawn(
+            page,
+            view,
+            clip.clone(),
+            "Copied the area as a picture.".into(),
+        );
+        true
+    }
+
+    fn copy_drawn(&mut self, page: usize, view: crate::layout::View, clip: Clip, done: String) {
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        let document = self.document.clone();
+        self.on_thread(
+            move || crate::export::copied(&*document, page - 1, view),
+            move |viewer, drawn| {
+                viewer.notice = match drawn {
+                    Ok((rgba, width, height)) => clip.put(
+                        Clipped::Picture {
+                            width,
+                            height,
+                            rgba: &rgba,
+                        },
+                        &done,
+                    ),
+                    Err(said) => said,
+                }
+            },
+        );
+    }
+
+    /// "Copy this picture" on a page's right-click: picture `at` on page
+    /// `page` (one-based) at its own resolution. `stamp` is the document's
+    /// when the right-click found the picture.
+    pub fn copy_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>, clip: Clip) {
+        self.close_menu();
+        if self.refuses_job(Reads::Document) {
+            return;
+        }
+        // A picture is known by its place among the page's pictures, which
+        // is another picture once the file has changed.
+        if self.document.stamp() != stamp {
+            self.notice =
+                "The document changed since the menu opened, so nothing was copied.".into();
+            return;
+        }
+        let document = self.document.clone();
+        self.on_thread(
+            move || document.picture_aside(page - 1, at),
+            move |viewer, picture| {
+                viewer.notice = match picture {
+                    Ok((rgba, width, height)) => clip.put(
+                        Clipped::Picture {
+                            width,
+                            height,
+                            rgba: &rgba,
+                        },
+                        "Copied the picture.",
+                    ),
+                    Err(said) => said,
+                }
+            },
+        );
+    }
+
+    fn write_figure(&mut self, page: usize, at: usize, stamp: Option<Stamp>, to: String) {
+        // A picture is known by its place among the page's pictures, which
+        // is another picture once the file has changed.
+        if self.document.stamp() != stamp {
+            self.notice = crate::export::FIGURE_CHANGED.into();
+            return;
+        }
+        let document = self.document.clone();
+        self.on_thread(
+            {
+                let to = to.clone();
+                move || crate::export::save_figure(&*document, page - 1, at, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.notice = format!("Saved the picture as {name}.");
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
     fn write_picture(&mut self, page: usize, to: String) {
         let document = self.document.clone();
         let label = self.label(page);
         self.on_thread(
             {
                 let to = to.clone();
-                move || crate::export::save_picture(&*document, page - 1, &to)
+                move || crate::export::save_picture(&*document, page - 1, &to, false)
             },
             move |viewer, saved| match saved {
                 Ok(()) => {
@@ -161,21 +313,186 @@ impl Viewer {
                 .into();
             return;
         }
-        if self.refuses_job(Reads::Nothing) {
+        if self.refuses_signed("a clean copy") || self.refuses_job(Reads::Nothing) {
             return;
         }
         let suggested = crate::arrange::beside(self.document.path(), "clean");
         self.choose.ask(Choosing::SaveClean, Some(suggested));
     }
 
-    /// The clean copy written to `to`, on a thread. See
-    /// [`crate::markup::copy_without`].
-    fn write_clean(&mut self, to: String) {
-        let from = self.document.path().to_string();
+    /// The Document menu's "Smaller copy": where to save a copy with its
+    /// large pictures scaled down.
+    pub fn save_smaller(&mut self) {
+        self.close_menu();
+        if self.document.encrypted() {
+            self.notice = crate::export::ENCRYPTED_SMALLER.into();
+            return;
+        }
+        if self.refuses_signed("a smaller copy") || self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        let suggested = crate::arrange::beside(self.document.path(), "smaller");
+        self.choose.ask(Choosing::SaveSmaller, Some(suggested));
+    }
+
+    /// The smaller copy written to `to`, on a thread. See
+    /// [`crate::export::smaller`].
+    fn write_smaller(&mut self, to: String) {
+        let document = self.document.clone();
         self.on_thread_without_document(
             {
                 let to = to.clone();
-                move || crate::markup::copy_without(&from, &to, crate::markup::Leaving::ALL)
+                move || crate::export::smaller(&*document, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(Some((was, now))) => {
+                    let name = crate::store::file_name(&to);
+                    let words = crate::report::size_in_words;
+                    viewer.offer_open(
+                        format!(
+                            "Saved a copy of {}, down from {}, as {name}.",
+                            words(now),
+                            words(was)
+                        ),
+                        to.clone(),
+                    );
+                }
+                Ok(None) => {
+                    viewer.notice =
+                        "This document cannot be made smaller, so no copy was saved.".into()
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
+    /// Whether a signed document refuses `copy`, which is written whole,
+    /// and says so before anything is asked. See
+    /// [`crate::export::keeps_no_signature`].
+    pub(super) fn refuses_signed(&mut self, copy: &str) -> bool {
+        match crate::export::keeps_no_signature(&*self.document, copy) {
+            Ok(()) => false,
+            Err(said) => {
+                self.notice = said;
+                true
+            }
+        }
+    }
+
+    /// The Document menu's "With a password": the window that asks for the
+    /// password.
+    pub fn begin_protecting(&mut self) {
+        self.close_menu();
+        if self.refuses_signed("a copy with a password") || self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        self.protecting = Some(Protecting::default());
+    }
+
+    pub fn stop_protecting(&mut self) -> bool {
+        self.protecting.take().is_some()
+    }
+
+    /// What has been typed into the window's first field, or into its
+    /// second when `again`.
+    pub fn type_protecting(&mut self, typed: &str, again: bool) {
+        if let Some(protecting) = &mut self.protecting {
+            match again {
+                true => protecting.again = typed.to_string(),
+                false => protecting.typed = typed.to_string(),
+            }
+        }
+    }
+
+    /// Save in the window: where the copy goes, once the password has been
+    /// typed the same way twice.
+    pub fn protect(&mut self) {
+        let Some(protecting) = &mut self.protecting else {
+            return;
+        };
+        if protecting.typed.is_empty() {
+            return;
+        }
+        if let Some(refused) = crate::export::password_refused(&protecting.typed) {
+            self.notice = refused.into();
+            return;
+        }
+        // The second field is emptied, to be typed again.
+        protecting.differ = protecting.typed != protecting.again;
+        if protecting.differ {
+            protecting.again.clear();
+            return;
+        }
+        let password = crate::emit::Password(protecting.typed.clone());
+        self.protecting = None;
+        let suggested = crate::arrange::beside(self.document.path(), "with password");
+        self.choose
+            .ask(Choosing::SaveProtected(password), Some(suggested));
+    }
+
+    /// The copy with a password written to `to`, on a thread. See
+    /// [`crate::export::protected`].
+    fn write_protected(&mut self, to: String, password: String) {
+        let document = self.document.clone();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::export::protected(&*document, &password, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.notice = format!("Saved a copy that opens with the password as {name}.");
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
+    /// The Document menu's "Unlocked copy", offered for an encrypted
+    /// document: where to save a copy with no password.
+    pub fn save_unlocked(&mut self) {
+        self.close_menu();
+        if self.refuses_signed("an unlocked copy") || self.refuses_job(Reads::Nothing) {
+            return;
+        }
+        let suggested = crate::arrange::beside(self.document.path(), "unlocked");
+        self.choose.ask(Choosing::SaveUnlocked, Some(suggested));
+    }
+
+    /// The unlocked copy written to `to`, on a thread. See
+    /// [`crate::export::unlocked`].
+    fn write_unlocked(&mut self, to: String) {
+        let document = self.document.clone();
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || crate::export::unlocked(&*document, &to)
+            },
+            move |viewer, saved| match saved {
+                Ok(()) => {
+                    let name = crate::store::file_name(&to);
+                    viewer.offer_open(
+                        format!("Saved a copy without a password as {name}."),
+                        to.clone(),
+                    );
+                }
+                Err(said) => viewer.notice = said,
+            },
+        );
+    }
+
+    /// The clean copy written to `to`, on a thread. See
+    /// [`crate::markup::copy_without`].
+    fn write_clean(&mut self, to: String) {
+        let (from, read) = (self.document.path().to_string(), self.document.stamp());
+        self.on_thread_without_document(
+            {
+                let to = to.clone();
+                move || {
+                    let all = crate::markup::Leaving::ALL;
+                    crate::markup::copy_without(&from, &to, all, false, read)
+                }
             },
             move |viewer, saved| {
                 viewer.notice = match saved {
@@ -751,18 +1068,10 @@ impl Viewer {
         if self.refuses_job(Reads::Edition) {
             return;
         }
-        if self.document.encrypted() {
-            self.notice = "This document is encrypted, so a copy of it with \
-                           recognised text cannot be made."
-                .into();
-            return;
-        }
         // Asked of the document, not of `standing`, which says "signed"
         // only of a document it would write into.
-        if self.document.sealed() || self.document.certified().is_some() {
-            self.notice = "This document is signed, and the signature would not \
-                           hold in a copy with text written into its pages."
-                .into();
+        if let Some(refused) = crate::ocr::refused(&*self.document) {
+            self.notice = refused;
             return;
         }
         let path = self.document.path();
@@ -780,22 +1089,12 @@ impl Viewer {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let taken = self.on_thread_reading(
-            move || {
-                // The copy is written as a mark is, with the whole file in
-                // memory several times over, so it is held to the same limit.
-                let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
-                if size > crate::markup::IN_FILE_LIMIT {
-                    return Err("This document is very large, so a copy of it with \
-                                recognised text cannot be made."
-                        .to_string());
-                }
-                crate::ocr::recognise(&*document, &stopping)
-            },
+            move || crate::ocr::recognise(&*document, &stopping),
             move |viewer, found| match found {
                 Err(said) => viewer.notice = said,
                 Ok(found) if found.pages.iter().all(|(_, words)| words.is_empty()) => {
                     viewer.notice = match found.failed {
-                        0 => "No text to recognise.".into(),
+                        0 => crate::ocr::nothing_found(&found).into(),
                         1 => "No text was recognised, and 1 page could not be read.".into(),
                         n => format!("No text was recognised, and {n} pages could not be read."),
                     }
@@ -821,7 +1120,7 @@ impl Viewer {
         self.on_thread(
             {
                 let to = to.clone();
-                move || crate::ocr::write(&from, read, &found, &to)
+                move || crate::ocr::write(&from, read, &found, &to, false)
             },
             move |viewer, saved| match saved {
                 Ok(()) => {

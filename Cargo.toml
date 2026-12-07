@@ -1,6 +1,6 @@
 [package]
 name = "moonowl"
-version = "0.1.0"
+version.workspace = true
 edition = "2021"
 publish = false
 license = "MIT OR Apache-2.0"
@@ -8,6 +8,9 @@ license = "MIT OR Apache-2.0"
 # field is empty, and dpkg warns about it on every install.
 authors = ["Lukas Jung <71007825+lhdjung@users.noreply.github.com>"]
 description = "Moonowl — a smooth reading experience"
+# The workspace builds the command-line tool too, so a plain `cargo run`
+# would otherwise not know which program to start.
+default-run = "Moonowl"
 
 # The app, `core/`, which holds the documents, settings and themes with no
 # interface, and `cli/`, the command-line tool over the core. All three are
@@ -18,6 +21,10 @@ description = "Moonowl — a smooth reading experience"
 [workspace]
 members = ["core", "cli"]
 default-members = [".", "core", "cli"]
+
+# The version of every crate here, which a release writes.
+[workspace.package]
+version = "0.1.0"
 
 # Which renderer Blitz composites through, and it is the single largest
 # decision in this crate's memory.
@@ -89,6 +96,11 @@ pdfium-render = { version = "0.9.3", default-features = false, features = ["pdfi
 # comment's date is shown in the reader's own time zone (`chrono`). The
 # document logic's dependencies are in `core/Cargo.toml`.
 png = "0.18"
+# The clipboard Blitz's shell already uses for text, named here to turn on
+# pictures, which "Copy the page as a picture" puts on it. macOS takes the
+# pixels as they are, and Linux and Windows take a PNG, whose encoder is
+# already in the app.
+arboard = { version = "3.6", default-features = false, features = ["image-data"] }
 serde_json = "1"
 toml = "0.8"
 chrono = "0.4"
@@ -156,7 +168,7 @@ dioxus = { version = "0.7", default-features = false, features = ["macro", "sign
 # `FPDF_RenderPage` that takes an `HDC`, which `pdfium-render` compiles only
 # behind this feature — and the print dialog is comdlg32's. See `print.rs`.
 [target.'cfg(target_os = "windows")'.dependencies]
-pdfium-render = { version = "0.9.3", features = ["pdfium_use_win32"] }
+pdfium-render = { version = "0.9.3", default-features = false, features = ["pdfium_use_win32"] }
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Storage_Xps", "Win32_UI_Controls_Dialogs"] }
 # For the `HWND` the dialog is owned by; see the macOS block below.
 raw-window-handle = "0.6"
