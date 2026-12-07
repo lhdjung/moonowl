@@ -1611,7 +1611,13 @@ impl Viewer {
                 .iter()
                 .map(|(page, quads)| {
                     let runs = crate::markup::abutting(style, quads);
-                    (*page, crate::markup::painted(style, &runs), None, Some(rgb))
+                    let inked = crate::page::Inked::new(style, rgb);
+                    (
+                        *page,
+                        crate::markup::painted(style, &runs),
+                        None,
+                        Some(inked),
+                    )
                 })
                 .collect();
         }
@@ -1795,9 +1801,9 @@ impl Viewer {
                     .iter()
                     .filter(|mark| mark.page == page && mark.index == index)
                     .filter_map(|mark| {
-                        let rgb = crate::palette::read_colour(&mark.color)?;
+                        let inked = crate::page::Inked::read(mark.style, &mark.color)?;
                         let painted = crate::markup::painted(mark.style, &mark.quads);
-                        Some((page, painted, Some(rgb), None))
+                        Some((page, painted, Some(inked), None))
                     })
                     .collect();
                 // Replies to it go too, and only the file knows of them.
@@ -1887,8 +1893,8 @@ impl Viewer {
                 self.marking = vec![(
                     mark.page,
                     crate::markup::painted(mark.style, &mark.quads),
-                    crate::palette::read_colour(&mark.color),
-                    crate::palette::read_colour(colour),
+                    crate::page::Inked::read(mark.style, &mark.color),
+                    crate::page::Inked::read(mark.style, colour),
                 )];
                 let (page, index, colour) = (*page, *index, colour.to_string());
                 self.write_step(
@@ -1967,19 +1973,18 @@ impl Viewer {
                 }
                 // The old mark painted back to plain page, and the new one
                 // painted on, until the new draft is drawn.
-                let rgb = crate::palette::read_colour(&mark.color);
                 self.marking = vec![
                     (
                         mark.page,
                         crate::markup::painted(mark.style, &mark.quads),
-                        rgb,
+                        crate::page::Inked::read(mark.style, &mark.color),
                         None,
                     ),
                     (
                         mark.page,
                         crate::markup::painted(style, &mark.quads),
                         None,
-                        rgb,
+                        crate::page::Inked::read(style, &mark.color),
                     ),
                 ];
                 let (page, index) = (*page, *index);
@@ -2068,9 +2073,9 @@ impl Viewer {
             .markup
             .iter()
             .filter_map(|mark| {
-                let rgb = crate::palette::read_colour(&mark.color)?;
+                let inked = crate::page::Inked::read(mark.style, &mark.color)?;
                 let painted = crate::markup::painted(mark.style, &mark.quads);
-                Some((mark.page, painted, Some(rgb), None))
+                Some((mark.page, painted, Some(inked), None))
             })
             .collect();
         self.write_step(

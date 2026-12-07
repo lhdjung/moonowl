@@ -721,9 +721,19 @@ pub(super) fn mark_menu_rows(
             .map(|rgb| crate::palette::hex(worn.on_page(rgb)))
             .unwrap_or_else(|| colour.clone())
     };
+    use crate::markup::Style;
+    // The swatches show the colour as this mark would be, a highlight or a
+    // line.
+    let mark_on_page = move |colour: &String| {
+        crate::palette::read_colour(colour)
+            .map(|rgb| {
+                let highlight = style.is_none_or(|style| style == Style::Highlight);
+                crate::palette::hex(worn.style_on_page(rgb, highlight))
+            })
+            .unwrap_or_else(|| colour.clone())
+    };
     let colours = colours.to_vec();
     let clip = clip.clone();
-    use crate::markup::Style;
     // The words on a highlight's sample, as the page's own ink would be.
     let mark_ink = if worn.recolor {
         ink.clone()
@@ -734,7 +744,7 @@ pub(super) fn mark_menu_rows(
     // menu was: over the menu's own card, where there is one, so that only
     // the field comes and the rest of the menu goes.
     if let Some(draft) = commenting {
-        let stripe = on_page(&colour);
+        let stripe = mark_on_page(&colour);
         return rsx! {
             div {
                 class: "note-card editing",
@@ -785,7 +795,7 @@ pub(super) fn mark_menu_rows(
         if !note.is_empty() && !comment {
             div {
                 class: "note-card mark-note",
-                style: "border-color: {on_page(&colour)};{tallest}",
+                style: "border-color: {mark_on_page(&colour)};{tallest}",
                 onclick: move |_| viewer.write().begin_comment(),
                 onwheel: move |event| if capped { keep_wheel(viewer, &event) },
                 if !said.is_empty() {
@@ -813,7 +823,7 @@ pub(super) fn mark_menu_rows(
                 class: if choice.eq_ignore_ascii_case(&colour) { "mark-swatch on" } else { "mark-swatch" },
                 "data-colour": "{choice}",
                 "aria-label": "Change to {choice}",
-                style: "background: {on_page(choice)};",
+                style: "background: {mark_on_page(choice)};",
                 onclick: {
                     let (key, choice) = (key.clone(), choice.clone());
                     move |_| {

@@ -6375,7 +6375,7 @@ impl Viewer {
             .iter()
             .filter(|mark| mark.page == page)
             .filter_map(|mark| {
-                let colour = crate::palette::read_colour(&mark.color)?;
+                let colour = crate::page::Inked::read(mark.style, &mark.color)?;
                 let painted = crate::markup::painted(mark.style, &mark.quads);
                 Some((painted, Some(colour), Some(colour)))
             });
@@ -10239,6 +10239,11 @@ fn Page(
             .map(|rgb| crate::palette::hex(worn.on_page(rgb)))
             .unwrap_or_else(|| colour.clone())
     };
+    let line_on_page = move |colour: &String| {
+        crate::palette::read_colour(colour)
+            .map(|rgb| crate::palette::hex(worn.line_on_page(rgb)))
+            .unwrap_or_else(|| colour.clone())
+    };
     let (widget, detail, turned) = use_hook(|| {
         let shell = dioxus_core::try_consume_context::<
             std::sync::Arc<dyn blitz_traits::shell::ShellProvider>,
@@ -10529,8 +10534,9 @@ fn Page(
                                     _ => format!("Highlight in {colour}"),
                                 },
                                 style: match style {
-                                    Style::Area => format!("border-color: {};", on_page(colour)),
-                                    _ => format!("background: {};", on_page(colour)),
+                                    Style::Area => format!("border-color: {};", line_on_page(colour)),
+                                    Style::Highlight => format!("background: {};", on_page(colour)),
+                                    _ => format!("background: {};", line_on_page(colour)),
                                 },
                                 onclick: {
                                     let colour = colour.clone();

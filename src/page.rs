@@ -55,8 +55,31 @@ use crate::stats;
 /// texture is drawn at the box's size times the density, held under a ceiling
 /// and frozen mid-pinch, and a fraction survives all three.
 /// What is under a mark's words, as [`Ramped::marking`] paints it: a
-/// highlight's colour, or `None` for the page's own paper.
-pub type Ground = Option<crate::recolor::Rgb>;
+/// mark's colour, or `None` for the page's own paper.
+pub type Ground = Option<Inked>;
+
+/// A mark's colour, and whether it is a highlight, which lies under the
+/// words, rather than a line or a box, which does not. The two are shown in
+/// different colours: see [`crate::palette::Palette::style_on_page`].
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Inked {
+    pub colour: crate::recolor::Rgb,
+    pub highlight: bool,
+}
+
+impl Inked {
+    pub fn new(style: crate::markup::Style, colour: crate::recolor::Rgb) -> Self {
+        Inked {
+            colour,
+            highlight: style == crate::markup::Style::Highlight,
+        }
+    }
+
+    /// The mark in style `style` and colour `colour`, if `colour` is one.
+    pub fn read(style: crate::markup::Style, colour: &str) -> Ground {
+        crate::palette::read_colour(colour).map(|colour| Inked::new(style, colour))
+    }
+}
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ramped {
@@ -986,9 +1009,20 @@ impl PageWidget {
         // What is under the run now — pdfium's mark as recoloured — and what
         // it is to become: the mark lifted off the ink, so a mark already in
         // the file is a run of its own, from its colour to its colour.
-        let now = from.map_or(paper, |c| theme.drawn(c));
-        let (then, words) = to.map_or((paper, ink), |c| theme.marked(c));
+        let now = from.map_or(paper, |c| theme.drawn(c.colour));
+        let (then, words) = to.map_or((paper, ink), |c| Self::shown_mark(theme, c));
         Self::through(now, ink, then, words)
+    }
+
+    /// A mark as the page shows it, and the words on it: a highlight lifted
+    /// off the ink ([`Palette::marked`]), and a line or a box in its own
+    /// colour over words left as they are.
+    fn shown_mark(theme: &Palette, mark: Inked) -> (crate::recolor::Rgb, crate::recolor::Rgb) {
+        if mark.highlight {
+            theme.marked(mark.colour)
+        } else {
+            (theme.line_on_page(mark.colour), Self::shown(theme).1)
+        }
     }
 
     /// The ramp that takes `paper` as shown to `paper_to` and `ink` as shown
@@ -1045,8 +1079,9 @@ impl PageWidget {
             // A mark pdfium drew as it is to be shown needs no run.
             .filter(|&&(_, from, to)| {
                 from != to
-                    || from
-                        .is_none_or(|c| theme.marked(c) != (theme.drawn(c), Self::shown(theme).1))
+                    || from.is_none_or(|c| {
+                        Self::shown_mark(theme, c) != (theme.drawn(c.colour), Self::shown(theme).1)
+                    })
             })
             .map(|&(area, from, to)| {
                 let (ink, paper) = Self::mark_ramp(theme, from, to);
@@ -1683,7 +1718,11 @@ mod tests {
             let theme: crate::theme::Theme = toml::from_str(source).expect("a shipped theme");
             let palette = crate::palette::resolve(&theme, false);
             let colour = [0x74, 0xc0, 0xfc];
-            let (dark, light) = PageWidget::mark_ramp(&palette, None, Some(colour));
+            let (dark, light) = PageWidget::mark_ramp(
+                &palette,
+                None,
+                Some(Inked::new(crate::markup::Style::Highlight, colour)),
+            );
             let (paper, ink) = if palette.recolor {
                 (palette.background, palette.text)
             } else {
@@ -1717,7 +1756,11 @@ mod tests {
             );
             // And back: the mark as pdfium drew it, painted off, is plain page.
             let ground = palette.drawn(colour);
-            let (dark, light) = PageWidget::mark_ramp(&palette, Some(colour), None);
+            let (dark, light) = PageWidget::mark_ramp(
+                &palette,
+                Some(Inked::new(crate::markup::Style::Highlight, colour)),
+                None,
+            );
             let mut pixels = vec![
                 ground[0], ground[1], ground[2], 255, ink[0], ink[1], ink[2], 255,
             ];

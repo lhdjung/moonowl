@@ -527,6 +527,33 @@ impl Palette {
         self.marked(colour).0
     }
 
+    /// A line under or through words, or a box around an area, as the page
+    /// shows it: as the recolouring draws it, keeping its hue even where
+    /// "Keep colours in pictures" is off, and made more colourful where it
+    /// would be lost against the paper. No words lie on it, so it is not
+    /// moved away from the ink as a highlight is.
+    pub fn line_on_page(&self, colour: Rgb) -> Rgb {
+        if !self.recolor {
+            return colour;
+        }
+        let drawn = Palette {
+            keep_colour: true,
+            ..*self
+        }
+        .drawn(colour);
+        apart(drawn, self.background)
+    }
+
+    /// [`Palette::on_page`] for a mark under the words, and
+    /// [`Palette::line_on_page`] for any other.
+    pub fn style_on_page(&self, colour: Rgb, highlight: bool) -> Rgb {
+        if highlight {
+            self.on_page(colour)
+        } else {
+            self.line_on_page(colour)
+        }
+    }
+
     /// One of a palette's colours as a swatch shows it: as it goes into the
     /// file, and then as it comes out on this theme's page. The text
     /// unchanged where it is no colour at all.
@@ -1110,6 +1137,43 @@ mod tests {
     /// second holds there. And the six colours stay six: no two of the
     /// default palette come out as one grey, or as one brown on Amber
     /// Night.
+    /// **A line under or through words, or a box, keeps its colour on a
+    /// recoloured page**: its hue, and its distance from the paper, on
+    /// every shipped theme that recolours.
+    #[test]
+    fn a_line_keeps_its_colour_on_a_recoloured_page() {
+        for (id, source) in theme::BUILT_IN {
+            let theme: theme::Theme = toml::from_str(source).expect("parses");
+            for keep_colour in [false, true] {
+                let palette = resolve(&theme, keep_colour);
+                if !palette.recolor {
+                    continue;
+                }
+                // A dark blue line is as far from the paper as the
+                // recolouring puts a dark blue, not lifted off the ink
+                // into a pale band as a highlight is.
+                let navy = read_colour("#1c3d8f").unwrap();
+                let line = palette.line_on_page(navy);
+                let drawn = Palette {
+                    keep_colour: true,
+                    ..palette
+                }
+                .drawn(navy);
+                assert!(
+                    distance(line, palette.background) >= distance(drawn, palette.background),
+                    "{id}, {keep_colour}: {line:?} is nearer the paper than {drawn:?}"
+                );
+                assert!(
+                    distance(line, palette.background)
+                        > distance(palette.on_page(navy), palette.background),
+                    "{id}, {keep_colour}: the line is as faint as a highlight"
+                );
+                // And it keeps its hue: more blue than red.
+                assert!(line[2] > line[0], "{id}, {keep_colour}: {line:?}");
+            }
+        }
+    }
+
     #[test]
     fn a_highlight_stands_off_the_paper() {
         let palettes: Vec<(&str, Vec<String>)> = crate::palettes::BUILT_IN
