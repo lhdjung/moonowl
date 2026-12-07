@@ -5914,6 +5914,23 @@ impl Viewer {
     /// would mean waiting for the renderer, as work done on every frame
     /// must not.
     pub(super) fn text_reading(&self, page: usize, wait: bool) -> Option<Rc<PageText>> {
+        if let Some(known) = self.text_known(page) {
+            return Some(known);
+        }
+        let index = page.checked_sub(1)?;
+        let text = match wait {
+            true => self.document.text_of(index),
+            false => self.document.try_text_of(index)?,
+        };
+        let text = Rc::new(text);
+        self.keep_text(page, text.clone());
+        Some(text)
+    }
+
+    /// A page's text only if it has been read already, here or on the
+    /// thread that reads links. The page is never read for it, so it costs
+    /// nothing on every move of the pointer.
+    pub(super) fn text_known(&self, page: usize) -> Option<Rc<PageText>> {
         let known = || {
             self.texts
                 .borrow()
@@ -5924,20 +5941,10 @@ impl Viewer {
         if let Some(known) = known() {
             return Some(known);
         }
-        let index = page.checked_sub(1)?;
         // Only what the thread has already read is taken. Asking it for the
         // page would read the text there a second time, after it is read here.
-        self.take_annotations(index);
-        if let Some(known) = known() {
-            return Some(known);
-        }
-        let text = match wait {
-            true => self.document.text_of(index),
-            false => self.document.try_text_of(index)?,
-        };
-        let text = Rc::new(text);
-        self.keep_text(page, text.clone());
-        Some(text)
+        self.take_annotations(page.checked_sub(1)?);
+        known()
     }
 
     /// A page's text if it can be read without waiting for the renderer.

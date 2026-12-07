@@ -502,7 +502,7 @@ impl Viewer {
     /// The reference with no link behind it at `on`, in CSS pixels from the
     /// top left of page `page`'s box, and the box its characters fill, in
     /// the page's points. With `wait` false, nothing where the page's text
-    /// has not been read yet and reading it now would wait for the renderer.
+    /// has not been read yet: see [`Viewer::text_known`].
     pub(super) fn reference_at(
         &self,
         page: usize,
@@ -519,7 +519,10 @@ impl Viewer {
             return None;
         }
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
-        let text = self.text_reading(page, wait)?;
+        let text = match wait {
+            true => self.text_on(page),
+            false => self.text_known(page)?,
+        };
         if text.chars.is_empty() {
             return None;
         }
