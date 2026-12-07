@@ -55,7 +55,7 @@ comment to a highlight, change its colour, or undo it. Highlight colours come
 in palettes, which you can edit.
 
 **It is small and quick.** The whole app, PDF engine included, is about
-22 MB. It uses Chrome's PDF engine to draw pages, so documents look as they do
+27 MB. It uses Chrome's PDF engine to draw pages, so documents look as they do
 in Chrome. When you are not doing anything, it uses no processor time at all.
 
 ## What it can do
