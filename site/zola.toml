@@ -1,0 +1,12 @@
+base_url = "https://lhdjung.github.io/moonowl"
+title = "Moonowl"
+description = "A calm, fast PDF reader for macOS, Windows and Linux."
+default_language = "en"
+compile_sass = false
+build_search_index = false
+
+[markdown]
+smart_punctuation = true
+
+[extra]
+repo = "https://github.com/lhdjung/moonowl"

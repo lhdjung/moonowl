@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{# The docs' index and every page in them. A page passes itself as `page`;
+   the index has only `section`. #}
+
+{% block title %}{% if page %}{{ page.title }}{% else %}{{ section.title }}{% endif %} · {{ config.title }}{% endblock %}
+{% block description %}{% if page %}{{ page.description }}{% else %}{{ section.description }}{% endif %}{% endblock %}
+
+{% block content %}
+{% set docs = get_section(path="docs/_index.md") %}
+{% if page %}{% set here = page %}{% else %}{% set here = section %}{% endif %}
+<div class="docs">
+  <nav class="toc" aria-label="Documentation">
+    <a href="{{ docs.permalink }}"{% if not page %} aria-current="page"{% endif %}>Overview</a>
+    {% for p in docs.pages %}
+    <a href="{{ p.permalink }}"{% if page and p.path == page.path %} aria-current="page"{% endif %}>{{ p.title }}</a>
+    {% endfor %}
+  </nav>
+  <article class="prose">
+    <h1>{{ here.title }}</h1>
+    {{ here.content | safe }}
+    {% if not page %}
+    <ul class="cards">
+      {% for p in docs.pages %}
+      <li><a href="{{ p.permalink }}"><strong>{{ p.title }}</strong><span>{{ p.description }}</span></a></li>
+      {% endfor %}
+    </ul>
+    {% endif %}
+  </article>
+</div>
+{% endblock %}

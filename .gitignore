@@ -8,6 +8,8 @@ tests/fixtures/*.pdf
 # Markdown rendering byproduct files
 *_files/
 *.html
+# …but the website's templates are HTML written by hand.
+!site/templates/**/*.html
 
 # libpdfium, fetched from bblanchon/pdfium-binaries by scripts/pdfium.sh. Not
 # committed: it is 7MB of somebody else's build.

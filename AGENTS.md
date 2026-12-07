@@ -193,6 +193,9 @@ keys.toml         the commented template a new install gets, include_str!
 icons/            generated from the two SVGs by scripts/icons.sh; never edited
 tests/            `cargo test`; one test file per thing the reader does
 examples/         `fixture.rs` from the command line — packaging's smoke document
+site/             the website and its docs, built by Zola; it has its own
+                  AGENTS.md. A commit that changes a feature also changes
+                  the docs page that describes it
 plans/            the tour (ARCHITECTURE.md), the overview for readers
                   (ABOUT.md), the assessments, reviews, and the
                   roadmap of features not yet built
@@ -1083,8 +1086,8 @@ set. Dispatching the version the tree is already at is fine.
 **Assets carry no version in their names** (`Moonowl-macos-arm64.dmg`,
 `-macos-x64.dmg`, `-linux-x86_64.AppImage`, `-linux-amd64.deb`,
 `-linux-x86_64.rpm`, `-windows-setup.exe`, `-windows.msi`), so the notes'
-download table and the README's `releases/latest/download/<name>` links never
-need editing. The table is in the notes because GitHub collapses assets.
+download table, the README's and the website's
+`releases/latest/download/<name>` links never need editing. The table is in the notes because GitHub collapses assets.
 
 **Runner images are decisions.** Both macOS builds run on Apple silicon (Intel
 cross-compiles); two DMGs, not a universal one, for size. Linux builds on

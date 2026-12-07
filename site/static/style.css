@@ -1,0 +1,147 @@
+/* The colours are Moonowl Light's, from themes/. The site has no dark mode of
+   its own: a reader who wants one uses the browser's, or an extension such as
+   Dark Reader. */
+:root {
+  --text: #2f3237;
+  --faint: #6b6e75;
+  --paper: #f6f5f3;
+  --raised: #ffffff;
+  --line: #e2e0dc;
+  --accent: #a84b33;
+  --on-accent: #ffffff;
+  --link: #a84b33;
+  /* The pair the app marks a chosen tab with, made by the same rule as
+     Palette::accent_soft and Palette::accent_ink: the accent at a seventh of
+     its strength over the paper, and the accent darkened until it reads on
+     that at 4.5:1. */
+  --accent-soft: #ebddd8;
+  --accent-ink: #8f3f2b;
+  --radius: 10px;
+  font-family: ui-sans-serif, -apple-system, "Helvetica Neue", "Segoe UI", Arial, sans-serif;
+  font-size: 17px;
+  line-height: 1.6;
+  color: var(--text);
+  background: var(--paper);
+}
+
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+a { color: var(--link); text-underline-offset: 0.15em; }
+img { max-width: 100%; height: auto; }
+
+/* The bar across the top: the owl on the left, three links on the right. */
+.bar {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: 1rem; padding: 0.6rem clamp(1rem, 4vw, 2.5rem);
+  border-bottom: 1px solid var(--line);
+}
+.brand {
+  display: flex; align-items: center; gap: 0.65rem;
+  color: var(--text); text-decoration: none; font-weight: 600; font-size: 1.2rem;
+}
+.brand img { width: 40px; height: 40px; }
+.bar nav { display: flex; gap: 0.25rem; }
+.bar nav a {
+  display: flex; align-items: center; gap: 0.4rem;
+  padding: 0.35rem 0.7rem; border-radius: var(--radius);
+  color: var(--text); text-decoration: none;
+}
+.bar nav a:hover { background: var(--line); }
+svg {
+  width: 1.15em; height: 1.15em; flex: none;
+  fill: none; stroke: currentColor; stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round;
+}
+/* On a narrow screen the links keep their symbols and drop their words. */
+@media (max-width: 30rem) {
+  .bar nav a span { display: none; }
+}
+
+main { padding: 0 clamp(1rem, 4vw, 2.5rem); }
+
+/* The landing page. */
+.hero { max-width: 72rem; margin: 0 auto; padding: 3rem 0 1rem; text-align: center; }
+.owl { display: block; margin: 0 auto 1.5rem; width: clamp(104px, 18vw, 152px); height: auto;
+  filter: drop-shadow(0 6px 18px rgb(63 75 102 / 0.18)); }
+.hero h1 { font-size: clamp(2rem, 5vw, 3.2rem); line-height: 1.15; margin: 0 0 1rem; font-weight: 650; }
+.lead { max-width: 38rem; margin: 0 auto 2rem; font-size: 1.15rem; color: var(--faint); }
+.get { margin-bottom: 1rem; }
+.button {
+  display: inline-flex; align-items: center; gap: 0.5rem;
+  padding: 0.75rem 1.4rem; border-radius: var(--radius);
+  background: var(--accent); color: var(--on-accent);
+  font-weight: 600; text-decoration: none;
+}
+.button:hover { filter: brightness(1.08); }
+.also { margin: 0.75rem 0 0; font-size: 0.95rem; }
+.also a { margin: 0 0.4rem; }
+
+/* Four screenshots, two by two, each named under it. */
+.themes {
+  max-width: 76rem; margin: 2rem auto 1rem;
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 2rem 1.75rem;
+}
+@media (max-width: 44rem) { .themes { grid-template-columns: 1fr; } }
+.themes figure { margin: 0; }
+.themes img {
+  display: block; border-radius: var(--radius);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.08), 0 8px 24px rgb(0 0 0 / 0.12);
+}
+.themes figcaption { margin-top: 0.7rem; text-align: center; font-weight: 600; }
+
+.prose { max-width: 40rem; margin: 0 auto; }
+.prose h2 { font-size: 1.35rem; margin: 2.5rem 0 0.5rem; font-weight: 600; }
+
+.download { max-width: 40rem; margin: 4rem auto; padding-top: 1rem; }
+.download h2 { font-size: 1.6rem; }
+.download table { border-collapse: collapse; width: 100%; margin-bottom: 1rem; }
+.download th { text-align: left; font-weight: 600; padding: 0.6rem 1rem 0.6rem 0; width: 7rem; }
+.download td { padding: 0.6rem 0; }
+.download td a { margin-right: 1rem; }
+.download tr + tr { border-top: 1px solid var(--line); }
+
+/* The docs: a list of pages beside the page itself. */
+.docs {
+  max-width: 64rem; margin: 0 auto; padding: 2.5rem 0;
+  display: grid; grid-template-columns: 12rem minmax(0, 1fr); gap: 3rem;
+}
+.toc { display: flex; flex-direction: column; gap: 0.15rem; position: sticky; top: 1rem; align-self: start; }
+.toc a { color: var(--faint); text-decoration: none; padding: 0.3rem 0.7rem; border-radius: var(--radius); }
+.toc a:hover { color: var(--text); background: var(--line); }
+.toc a[aria-current] { color: var(--accent-ink); background: var(--accent-soft); font-weight: 600; }
+@media (max-width: 48rem) {
+  .docs { grid-template-columns: 1fr; gap: 1rem; }
+  .toc { position: static; flex-direction: row; flex-wrap: wrap; }
+}
+.docs .prose { margin: 0; }
+.docs h1 { font-size: 2rem; line-height: 1.2; margin: 0 0 1rem; font-weight: 650; }
+
+.cards { list-style: none; padding: 0; display: grid; gap: 0.75rem; margin-top: 2rem; }
+.cards a {
+  display: block; padding: 1rem 1.2rem; border-radius: var(--radius);
+  background: var(--raised); border: 1px solid var(--line);
+  color: var(--text); text-decoration: none;
+}
+.cards a:hover { border-color: var(--accent); }
+.cards strong { display: block; }
+.cards span { color: var(--faint); }
+
+code, kbd, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
+pre { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; overflow-x: auto; }
+kbd {
+  display: inline-block; padding: 0 0.4em; margin: 0.1em 0;
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 5px;
+  background: var(--raised); white-space: nowrap;
+}
+
+/* The keyboard tables are wider than the text, so they may scroll sideways. */
+table.keys { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.95rem; }
+table.keys th { text-align: left; font-weight: 600; color: var(--faint); padding: 0.4rem 1rem 0.4rem 0; }
+table.keys td { padding: 0.45rem 1rem 0.45rem 0; border-top: 1px solid var(--line); vertical-align: top; }
+.none { color: var(--faint); }
+
+footer {
+  margin-top: 4rem; padding: 2rem clamp(1rem, 4vw, 2.5rem);
+  border-top: 1px solid var(--line); color: var(--faint); font-size: 0.95rem; text-align: center;
+}

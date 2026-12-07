@@ -1,0 +1,377 @@
+# Written by tests/site.rs from src/keymap.rs. Do not edit it by hand:
+# run `MOONOWL_WRITE_SITE=1 cargo test --test site` instead.
+
+[[group]]
+name = "Documents and windows"
+
+[[group.action]]
+action = "open"
+label = "Open a document"
+mac = ["⌘O"]
+other = ["Ctrl+O"]
+
+[[group.action]]
+action = "new-window"
+label = "Open a new window"
+mac = ["⌘N"]
+other = ["Ctrl+N"]
+
+[[group.action]]
+action = "new-tab"
+label = "Open a new tab"
+mac = ["⌘T"]
+other = []
+
+[[group.action]]
+action = "print"
+label = "Print the document"
+mac = ["⌘P"]
+other = ["Ctrl+P"]
+
+[[group.action]]
+action = "settings"
+label = "Open Settings"
+mac = ["⌘,"]
+other = ["Ctrl+,"]
+
+[[group.action]]
+action = "help"
+label = "Show this list"
+mac = ["F1", "⌘/"]
+other = ["F1", "Ctrl+/"]
+
+[[group.action]]
+action = "close-window"
+label = "Close this window"
+mac = ["⌘W"]
+other = ["Ctrl+W"]
+
+[[group.action]]
+action = "minimize"
+label = "Minimise this window"
+mac = ["⌘M"]
+other = ["Ctrl+M"]
+
+[[group.action]]
+action = "go-to-tab"
+label = "Go to a tab by number"
+mac = ["⌘1", "⌘2", "⌘3", "⌘4", "⌘5", "⌘6", "⌘7", "⌘8", "⌘9"]
+other = []
+
+[[group.action]]
+action = "quit"
+label = "Close Moonowl"
+mac = []
+other = ["Ctrl+Q"]
+
+[[group.action]]
+action = "find"
+label = "Search this document"
+mac = ["⌘F"]
+other = ["Ctrl+F"]
+
+[[group.action]]
+action = "find-next"
+label = "Go to the next match"
+mac = ["⌘G"]
+other = ["Ctrl+G"]
+
+[[group.action]]
+action = "find-previous"
+label = "Go to the previous match"
+mac = ["⇧⌘G"]
+other = ["Ctrl+Shift+G"]
+
+[[group.action]]
+action = "select-page"
+label = "Select the text of this page, or every page in the organiser"
+mac = ["⌘A"]
+other = ["Ctrl+A"]
+
+[[group.action]]
+action = "copy-quote"
+label = "Copy the selection with its page number"
+mac = ["⇧⌘C"]
+other = ["Ctrl+Shift+C"]
+
+[[group.action]]
+action = "mark"
+label = "Bookmark this page, or take the bookmark off"
+mac = ["⇧⌘B"]
+other = ["Ctrl+Shift+B"]
+
+[[group.action]]
+action = "markup"
+label = "Highlight the selection"
+mac = ["⇧⌘H"]
+other = ["Ctrl+Shift+H"]
+
+[[group.action]]
+action = "dismiss"
+label = "Close the search bar, leave full screen, stop presenting"
+mac = ["Escape"]
+other = ["Escape"]
+
+[[group.action]]
+action = "copy"
+label = "Copy the selection"
+mac = ["⌘C"]
+other = ["Ctrl+C"]
+
+[[group.action]]
+action = "undo"
+label = "Undo the last change to the document"
+mac = ["⌘Z"]
+other = ["Ctrl+Z"]
+
+[[group.action]]
+action = "redo"
+label = "Redo the last change undone"
+mac = ["⇧⌘Z"]
+other = ["Ctrl+Shift+Z", "Ctrl+Y"]
+
+[[group.action]]
+action = "previous-tab"
+label = "Go to the tab on the left"
+mac = ["⇧⌘["]
+other = []
+
+[[group.action]]
+action = "next-tab"
+label = "Go to the tab on the right"
+mac = ["⇧⌘]"]
+other = []
+
+[[group.action]]
+action = "arrange-pages"
+label = "Arrange the pages in the organiser"
+mac = []
+other = []
+
+[[group.action]]
+action = "remove-pages"
+label = "Remove the pages selected in the organiser"
+mac = ["Delete", "⌘Backspace"]
+other = ["Delete"]
+
+[[group.action]]
+action = "turn-pages-left"
+label = "Turn the pages selected in the organiser left"
+mac = []
+other = []
+
+[[group.action]]
+action = "turn-pages-right"
+label = "Turn the pages selected in the organiser right"
+mac = []
+other = []
+
+[[group.action]]
+action = "duplicate-pages"
+label = "Duplicate the pages selected in the organiser"
+mac = []
+other = []
+
+[[group]]
+name = "Moving around"
+
+[[group.action]]
+action = "next-page"
+label = "Go to the next page"
+mac = ["→", "l"]
+other = ["→", "l"]
+
+[[group.action]]
+action = "previous-page"
+label = "Go to the previous page"
+mac = ["←", "h"]
+other = ["←", "h"]
+
+[[group.action]]
+action = "scroll-down"
+label = "Scroll down a little"
+mac = ["↓", "j"]
+other = ["↓", "j"]
+
+[[group.action]]
+action = "scroll-up"
+label = "Scroll up a little"
+mac = ["↑", "k"]
+other = ["↑", "k"]
+
+[[group.action]]
+action = "half-screen-down"
+label = "Scroll down half a screen"
+mac = ["d"]
+other = ["d"]
+
+[[group.action]]
+action = "half-screen-up"
+label = "Scroll up half a screen"
+mac = ["u"]
+other = ["u"]
+
+[[group.action]]
+action = "screen-down"
+label = "Scroll down a screen"
+mac = ["Space", "Page Down", "⌥↓"]
+other = ["Space", "Page Down"]
+
+[[group.action]]
+action = "screen-up"
+label = "Scroll up a screen"
+mac = ["⇧Space", "Page Up", "⌥↑"]
+other = ["Shift+Space", "Page Up"]
+
+[[group.action]]
+action = "first-page"
+label = "Go to the first page"
+mac = ["Home", "g g", "⌘↑"]
+other = ["Home", "g g", "Ctrl+Home"]
+
+[[group.action]]
+action = "last-page"
+label = "Go to the last page"
+mac = ["End", "G", "⌘↓"]
+other = ["End", "G", "Ctrl+End"]
+
+[[group.action]]
+action = "go-to-page"
+label = "Go to a page by its number"
+mac = ["⌥⌘G", "p"]
+other = ["Ctrl+Alt+G", "p"]
+
+[[group.action]]
+action = "back"
+label = "Go back to where you jumped from"
+mac = ["⌘[", "⌥←", "Backspace"]
+other = ["Ctrl+[", "Alt+←", "Backspace"]
+
+[[group.action]]
+action = "forward"
+label = "Go forward again"
+mac = ["⌘]", "⌥→"]
+other = ["Ctrl+]", "Alt+→"]
+
+[[group.action]]
+action = "scroll-left"
+label = "Scroll left a little"
+mac = ["⇧←", "H"]
+other = ["Shift+←", "H"]
+
+[[group.action]]
+action = "scroll-right"
+label = "Scroll right a little"
+mac = ["⇧→", "L"]
+other = ["Shift+→", "L"]
+
+[[group]]
+name = "The view"
+
+[[group.action]]
+action = "zoom-in"
+label = "Zoom in"
+mac = ["⌘+", "⌘="]
+other = ["Ctrl++", "Ctrl+="]
+
+[[group.action]]
+action = "zoom-out"
+label = "Zoom out"
+mac = ["⌘−"]
+other = ["Ctrl+−"]
+
+[[group.action]]
+action = "fit-width"
+label = "Fit the width of the window"
+mac = ["⌘0"]
+other = ["Ctrl+0"]
+
+[[group.action]]
+action = "actual-size"
+label = "Show the page at its actual size"
+mac = ["⌥⌘1"]
+other = ["Ctrl+1"]
+
+[[group.action]]
+action = "fit-page"
+label = "Fit the whole page"
+mac = ["⌥⌘2"]
+other = ["Ctrl+2"]
+
+[[group.action]]
+action = "rotate-right"
+label = "Turn the page right, or the pages selected in the organiser"
+mac = ["⌘R"]
+other = ["Ctrl+R"]
+
+[[group.action]]
+action = "rotate-left"
+label = "Turn the page left, or the pages selected in the organiser"
+mac = ["⌘L"]
+other = ["Ctrl+L"]
+
+[[group.action]]
+action = "dark"
+label = "Turn dark mode on or off"
+mac = ["⌘D"]
+other = ["Ctrl+D"]
+
+[[group.action]]
+action = "sidebar"
+label = "Show or hide the sidebar"
+mac = ["⌘B"]
+other = ["Ctrl+B"]
+
+[[group.action]]
+action = "menu-bar"
+label = "Show or hide the menu bar"
+mac = ["⇧⌘M"]
+other = ["Ctrl+Shift+M"]
+
+[[group.action]]
+action = "fullscreen"
+label = "Enter or leave full screen"
+mac = ["⇧⌘F", "⌃⌘F"]
+other = ["Ctrl+Shift+F", "F11"]
+
+[[group.action]]
+action = "present"
+label = "Start or stop presenting"
+mac = ["⇧⌘P"]
+other = ["Ctrl+Shift+P"]
+
+[[group.action]]
+action = "next-theme"
+label = "Go to the next theme"
+mac = ["⌘Y"]
+other = ["Ctrl+Alt+Y"]
+
+[[group.action]]
+action = "previous-theme"
+label = "Go to the previous theme"
+mac = ["⇧⌘Y"]
+other = ["Ctrl+Alt+Shift+Y"]
+
+[[group.action]]
+action = "spread"
+label = "Switch between one page and two side by side"
+mac = []
+other = []
+
+[[group.action]]
+action = "ui-larger"
+label = "Make the interface larger"
+mac = ["⌃⌘=", "⌃⌘+"]
+other = ["Ctrl+Alt+=", "Ctrl+Alt++"]
+
+[[group.action]]
+action = "ui-smaller"
+label = "Make the interface smaller"
+mac = ["⌃⌘−"]
+other = ["Ctrl+Alt+−"]
+
+[[group.action]]
+action = "ui-reset"
+label = "Reset the interface to its usual size"
+mac = ["⌃⌘0"]
+other = ["Ctrl+Alt+0"]

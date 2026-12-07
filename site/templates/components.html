@@ -1,0 +1,18 @@
+{# Every action and its default keys, from data/keys.toml, which tests/site.rs
+   writes from the keymap. A page shows them with {{ <keys /> }}.
+   The output goes through Markdown, so no line may be indented and no blank
+   line may fall inside the table, or Markdown makes a code block of it. #}
+{% component keys() %}
+{%- set keys = load_data(path="data/keys.toml") -%}
+{%- for group in keys.group %}
+<h2>{{ group.name }}</h2>
+<table class="keys">
+<thead><tr><th scope="col">What it does</th><th scope="col">Mac</th><th scope="col">Windows and Linux</th><th scope="col">Name in keys.toml</th></tr></thead>
+<tbody>
+{%- for row in group.action %}
+<tr><td>{{ row.label }}</td><td>{% for k in row.mac %}<kbd>{{ k }}</kbd> {% else %}<span class="none">None</span>{% endfor %}</td><td>{% for k in row.other %}<kbd>{{ k }}</kbd> {% else %}<span class="none">None</span>{% endfor %}</td><td><code>{{ row.action }}</code></td></tr>
+{%- endfor %}
+</tbody>
+</table>
+{% endfor -%}
+{% endcomponent keys %}

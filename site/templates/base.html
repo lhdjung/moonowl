@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{{ config.title }}{% endblock %}</title>
+  <meta name="description" content="{% block description %}{{ config.description }}{% endblock %}">
+  <link rel="icon" href="{{ get_url(path='owl.svg') }}" type="image/svg+xml">
+  <link rel="stylesheet" href="{{ get_url(path='style.css') }}">
+</head>
+<body>
+  <header class="bar">
+    <a class="brand" href="{{ get_url(path='@/_index.md') }}">
+      <img src="{{ get_url(path='owl.svg') }}" alt="" width="28" height="28">
+      <span>Moonowl</span>
+    </a>
+    <nav>
+      <a href="{{ get_url(path='@/docs/_index.md') }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h6a2 2 0 0 1 2 2v12a2 2 0 0 0-2-2H4zM20 5h-6a2 2 0 0 0-2 2v12a2 2 0 0 1 2-2h6z"/></svg>
+        <span>Docs</span>
+      </a>
+      <a href="{{ get_url(path='@/_index.md') }}#download">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
+        <span>Download</span>
+      </a>
+      <a href="{{ config.extra.repo }}">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7 3 12l5 5m8-10 5 5-5 5"/></svg>
+        <span>GitHub</span>
+      </a>
+    </nav>
+  </header>
+  <main>
+    {% block content %}{% endblock %}
+  </main>
+  <footer>
+    <p>Free and open source (MIT or Apache 2.0 licence).
+      Source code is <a href="{{ config.extra.repo }}">on GitHub</a>.</p>
+  </footer>
+</body>
+</html>

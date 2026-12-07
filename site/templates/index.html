@@ -1,0 +1,112 @@
+{% extends "base.html" %}
+{% block content %}
+{% set latest = config.extra.repo ~ "/releases/latest/download/" %}
+<section class="hero">
+  <img class="owl" src="{{ get_url(path='owl.svg') }}" alt="" width="152" height="152">
+  <h1>{{ section.title }}</h1>
+  <p class="lead">{{ section.description }}</p>
+
+  <div class="get">
+    {# The script below puts the visitor's own system first. Without it, the
+       button goes to the download section, which lists every system. #}
+    <a class="button" id="get" href="#download">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 4v11m-5-5 5 5 5-5M5 20h14"/></svg>
+      <span id="get-label">Download</span>
+    </a>
+    <p class="also" id="get-also"><a href="#download">Other systems</a></p>
+  </div>
+</section>
+
+{# The same page of the same paper in four of the shipped themes. #}
+<section class="themes" aria-label="Four of Moonowl's themes">
+  {% for theme in [["moonowl-light", "Moonowl Light"], ["moonowl-dark", "Moonowl Dark"], ["dark-forest", "Dark Forest"], ["gruvbox", "Gruvbox"]] %}
+  <figure>
+    <img src="{{ get_url(path='images/themes/' ~ theme[0] ~ '.webp') }}" width="1200" height="754"
+      {% if loop.first %}alt="A page of a paper with a line chart, in Moonowl. The page fills the window, under one row of labelled controls."{% else %}alt="The same page in the {{ theme[1] }} theme."{% endif %}>
+    <figcaption>{{ theme[1] }}</figcaption>
+  </figure>
+  {% endfor %}
+</section>
+
+<section class="prose">
+  {{ section.content | safe }}
+</section>
+
+<section class="download" id="download">
+  <h2>Download</h2>
+  <table>
+    <tr>
+      <th scope="row">macOS</th>
+      <td>
+        <a href="{{ latest }}Moonowl-macos-arm64.dmg">Apple silicon</a>
+        <a href="{{ latest }}Moonowl-macos-x64.dmg">Intel</a>
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Windows</th>
+      <td>
+        <a href="{{ latest }}Moonowl-windows-setup.exe">Installer</a>
+        <a href="{{ latest }}Moonowl-windows.msi">.msi</a>
+      </td>
+    </tr>
+    <tr>
+      <th scope="row">Linux</th>
+      <td>
+        <a href="{{ latest }}Moonowl-linux-x86_64.AppImage">AppImage</a>
+        <a href="{{ latest }}Moonowl-linux-amd64.deb">.deb</a>
+        <a href="{{ latest }}Moonowl-linux-x86_64.rpm">.rpm</a>
+      </td>
+    </tr>
+  </table>
+  <p>These links always lead to the newest version. Older versions are on the
+    <a href="{{ config.extra.repo }}/releases">releases page</a>.</p>
+
+  <h3>Opening it for the first time</h3>
+  <p>The downloads are not signed by Apple or Microsoft, so both systems warn
+    you once.</p>
+  <p><strong>On macOS</strong>, open System Settings after the warning, go to
+    Privacy &amp; Security, scroll to the Security section and click Open
+    Anyway. Do the same again the first time you open a PDF with Moonowl.</p>
+  <p><strong>On Windows</strong>, click More info on the SmartScreen warning,
+    and then Run anyway. The installer needs no administrator rights and
+    installs Moonowl for you alone. The .msi installs it for every user of the
+    computer and does need them.</p>
+</section>
+
+<script>
+  // Put the visitor's system on the main button. Safari reports an Intel Mac
+  // on Apple silicon too, so a Mac is offered Apple silicon first, with Intel
+  // beside it, unless the browser can say which it is.
+  (async () => {
+    const latest = "{{ latest }}";
+    const ua = navigator.userAgent;
+    const data = navigator.userAgentData;
+    let label, file, also;
+    if (/iPhone|iPad|Android/.test(ua)) return;
+    if (/Mac/.test(ua)) {
+      let intel = false;
+      try {
+        const { architecture } = await data.getHighEntropyValues(["architecture"]);
+        intel = architecture === "x86";
+      } catch {}
+      [label, file] = intel
+        ? ["Download for macOS (Intel)", "Moonowl-macos-x64.dmg"]
+        : ["Download for macOS", "Moonowl-macos-arm64.dmg"];
+      also = intel
+        ? `<a href="${latest}Moonowl-macos-arm64.dmg">Apple silicon</a>`
+        : `<a href="${latest}Moonowl-macos-x64.dmg">Intel Mac</a>`;
+    } else if (/Windows/.test(ua)) {
+      [label, file] = ["Download for Windows", "Moonowl-windows-setup.exe"];
+      also = `<a href="${latest}Moonowl-windows.msi">.msi</a>`;
+    } else if (/Linux/.test(ua)) {
+      [label, file] = ["Download for Linux", "Moonowl-linux-x86_64.AppImage"];
+      also = `<a href="${latest}Moonowl-linux-amd64.deb">.deb</a>
+        <a href="${latest}Moonowl-linux-x86_64.rpm">.rpm</a>`;
+    } else return;
+    document.getElementById("get").href = latest + file;
+    document.getElementById("get-label").textContent = label;
+    document.getElementById("get-also").innerHTML =
+      also + ` <a href="#download">Other systems</a>`;
+  })();
+</script>
+{% endblock %}
