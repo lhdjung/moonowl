@@ -452,26 +452,9 @@ impl Palette {
         if !self.recolor {
             return (colour, BLACK);
         }
-        // Working a mark out takes up to 40µs, and the page asks for every
-        // run of every mark on every frame, so each answer is kept. Only the
-        // theme's ink and paper go into it. A reader uses a few colours, so
-        // the table is emptied only if it ever grows large.
-        thread_local! {
-            static KNOWN: std::cell::RefCell<std::collections::HashMap<[Rgb; 3], (Rgb, Rgb)>> =
-                std::cell::RefCell::default();
-        }
-        let key = [self.text, self.background, colour];
-        if let Some(known) = KNOWN.with_borrow(|known| known.get(&key).copied()) {
-            return known;
-        }
-        let pair = self.work_out_mark(colour);
-        KNOWN.with_borrow_mut(|known| {
-            if known.len() >= 256 {
-                known.clear();
-            }
-            known.insert(key, pair);
-        });
-        pair
+        known((self.text, self.background, colour, true), || {
+            self.work_out_mark(colour)
+        })
     }
 
     /// [`Palette::marked`] on a recoloured page, worked out afresh.
@@ -536,12 +519,15 @@ impl Palette {
         if !self.recolor {
             return colour;
         }
-        let drawn = Palette {
-            keep_colour: true,
-            ..*self
-        }
-        .drawn(colour);
-        apart(drawn, self.background)
+        let worked_out = || {
+            let drawn = Palette {
+                keep_colour: true,
+                ..*self
+            }
+            .drawn(colour);
+            (apart(drawn, self.background), BLACK)
+        };
+        known((self.text, self.background, colour, false), worked_out).0
     }
 
     /// [`Palette::on_page`] for a mark under the words, and
@@ -571,6 +557,32 @@ impl Palette {
         crate::recolor::recolor_cpu(&mut pixel, self.text, self.background, self.keep_colour);
         [pixel[0], pixel[1], pixel[2]]
     }
+}
+
+/// What [`known`] keeps an answer by.
+type Known = (Rgb, Rgb, Rgb, bool);
+
+/// The answer `work` gives for `key`: the theme's ink and paper, a mark's
+/// colour, and whether it is a highlight. Working a mark out takes up to
+/// 40µs, and the page asks for every run of every mark on every frame, so
+/// each answer is kept. A reader uses a few colours, so the table is
+/// emptied only if it ever grows large.
+fn known(key: Known, work: impl FnOnce() -> (Rgb, Rgb)) -> (Rgb, Rgb) {
+    thread_local! {
+        static KNOWN: std::cell::RefCell<std::collections::HashMap<Known, (Rgb, Rgb)>> =
+            std::cell::RefCell::default();
+    }
+    if let Some(known) = KNOWN.with_borrow(|known| known.get(&key).copied()) {
+        return known;
+    }
+    let pair = work();
+    KNOWN.with_borrow_mut(|known| {
+        if known.len() >= 256 {
+            known.clear();
+        }
+        known.insert(key, pair);
+    });
+    pair
 }
 
 /// `ground` moved away from `ink` — towards white under dark ink, black
