@@ -2023,6 +2023,10 @@ impl MarkupRead {
 /// The page and line a reference leads to, if it leads anywhere, or why
 /// it was not looked for to the end. See [`Viewer::follow_reference`].
 type Leads = Result<Option<(usize, Rect)>, String>;
+
+/// Where references led, by the page each is on and where it begins. See
+/// `Viewer::references_led`.
+type ReferencesLed = HashMap<(usize, usize), Option<(usize, Rect)>>;
 /// …where it lands, with the reference, the page it was on, and the
 /// document it was read in.
 /// The source file and line that made a place on a page, or why there is
@@ -2786,6 +2790,10 @@ pub struct Viewer {
     /// reload, or pages edited. A highlight or a form filled in leaves the
     /// text as it was.
     text_edition: u64,
+    /// Where each reference rested on led, found or not, by its page and
+    /// where it begins, and the text edition that was read in, so that
+    /// resting on it again reads no page.
+    references_led: (u64, ReferencesLed),
     /// Whether that is the theme draft or the palette draft being saved. A
     /// window that closes meanwhile does not save the draft a second time,
     /// because the job already on the scribe does all of it.
@@ -3096,6 +3104,7 @@ impl Viewer {
             said_once_open: None,
             stoppable: None,
             text_edition: 0,
+            references_led: Default::default(),
             saving_theme: false,
             saving_palette: false,
             signed_known: None,
@@ -4980,6 +4989,27 @@ impl Viewer {
             return;
         };
         referred.looking = None;
+        if let Ok(found) = leads {
+            let edition = self.text_edition;
+            let (read_in, led) = &mut self.references_led;
+            if *read_in != edition {
+                *read_in = edition;
+                led.clear();
+            }
+            led.insert((glance.page, referred.from), found);
+        }
+        self.reference_led(leads);
+    }
+
+    /// The card for the reference rested on goes up where `leads` says, or
+    /// the rest ends if it leads nowhere.
+    fn reference_led(&mut self, leads: Leads) {
+        let Some(glance) = self.glance.as_mut() else {
+            return;
+        };
+        let Some(referred) = glance.reference.as_mut() else {
+            return;
+        };
         match leads {
             Ok(Some((page, line))) => {
                 glance.to = page;
@@ -5126,7 +5156,9 @@ impl Viewer {
     /// Whether the timer armed by rest number `rests` should put the card
     /// up: the pointer is still on that link and has not been shown it yet.
     pub fn glance_waiting(&self, rests: u64) -> bool {
-        rests == self.glance_rests && self.glance.as_ref().is_some_and(|glance| !glance.shown)
+        rests == self.glance_rests
+            && (self.glance.as_ref())
+                .is_some_and(|glance| !glance.shown && glance.scroll == self.scroll_top)
     }
 
     /// The pointer has rested long enough. A link's card goes up; a
@@ -5146,7 +5178,14 @@ impl Viewer {
             return;
         }
         let (page, from) = (glance.page, referred.from);
-        let text = self.text_on(page);
+        if self.references_led.0 == self.text_edition {
+            if let Some(&found) = self.references_led.1.get(&(page, from)) {
+                return self.reference_led(Ok(found));
+            }
+        }
+        // The page was read when the pointer came onto the reference, and
+        // is not read again here if it has been let go of since.
+        let text = self.text_reading(page, false).unwrap_or_default();
         let Some(reference) = crate::refs::at(&text, from).filter(|it| it.from == from) else {
             self.glance = None;
             return;
