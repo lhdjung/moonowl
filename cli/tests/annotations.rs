@@ -359,3 +359,17 @@ fn an_empty_note_is_listed() {
         "{removed:?}"
     );
 }
+
+/// **An option of `annotations remove` given to `annotations list`** is
+/// named as not being one of its options.
+#[test]
+fn list_names_an_option_it_does_not_take() {
+    let notes = moonowl_core::fixture::notes_pdf();
+    let listed = run(&["annotations", "list", &notes, "--notes"]);
+    assert_eq!(listed.status.code(), Some(2));
+    let said = String::from_utf8_lossy(&listed.stderr);
+    assert!(
+        said.contains("--notes is not an option of annotations list"),
+        "{said}"
+    );
+}

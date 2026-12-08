@@ -254,17 +254,21 @@ fn main() -> ExitCode {
     // file's name, so that `-o out.pdf` or `--to out.pdf` given to the
     // wrong command writes no file called `-o` or `--to`. A name that
     // begins with a dash goes after `--`.
-    let options: &[&str] = match args.first() {
-        Some(&"split") => &["--chapters"],
-        Some(&"annotations") => &["--highlights", "--notes"],
-        Some(&"search") => &["--match-case", "--whole-words"],
+    let options: &[&str] = match args[..] {
+        ["split", ..] => &["--chapters"],
+        ["annotations", "remove", ..] => &["--highlights", "--notes"],
+        ["search", ..] => &["--match-case", "--whole-words"],
         _ => &[],
     };
     let stray = (args.iter()).position(|arg| arg.starts_with('-') && !options.contains(arg));
     if let (Some(at), false) = (stray, ocr) {
+        let command = match args[..] {
+            ["annotations", which, ..] if at > 1 => format!("annotations {which}"),
+            _ => args[0].to_string(),
+        };
         let said = match at {
             0 => format!("{} is not a command. The command comes first.", args[0]),
-            _ => format!("{} is not an option of {}.", args[at], args[0]),
+            _ => format!("{} is not an option of {command}.", args[at]),
         };
         return finish(Err(misused(said)));
     }
