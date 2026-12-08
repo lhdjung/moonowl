@@ -687,7 +687,17 @@ fn what_tells_of_a_redacted_page_goes() {
             dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
             b"<x:xmpmeta>pagemetasecret</x:xmpmeta>".to_vec(),
         ));
+        // Private data on the document and on a page left as it was can
+        // hold the redacted page too.
+        document.catalog_mut().unwrap().set(
+            "PieceInfo",
+            dictionary! { "App" => dictionary! { "Private" => lopdf::Object::string_literal("catalogpiece") } },
+        );
         let pages: Vec<_> = document.get_pages().into_values().collect();
+        (document.get_dictionary_mut(pages[0]).unwrap()).set(
+            "PieceInfo",
+            dictionary! { "App" => dictionary! { "Private" => lopdf::Object::string_literal("otherpiece") } },
+        );
         let page = document.get_dictionary_mut(pages[1]).unwrap();
         page.set("Thumb", thumb);
         page.set("Metadata", own);
@@ -711,7 +721,9 @@ fn what_tells_of_a_redacted_page_goes() {
         "aasecret",
         "tsec",
         "pagemetasecret",
-        "piecesecret"
+        "piecesecret",
+        "catalogpiece",
+        "otherpiece"
     ]
     .iter()
     .all(|told| bytes.contains(told)));
@@ -726,6 +738,8 @@ fn what_tells_of_a_redacted_page_goes() {
         "tsec",
         "pagemetasecret",
         "piecesecret",
+        "catalogpiece",
+        "otherpiece",
     ] {
         assert!(!bytes.contains(gone), "{gone}");
     }

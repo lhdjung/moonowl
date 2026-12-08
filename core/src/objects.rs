@@ -338,14 +338,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
             // A page's associated files and its actions can carry what was
             // on it as well as its thumbnail can.
             if redacted {
-                for key in [
-                    &b"Thumb"[..],
-                    b"Metadata",
-                    b"PieceInfo",
-                    b"StructParents",
-                    b"AF",
-                    b"AA",
-                ] {
+                for key in [&b"Thumb"[..], b"Metadata", b"StructParents", b"AF", b"AA"] {
                     page.remove(key);
                 }
             }
@@ -360,8 +353,11 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     }
     // A bookmark's `/SE` and a PDF 2.0 action's `/SD` also lead into the
     // structure tree, whose alternate text can repeat what was blacked out.
+    // A program's private data, such as Illustrator's, can hold every page
+    // as it was drawn, wherever it is kept, so it goes from the document,
+    // from every page and from every form.
     for object in document.objects.values_mut() {
-        forget_keys(object, &[b"SE", b"SD"]);
+        forget_keys(object, &[b"SE", b"SD", b"PieceInfo"]);
     }
     // Every annotation's appearance is drawn too, and may draw a picture.
     for &page in &pages {
