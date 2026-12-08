@@ -360,8 +360,17 @@ impl Viewer {
     /// Where "Sign here…" was chosen, the click on the page has been made
     /// already.
     fn place_where_asked(&mut self) {
-        if let Some((page, point)) = self.sign_here.take() {
-            self.sign_on(page, point);
+        match self.sign_here.take() {
+            Some((page, point, edition)) if edition == self.text_edition => {
+                self.sign_on(page, point)
+            }
+            // A reload or a page edit since may have moved what was there.
+            Some(_) => {
+                self.notice = "The document changed while the Sign window was open. \
+                               Click on the page where it should go."
+                    .into()
+            }
+            None => {}
         }
     }
 
@@ -370,7 +379,7 @@ impl Viewer {
     pub fn open_signing_at(&mut self, page: usize, on: (f64, f64)) {
         if self.open_signing() {
             let point = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
-            self.sign_here = Some((page, point));
+            self.sign_here = Some((page, point, self.text_edition));
         }
     }
 

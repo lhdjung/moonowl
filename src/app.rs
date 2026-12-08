@@ -2272,8 +2272,9 @@ pub struct Viewer {
     /// it is open: the label the first page is to have.
     pub numbering: Option<String>,
     /// Where "Sign here…" asked for the signature to go, in the page's own
-    /// points, while the Sign window is up. See [`Viewer::sign_with`].
-    sign_here: Option<(usize, (f64, f64))>,
+    /// points, while the Sign window is up, and the text edition it was
+    /// asked in. See [`Viewer::sign_with`].
+    sign_here: Option<(usize, (f64, f64), u64)>,
     /// Which page of Settings is up, if any. See [`Pane`].
     pub pane: Option<Pane>,
     /// How many times ⌘F has been pressed over Settings. Each press remounts
