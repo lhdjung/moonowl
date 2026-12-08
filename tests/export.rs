@@ -1027,12 +1027,14 @@ fn a_copied_page_is_red_where_the_page_is() {
 /// as it is seen on a page turned a quarter.
 #[test]
 fn a_boxed_area_is_copied_as_a_picture() {
-    let prose = moonowl::fixture::prose_pdf();
-    let size = render::open(&prose).unwrap().size_of(0);
-    let mut reader = Reader::open_with(&prose, Options::default());
+    // The page with a black box over a line of words, turned a quarter to
+    // the right, so that the box runs down the page as it is seen.
+    let covered = moonowl::fixture::covered_text_pdf();
+    let size = render::open(&covered).unwrap().size_of(0);
+    let mut reader = Reader::open_with(&covered, Options::default());
     reader.press_action(moonowl::keymap::Action::RotateRight);
     reader.settle();
-    reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+    reader.box_page(1, (0.495, 0.25), (0.54, 0.45));
     reader.click(".markup-copy");
     reader.settle();
     assert_eq!(reader.state().notice, "Copied the area as a picture.");
@@ -1046,8 +1048,11 @@ fn a_boxed_area_is_copied_as_a_picture() {
         .unwrap_or_else(|| panic!("{copied:?}"));
     // Turned, the page is as wide as it was high.
     let dots = |points: f64| points * 200.0 / 72.0;
-    assert!((width - dots(0.4 * size.height)).abs() < 4.0, "{last}");
-    assert!((height - dots(0.3 * size.width)).abs() < 4.0, "{last}");
+    assert!((width - dots(0.045 * size.height)).abs() < 4.0, "{last}");
+    assert!((height - dots(0.2 * size.width)).abs() < 4.0, "{last}");
+    // And the picture is of the box, not of the paper or the grey picture
+    // that lie where the area would be on the page left upright.
+    assert!(last.ends_with("#000000"), "{last}");
 }
 
 /// **A picture is not saved once the file has changed since the
