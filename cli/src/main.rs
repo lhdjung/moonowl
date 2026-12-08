@@ -954,7 +954,7 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
         .collect();
     let mut taken = std::collections::HashSet::new();
     if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(key(out))) {
-        return Err(format!("Two files would both be saved as {out}.").into());
+        return Err(misused(format!("Two files would both be saved as {out}.")));
     }
     if let Some(folder) = into {
         std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
