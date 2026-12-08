@@ -363,6 +363,28 @@ fn boxed_areas_do_not_keep_the_window() {
     );
 }
 
+/// Choosing Draw while areas are boxed keeps the areas, and says why
+/// nothing is drawn.
+#[test]
+fn draw_keeps_the_areas_boxed() {
+    let dir = scratch("draw");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let mut reader = Reader::open(from.to_str().unwrap());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    assert!(
+        reader.harness.query(".ink .redaction").is_some(),
+        "the areas stay"
+    );
+    assert!(reader.harness.query(".draw-redact").is_some());
+    let notice = reader.state().notice;
+    assert!(notice.contains("redacted copy"), "{notice}");
+}
+
 /// The picture in `shared_pdf`, as its stream holds it.
 fn shared_picture() -> Vec<u8> {
     let document = lopdf::Document::load(moonowl::fixture::shared_pdf()).expect("lopdf reads it");

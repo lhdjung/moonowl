@@ -519,6 +519,13 @@ impl Viewer {
         if self.drawing.as_ref().is_some_and(|drawing| !drawing.redact) {
             return true;
         }
+        // Areas boxed to black out are never put away unasked.
+        if (self.drawing.as_ref()).is_some_and(|drawing| !drawing.strokes.is_empty()) {
+            self.notice = "Save the redacted copy, or press Escape to put the areas away, \
+                           before drawing."
+                .into();
+            return false;
+        }
         if self.markup_reading.is_some() {
             self.notice = "Still reading this document. Try again in a moment.".into();
             return false;
@@ -534,7 +541,7 @@ impl Viewer {
             self.notice = format!("{}, so nothing can be drawn on it.", self.standing.refused);
             return false;
         }
-        // Boxes to black out are put away.
+        // Redaction with no areas boxed yet is put away.
         self.finish_drawing();
         self.selection = None;
         self.markup_at = None;
