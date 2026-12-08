@@ -29,7 +29,8 @@ const SPAWN_WITHIN: Duration = Duration::from_secs(5);
 /// when it is first asked to read, and when it is dropped it cancels what
 /// it was reading and closes the connection.
 pub struct Speaker {
-    address: PathBuf,
+    /// The socket, or why there is none to connect to.
+    address: Result<PathBuf, String>,
     /// The program that starts speech-dispatcher: `speech-dispatcher`,
     /// found on the `PATH`, except in tests.
     program: PathBuf,
@@ -53,14 +54,16 @@ enum Job {
 impl Speaker {
     /// A speaker for speech-dispatcher where [`address`] says it listens.
     pub fn new(post: Post) -> Self {
-        Self::at(address(), post)
+        let mut speaker = Self::at(PathBuf::new(), post);
+        speaker.address = address();
+        speaker
     }
 
     /// A speaker for the speech-dispatcher listening on the socket at
     /// `address`.
     pub fn at(address: PathBuf, post: Post) -> Self {
         Speaker {
-            address,
+            address: Ok(address),
             program: "speech-dispatcher".into(),
             post,
             worker: Default::default(),
@@ -83,13 +86,14 @@ impl Speaker {
         if words.is_none() && self.worker.get().is_none() {
             return Ok(());
         }
-        if words.is_some() && !self.address.exists() && !installed() {
+        let address = self.address.clone()?;
+        if words.is_some() && !address.exists() && !installed() {
             return Err("Reading aloud needs speech-dispatcher, which is not installed.".into());
         }
         let worker = self.worker.get_or_init(|| {
             let (jobs, waiting) = channel();
             let worker = Worker {
-                address: self.address.clone(),
+                address,
                 program: self.program.clone(),
                 post: self.post.clone(),
                 jobs: jobs.clone(),
@@ -134,12 +138,28 @@ impl Drop for Speaker {
 
 /// Where speech-dispatcher listens: `$SPEECHD_ADDRESS` if it names a Unix
 /// socket, and otherwise its usual socket in the user's runtime directory.
-pub fn address() -> PathBuf {
-    if let Some(path) = std::env::var("SPEECHD_ADDRESS")
-        .ok()
-        .and_then(|given| given.strip_prefix("unix_socket:").map(PathBuf::from))
+/// A network address is refused: the speaker connects only to a Unix
+/// socket, and starting speech-dispatcher on one would make a second
+/// server beside the one that was asked for.
+pub fn address() -> Result<PathBuf, String> {
+    address_given(std::env::var("SPEECHD_ADDRESS").ok())
+}
+
+/// [`address`], with `$SPEECHD_ADDRESS` as given.
+fn address_given(given: Option<String>) -> Result<PathBuf, String> {
+    let given = given.filter(|given| !given.is_empty());
+    if let Some(path) = (given.as_deref()).and_then(|given| given.strip_prefix("unix_socket:")) {
+        return Ok(PathBuf::from(path));
+    }
+    if given
+        .as_deref()
+        .is_some_and(|given| given.starts_with("inet_socket"))
     {
-        return path;
+        return Err(
+            "Reading aloud connects to speech-dispatcher only through a Unix socket, \
+                    and SPEECHD_ADDRESS names a network address."
+                .into(),
+        );
     }
     // Where there is no runtime directory, GLib's fallback, which
     // speech-dispatcher's is: the cache directory. A variable set to
@@ -149,7 +169,7 @@ pub fn address() -> PathBuf {
         .or_else(|| set("XDG_CACHE_HOME"))
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(set("HOME").unwrap_or_default()).join(".cache"));
-    runtime.join("speech-dispatcher/speechd.sock")
+    Ok(runtime.join("speech-dispatcher/speechd.sock"))
 }
 
 /// `words` as the block of text that follows SPEAK: each line ended by
@@ -564,6 +584,17 @@ mod tests {
         }
         drop(speaker);
         let _ = std::fs::remove_dir(&address);
+    }
+
+    /// A network address in `$SPEECHD_ADDRESS` is refused, and a Unix
+    /// socket in it is used.
+    #[test]
+    fn a_network_address_is_refused() {
+        assert!(address_given(Some("inet_socket:127.0.0.1:6560".into())).is_err());
+        assert_eq!(
+            address_given(Some("unix_socket:/run/speechd.sock".into())),
+            Ok(PathBuf::from("/run/speechd.sock"))
+        );
     }
 
     /// A speech-dispatcher that never finishes starting is given up on,

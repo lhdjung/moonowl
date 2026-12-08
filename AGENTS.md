@@ -575,7 +575,7 @@ and so does the window going.
 On Linux each window's voice is a connection of its own to
 speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
 speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
-a Unix socket, else `speech-dispatcher/speechd.sock` in
+a Unix socket (a network address there refuses reading at once), else `speech-dispatcher/speechd.sock` in
 `$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
 nothing listens there, it starts `speech-dispatcher --spawn` and connects
 again, at most once for each sentence asked for, since only a sentence
