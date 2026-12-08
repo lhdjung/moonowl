@@ -142,13 +142,13 @@ pub fn address() -> PathBuf {
         return path;
     }
     // Where there is no runtime directory, GLib's fallback, which
-    // speech-dispatcher's is: the cache directory.
-    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
-        .or_else(|| std::env::var_os("XDG_CACHE_HOME"))
+    // speech-dispatcher's is: the cache directory. A variable set to
+    // nothing counts as not set, as GLib takes it.
+    let set = |name| std::env::var_os(name).filter(|value| !value.is_empty());
+    let runtime = set("XDG_RUNTIME_DIR")
+        .or_else(|| set("XDG_CACHE_HOME"))
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".cache")
-        });
+        .unwrap_or_else(|| PathBuf::from(set("HOME").unwrap_or_default()).join(".cache"));
     runtime.join("speech-dispatcher/speechd.sock")
 }
 
