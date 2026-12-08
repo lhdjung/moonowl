@@ -281,6 +281,64 @@ fn an_underline_made_a_highlight_has_its_lines_meet() {
     );
 }
 
+/// **A highlight made into an underline gets its lines' whole runs back**,
+/// which the highlight had cut short where its lines met, or the line
+/// would be drawn too high.
+#[test]
+fn a_highlight_made_an_underline_has_its_whole_runs() {
+    use lopdf::dictionary;
+    let path = scratch("whole-runs");
+    let name = path.to_str().unwrap().to_string();
+    // Two lines set so tightly that their runs overlap.
+    let mut document = lopdf::Document::with_version("1.7");
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let content = document.add_object(lopdf::Stream::new(
+        dictionary! {},
+        b"BT /F1 18 Tf 72 700 Td (Typography gyp) Tj 0 -15 Td (Height Tall) Tj ET".to_vec(),
+    ));
+    let pages = document.new_object_id();
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    document.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    document.trailer.set("Root", catalog);
+    document.save(&path).expect("written");
+
+    let text = render::open(&name).expect("opens").text_of(0);
+    let runs = text.quads(0, text.chars.len());
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(
+        runs[0].top + runs[0].height > runs[1].top,
+        "the runs overlap: {runs:?}"
+    );
+    markup::add_noted(
+        &name,
+        &[(1, runs.clone())],
+        "#ffd400",
+        markup::Style::Highlight,
+        "",
+        "",
+    )
+    .expect("written");
+    markup::restyle(&name, 1, 0, markup::Style::Underline).expect("restyled");
+    let mark = render::open(&name).expect("reopened").markup()[0].clone();
+    assert_eq!(mark.style, markup::Style::Underline);
+    for (quad, run) in mark.quads.iter().zip(&runs) {
+        assert!(
+            (quad.top - run.top).abs() < 0.01 && (quad.height - run.height).abs() < 0.01,
+            "{quad:?} is not {run:?}"
+        );
+    }
+}
+
 /* ------------------------------------------------------------ the gesture */
 
 use moonowl::harness::{Options, Reader};

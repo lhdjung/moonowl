@@ -435,6 +435,38 @@ pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
     runs
 }
 
+/// The run `run` had before [`abutting`] made it meet the lines next to
+/// it: as tall as the words in it, which `text` gives, and as wide as it
+/// is. A run that was not cut short, or has no words in it, is `None`.
+fn whole_run(text: &crate::render::PageText, run: &Rect) -> Option<Rect> {
+    let inside = (0..text.chars.len()).filter(|&at| {
+        let glyph = text.glyph(at);
+        let (x, y) = (
+            glyph.left + glyph.width / 2.0,
+            glyph.top + glyph.height / 2.0,
+        );
+        glyph.width > 0.0
+            && (run.left..=run.left + run.width).contains(&x)
+            && (run.top..=run.top + run.height).contains(&y)
+    });
+    let (from, to) = inside.fold(None, |span: Option<(usize, usize)>, at| {
+        Some(span.map_or((at, at + 1), |(from, _)| (from, at + 1)))
+    })?;
+    let words = text.quads(from, to);
+    let top = words.iter().map(|w| w.top).fold(f64::MAX, f64::min);
+    let bottom = (words.iter())
+        .map(|w| w.top + w.height)
+        .fold(f64::MIN, f64::max);
+    // Only ever taller, and only where the run lies within the words' height.
+    let slack = 0.01;
+    let cut = run.top >= top - slack && run.top + run.height <= bottom + slack;
+    (cut && bottom - top > run.height + slack).then_some(Rect {
+        top,
+        height: bottom - top,
+        ..*run
+    })
+}
+
 /// The side of a pinned note's icon, in points, about the size Acrobat and
 /// Preview draw one.
 pub const NOTE_SIDE: f64 = 20.0;
@@ -1587,10 +1619,15 @@ fn remake_on(
             .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
             .collect();
         // A drawing is made again from its strokes.
-        let strokes = match (page.annotations().get(index).ok()).and_then(|old| style_of(&old)) {
+        let had = (page.annotations().get(index).ok()).and_then(|old| style_of(&old));
+        let strokes = match had {
             Some(Style::Ink) => ink_list(&page, index),
             _ => Vec::new(),
         };
+        // A highlight made into a line needs the runs its lines had before
+        // they were made to meet, which the page's text gives back.
+        let text = (had == Some(Style::Highlight) && style.is_some_and(|s| s != Style::Highlight))
+            .then(|| crate::pdfium::read_text(&page));
         let space = Space::of(&page);
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
@@ -1663,6 +1700,16 @@ fn remake_on(
                         *quad
                     } else {
                         corners(&met, &space)
+                    }
+                })
+                .collect()
+        } else if let Some(text) = &text {
+            (quads.into_iter())
+                .map(|quad| {
+                    let run = space.down(&quad.to_rect());
+                    match whole_run(text, &run) {
+                        Some(whole) if whole != run => corners(&whole, &space),
+                        _ => quad,
                     }
                 })
                 .collect()
