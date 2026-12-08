@@ -22,11 +22,17 @@ use std::time::Duration;
 /// How long a command waits for its reply before the connection is given up.
 const REPLY_WITHIN: Duration = Duration::from_secs(10);
 
+/// How long `speech-dispatcher --spawn` may take to start the server.
+const SPAWN_WITHIN: Duration = Duration::from_secs(5);
+
 /// A connection to speech-dispatcher for one window's voice. It connects
 /// when it is first asked to read, and when it is dropped it cancels what
 /// it was reading and closes the connection.
 pub struct Speaker {
     address: PathBuf,
+    /// The program that starts speech-dispatcher: `speech-dispatcher`,
+    /// found on the `PATH`, except in tests.
+    program: PathBuf,
     post: Post,
     worker: std::cell::OnceCell<Sender<Job>>,
 }
@@ -55,9 +61,17 @@ impl Speaker {
     pub fn at(address: PathBuf, post: Post) -> Self {
         Speaker {
             address,
+            program: "speech-dispatcher".into(),
             post,
             worker: Default::default(),
         }
+    }
+
+    /// The same, started by `program` rather than speech-dispatcher.
+    #[cfg(test)]
+    fn starting(mut self, program: PathBuf) -> Self {
+        self.program = program;
+        self
     }
 
     /// Reads `words`, stopping whatever was being read, or stops with
@@ -76,6 +90,7 @@ impl Speaker {
             let (jobs, waiting) = channel();
             let worker = Worker {
                 address: self.address.clone(),
+                program: self.program.clone(),
                 post: self.post.clone(),
                 jobs: jobs.clone(),
                 waiting,
@@ -166,6 +181,7 @@ struct Line {
 
 struct Worker {
     address: PathBuf,
+    program: PathBuf,
     post: Post,
     /// Where the threads reading each connection send its events.
     jobs: Sender<Job>,
@@ -339,18 +355,34 @@ impl Worker {
     }
 
     /// Starts speech-dispatcher, and answers whether it started, so that
-    /// a connection is not waited for when it did not.
+    /// a connection is not waited for when it did not. With `--spawn` it
+    /// starts the server and ends; one that has not ended within
+    /// [`SPAWN_WITHIN`] is taken not to have started, and is ended, so
+    /// that it does not hold up every reading after it.
     fn spawn(&self) -> bool {
         use std::process::{Command, Stdio};
-        Command::new("speech-dispatcher")
+        let started = Command::new(&self.program)
             .arg("--spawn")
             .args(["--communication-method", "unix_socket", "--socket-path"])
             .arg(&self.address)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .status()
-            .is_ok_and(|status| status.success())
+            .spawn();
+        let Ok(mut child) = started else {
+            return false;
+        };
+        let until = std::time::Instant::now() + SPAWN_WITHIN;
+        while std::time::Instant::now() < until {
+            match child.try_wait() {
+                Ok(Some(status)) => return status.success(),
+                Ok(None) => std::thread::sleep(Duration::from_millis(50)),
+                Err(_) => break,
+            }
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+        false
     }
 }
 
@@ -516,7 +548,10 @@ mod tests {
         // A folder, so that the address exists and nothing can listen there.
         std::fs::create_dir_all(&address).unwrap();
         let post = Post::new();
-        let speaker = Speaker::at(address.clone(), post.clone());
+        // A program that is not there, so that a speech-dispatcher
+        // installed on this computer is not started.
+        let speaker =
+            Speaker::at(address.clone(), post.clone()).starting(address.join("speech-dispatcher"));
         for token in [3, 4] {
             speaker.say(Some("Unheard.".into()), token).unwrap();
             match answer(&post) {
@@ -529,6 +564,29 @@ mod tests {
         }
         drop(speaker);
         let _ = std::fs::remove_dir(&address);
+    }
+
+    /// A speech-dispatcher that never finishes starting is given up on,
+    /// and the sentence says so, rather than holding up every reading.
+    #[test]
+    fn speech_dispatcher_that_hangs_while_starting_is_given_up_on() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = std::env::temp_dir().join(format!("moonowl-hangs-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let program = folder.join("speech-dispatcher");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").unwrap();
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let post = Post::new();
+        let speaker = Speaker::at(folder.clone(), post.clone()).starting(program);
+        let began = Instant::now();
+        speaker.say(Some("Unheard.".into()), 5).unwrap();
+        match answer(&post) {
+            Event::Spoken(5, Err(why)) => assert!(why.contains("could not be started"), "{why}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(began.elapsed() < SPAWN_WITHIN + Duration::from_secs(2));
+        drop(speaker);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]

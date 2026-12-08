@@ -579,7 +579,8 @@ a Unix socket, else `speech-dispatcher/speechd.sock` in
 `$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
 nothing listens there, it starts `speech-dispatcher --spawn` and connects
 again, at most once for each sentence asked for, since only a sentence
-connects. If that fails too, the reading stops and says that
+connects. A start that has not finished within five seconds is ended and
+counts as failed. If that fails too, the reading stops and says that
 speech-dispatcher could not be started or reached; where it is not
 installed, reading is refused at once. A
 stop is `CANCEL self`, so a screen reader's speech is never cancelled,
