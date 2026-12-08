@@ -6440,7 +6440,8 @@ impl Viewer {
     }
 
     /// Where the selection lies on page `page` (one-based), placed as the
-    /// page is. The sentence being read aloud is painted as the selection is.
+    /// page is. The sentence being read aloud is painted as the selection is,
+    /// beside a selection made while it is read.
     pub fn selected_areas(&self, page: usize) -> Vec<Rect> {
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
@@ -6448,31 +6449,29 @@ impl Viewer {
         if self.layout.box_of(index).is_none() {
             return Vec::new();
         }
-        let sweep = match (self.selection, self.aloud) {
-            (Some(sweep), _) => sweep,
-            (None, Some(aloud)) if aloud.page == page => Selection {
-                anchor: Spot {
-                    page,
-                    index: aloud.from,
-                },
-                head: Spot {
-                    page,
-                    index: aloud.to,
-                },
+        let aloud = (self.aloud.filter(|aloud| aloud.page == page)).map(|aloud| Selection {
+            anchor: Spot {
+                page,
+                index: aloud.from,
             },
-            _ => return Vec::new(),
-        };
-        if !sweep.pages().contains(&page) {
-            return Vec::new();
+            head: Spot {
+                page,
+                index: aloud.to,
+            },
+        });
+        let mut areas = Vec::new();
+        for sweep in self.selection.into_iter().chain(aloud) {
+            if !sweep.pages().contains(&page) {
+                continue;
+            }
+            let text = self.text_on(page);
+            let Some((from, to)) = sweep.range_on(page, text.chars.len()) else {
+                continue;
+            };
+            let quads = text.quads(from, to).into_iter();
+            areas.extend(quads.map(|quad| self.layout.place_on(index, quad)));
         }
-        let text = self.text_on(page);
-        let Some((from, to)) = sweep.range_on(page, text.chars.len()) else {
-            return Vec::new();
-        };
-        text.quads(from, to)
-            .into_iter()
-            .map(|quad| self.layout.place_on(index, quad))
-            .collect()
+        areas
     }
 
     /// The selection, when it is short enough to look up: three words at
