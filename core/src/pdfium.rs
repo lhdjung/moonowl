@@ -578,7 +578,7 @@ impl Document {
             .get(PdfDocumentMetadataTagType::Title)
             .map(|tag| tag.value().trim().to_string())
             .unwrap_or_default();
-        let (details, dates) = read_details(&document, sizes.first(), path);
+        let (details, dates) = read_details(&document, sizes.first(), path, password);
         // **A signature field is not a signature.** `FPDF_GetSignatureCount`
         // counts every `/FT /Sig` field in the `/AcroForm`, signed or not, and
         // a great many documents ship with a blank one — the line at the foot
@@ -1965,6 +1965,7 @@ fn read_details(
     document: &PdfDocument<'_>,
     first: Option<&Size>,
     path: &str,
+    password: Option<&str>,
 ) -> (Vec<(String, String)>, crate::render::Dates) {
     let metadata = document.metadata();
     let tag = |which: PdfDocumentMetadataTagType| {
@@ -1994,94 +1995,43 @@ fn read_details(
             .map(|number| number.replace('_', ".")),
     );
     let created = tag(PdfDocumentMetadataTagType::CreationDate);
-    let changed = tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path));
+    let changed =
+        tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path, password));
     put("Created", created.as_deref().map(readable_date));
     put("Changed", changed.as_deref().map(readable_date));
     let dates = [created, changed].map(|raw| crate::markup::shown_date(&raw?));
     (out, dates)
 }
 
-/// `/ModDate`, read out of the file, because pdfium will never be asked for it.
+/// `/ModDate`, asked of pdfium by its own name.
 ///
 /// **`pdfium-render` asks pdfium for the wrong key.** `PdfMetadata::get` spells
 /// it `"ModificationDate"` (0.9.3, `src/pdf/document/metadata.rs`) where the
 /// specification's `/Info` key is `ModDate`, so the call returns a length of
-/// zero and the tag reads as absent. Every other tag is spelled correctly,
-/// which is what makes it quiet. `PdfDocument::handle()` is `pub(crate)`, so
-/// the raw call cannot be made from out here either.
-///
-/// So the bytes are read. **Bounded, and from the end first**: an `/Info`
-/// dictionary sits near the trailer in most documents, and necessarily in the
-/// last update of one this reader has appended to. The front is tried after,
-/// because a linearised document puts its first-page objects at the head. One
-/// that keeps it in the middle gets no row, which is what it gets today.
-fn mod_date(path: &str) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-
-    /// As much of either end as is worth reading. An `/Info` dictionary is a
-    /// few hundred bytes and sits beside the trailer.
-    const WINDOW: u64 = 128 * 1024;
-
-    let mut file = std::fs::File::open(path).ok()?;
-    let size = file.metadata().ok()?.len();
-    let mut read_at = |from: u64| -> Option<Vec<u8>> {
-        file.seek(SeekFrom::Start(from)).ok()?;
-        let mut bytes = vec![0u8; WINDOW.min(size - from) as usize];
-        file.read_exact(&mut bytes).ok()?;
-        Some(bytes)
-    };
-
-    let tail = read_at(size.saturating_sub(WINDOW))?;
-    if let Some(found) = last_mod_date(&tail) {
-        return Some(found);
-    }
-    if size <= WINDOW {
+/// zero and the tag reads as absent. `PdfDocument::handle()` is
+/// `pub(crate)`, so the file is opened once more through the raw calls,
+/// which read only its table of objects and the `/Info` it names: the
+/// newest one, decrypted, wherever in the file it is.
+fn mod_date(path: &str, password: Option<&str>) -> Option<String> {
+    let bindings = pdfium().ok()?.bindings();
+    let document = unsafe { bindings.FPDF_LoadDocument(path, password) };
+    if document.is_null() {
         return None;
     }
-    last_mod_date(&read_at(0)?)
-}
-
-/// The last `/ModDate (…)` in a run of bytes, as it was written.
-///
-/// The *last*, because a document that has been appended to carries every
-/// version of its `/Info` and only the newest one counts. A date written as a
-/// hex string — `/ModDate <44 3a ...>`, which the format allows and no producer
-/// uses — is left alone rather than guessed at; [`readable_date`] hands
-/// anything it cannot read straight back, and this does the same by finding
-/// nothing.
-fn last_mod_date(bytes: &[u8]) -> Option<String> {
-    const KEY: &[u8] = b"/ModDate";
-    let mut found = None;
-    let mut at = 0usize;
-    while let Some(offset) = bytes[at..]
-        .windows(KEY.len())
-        .position(|window| window == KEY)
-    {
-        let after = at + offset + KEY.len();
-        at = after;
-        // Whitespace, then a literal string. Anything else is a key that merely
-        // begins the same way, or a shape this does not read — and it is
-        // skipped rather than given up on, because giving up would throw away a
-        // date already found earlier in the window.
-        let Some(open) = bytes[after..]
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .map(|at| at + after)
-        else {
-            break;
+    // The length in bytes of UTF-16, with the two of its ending.
+    let length = unsafe { bindings.FPDF_GetMetaText(document, "ModDate", std::ptr::null_mut(), 0) };
+    let mut buffer = vec![0u8; length as usize];
+    if length > 2 {
+        unsafe {
+            bindings.FPDF_GetMetaText(document, "ModDate", buffer.as_mut_ptr().cast(), length)
         };
-        if bytes.get(open) != Some(&b'(') {
-            continue;
-        }
-        let Some(close) = bytes[open + 1..].iter().position(|byte| *byte == b')') else {
-            break;
-        };
-        let value = &bytes[open + 1..open + 1 + close];
-        if let Ok(text) = std::str::from_utf8(value) {
-            found = Some(text.to_string());
-        }
     }
-    found
+    unsafe { bindings.FPDF_CloseDocument(document) };
+    let units: Vec<u16> = (buffer.as_chunks::<2>().0.iter())
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    Some(String::from_utf16_lossy(&units)).filter(|date| !date.trim().is_empty())
 }
 
 /// A page's size, which is what the app shows: PDF points are 1/72 inch, and

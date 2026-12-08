@@ -207,6 +207,26 @@ fn info_gives_its_dates_in_rfc_3339() {
     );
 }
 
+/// **A document locked with a password says when it was changed**: the
+/// date is read through pdfium, decrypted, and not out of the file's bytes.
+#[test]
+fn a_locked_document_says_when_it_was_changed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-locked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let locked = dir.join("locked.pdf").to_string_lossy().into_owned();
+    let dated = moonowl_core::render::open(&moonowl_core::fixture::dated_pdf()).unwrap();
+    moonowl_core::export::protected(
+        dated.as_ref(),
+        moonowl_core::fixture::LOCKED_PASSWORD,
+        &locked,
+    )
+    .expect("a locked copy");
+    let (info, code) = json(&["info", &locked, "--password-env", "MOONOWL_TEST_PASSWORD"]);
+    assert_eq!(code, 0, "{info}");
+    assert_eq!(info["changed"], "2024-01-01T12:00:00", "{info}");
+}
+
 /// **A link at the name to be written is a file there already**, even
 /// when what it names is gone, and is answered with exit code 5.
 #[cfg(unix)]
