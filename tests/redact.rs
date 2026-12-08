@@ -688,6 +688,18 @@ fn text_that_cannot_be_seen_is_not_written_back() {
     for gone in ["scan", "box", "White"] {
         assert!(!page.contains(gone), "{gone} is not written back: {page:?}");
     }
+
+    // Text that cannot be seen inside the areas was meant to go, and is not
+    // said to be left out.
+    let areas: Vec<(usize, Rect)> = ["Under the scan", "Under a box", "White on white"]
+        .iter()
+        .map(|word| (1, box_of(&from, 1, word)))
+        .collect();
+    let to = dir.join("inside.pdf");
+    let redacted =
+        moonowl::redact::copy(&from, render::stamp_of(&from), &areas, to.to_str().unwrap())
+            .expect("redacted");
+    assert!(!redacted.hidden, "{redacted:?}");
 }
 
 /// **The copy says what it keeps outside its pages**, any of which can

@@ -48,8 +48,8 @@ const WIDGET: i32 = 20;
 pub struct Redacted {
     /// How many pages were redacted.
     pub pages: usize,
-    /// Whether text on them that could not be seen, such as a scan's
-    /// recognised text, was left out.
+    /// Whether text on them outside the areas that could not be seen,
+    /// such as a scan's recognised text, was left out.
     pub hidden: bool,
     /// What the copy still has outside its pages' content, as it was, in
     /// words: "its headings", "3 comments".
@@ -591,7 +591,14 @@ fn words_outside(text: &[Character], areas: &[Rect], size: (f64, f64)) -> (Vec<W
             continue;
         }
         let glyph = character.at;
-        hidden |= !character.drawn;
+        // Text that cannot be seen inside an area was meant to go, so only
+        // that outside them is said to be left out.
+        let inside = if character.sized() {
+            meets(&glyph)
+        } else {
+            (character.origin.is_some()) && areas.iter().any(|area| character.in_area(area))
+        };
+        hidden |= !character.drawn && !inside;
         covered |= !character.drawn;
         if character.sized() {
             covered |= meets(&glyph) || !on_page(&glyph);
