@@ -1251,6 +1251,10 @@ fn a_redo_that_moves_pages_puts_the_areas_away() {
     assert_eq!(reader.state().pages, 5, "the removal is redone");
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink").is_none());
+    assert_eq!(
+        reader.state().notice,
+        "The pages moved, so the areas boxed to black out were put away."
+    );
 }
 
 #[test]

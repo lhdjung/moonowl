@@ -724,11 +724,14 @@ impl Viewer {
         // A redo of a page edit moves the pages under them as well.
         if (self.reloading && !unchanged) || paged.moved().is_some() {
             if let Some(drawing) = (self.drawing).take_if(|drawing| !drawing.strokes.is_empty()) {
+                let why = match self.reloading && !unchanged {
+                    true => "The document changed on disk",
+                    false => "The pages moved",
+                };
                 self.notice = match drawing.redact {
-                    true => "The document changed on disk, so the areas boxed to black out were put away.",
-                    false => "The document changed on disk, so what was drawn and not yet written was put away.",
-                }
-                .into();
+                    true => format!("{why}, so the areas boxed to black out were put away."),
+                    false => format!("{why}, so what was drawn and not yet written was put away."),
+                };
             }
         }
         // Words typed into a field outlive a change that moved no page, if
