@@ -8525,9 +8525,15 @@ pub fn Reader(
     // the settings table, and the great majority of renders draw no popover
     // at all. A highlight's colours are made lighter than a line's or a
     // box's: see [`Viewer::markup_colors`].
+    // Every style but a highlight is offered the palette as it is, so
+    // these two lists are all the colours offered.
     let markup_colours = held.markup_colors(crate::markup::Style::Highlight);
     let line_colours = held.markup_colors(crate::markup::Style::Underline);
-    let offered_colours = held.markup_colors(held.marking_style());
+    let colours_for = |style| match style {
+        crate::markup::Style::Highlight => &markup_colours,
+        _ => &line_colours,
+    };
+    let offered_colours = colours_for(held.marking_style()).clone();
     let commentable = held.standing.into_file;
     let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
@@ -8590,7 +8596,7 @@ pub fn Reader(
         )
     });
     let pen_colours: Vec<(String, String)> = match pen {
-        Some((nib, ..)) => (held.markup_colors(nib.offered_as()).iter())
+        Some((nib, ..)) => (colours_for(nib.offered_as()).iter())
             .map(|colour| {
                 let highlighter = nib == crate::markup::Nib::Highlighter;
                 let shown = crate::palette::read_colour(colour)
