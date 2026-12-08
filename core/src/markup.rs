@@ -419,9 +419,25 @@ pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
             }
         }
     }
-    // Each run then begins where the runs above it now end, or where the
-    // first of them ends, so that no stripe of the page is left between
-    // two lines.
+    // Runs above the same run end at the same height, the highest of
+    // them, so that the run below meets every one of them: a run that
+    // ended lower, as one of larger type does, would be laid over it.
+    for b in quads {
+        let above: Vec<usize> = (quads.iter().enumerate())
+            .filter(|(_, a)| meet(a, b).is_some())
+            .map(|(upper, _)| upper)
+            .collect();
+        let end = (above.iter())
+            .map(|&upper| runs[upper].top + runs[upper].height)
+            .reduce(f64::min);
+        if let Some(end) = end {
+            for &upper in &above {
+                runs[upper].height = runs[upper].height.min(end - runs[upper].top);
+            }
+        }
+    }
+    // Each run then begins where the runs above it now end, so that no
+    // stripe of the page is left between two lines.
     for (lower, b) in quads.iter().enumerate() {
         let ends = (quads.iter().enumerate())
             .filter(|(_, a)| meet(a, b).is_some())
@@ -3151,6 +3167,22 @@ mod runs {
         assert_eq!(met[0].top + met[0].height, 112.0);
         assert_eq!(met[1].top + met[1].height, 112.0);
         assert_eq!(met[2].top, 112.0);
+    }
+
+    /// Two runs over one line that end at different heights, as runs of
+    /// two sizes of type do, both end where the line below begins.
+    #[test]
+    fn runs_of_two_heights_over_one_line_do_not_overlap_it() {
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 90.0, 14.0),
+                run(120.0, 100.0, 90.0, 16.0),
+                run(10.0, 110.0, 200.0, 14.0),
+            ],
+        );
+        let ends = (met[0].top + met[0].height, met[1].top + met[1].height);
+        assert_eq!(ends, (met[2].top, met[2].top), "{met:?}");
     }
 }
 
