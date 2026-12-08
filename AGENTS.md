@@ -626,7 +626,7 @@ redacted page would keep its picture. Every form, pattern, soft mask and
 Type3 font drawn is cut down the same way, since one can name the shared
 dictionary as its own. It takes out the redacted pages'
 thumbnails, metadata, associated files and actions, and the document's
-structure tree and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
+structure tree, with every bookmark or action that leads into it, and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
 copy lopdf cannot do that for is not saved. A page whose content lopdf
 cannot read keeps all its resources, and if they still reach a picture,
 form or tiling pattern a redacted page could draw, found by its object number in the

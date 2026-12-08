@@ -358,6 +358,11 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         catalog.remove(b"MarkInfo");
         catalog.remove(b"Metadata");
     }
+    // A bookmark's `/SE` and a PDF 2.0 action's `/SD` also lead into the
+    // structure tree, whose alternate text can repeat what was blacked out.
+    for object in document.objects.values_mut() {
+        forget_keys(object, &[b"SE", b"SD"]);
+    }
     // Every annotation's appearance is drawn too, and may draw a picture.
     for &page in &pages {
         let annotations = (document.get_dictionary(page))
@@ -373,12 +378,49 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     }
     let used = drawn_from(document, used);
     let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    let structure = |id: &ObjectId| {
+        document.get_dictionary(*id).is_ok_and(|dictionary| {
+            let kind = dictionary.get(b"Type").and_then(Object::as_name);
+            let element = dictionary.get(b"S").and_then(Object::as_name).is_ok()
+                && dictionary.get(b"P").and_then(Object::as_reference).is_ok();
+            matches!(kind, Ok(b"StructTreeRoot" | b"StructElem")) || (kind.is_err() && element)
+        })
+    };
+    if kept.iter().any(structure) {
+        done.refused = Some(
+            "Something in the document still leads to its tagged structure, \
+             so the copy could not be made safely."
+                .into(),
+        );
+        return;
+    }
     if (kept.iter()).any(|id| !used.contains(id) && before.contains(&id.0)) {
         done.refused = Some(
             "A page that could not be read still names a picture from a redacted page, \
              so the copy could not be made safely."
                 .into(),
         );
+    }
+}
+
+/// `object` with `keys` taken out of every dictionary in it.
+fn forget_keys(object: &mut Object, keys: &[&[u8]]) {
+    let dictionary = match object {
+        Object::Dictionary(dictionary) => dictionary,
+        Object::Stream(stream) => &mut stream.dict,
+        Object::Array(items) => {
+            for item in items {
+                forget_keys(item, keys);
+            }
+            return;
+        }
+        _ => return,
+    };
+    for key in keys {
+        dictionary.remove(key);
+    }
+    for (_, value) in dictionary.iter_mut() {
+        forget_keys(value, keys);
     }
 }
 

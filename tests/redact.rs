@@ -731,6 +731,51 @@ fn what_tells_of_a_redacted_page_goes() {
     }
 }
 
+/// The structure tree goes even where a bookmark or an action leads into
+/// it, since its alternate text can repeat the words blacked out.
+#[test]
+fn a_structure_tree_a_bookmark_leads_into_goes() {
+    use lopdf::dictionary;
+    let dir = scratch("structure");
+    let from = shared_changed(&dir, |document| {
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let root = document.new_object_id();
+        let element = document.add_object(dictionary! {
+            "Type" => "StructElem", "S" => "P", "P" => root, "Pg" => pages[1],
+            "ActualText" => lopdf::Object::string_literal("structsecret"),
+        });
+        document.objects.insert(
+            root,
+            dictionary! { "Type" => "StructTreeRoot", "K" => element }.into(),
+        );
+        let outlines = document.new_object_id();
+        let item = document.add_object(dictionary! {
+            "Title" => lopdf::Object::string_literal("Section"), "Parent" => outlines,
+            "SE" => element,
+            "A" => dictionary! {
+                "S" => "GoTo", "SD" => vec![element.into()],
+                "D" => vec![pages[1].into(), "Fit".into()],
+            },
+        });
+        document.objects.insert(
+            outlines,
+            dictionary! { "Type" => "Outlines", "First" => item, "Last" => item, "Count" => 1 }
+                .into(),
+        );
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set("StructTreeRoot", root);
+        catalog.set("MarkInfo", dictionary! { "Marked" => true });
+        catalog.set("Outlines", outlines);
+    });
+    assert!(every_byte(&from).contains("structsecret"));
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
+    let bytes = every_byte(to);
+    assert!(!bytes.contains("structsecret"));
+    assert!(bytes.contains("section"), "the bookmark stays");
+}
+
 /// A page whose `/Type` is wrong is a page to pdfium and not to lopdf,
 /// which would then take one page for another, and pdfium cannot write on
 /// the pages of a document that has one: the copy is refused.
