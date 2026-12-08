@@ -71,6 +71,29 @@ fn a_large_picture_is_made_into_a_page_in_the_other_process() {
     assert!(middle[1] > 100 && middle[0] < 30, "green: {middle:?}");
 }
 
+/// A picture placed on a page is made smaller in the other process, where
+/// the app's own would refuse a PNG this large.
+#[test]
+fn a_large_picture_placed_small_is_made_smaller_in_the_other_process() {
+    let dir = apart("placed");
+    let png = dir.join("large.png");
+    image::RgbImage::from_pixel(2400, 1200, image::Rgb([90, 90, 90]))
+        .save(&png)
+        .unwrap();
+    let pdf = arrange::picture_as_pdf(png.to_str().unwrap(), 100).expect("made smaller");
+    let document = lopdf::Document::load_mem(&pdf).expect("lopdf reads it");
+    let sizes: Vec<(i64, i64)> = (document.objects.values())
+        .filter_map(|object| {
+            let picture = &object.as_stream().ok()?.dict;
+            (picture.get(b"Subtype").ok()?.as_name().ok()? == b"Image").then(|| {
+                let side = |key: &[u8]| picture.get(key).and_then(|v| v.as_i64()).unwrap();
+                (side(b"Width"), side(b"Height"))
+            })
+        })
+        .collect();
+    assert_eq!(sizes, [(100, 50)]);
+}
+
 /// Over `objects::LIMIT`, which the app's own process does not read.
 #[test]
 fn a_large_document_is_reworked_in_the_other_process() {
