@@ -640,7 +640,6 @@ fn unmade(name: &str, why: crate::objects::Why) -> String {
 /// A PNG's or a JPEG's width and height in pixels, as it is shown once its
 /// EXIF has turned it upright. Only the file's headers are read.
 pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
-    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
     use image::ImageDecoder;
     let name = crate::store::file_name(path);
     let unread = |e: &dyn std::fmt::Display| format!("{name} could not be read as a picture: {e}");
@@ -650,11 +649,23 @@ pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
         .map_err(|e| unread(&e))?
         .into_decoder()
         .map_err(|e| unread(&e))?;
-    let (width, height) = decoder.dimensions();
-    Ok(match decoder.orientation() {
-        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) => (height, width),
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok(shown_size(decoder.dimensions(), orientation))
+}
+
+/// A picture's width and height as it is shown once `orientation` has
+/// turned it upright.
+fn shown_size(
+    (width, height): (u32, u32),
+    orientation: image::metadata::Orientation,
+) -> (u32, u32) {
+    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
+    match orientation {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
         _ => (width, height),
-    })
+    }
 }
 
 /// A picture as a PDF of one page, for the organiser to draw and copy. A
@@ -896,11 +907,7 @@ fn load_source(
     let made = || -> Result<PdfDocument<'static>, PdfiumError> {
         use pdfium_render::prelude::*;
         let mut document = pdfium.create_new_pdf()?;
-        use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
-        let (shown_width, shown_height) = match orientation {
-            Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
-            _ => (width, height),
-        };
+        let (shown_width, shown_height) = shown_size((width, height), orientation);
         let (across, down) = picture_page(shown_width, shown_height);
         let mut object =
             PdfPageImageObject::new_from_jpeg_reader(&document, std::io::Cursor::new(bytes))?;
