@@ -341,6 +341,59 @@ fn a_box_drawn_during_the_save_stays() {
     );
 }
 
+/// **An area boxed on a page the reader has turned and trimmed** blacks
+/// out what was under it as it was seen, and nothing beside it.
+#[test]
+fn an_area_boxed_on_a_turned_and_trimmed_view_is_redacted_where_it_was_seen() {
+    let dir = scratch("turned-view");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let to = dir.join("redacted.pdf").to_str().unwrap().to_string();
+    let document = render::open(&from).expect("opens");
+    let size = document.size_of(0);
+    let crop = moonowl::crop::measure(&document).expect("margins to trim");
+    let mut reader = Reader::open_with(
+        &from,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.press_chord("mod+,");
+    reader.click(".switch");
+    reader.press("Escape");
+    reader.press_action(moonowl::keymap::Action::RotateRight);
+    reader.settle();
+
+    // "needle" as a fraction of the page upright, then turned a quarter to
+    // the right, as the crop is, and then within the crop.
+    let word = box_of(&from, 1, "needle");
+    let (x, y, w, h) = (
+        word.left / size.width,
+        word.top / size.height,
+        word.width / size.width,
+        word.height / size.height,
+    );
+    let (x, y, w, h) = (1.0 - y - h, x, h, w);
+    let (cx, cy, cw, ch) = (1.0 - crop.y - crop.height, crop.x, crop.height, crop.width);
+    let seen = |fx: f64, fy: f64| (((fx - cx) / cw) as f32, ((fy - cy) / ch) as f32);
+    let pad = 0.002;
+    reader.right_click_on_page(1, seen(0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, seen(x - pad, y - pad), seen(x + w + pad, y + h + pad));
+    reader.click(".draw-redact");
+    reader.settle();
+    let page: String = render::open(&to)
+        .unwrap_or_else(|_| panic!("{}", reader.state().notice))
+        .text_of(0)
+        .chars
+        .iter()
+        .collect();
+    assert!(!page.contains("needle"), "{page:?}");
+    assert!(page.contains("first page"), "{page:?}");
+}
+
 /// Areas boxed and not saved do not keep the window: closing it puts them
 /// away, as Escape does.
 #[test]
