@@ -719,6 +719,50 @@ fn a_redacted_copy_says_what_it_keeps() {
         !redacted.kept.contains(&"its headings".to_string()),
         "{redacted:?}"
     );
+
+    // What only lopdf can see: a custom detail, a form with no widgets
+    // left, a script, layers, named places and page labels.
+    use lopdf::dictionary;
+    let from = shared_changed(&dir, |document| {
+        let info = document.add_object(dictionary! {
+            "Company" => lopdf::Object::string_literal("Secret Ltd"),
+        });
+        document.trailer.set("Info", info);
+        let field = document.add_object(dictionary! {
+            "FT" => "Tx", "T" => lopdf::Object::string_literal("name"),
+            "V" => lopdf::Object::string_literal("value"),
+        });
+        let script = document.add_object(dictionary! {
+            "S" => "JavaScript", "JS" => lopdf::Object::string_literal("app.alert(1)"),
+        });
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set("AcroForm", dictionary! { "Fields" => vec![field.into()] });
+        catalog.set("OpenAction", script);
+        catalog.set(
+            "OCProperties",
+            dictionary! { "OCGs" => Vec::<lopdf::Object>::new() },
+        );
+        catalog.set(
+            "PageLabels",
+            dictionary! { "Nums" => vec![0.into(), dictionary! { "S" => "r" }.into()] },
+        );
+    });
+    let to = dir.join("details.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to)
+        .expect("redacted");
+    for said in [
+        "its details, such as its title",
+        "its form fields",
+        "its scripts",
+        "the names of its layers",
+        "its page labels",
+    ] {
+        assert!(
+            redacted.kept.contains(&said.to_string()),
+            "{said}: {redacted:?}"
+        );
+    }
 }
 
 /// A redacted page loses its associated files and actions, and the

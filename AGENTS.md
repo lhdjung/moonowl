@@ -641,7 +641,8 @@ stream draws anything.
 The copy is read back, and refused if a character lies in an area or an
 annotation is drawn over one. What is outside the pages' content is left
 as it was: the headings, the document's details, the words of comments
-and notes outside the areas, form fields and attached files. Any of them
+and notes outside the areas, form fields, attached files, scripts, the
+names of layers and of places, and page labels. Any of them
 can repeat what was blacked out and only the reader can tell, so the
 notice names those the copy has (`redact::Redacted::kept`). Encrypted and
 signed documents are refused, as for the other copies written whole.

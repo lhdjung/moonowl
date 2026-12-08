@@ -176,36 +176,25 @@ pub fn copy(
     Ok(Redacted {
         pages: pages.len(),
         hidden,
-        kept: left,
+        kept: left.into_iter().chain(done.kept).collect(),
     })
 }
 
 /// What `document` has outside its pages' content that redaction leaves as
-/// it was, and that can say what an area covered: its headings, its
-/// details, the words of its comments and notes, its form fields and the
-/// files it carries. Read a page at a time, yielding pdfium's lock to the
+/// it was, and that can say what an area covered: its headings and the
+/// words of its comments and notes. The rest, such as its details and its
+/// form fields, is said by lopdf (`objects::Done::kept`). Read a page at a time, yielding pdfium's lock to the
 /// pages being drawn.
 fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<String> {
-    use pdfium_render::prelude::{
-        PdfDocumentMetadataTagType as Tag, PdfPageAnnotation, PdfPageAnnotationCommon,
-    };
+    use pdfium_render::prelude::{PdfPageAnnotation, PdfPageAnnotationCommon};
     let held = crate::pdfium::library();
     let mut kept = Vec::new();
     if document.bookmarks().root().is_some() {
         kept.push("its headings".to_string());
     }
-    let detailed = [Tag::Title, Tag::Author, Tag::Subject, Tag::Keywords]
-        .into_iter()
-        .any(|tag| {
-            (document.metadata().get(tag)).is_some_and(|tag| !tag.value().trim().is_empty())
-        });
-    if detailed {
-        kept.push("its details, such as its title".to_string());
-    }
-    let carried = document.attachments().len() as usize;
     let count = document.pages().len();
     drop(held);
-    let (mut comments, mut fields) = (0, false);
+    let mut comments = 0;
     for index in 0..count {
         let _held = crate::pdfium::library_when_free();
         let Ok(page) = document.pages().get(index) else {
@@ -213,9 +202,11 @@ fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<Stri
         };
         for (_, annotation) in crate::pdfium::annotations_of(&page) {
             match annotation {
-                PdfPageAnnotation::Widget(_) | PdfPageAnnotation::XfaWidget(_) => fields = true,
-                // A popup shows the words of the annotation it belongs to.
-                PdfPageAnnotation::Popup(_) => {}
+                // A field's value is said with the form's, and a popup
+                // shows the words of the annotation it belongs to.
+                PdfPageAnnotation::Widget(_)
+                | PdfPageAnnotation::XfaWidget(_)
+                | PdfPageAnnotation::Popup(_) => {}
                 _ if !annotation.contents().unwrap_or_default().trim().is_empty() => comments += 1,
                 _ => {}
             }
@@ -227,12 +218,6 @@ fn still_in(document: &pdfium_render::prelude::PdfDocument<'static>) -> Vec<Stri
     };
     if comments > 0 {
         kept.push(counted(comments, "comment or note", "comments and notes"));
-    }
-    if fields {
-        kept.push("its form fields".to_string());
-    }
-    if carried > 0 {
-        kept.push(counted(carried, "attached file", "attached files"));
     }
     kept
 }

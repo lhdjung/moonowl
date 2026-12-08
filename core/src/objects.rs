@@ -150,6 +150,9 @@ pub struct Done {
     /// How many replies to annotations taken out before were taken out
     /// too, where pdfium could not follow them ([`Work::untag`]).
     pub replies: usize,
+    /// What a redacted copy still carries outside its pages' content, in
+    /// words ([`Work::redacted`]).
+    pub kept: Vec<String>,
 }
 
 impl Work {
@@ -420,7 +423,80 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
              so the copy could not be made safely."
                 .into(),
         );
+        return;
     }
+    done.kept = kept_outside(document, &kept);
+}
+
+/// What a redacted copy still carries outside its pages' content, as it
+/// was, that can repeat what was blacked out, in words. The headings and
+/// the words of annotations are said by `redact::still_in`.
+fn kept_outside(document: &Document, kept: &std::collections::HashSet<ObjectId>) -> Vec<String> {
+    fn resolved<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
+        document.dereference(object).ok().map(|(_, object)| object)
+    }
+    fn entry<'a>(
+        document: &'a Document,
+        dictionary: Option<&'a lopdf::Dictionary>,
+        key: &[u8],
+    ) -> Option<&'a Object> {
+        resolved(document, dictionary?.get(key).ok()?)
+    }
+    let mut said = Vec::new();
+    // Every detail but the dates and the program that wrote the file, which
+    // the copy's saving changes anyway. A custom key, such as Word's
+    // /Company, counts too.
+    let info = (document.trailer.get(b"Info").ok())
+        .and_then(|info| resolved(document, info))
+        .and_then(|info| info.as_dict().ok());
+    let written = |(key, value): (&Vec<u8>, &Object)| {
+        !matches!(
+            key.as_slice(),
+            b"Producer" | b"CreationDate" | b"ModDate" | b"Trapped"
+        ) && (resolved(document, value).and_then(|value| value.as_str().ok()))
+            .is_some_and(|value| !value.iter().all(|b| b.is_ascii_whitespace() || *b == 0))
+    };
+    if info.is_some_and(|info| info.iter().any(written)) {
+        said.push("its details, such as its title".to_string());
+    }
+    let catalog = document.catalog().ok();
+    let fields = entry(
+        document,
+        entry(document, catalog, b"AcroForm").and_then(|f| f.as_dict().ok()),
+        b"Fields",
+    );
+    if fields
+        .and_then(|fields| fields.as_array().ok())
+        .is_some_and(|f| !f.is_empty())
+    {
+        said.push("its form fields".to_string());
+    }
+    let dictionaries = || (kept.iter()).filter_map(|id| document.get_dictionary(*id).ok());
+    let carried = dictionaries().filter(|d| d.has(b"EF")).count();
+    match carried {
+        0 => {}
+        1 => said.push("1 attached file".to_string()),
+        carried => said.push(format!("{carried} attached files")),
+    }
+    let names = entry(document, catalog, b"Names").and_then(|names| names.as_dict().ok());
+    let scripted = (dictionaries()).any(|d| {
+        d.get(b"S")
+            .and_then(Object::as_name)
+            .is_ok_and(|s| s == b"JavaScript")
+    });
+    if scripted || entry(document, names, b"JavaScript").is_some() {
+        said.push("its scripts".to_string());
+    }
+    if entry(document, catalog, b"OCProperties").is_some() {
+        said.push("the names of its layers".to_string());
+    }
+    if entry(document, names, b"Dests").is_some() || entry(document, catalog, b"Dests").is_some() {
+        said.push("the names of places in it".to_string());
+    }
+    if entry(document, catalog, b"PageLabels").is_some() {
+        said.push("its page labels".to_string());
+    }
+    said
 }
 
 /// The entries of the `/Properties` in `resources`, as they are written.
