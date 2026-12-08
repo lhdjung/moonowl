@@ -471,8 +471,9 @@ impl Palette {
         // dark) as the paper itself, and no colour there stands off it. The
         // words then give up a little of their contrast, down to 4.5:1, to
         // make room for the mark.
-        let shaped =
-            |ground: Rgb, target: f64| lift(apart(hued(ground, colour).0, paper), words, target);
+        let shaped = |ground: Rgb, target: f64| {
+            lift(apart(hued(ground, colour).0, paper, false), words, target)
+        };
         let mut target = contrast_ratio(paper, ink).min(7.0);
         let mut shown = shaped(
             roomier(lift(ground, words, target), words, target, colour),
@@ -525,7 +526,7 @@ impl Palette {
                 ..*self
             }
             .drawn(colour);
-            (apart(drawn, self.background), BLACK)
+            (apart(drawn, self.background, true), BLACK)
         };
         known((self.text, self.background, colour, false), worked_out).0
     }
@@ -609,7 +610,12 @@ pub const MARK_SEEN: f64 = 0.08;
 /// `ground` made more colourful, keeping its lightness and hue, until it is
 /// [`MARK_SEEN`] from `paper`, or as far as the screen's colours go. A grey
 /// has no hue to strengthen and is left as it is.
-fn apart(ground: Rgb, paper: Rgb) -> Rgb {
+///
+/// With `within`, it stops where the screen's colours end, since a colour
+/// past them is clipped, which moves its hue: a line's colour is shown as
+/// it comes out of here. A highlight's goes on to be lifted off the words,
+/// and the clipping lets a pale yellow stand off a pale paper.
+fn apart(ground: Rgb, paper: Rgb, within: bool) -> Rgb {
     let [l, a, b] = oklab(ground);
     if a.hypot(b) < 1e-3 {
         return ground;
@@ -618,7 +624,11 @@ fn apart(ground: Rgb, paper: Rgb) -> Rgb {
     let mut out = ground;
     while gain < 8.0 && distance(out, paper) < MARK_SEEN {
         gain += 0.1;
-        out = from_oklab([l, a * gain, b * gain]);
+        let wanted = [l, a * gain, b * gain];
+        if within && !(linear_of(wanted).iter()).all(|c| (-1e-4..=1.0 + 1e-4).contains(c)) {
+            break;
+        }
+        out = from_oklab(wanted);
     }
     out
 }
@@ -808,10 +818,8 @@ fn oklab(colour: Rgb) -> [f64; 3] {
     ]
 }
 
-fn from_oklab([l, a, b]: [f64; 3]) -> Rgb {
-    let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
-    let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
-    let s_ = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
+fn from_oklab(lab: [f64; 3]) -> Rgb {
+    let [red, green, blue] = linear_of(lab);
     let gamma = |c: f64| {
         let c = c.clamp(0.0, 1.0);
         let v = if c <= 0.0031308 {
@@ -821,10 +829,19 @@ fn from_oklab([l, a, b]: [f64; 3]) -> Rgb {
         };
         (v * 255.0).round() as u8
     };
+    [gamma(red), gamma(green), gamma(blue)]
+}
+
+/// An OKLab colour in linear sRGB, which is on the screen where every
+/// channel lies between 0 and 1.
+fn linear_of([l, a, b]: [f64; 3]) -> [f64; 3] {
+    let l_ = (l + 0.3963377774 * a + 0.2158037573 * b).powi(3);
+    let m_ = (l - 0.1055613458 * a - 0.0638541728 * b).powi(3);
+    let s_ = (l - 0.0894841775 * a - 1.2914855480 * b).powi(3);
     [
-        gamma(4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_),
-        gamma(-1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_),
-        gamma(-0.0041960771 * l_ - 0.7034186147 * m_ + 1.7076127010 * s_),
+        4.0767416621 * l_ - 3.3077115913 * m_ + 0.2309699292 * s_,
+        -1.2684380046 * l_ + 2.6097574011 * m_ - 0.3413193965 * s_,
+        -0.0041960771 * l_ - 0.7034186147 * m_ + 1.7076127010 * s_,
     ]
 }
 
@@ -1142,6 +1159,33 @@ mod tests {
         }
     }
 
+    /// A colour made more colourful to stand off the paper keeps its hue,
+    /// however near the edge of the screen's colours it starts.
+    #[test]
+    fn apart_keeps_the_hue() {
+        let papers = [[0xf4, 0xec, 0xd8], [0xfd, 0xf6, 0xe3], [0x28, 0x2a, 0x36]];
+        for paper in papers {
+            for r in (0..=255).step_by(17) {
+                for g in (0..=255).step_by(17) {
+                    for b in (0..=255).step_by(17) {
+                        let ground = [r as u8, g as u8, b as u8];
+                        let hue = |c: Rgb| {
+                            let [_, a, b] = oklab(c);
+                            (a.hypot(b) > 0.02).then(|| b.atan2(a))
+                        };
+                        let moved = apart(ground, paper, true);
+                        if let (Some(was), Some(now)) = (hue(ground), hue(moved)) {
+                            assert!(
+                                (now - was).sin().abs() < 0.1,
+                                "{ground:?} turned to {moved:?} on {paper:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     /// **A line under or through words, or a box, keeps its colour on a
     /// recoloured page**: its hue, and its distance from the paper, on
     /// every shipped theme that recolours.
@@ -1175,6 +1219,28 @@ mod tests {
                 );
                 // And it keeps its hue: more blue than red.
                 assert!(line[2] > line[0], "{id}, {keep_colour}: {line:?}");
+                // So does every other colour made more colourful to stand
+                // off the paper: it is never clipped into another hue.
+                for colour in ["#2e7d32", "#ef6c00", "#c2185b", "#ffd400", "#00838f"] {
+                    let colour = read_colour(colour).unwrap();
+                    let drawn = Palette {
+                        keep_colour: true,
+                        ..palette
+                    }
+                    .drawn(colour);
+                    let line = palette.line_on_page(colour);
+                    let hue = |c: Rgb| {
+                        let [_, a, b] = oklab(c);
+                        (a.hypot(b) > 0.02).then(|| b.atan2(a))
+                    };
+                    if let (Some(was), Some(now)) = (hue(drawn), hue(line)) {
+                        let turned = (now - was).sin().abs();
+                        assert!(
+                            turned < 0.1,
+                            "{id}, {keep_colour}: {drawn:?} turned to {line:?}"
+                        );
+                    }
+                }
             }
         }
     }
