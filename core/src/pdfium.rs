@@ -846,12 +846,21 @@ impl PageSource for Document {
             if text.is_empty() && !crate::markup::is_note(&annotation) {
                 continue;
             }
-            let Some(rect) = space.drawn(&annotation) else {
-                continue;
+            // A note with no size is listed at its corner, as big as a
+            // note's icon, since a copy without notes takes it out too.
+            let rect = match space.drawn(&annotation) {
+                Some(rect) if rect.width > 0.0 && rect.height > 0.0 => rect,
+                found if crate::markup::is_note(&annotation) => {
+                    let (left, top) = found.map_or((0.0, 0.0), |rect| (rect.left, rect.top));
+                    crate::render::Rect {
+                        left,
+                        top,
+                        width: crate::markup::NOTE_SIDE,
+                        height: crate::markup::NOTE_SIDE,
+                    }
+                }
+                _ => continue,
             };
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                continue;
-            }
             notes.push(crate::render::Note {
                 // A sticky note is always drawn as an icon, whatever the
                 // size of the page. Anything else is a marker when it is

@@ -373,3 +373,28 @@ fn list_names_an_option_it_does_not_take() {
         "{said}"
     );
 }
+
+/// **A sticky note with no size is listed** too, since `remove --notes`
+/// takes it out and counts it.
+#[test]
+fn a_note_with_no_size_is_listed() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-sizeless-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("sizeless.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(moonowl_core::fixture::prose_pdf()).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let note = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Text", "P" => page,
+        "Rect" => vec![0.into(), 0.into(), 0.into(), 0.into()],
+        "Contents" => lopdf::Object::string_literal("Nowhere"),
+    });
+    (document.get_dictionary_mut(page).unwrap()).set("Annots", vec![note.into()]);
+    document.save(&path).unwrap();
+    let listed = run(&["annotations", "list", &path, "--json"]);
+    let json: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let listed = json["annotations"].as_array().unwrap();
+    assert_eq!(listed.len(), 1, "{json}");
+    assert_eq!(listed[0]["text"], "Nowhere");
+}
