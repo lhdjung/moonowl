@@ -525,8 +525,8 @@ fn a_drawing_is_listed_by_its_page() {
     assert!(row.trim().starts_with("Page 1"), "{row:?}");
 }
 
-/// On a page the file turns, a drawing is where it was drawn on the page
-/// as it is seen, and reads back there.
+/// On a page the file turns, a drawing is drawn where it was drawn on the
+/// page as it is seen, and reads back there.
 #[test]
 fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
     for turn in [90, 180, 270] {
@@ -563,5 +563,26 @@ fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
             );
         }
         assert!(!covers(size.width * 0.4, size.height * 0.6), "at {turn}");
+
+        // And pdfium draws it there, upright as the page is seen.
+        let (wide, high) = (600u32, (600.0 * size.height / size.width) as u32);
+        let drawn = (render::open(&path).expect("opens"))
+            .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+            .expect("drawn")
+            .bgra
+            .to_vec();
+        let blue_near = |x: f64, y: f64| {
+            let (x, y) = ((x * wide as f64) as i64, (y * high as f64) as i64);
+            (y - 4..=y + 4).any(|row| {
+                let at =
+                    ((row.clamp(0, high as i64 - 1) as usize) * wide as usize + x as usize) * 4;
+                let (b, r) = (drawn[at] as i32, drawn[at + 2] as i32);
+                b > r + 60
+            })
+        };
+        for x in [0.3, 0.4, 0.5] {
+            assert!(blue_near(x, 0.3), "drawn at {x}, 0.3 at {turn}");
+        }
+        assert!(!blue_near(0.4, 0.6), "nothing at 0.4, 0.6 at {turn}");
     }
 }
