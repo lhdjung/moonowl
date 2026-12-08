@@ -850,8 +850,11 @@ impl Viewer {
                 None => drawings.push((page, vec![stroke], colour, nib)),
             }
         }
-        self.inked = drawings.clone();
+        // Beside a drawing written before whose page has not been drawn
+        // again yet, which would otherwise go off the page until it is.
+        self.inked.extend(drawings.iter().cloned());
         self.inked_until += 1;
+        let mine = drawings.clone();
         let author = self.author();
         let drawn_on = self.document.stamp();
         self.write_step(
@@ -869,13 +872,13 @@ impl Viewer {
                 // strokes are places on the pages of the one that has gone,
                 // so they go too.
                 Err(_) if viewer.document.stamp() != drawn_on => {
-                    viewer.inked.clear();
+                    viewer.inked_off(&mine);
                     viewer.notice = "The document changed on disk, so what was drawn and not yet written was put away.".into();
                 }
                 // Only the file can carry the strokes, so the pen comes out
                 // again with them, for Done to try again.
                 Err(refused) => {
-                    viewer.inked.clear();
+                    viewer.inked_off(&mine);
                     viewer.drawing = Some(Drawing {
                         refused: true,
                         ..drawing
@@ -885,6 +888,15 @@ impl Viewer {
             },
         );
         true
+    }
+
+    /// The strokes of a drawing that was not written taken off the pages,
+    /// and no more news of pages landing asked for once none are left.
+    fn inked_off(&mut self, drawings: &[crate::markup::Drawn]) {
+        self.inked.retain(|drawn| !drawings.contains(drawn));
+        if self.inked.is_empty() {
+            self.chosen.tell_landing(None);
+        }
     }
 
     /// Whether a drawing just written, with this token, is still shown over

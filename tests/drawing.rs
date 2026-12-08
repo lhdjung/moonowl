@@ -294,6 +294,30 @@ fn the_pen_draws_and_done_writes_the_drawing() {
     assert!(render::open(&path).expect("reopens").markup().is_empty());
 }
 
+/// A drawing written while one before it waits for its page to be drawn
+/// again leaves the earlier one's strokes over the page too.
+#[test]
+fn a_second_drawing_keeps_the_first_over_the_page() {
+    let path = readable("second");
+    let mut reader = open(&path);
+    for top in [0.3, 0.6] {
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='draw']");
+        reader.sweep_page(1, (0.2, top), (0.6, top + 0.1));
+        reader.click(".draw-done");
+        reader.settle();
+    }
+    assert_eq!(render::open(&path).expect("opens").markup().len(), 2);
+    assert_eq!(
+        reader.harness.query_all(".ink polyline").len(),
+        2,
+        "both drawings stay until pdfium has drawn them"
+    );
+    reader.screenshot();
+    reader.later(0.1);
+    assert!(reader.harness.query(".ink polyline").is_none());
+}
+
 /// Undo while a stroke is being drawn takes that stroke back, and the rest
 /// of the drag draws nothing, rather than carrying on the stroke before it.
 #[test]
