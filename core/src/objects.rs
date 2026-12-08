@@ -259,6 +259,20 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     if original.get_pages().len() != asked.count || document.get_pages().len() != asked.count {
         return unsafe_copy(done);
     }
+    // A table rebuilt by scanning the file can give a number to another
+    // object than pdfium does, and the checks below go by numbers.
+    if original.xref_recovery == Some(lopdf::xref::XrefRecovery::Reconstructed) {
+        return unsafe_copy(done);
+    }
+    // What the redacted pages name for their marked content, which can
+    // hold their words as alternate text.
+    let marked: Vec<Object> = {
+        let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
+        (asked.pages.iter())
+            .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
+            .flat_map(|resources| properties_of(&original, resources))
+            .collect()
+    };
     let before: std::collections::HashSet<u32> = {
         let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
         let roots: Vec<Object> = (asked.pages.iter())
@@ -329,7 +343,17 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
                 return;
             }
             None => match crate::arrange::resources_of(document, page) {
-                Some(resources) => resources.clone(),
+                Some(resources) => {
+                    if properties_of(document, resources).any(|named| marked.contains(&named)) {
+                        done.refused = Some(
+                            "A page that could not be read still names marked content \
+                             from a redacted page, so the copy could not be made safely."
+                                .into(),
+                        );
+                        return;
+                    }
+                    resources.clone()
+                }
                 None => continue,
             },
         };
@@ -397,6 +421,18 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
                 .into(),
         );
     }
+}
+
+/// The entries of the `/Properties` in `resources`, as they are written.
+fn properties_of<'a>(
+    document: &'a Document,
+    resources: &'a lopdf::Dictionary,
+) -> impl Iterator<Item = Object> + 'a {
+    (resources.get(b"Properties"))
+        .and_then(|entries| document.dereference(entries))
+        .and_then(|(_, entries)| entries.as_dict())
+        .into_iter()
+        .flat_map(|entries| entries.iter().map(|(_, value)| value.clone()))
 }
 
 /// `object` with `keys` taken out of every dictionary in it.

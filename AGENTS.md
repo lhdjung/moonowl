@@ -630,9 +630,11 @@ structure tree, with every bookmark or action that leads into it, and XMP metada
 copy lopdf cannot do that for is not saved. A page whose content lopdf
 cannot read keeps all its resources, and if they still reach a picture,
 form or tiling pattern a redacted page could draw, found by its object number in the
-document read again, the copy is refused, as it is when lopdf counts
-the pages differently from pdfium (a page the page tree counts but the
-file does not have). pdfium rewrites only the content streams it took
+document read again, or name the redacted page's marked content, whose
+alternate text can repeat its words, the copy is refused. So it is when
+lopdf counts the pages differently from pdfium (a page the page tree
+counts but the file does not have), and when lopdf had to rebuild the
+file's table of objects, since its numbers may then not be pdfium's. pdfium rewrites only the content streams it took
 something out of, so a redacted page that still has a stream it made
 nothing of, such as one it could not parse, refuses the copy if that
 stream draws anything.

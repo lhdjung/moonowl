@@ -501,6 +501,61 @@ fn a_page_that_cannot_be_read_refuses_the_copy() {
     assert!(!to.exists());
 }
 
+/// A page whose resources cannot be slimmed, which names the marked
+/// content of the redacted page, refuses the copy: its alternate text can
+/// hold the words blacked out.
+#[test]
+fn a_page_that_cannot_be_read_naming_marked_content_refuses_the_copy() {
+    let dir = scratch("marked");
+    use lopdf::dictionary;
+    let from = shared_changed(&dir, |document| {
+        let marked = document.add_object(dictionary! {
+            "ActualText" => lopdf::Object::string_literal("markedsecret"),
+        });
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let shared = (document.get_dictionary(pages[1]).unwrap())
+            .get(b"Resources")
+            .and_then(|r| r.as_reference())
+            .unwrap();
+        let fonts = (document.get_dictionary(shared).unwrap())
+            .get(b"Font")
+            .unwrap()
+            .clone();
+        (document.get_dictionary_mut(shared).unwrap())
+            .set("Properties", dictionary! { "MC0" => marked });
+        // A form with no resources of its own, on a page of its own
+        // resources, which name the same marked content.
+        let form = document.add_object(lopdf::Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            },
+            b"BT /F1 12 Tf 72 500 Td (Form) Tj ET".to_vec(),
+        ));
+        let content = document.add_object(lopdf::Stream::new(dictionary! {}, b"/Fm1 Do".to_vec()));
+        let page = document.get_dictionary_mut(pages[2]).unwrap();
+        page.set("Contents", content);
+        page.set(
+            "Resources",
+            dictionary! {
+                "Font" => fonts,
+                "XObject" => dictionary! { "Fm1" => form },
+                "Properties" => dictionary! { "MC0" => marked },
+            },
+        );
+    });
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(refused.contains("marked content"), "{refused}");
+    assert!(!to.exists());
+}
+
 /// A file that changed on disk after the areas were drawn is not copied:
 /// the areas would fall on other words.
 #[test]
