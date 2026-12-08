@@ -797,19 +797,51 @@ fn windows_ocr(
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     static PICTURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static SWEPT: std::sync::Once = std::sync::Once::new();
     let png = png(grey, width, height, dpi)?;
-    let path = std::env::temp_dir().join(format!(
-        "moonowl-ocr-{}-{}.png",
-        std::process::id(),
-        PICTURES.fetch_add(1, Ordering::Relaxed)
-    ));
-    // Made new, never opened through a name already there.
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .and_then(|mut file| file.write_all(&png))
-        .map_err(|e| format!("The page could not be prepared for recognising: {e}"))?;
+    let temp = std::env::temp_dir();
+    // A run that was killed leaves its page behind, a picture of somebody's
+    // document. Any left from an hour ago or more is taken away.
+    SWEPT.call_once(|| {
+        let old = |entry: &std::fs::DirEntry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("moonowl-ocr-")
+                && name.ends_with(".png")
+                && (entry.metadata().and_then(|m| m.modified()).ok())
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() >= 3600)
+        };
+        for entry in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
+            if old(&entry) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    });
+    // Made new, never opened through a name already there. A name a
+    // killed run left behind, under a process number used again, is
+    // passed over for the next.
+    let mut tries = 0;
+    let path = loop {
+        let path = temp.join(format!(
+            "moonowl-ocr-{}-{}.png",
+            std::process::id(),
+            PICTURES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(&png));
+        match made {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => {
+                return Err(format!(
+                    "The page could not be prepared for recognising: {e}"
+                ))
+            }
+        }
+    };
     // Otherwise a console window opens for every page.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let started = Command::new("powershell")
