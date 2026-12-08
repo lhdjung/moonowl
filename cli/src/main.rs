@@ -234,7 +234,13 @@ fn main() -> ExitCode {
                 )));
             }
             match std::env::var(name) {
-                Ok(password) => _ = PASSWORD.set(password),
+                Ok(password) => {
+                    _ = PASSWORD.set(password);
+                    // Taken out of the environment, so that the second
+                    // process this tool starts does not inherit it. No
+                    // thread has been started yet.
+                    std::env::remove_var(name);
+                }
                 Err(_) => {
                     return finish(Err(misused(format!(
                         "The environment variable {name} holds no password."
