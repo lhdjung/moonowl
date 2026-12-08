@@ -727,7 +727,9 @@ pub fn picture_as_pdf(path: &str, longest: u32) -> Result<Vec<u8>, String> {
 /// upright, as its EXIF says, if it has any, and where it is transparent
 /// its alpha is a soft mask, so that what is under it shows: the paper on
 /// a page of its own, and the page under a stamp. A JPEG made smaller is
-/// written as a JPEG again. This decodes every pixel, so
+/// written as a JPEG again. An RGB colour profile the picture carries goes
+/// with it, so that a photograph in Display P3 keeps its colours. This
+/// decodes every pixel, so
 /// [`crate::objects::picture`] runs it in another process.
 pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     use image::ImageDecoder;
@@ -740,6 +742,10 @@ pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
+    // A profile says what its colour space is at bytes 16 to 20. The
+    // pixels are written as RGB, so only an RGB profile describes them.
+    let profile = (decoder.icc_profile().ok().flatten())
+        .filter(|profile| profile.get(16..20) == Some(b"RGB "));
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
     if picture.width().max(picture.height()) > longest {
@@ -770,6 +776,19 @@ pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
         "ColorSpace" => "DeviceRGB",
         "BitsPerComponent" => 8,
     };
+    if let Some(profile) = profile {
+        let profile = document.add_object(
+            Stream::new(
+                dictionary! { "N" => 3, "Alternate" => "DeviceRGB" },
+                profile,
+            )
+            .with_compression(true),
+        );
+        image.set(
+            "ColorSpace",
+            vec![Object::Name(b"ICCBased".to_vec()), profile.into()],
+        );
+    }
     if let Some(alpha) = alpha {
         let mask = document.add_object(Stream::new(
             dictionary! {
@@ -2248,6 +2267,36 @@ mod tests {
     }
 
     use super::*;
+
+    /// A picture's RGB colour profile goes with it onto its page, and a
+    /// grey one, which no longer describes pixels written as RGB, does not.
+    #[test]
+    fn a_picture_keeps_its_colour_profile() {
+        use image::ImageEncoder;
+        let colour_space = |kind: &[u8; 4]| {
+            let mut profile = vec![0u8; 128];
+            profile[16..20].copy_from_slice(kind);
+            let mut png = Vec::new();
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+            encoder.set_icc_profile(profile).expect("a profile");
+            let pixels = vec![200u8; 40 * 20 * 3];
+            (encoder.write_image(&pixels, 40, 20, image::ExtendedColorType::Rgb8)).expect("a PNG");
+            let pdf = picture_pdf(&png, 10).expect("a page");
+            let document = lopdf::Document::load_mem(&pdf).expect("read");
+            let picture = (document.objects.values())
+                .filter_map(|object| object.as_stream().ok())
+                .find(|stream| {
+                    stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Image")
+                })
+                .expect("a picture");
+            match picture.dict.get(b"ColorSpace").expect("a colour space") {
+                lopdf::Object::Array(space) => space[0].as_name().unwrap().to_vec(),
+                other => other.as_name().unwrap().to_vec(),
+            }
+        };
+        assert_eq!(colour_space(b"RGB "), b"ICCBased");
+        assert_eq!(colour_space(b"GRAY"), b"DeviceRGB");
+    }
 
     /// Pages put in order by pdfium keep the box and the turn they took
     /// from their branch of the page tree.
