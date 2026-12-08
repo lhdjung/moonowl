@@ -828,7 +828,13 @@ fn windows_ocr(
             stop,
             "Windows' text recognition",
         ),
-        Err(_) => Err(NO_WINDOWS_OCR.to_string()),
+        // Only a missing PowerShell means that Windows cannot recognise
+        // text at all. Any other failure to start it, such as running out
+        // of handles, is this page's alone.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(NO_WINDOWS_OCR.to_string()),
+        Err(e) => Err(format!(
+            "Windows' text recognition could not be started: {e}"
+        )),
     };
     let _ = std::fs::remove_file(&path);
     let (status, stdout) = answer?;
