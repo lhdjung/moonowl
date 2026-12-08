@@ -55,7 +55,7 @@ fn windows_reads() -> bool {
 /// as it is on Linux in CI, a machine without it fails the test instead of
 /// skipping it.
 fn has_tesseract() -> bool {
-    let found = std::process::Command::new("tesseract")
+    let found = std::process::Command::new(moonowl::ocr::tesseract_program())
         .arg("--version")
         .output()
         .is_ok();

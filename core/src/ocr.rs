@@ -587,7 +587,7 @@ pub fn tesseract(
 /// folder under Program Files, or under the user's own programs when it is
 /// installed for one user, and does not add that folder to the path, so
 /// those folders are tried first.
-fn tesseract_program() -> String {
+pub fn tesseract_program() -> String {
     #[cfg(windows)]
     for (variable, under) in [
         ("ProgramFiles", r"Tesseract-OCR\tesseract.exe"),
