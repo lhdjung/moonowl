@@ -786,24 +786,40 @@ impl PageSource for Document {
             };
             links.push(Link { rect: area, target });
         }
-        // **A link covers its words whole, top to bottom.** Word draws a
-        // `/Rect` from the ascender to the baseline, so a tint inside it would
-        // leave every p, g and j its printed blue below the line. Each link takes in
-        // the height of the characters centred inside it; its width is the
-        // file's.
-        if !links.is_empty() {
-            let text = read_text(&page);
-            for link in &mut links {
-                let r = link.rect;
-                let (mut top, mut bottom) = (r.top, r.top + r.height);
-                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
-                    let x = (cell.left + cell.width / 2.0) as f64;
-                    let y = (cell.top + cell.height / 2.0) as f64;
-                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
-                        top = top.min(cell.top as f64);
-                        bottom = bottom.max((cell.top + cell.height) as f64);
-                    }
+        // **A link covers its words, top to bottom, and nothing above or
+        // below them.** Word draws a `/Rect` from the ascender to the
+        // baseline, so a tint inside it would leave every p, g and j its
+        // printed blue below the line. LaTeX draws one as tall as the line
+        // and a point more, which reaches the descenders of the line above,
+        // and the tint would colour them. So a link that has characters
+        // centred inside it is exactly as tall as their glyphs, and half a
+        // point more for the edges the type is smoothed into; its width is
+        // the file's. A link over no text, such as a figure, keeps its own.
+        // The glyphs are measured by their ink, since the boxes pdfium gives
+        // the selection are as tall as the font says it is, and Latin
+        // Modern says 1.4 em, taller than the lines it is set in.
+        let glyphs: Vec<Rect> = match page.text() {
+            Ok(text) if !links.is_empty() => text
+                .chars()
+                .iter()
+                .filter_map(|character| character.tight_bounds().ok())
+                .map(|rect| space.down(&rect))
+                .filter(|glyph| glyph.width > 0.0 && glyph.height > 0.0)
+                .collect(),
+            _ => Vec::new(),
+        };
+        for link in &mut links {
+            let r = link.rect;
+            let mut span: Option<(f64, f64)> = None;
+            for glyph in &glyphs {
+                let x = glyph.left + glyph.width / 2.0;
+                let y = glyph.top + glyph.height / 2.0;
+                if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
+                    let (top, bottom) = (glyph.top - 0.5, glyph.top + glyph.height + 0.5);
+                    span = Some(span.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
                 }
+            }
+            if let Some((top, bottom)) = span {
                 link.rect.top = top;
                 link.rect.height = bottom - top;
             }

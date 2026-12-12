@@ -46,10 +46,11 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
 
     // The first link's area, from the file: 128 × 20 points, 72 from the left,
     // 72 from the top of a page 792 points tall — its bottom on the baseline
-    // of 18pt type, as Word draws one. The width is the file's; the height
-    // takes in the descenders below that line (Helvetica's are 0.21 em), so a
-    // tint covers every letter whole.
-    let (left, _top, width, height) = areas[0];
+    // of 18pt type, as Word draws one. The width is the file's; the height is
+    // the type's own, so the tint takes in the descenders below that line
+    // (Helvetica's are 0.21 em) and covers every letter whole, and reaches
+    // no higher than the letters do, so it never colours the line above.
+    let (left, top, width, height) = areas[0];
     let page = reader.harness.query(".page").expect("a page is mounted");
     let page_rect = reader.harness.layout_rect_of(page);
     let scale = page_rect.width / 612.0;
@@ -57,9 +58,14 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
         (width / scale - 128.0).abs() < 1.5,
         "the link keeps the width the file gives it: {width}"
     );
+    let bottom = (top + height - page_rect.y) / scale;
     assert!(
-        (height / scale - (20.0 + 0.21 * 18.0)).abs() < 1.0,
-        "the link reaches down to its descenders: {height}"
+        bottom >= 92.0 + 0.21 * 18.0 - 0.5,
+        "the link reaches down to its descenders: {bottom}"
+    );
+    assert!(
+        height / scale <= 1.2 * 18.0,
+        "the link is no taller than its type: {height}"
     );
     // And it starts where the page's own left margin does, which is the same
     // 72 points the text is set at.
