@@ -398,3 +398,63 @@ fn a_note_with_no_size_is_listed() {
     assert_eq!(listed.len(), 1, "{json}");
     assert_eq!(listed[0]["text"], "Nowhere");
 }
+
+/// **A list of findings is highlighted in a copy**, each found from its
+/// page outwards and carrying its comment, and a quote that is not there
+/// is said.
+#[test]
+fn findings_are_highlighted_in_a_copy() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-findings-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let document = moonowl_core::fixture::links_pdf();
+    let findings = dir.join("findings.json");
+    std::fs::write(
+        &findings,
+        r##"[
+            {"quote": "Page 5 of the fixture.", "comment": "Checked."},
+            {"quote": "Page 2 of the  fixture", "page": 6, "color": "#b3d4ef"},
+            {"quote": "Not in this document"}
+        ]"##,
+    )
+    .unwrap();
+    let findings = findings.to_string_lossy().into_owned();
+    let out = dir.join("marked.pdf").to_string_lossy().into_owned();
+    let added = run(&["annotations", "add", &document, &findings, &out, "--json"]);
+    assert!(added.status.success(), "{added:?}");
+    let json: serde_json::Value = serde_json::from_slice(&added.stdout).unwrap();
+    assert_eq!(json["highlighted"], 2, "{json}");
+    assert_eq!(json["findings"][0]["page"], 5, "{json}");
+    assert_eq!(
+        json["findings"][1]["page"], 2,
+        "found away from its page: {json}"
+    );
+    assert!(json["findings"][2]["page"].is_null(), "{json}");
+
+    let listed = run(&["annotations", "list", &out, "--json"]);
+    let listed: serde_json::Value = serde_json::from_slice(&listed.stdout).unwrap();
+    let marks = listed["annotations"].as_array().unwrap();
+    assert_eq!(marks.len(), 2, "{listed}");
+    assert_eq!(marks[0]["page"], 2);
+    assert_eq!(marks[1]["page"], 5);
+    assert_eq!(marks[1]["comment"], "Checked.");
+    assert_eq!(marks[1]["quote"], "Page 5 of the fixture.");
+
+    // The copy is not written over, and a finding with no quote is a
+    // mistake in the command, said before the document is read.
+    let again = run(&["annotations", "add", &document, &findings, &out]);
+    assert_eq!(again.status.code(), Some(5));
+    let bad = dir.join("bad.json");
+    std::fs::write(&bad, r#"[{"comment": "No quote."}]"#).unwrap();
+    let other = dir.join("other.pdf").to_string_lossy().into_owned();
+    let refused = run(&[
+        "annotations",
+        "add",
+        &document,
+        &bad.to_string_lossy(),
+        &other,
+    ]);
+    assert_eq!(refused.status.code(), Some(2));
+    assert!(!std::path::Path::new(&other).exists());
+    let _ = std::fs::remove_dir_all(&dir);
+}

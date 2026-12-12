@@ -71,7 +71,61 @@ moonowl split --chapters book.pdf parts/  # a file for each chapter
 moonowl compare old.pdf new.pdf diff.pdf  # differences, word by word, as a report
 moonowl ocr scan.pdf                      # scan-searchable.pdf beside it
 moonowl annotations remove in.pdf clean.pdf
+moonowl annotations add paper.pdf findings.json checked.pdf
 ```
+
+### Highlighting findings: `annotations add`
+
+`moonowl annotations add IN.pdf FINDINGS.json OUT.pdf` saves a copy of
+the document with passages highlighted, for a person to check in any
+reader, such as the statistics a checking script flagged. The document
+itself is never changed.
+
+`FINDINGS.json` is a JSON list with one object for each passage:
+
+```json
+[
+  {"quote": "t(498) = 3.70, p = .001", "page": 12,
+   "comment": "Recomputed p = .00024.", "color": "#f2b8b0"},
+  {"quote": "Bhatia & Davis, 2000"}
+]
+```
+
+- `quote` (text, needed): the words of the passage. Case, accents,
+  ligatures and line breaks do not matter, and any run of spaces counts
+  as one, so a quote taken from `moonowl text` or from another tool's
+  extracted text is found. Every other character has to be the same: a
+  minus sign (−) is not a hyphen (-).
+- `page` (a whole number from 1, optional): where to look first. The
+  search goes outwards from there, so a wrong page still finds the
+  passage. Without it the search starts at page 1.
+- `comment` (text, optional): written on the highlight, where every
+  reader shows it.
+- `color` (optional): `#rrggbb` or `#rgb`. The default is a soft yellow.
+- Other fields are ignored, and so is a field that is `null`, so a
+  checking tool's whole table can be written out as it is.
+
+Each finding is one highlight, on the occurrence nearest its page: one
+that stands as whole words before one inside a longer word, and the first
+on its page. A quote that runs over two pages is not found, so split it
+into one finding for each page. A finding that is not found is said, and
+the others are still highlighted; when none is found, no copy is saved.
+A locked document is refused.
+
+With `--json`, the answer is
+`{"file", "copy", "highlighted", "findings"}`: `copy` is the copy's name,
+or `null` when none was saved, and `findings` has one object for each
+finding, in the order of the list, with its `quote` and the `page` and
+`label` it was found on, both `null` when it was not found.
+
+A list the tool cannot read is exit code 2 (not a list, a finding with no
+quote, a page that is not a whole number, a colour that is not one) or 3
+(the file is missing or is not JSON), and a page the document does not
+have is 1. Each is said before anything is written.
+
+For checking reported statistics, statcheck (R) finds them and recomputes
+their p-values, and its `raw` column is the quote:
+`jsonlite::write_json(data.frame(quote = res$raw, comment = ifelse(res$error, "Inconsistent", "Consistent")), "findings.json")`.
 
 ## Exit codes
 

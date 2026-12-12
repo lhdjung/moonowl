@@ -278,7 +278,12 @@ impl Viewer {
                             (page, crate::markup::unflat(&held.quads, height))
                         })
                     } else {
-                        find_quote(&*document, page, &held.quote)
+                        crate::search::find_quote(
+                            document.pages(),
+                            |index| document.text_of(index),
+                            page,
+                            &held.quote,
+                        )
                     };
                     match place {
                         Some((page, quads)) => {

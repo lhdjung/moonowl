@@ -53,7 +53,7 @@ use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread};
 use crate::page::{Chosen, PageWidget};
 use crate::palette::Palette;
 use crate::render::{Heading, Link, PageSource, PageText, Pin, Rect, Target};
-use crate::search::{Options as Find, Search};
+use crate::search::{folded, Options as Find, Search};
 use crate::select::{Selection, Spot, Unit};
 use crate::sidebar::{Column, Sidebar, Tab};
 use crate::store::Store;
@@ -11038,98 +11038,10 @@ fn GlanceView(chosen: Chosen, card: GlanceCard, viewer: Signal<Viewer>) -> Eleme
     }
 }
 
-/// The same text, in the form a passage is looked up by. See
-/// [`crate::search::fold`].
-/// Where a remembered passage is now, starting from the page it used to be
-/// on and working outwards — see [`Viewer::restore_markup`].
-///
-/// Through [`crate::search::fold`], which is what makes it work at all: a
-/// passage that moved has very often been re-typeset on the way, so its
-/// ligatures and soft hyphens are not the ones it had.
-///
-/// **Whole words first**: "the" is inside "other" long before it is itself,
-/// so the nearest occurrence standing on its own wins, and the nearest one
-/// inside a longer word is kept only in case there is none.
-fn find_quote(document: &dyn PageSource, was_on: usize, quote: &str) -> Option<(usize, Vec<Rect>)> {
-    let wanted = folded(quote);
-    if wanted.is_empty() {
-        return None;
-    }
-    let mut order: Vec<usize> = (1..=document.pages()).collect();
-    order.sort_by_key(|page| page.abs_diff(was_on));
-    let mut inside_a_word = None;
-    for page in order {
-        let text = document.text_of(page - 1);
-        if text.chars.is_empty() {
-            continue;
-        }
-        let folded = crate::search::fold(&text.chars, false);
-        // Whitespace is flattened on both sides, because a passage that
-        // moved has often been re-broken as well as re-set. Each character
-        // of the flattened text remembers where in the folded text it came
-        // from, so the answer is still a range of the page's own
-        // characters — the trick `fold` plays one level down.
-        let mut flat = String::with_capacity(folded.text.len());
-        let mut back = Vec::with_capacity(folded.text.len());
-        for (at, &character) in folded.text.iter().enumerate() {
-            if character.is_whitespace() {
-                if flat.ends_with(' ') || flat.is_empty() {
-                    continue;
-                }
-                flat.push(' ');
-            } else {
-                flat.push(character);
-            }
-            back.push(at);
-        }
-        let whole = |at: usize| {
-            let before = flat[..at].chars().next_back();
-            let after = flat[at + wanted.len()..].chars().next();
-            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
-        };
-        // Byte offset into character offset, which is what `back` — and
-        // through it `origin` — is indexed by.
-        let quads_at = |at: usize| {
-            let from = flat[..at].chars().count();
-            let to = from + wanted.chars().count();
-            let (start, end) = (
-                *folded.origin.get(*back.get(from)?)? as usize,
-                back.get(to)
-                    .and_then(|at| folded.origin.get(*at))
-                    .map(|&at| at as usize)
-                    .unwrap_or(text.chars.len()),
-            );
-            Some(text.quads(start, end)).filter(|quads| !quads.is_empty())
-        };
-        let mut found = flat.match_indices(&wanted).map(|(at, _)| at).peekable();
-        let Some(&first) = found.peek() else {
-            continue;
-        };
-        if let Some(quads) = found.find(|&at| whole(at)).and_then(quads_at) {
-            return Some((page, quads));
-        }
-        if inside_a_word.is_none() {
-            inside_a_word = quads_at(first).map(|quads| (page, quads));
-        }
-    }
-    inside_a_word
-}
-
 /// The next token of a flash: see [`Viewer::flash_bar`].
 fn bump(token: &Cell<u64>) -> u64 {
     token.set(token.get() + 1);
     token.get()
-}
-
-fn folded(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    crate::search::fold(&chars, false)
-        .text
-        .into_iter()
-        .collect::<String>()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ")
 }
 
 /// A write's refusal as the reader is told it. The refusals written for the

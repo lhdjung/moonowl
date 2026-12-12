@@ -64,6 +64,26 @@ not anyone has asked for it. In the order they are worth doing.
    shell completions, is not worth its cost: the commands are few, the
    readers who script them are mostly agents, which read `SKILL.md`, and
    a renamed command breaks the scripts already written.
+7. **Opening a list of findings in the reader.** `moonowl annotations add`
+   writes them into a copy as highlights. The reader could also take the
+   JSON file itself and list the findings in the sidebar, each marked as
+   checked or not, without a copy. Worth it only if checking from a copy
+   proves clumsy. Medium.
+
+## Assessed: extracting statistics for meta-science
+
+Asked in December 2026 whether the CLI could help extract summary
+statistics from papers. Extraction is not where Moonowl has an advantage:
+PyMuPDF, pypdfium2 and poppler already give each word with its place and
+font, as fast, and GROBID rebuilds tables. What goes wrong (symbols a font
+maps to the wrong character, maths with no text at all, reading order,
+tables) goes wrong in every one of them, and JATS XML avoids it where a
+publisher has it. What a checking script lacks is the step after: a person
+going through every flag in the paper itself. RegCheck highlights its own
+evidence in its web viewer, after sending the paper to hosted services;
+statcheck and GRIM scripts give a table with no place in the PDF. So the
+CLI's `annotations add` highlights any tool's findings in a copy that every
+reader opens, on the reader's own machine.
 
 ## Not planned
 

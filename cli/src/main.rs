@@ -56,6 +56,19 @@ Usage:
       --notes                              Take out only the notes: sticky
                                            notes, text boxes, and comments other
                                            programs left on shapes.
+  moonowl annotations add IN.pdf FINDINGS.json OUT.pdf
+                                           Save a copy with each passage in
+                                           FINDINGS.json highlighted, with its
+                                           comment, for checking them in a
+                                           reader. FINDINGS.json is a list of
+                                           {\"quote\": \"t(28) = 2.20, p = .036\",
+                                           \"page\": 7, \"comment\": \"p should be
+                                           .037\", \"color\": \"#f2b8b0\"}, where
+                                           only the quote is needed. A quote is
+                                           looked for from its page outwards,
+                                           as search finds words. Other fields
+                                           are ignored. moonowl skill describes
+                                           the file in full.
   moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
                                            page (PAGE from 1, X and Y in points
                                            from the top left).
@@ -327,6 +340,10 @@ fn main() -> ExitCode {
         }
         ["annotations", "remove", ..] => Err(misused(
             "annotations remove needs the document and the name of the copy.",
+        )),
+        ["annotations", "add", input, findings, out] => add_annotations(input, findings, out),
+        ["annotations", "add", ..] => Err(misused(
+            "annotations add needs the document, the findings and the name of the copy.",
         )),
         ["synctex", pdf, tex, line] => said(synctex_forward(pdf, tex, line)),
         ["synctex", pdf, page, x, y] => said(synctex_inverse(pdf, page, x, y)),
@@ -837,6 +854,156 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
             plural(count)
         )),
     }
+}
+
+/// The colour a finding is highlighted in when it names none: the first
+/// colour of the reader's own palette, Soft.
+const FINDING_COLOUR: &str = "#f7df8b";
+
+/// A copy of `input` as `out`, with every passage that `findings`, a JSON
+/// file, quotes highlighted, and its comment on the highlight. A passage
+/// that is not found is said, and the copy is saved with the rest; when
+/// none is found, no copy is saved.
+fn add_annotations(input: &str, findings: &str, out: &str) -> Result<Out, Failure> {
+    new_file(out)?;
+    let read = std::fs::read_to_string(findings).map_err(|e| Failure {
+        code: UNREADABLE,
+        said: format!("{findings}: {e}"),
+    })?;
+    let listed: Value = serde_json::from_str(&read).map_err(|e| Failure {
+        code: UNREADABLE,
+        said: format!("{findings} is not JSON: {e}"),
+    })?;
+    let Some(listed) = listed.as_array() else {
+        return Err(misused(format!(
+            "{findings} is not a list. It needs to be a list of findings, each with a quote."
+        )));
+    };
+    // Every finding is read before the document is, so that a mistake in
+    // the tenth is said before any work is done.
+    let mut wanted = Vec::with_capacity(listed.len());
+    for (at, finding) in listed.iter().enumerate() {
+        let number = at + 1;
+        let field = |name: &str| finding.get(name).filter(|value| !value.is_null());
+        let text = |name: &str| -> Result<Option<&str>, Failure> {
+            match field(name) {
+                None => Ok(None),
+                Some(value) => value
+                    .as_str()
+                    .map(Some)
+                    .ok_or_else(|| misused(format!("Finding {number}: its {name} is not text."))),
+            }
+        };
+        let quote = text("quote")?.filter(|quote| !search::folded(quote).is_empty());
+        let Some(quote) = quote else {
+            return Err(misused(format!("Finding {number} has no quote.")));
+        };
+        let page = match field("page") {
+            None => None,
+            Some(page) => match page.as_u64() {
+                Some(page) if page >= 1 => Some(page as usize),
+                _ => {
+                    return Err(misused(format!(
+                        "Finding {number}: its page is not a number from 1."
+                    )))
+                }
+            },
+        };
+        let comment = text("comment")?.unwrap_or("");
+        let color = text("color")?.unwrap_or(FINDING_COLOUR);
+        if moonowl_core::palette::read_colour(color).is_none() {
+            return Err(misused(format!(
+                "Finding {number}: {color} is not a colour. Give it as #rrggbb."
+            )));
+        }
+        wanted.push((quote, page, comment, color));
+    }
+    let document = open(input)?;
+    let pages = document.pages();
+    if let Some((at, (_, Some(page), ..))) =
+        (wanted.iter().enumerate()).find(|(_, (_, page, ..))| page.is_some_and(|page| page > pages))
+    {
+        return Err(format!(
+            "Finding {}: {input} has no page {page}. It has {pages}.",
+            at + 1
+        )
+        .into());
+    }
+    // Each page is read once, however many quotes are looked for on it.
+    let texts: Vec<render::PageText> = (0..pages).map(|index| document.text_of(index)).collect();
+    let labels = document.labels();
+    document.release();
+    let (mut marks, mut lines, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    for (at, (quote, page, comment, color)) in wanted.iter().enumerate() {
+        let place = search::find_quote(pages, |index| &texts[index], page.unwrap_or(1), quote);
+        match place {
+            Some((page, quads)) => {
+                found.push(json!({
+                    "quote": quote, "page": page, "label": label(&labels, page),
+                }));
+                marks.push((
+                    page,
+                    quads,
+                    color.to_string(),
+                    comment.to_string(),
+                    markup::Style::Highlight,
+                ));
+            }
+            None => {
+                lines.push(format!("Not found: finding {}, “{quote}”.", at + 1));
+                found.push(json!({ "quote": quote, "page": null, "label": null }));
+            }
+        }
+    }
+    let count = marks.len();
+    let copy = match count {
+        0 => None,
+        _ => {
+            copy_new(input, out)?;
+            if let Err(why) = markup::add_each(out, &marks, "") {
+                let _ = std::fs::remove_file(out);
+                return Err(written(why));
+            }
+            Some(out)
+        }
+    };
+    let said = match copy {
+        None => format!("None of the passages quoted is in {input}, so no copy was saved."),
+        Some(out) => format!(
+            "Highlighted {count} of {} finding{} in {out}.",
+            wanted.len(),
+            plural(wanted.len())
+        ),
+    };
+    lines.insert(0, said);
+    Ok(Out::Data {
+        text: lines.join("\n"),
+        json: json!({
+            "file": input, "copy": copy, "highlighted": count, "findings": found,
+        }),
+    })
+}
+
+/// `input` copied to `out`, which must not exist, even if a file appears
+/// there while the command works.
+fn copy_new(input: &str, out: &str) -> Result<(), Failure> {
+    let mut from = std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let mut to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Failure {
+                code: EXISTS,
+                said: format!("{out} already exists."),
+            },
+            _ => format!("{out}: {e}").into(),
+        })?;
+    if let Err(e) = std::io::copy(&mut from, &mut to) {
+        let _ = std::fs::remove_file(out);
+        return Err(format!("{out}: {e}").into());
+    }
+    Ok(())
 }
 
 /// `a` and `b` compared word by word, and the report saved as `out`.
