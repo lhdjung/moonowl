@@ -728,10 +728,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   border: 2px solid var(--accent); border-radius: 2px;
   background: var(--paper); color: var(--text); font-family: inherit; resize: none;
 }
-/* Where a link leads, shown while the pointer rests on the link. Only its
-   strip takes the pointer: the strip keeps the card up, and a click on it goes
-   where the link leads. The rest lets presses through to the text under it.
-   See `Viewer::glance_card`. */
+/* Where a link leads, shown while the pointer rests on the link or on the
+   card. Only its strip takes the pointer, and a click on it goes where the
+   link leads. The rest lets presses through to the text under it. See
+   `Viewer::glance_card` and `Viewer::glance_hold_changes`. */
 .glance {
   position: absolute; z-index: 6; overflow: hidden; pointer-events: none;
   display: flex; flex-direction: column;

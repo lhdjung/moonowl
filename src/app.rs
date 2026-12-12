@@ -648,7 +648,7 @@ struct Glance {
     spot: Option<Pin>,
     /// Whether the pointer has rested long enough for the card to show.
     shown: bool,
-    /// Whether the pointer is on the card's strip, which keeps it up.
+    /// Whether the pointer is on the card, which keeps it up.
     held: bool,
     /// Whether the pointer is on the link, which also keeps the card up.
     on_link: bool,
@@ -5061,7 +5061,7 @@ impl Viewer {
         self.arm_glance_grace();
     }
 
-    /// The pointer left the card's strip. The card stays for
+    /// The pointer left the card. The card stays for
     /// [`GLANCE_GRACE`], so that the pointer can go back to the link.
     pub fn leave_glance(&mut self) {
         let Some(glance) = &mut self.glance else {
@@ -5097,7 +5097,23 @@ impl Viewer {
         self.glance = None;
     }
 
-    /// The pointer came onto the card's strip, which keeps it up.
+    /// Whether the pointer at `client` has come onto the card or left it:
+    /// `Some(true)` or `Some(false)` when that changes, `None` otherwise.
+    /// The card lets presses through to the page under it, so it hears no
+    /// pointer of its own, and its rectangle is what tells.
+    pub fn glance_hold_changes(&self, client: (f64, f64)) -> Option<bool> {
+        let held = self.glance.as_ref().filter(|glance| glance.shown)?.held;
+        let card = self.glance_card()?;
+        let x = client.0 - self.panel_width();
+        let y = client.1 - self.chrome();
+        let on = x >= card.left
+            && x <= card.left + card.width
+            && y >= card.top
+            && y <= card.top + card.height + GLANCE_STRIP;
+        (on != held).then_some(on)
+    }
+
+    /// The pointer came onto the card, which keeps it up.
     pub fn hold_glance(&mut self) {
         if let Some(glance) = &mut self.glance {
             glance.held = true;
@@ -9006,6 +9022,12 @@ pub fn Reader(
                     viewer.pressed_to_dismiss = true;
                     return;
                 }
+                // A press on the card's page goes through to the text under
+                // it, and the card goes, since the pointer holds it up. The
+                // strip stops its own presses.
+                if viewer.read().glance.as_ref().is_some_and(|glance| glance.held) {
+                    viewer.write().drop_glance();
+                }
                 // A press outside the comment being written is done writing
                 // it; the card stops a press inside it. **And a press
                 // anywhere the popovers are not puts them away** — the margin
@@ -9180,6 +9202,13 @@ pub fn Reader(
                     };
                     if moved {
                         viewer.write().hover_reference(under);
+                    }
+                    // The pointer on the link's card keeps it up.
+                    let on_card = viewer.read().glance_hold_changes((at.x, at.y));
+                    match on_card {
+                        Some(true) => viewer.write().hold_glance(),
+                        Some(false) => viewer.write().leave_glance(),
+                        None => {}
                     }
                     // The top edge of the window, reached for. See
                     // [`Viewer::reach_for_toolbar`] — it does nothing at all
@@ -10964,8 +10993,6 @@ fn GlanceView(chosen: Chosen, card: GlanceCard, viewer: Signal<Viewer>) -> Eleme
                     viewer.write().close_menu();
                 }
             },
-            onmouseenter: move |_| viewer.write().hold_glance(),
-            onmouseleave: move |_| viewer.write().leave_glance(),
             onclick: move |_| viewer.write().follow_glance(),
             Icon { name: "link", stroke: crate::palette::hex(worn.text) }
             span { class: "glance-label", "Go to page {card.label}" }

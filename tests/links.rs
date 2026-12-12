@@ -756,6 +756,30 @@ fn the_card_stays_while_the_pointer_is_on_it() {
     );
 }
 
+/// The pointer on the page the card shows keeps the card up too, not only
+/// on its strip.
+#[test]
+fn the_card_stays_while_the_pointer_is_on_its_page() {
+    let mut reader = linked();
+    let (x, y) = link_middle(&reader, "Page 5 of this document");
+    reader.point_to(x, y);
+    reader.later(0.5);
+    let card = reader.harness.query(".glance").expect("the card is up");
+    let rect = reader.harness.layout_rect_of(card);
+    reader.point_to(x, rect.y + rect.height * 0.75);
+    reader.later(1.0);
+    assert!(
+        reader.harness.query(".glance").is_some(),
+        "held by the pointer on its page"
+    );
+    reader.point_to(x, rect.y + rect.height + 40.0);
+    reader.later(0.4);
+    assert!(
+        reader.harness.query(".glance").is_none(),
+        "and gone a moment after it leaves the card"
+    );
+}
+
 /// A press on the strip puts away an open menu, as a press anywhere else
 /// does.
 #[test]
