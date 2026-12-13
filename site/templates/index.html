@@ -22,7 +22,7 @@
   {% for theme in [["moonowl-light", "Moonowl Light"], ["moonowl-dark", "Moonowl Dark"], ["dark-forest", "Dark Forest"], ["gruvbox", "Gruvbox"]] %}
   <figure>
     <img src="{{ get_url(path='images/themes/' ~ theme[0] ~ '.webp') }}" width="1200" height="754"
-      {% if loop.first %}alt="A page of a paper with a line chart, in Moonowl. The page fills the window, under one row of labelled controls."{% else %}alt="The same page in the {{ theme[1] }} theme."{% endif %}>
+      {% if loop.first %}alt="A page of a paper with a line chart, in Moonowl. The page fills the window, under one row of labeled controls."{% else %}alt="The same page in the {{ theme[1] }} theme."{% endif %}>
     <figcaption>{{ theme[1] }}</figcaption>
   </figure>
   {% endfor %}

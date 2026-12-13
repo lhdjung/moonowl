@@ -11,12 +11,12 @@ someone.
 
 ## Highlighting a passage
 
-Select some text, and the highlight colours appear right under the
-selection. Click a colour to highlight the passage in it. The same row
-offers Underline and Strike out: choose one first, and the colours then
+Select some text, and the highlight colors appear right under the
+selection. Click a color to highlight the passage in it. The same row
+offers Underline and Strike out: choose one first, and the colors then
 underline or strike out instead.
 
-If you would rather not see the colours every time you select, click Turn
+If you would rather not see the colors every time you select, click Turn
 off at the end of the row. You can turn them back on in Settings, under
 "Offer highlight colours on selecting". Without them, ⌘⇧H (Ctrl+Shift+H on
 Windows and Linux) highlights the selection.
@@ -24,7 +24,7 @@ Windows and Linux) highlights the selection.
 ## Changing or removing a mark
 
 Click a highlight to open its menu. From there you can add a comment, change
-its colour, copy its words, or remove it. A comment is stored in the
+its color, copy its words, or remove it. A comment is stored in the
 highlight itself, where Preview and Acrobat also keep it.
 
 Every highlight in the document is listed in the sidebar, under Contents.
@@ -34,7 +34,7 @@ Click one to go to it.
 
 Some things cannot be selected as text, such as a chart, a formula drawn as
 a picture or a scanned page. Hold ⌥ (Alt on Windows and Linux) and drag over
-the area. The colours appear, and you can mark the area with a box or copy
+the area. The colors appear, and you can mark the area with a box or copy
 it to the clipboard as a picture.
 
 ## Pinning a note to a page
@@ -47,7 +47,7 @@ or remove it.
 
 Choose Draw in the Document menu, or right-click a page and choose Draw. A
 bar along the bottom of the window offers a pen and a highlighter, the
-colours, and Undo. Drag on a page to draw. Nothing is written into the file
+colors, and Undo. Drag on a page to draw. Nothing is written into the file
 until you click Done or press Escape.
 
 ## Undoing
@@ -57,12 +57,12 @@ whether you highlighted, commented, drew or removed something. Moonowl keeps
 a copy of the file from before each change, so undoing puts the whole file
 back as it was.
 
-## Choosing your colours
+## Choosing your colors
 
-The six colours come from a highlight palette. Settings has a Highlight
-colours section, where you can choose another palette or change the colours
-of your own. A new colour only applies to new marks: a mark already in a
-document keeps the colour it was made in.
+The six colors come from a highlight palette. Settings has a Highlight
+colours section, where you can choose another palette or change the colors
+of your own. A new color only applies to new marks: a mark already in a
+document keeps the color it was made in.
 
 ## When Moonowl cannot write into the file
 
