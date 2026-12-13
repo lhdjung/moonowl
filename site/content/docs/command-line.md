@@ -18,24 +18,57 @@ without writing anything.
 
 ## Installing it
 
-The tool is not part of the app's installers yet. To install it, you need
-[Rust](https://rustup.rs) and a copy of Moonowl's source code from
-GitHub.
+The tool is a separate download from the app. Each download is a folder,
+`moonowl-cli`, that holds the tool, the PDF engine it needs, and the
+license texts:
 
-On macOS and Linux, run this in the source folder:
+- macOS: [Apple silicon](https://github.com/lhdjung/moonowl/releases/latest/download/moonowl-cli-macos-arm64.tar.gz) or
+  [Intel](https://github.com/lhdjung/moonowl/releases/latest/download/moonowl-cli-macos-x64.tar.gz)
+- [Linux](https://github.com/lhdjung/moonowl/releases/latest/download/moonowl-cli-linux-x86_64.tar.gz), for x86-64
+- [Windows](https://github.com/lhdjung/moonowl/releases/latest/download/moonowl-cli-windows-x64.zip)
+
+On macOS and Linux, unpack it, move the folder somewhere permanent, and
+link the tool into a folder on your `PATH`. For example, for a Mac with
+Apple silicon:
 
 ```sh
-sh scripts/install-cli.sh
+tar xzf moonowl-cli-macos-arm64.tar.gz
+mkdir -p ~/.local/lib ~/.local/bin
+mv moonowl-cli ~/.local/lib/
+ln -s ~/.local/lib/moonowl-cli/moonowl ~/.local/bin/moonowl
 ```
 
-It installs the tool as `~/.local/bin/moonowl`, with the PDF engine it
-needs in `~/.local/lib/Moonowl`. If your shell does not find `moonowl`
-afterwards, add `~/.local/bin` to your `PATH`.
+On a Mac, a file downloaded in a browser is quarantined, and macOS refuses
+to run the tool because it is not signed by a registered developer. Run
+this once, before you try the tool:
 
-On Windows, run `scripts\install-cli.ps1` in PowerShell. It installs the
-tool as `moonowl.exe` in a folder of its own,
-`%LOCALAPPDATA%\Programs\moonowl-cli`, and adds that folder to your
-`PATH`. Open a new terminal afterwards so that it sees the change.
+```sh
+xattr -dr com.apple.quarantine ~/.local/lib/moonowl-cli
+```
+
+If your shell does not find `moonowl` afterwards, add `~/.local/bin` to
+your `PATH`.
+
+On Windows, unpack the folder into your programs folder and add it to your
+`PATH`, in PowerShell:
+
+```powershell
+Expand-Archive moonowl-cli-windows-x64.zip "$env:LOCALAPPDATA\Programs" -Force
+$path = [Environment]::GetEnvironmentVariable("Path", "User")
+[Environment]::SetEnvironmentVariable("Path", "$path;$env:LOCALAPPDATA\Programs\moonowl-cli", "User")
+```
+
+Open a new terminal afterwards so that it sees the change. To update the
+tool later, run only the first line again.
+
+### Building it from source
+
+With [Rust](https://rustup.rs) and a copy of Moonowl's source code, run
+`sh scripts/install-cli.sh` in the source folder on macOS and Linux. It
+installs the tool as `~/.local/bin/moonowl`, with the PDF engine in
+`~/.local/lib/Moonowl`. On Windows, run `scripts\install-cli.ps1` in
+PowerShell. It installs the tool as `moonowl.exe` in
+`%LOCALAPPDATA%\Programs\moonowl-cli` and adds that folder to your `PATH`.
 
 ## Naming pages
 

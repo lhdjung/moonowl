@@ -41,6 +41,10 @@ full.
 
 ## Installing
 
+Every release carries the tool as an archive for each platform, with
+pdfium beside it, so it needs no Rust; the website's command-line page
+says how to put it on your PATH. To build it from source instead:
+
 `scripts/install-cli.sh` builds it and installs it as `~/.local/bin/moonowl`,
 with pdfium beside it in `~/.local/lib/Moonowl`, on macOS and Linux.
 On Windows, `scripts/install-cli.ps1` installs it as `moonowl.exe` in

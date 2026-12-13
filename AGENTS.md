@@ -98,7 +98,9 @@ a doc comment naming it in words, never a `use`.
 `cli/` is the command-line tool, `moonowl`, a third member that depends
 on the core alone. It is built as `moonowl-cli`, since it shares the
 target folder with the app's `Moonowl` and macOS does not tell the two
-names apart, and `scripts/install-cli.sh` (or `.ps1`) installs it as `moonowl`.
+names apart. Each release carries it as an archive per platform, with
+pdfium beside it (`bundle.yml`), and `scripts/install-cli.sh` (or `.ps1`)
+builds and installs it as `moonowl` from the source.
 
 ```
 src/              the app: the interface, the windows, the keyboard
@@ -1089,7 +1091,9 @@ set. Dispatching the version the tree is already at is fine.
 
 **Assets carry no version in their names** (`Moonowl-macos-arm64.dmg`,
 `-macos-x64.dmg`, `-linux-x86_64.AppImage`, `-linux-amd64.deb`,
-`-linux-x86_64.rpm`, `-windows-setup.exe`, `-windows.msi`), so the notes'
+`-linux-x86_64.rpm`, `-windows-setup.exe`, `-windows.msi`, and the
+command-line tool's `moonowl-cli-macos-arm64.tar.gz`, `-macos-x64.tar.gz`,
+`-linux-x86_64.tar.gz` and `-windows-x64.zip`), so the notes'
 download table, the README's and the website's
 `releases/latest/download/<name>` links never need editing. The table is in the notes because GitHub collapses assets.
 

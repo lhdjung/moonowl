@@ -35,6 +35,7 @@ Download and run:
 | **macOS** | [Apple silicon](../../releases/latest/download/Moonowl-macos-arm64.dmg) / [Intel](../../releases/latest/download/Moonowl-macos-x64.dmg) |
 | **Linux** | [AppImage](../../releases/latest/download/Moonowl-linux-x86_64.AppImage) / [.deb](../../releases/latest/download/Moonowl-linux-amd64.deb) / [.rpm](../../releases/latest/download/Moonowl-linux-x86_64.rpm) |
 | **Windows** | [Installer](../../releases/latest/download/Moonowl-windows-setup.exe) / [.msi](../../releases/latest/download/Moonowl-windows.msi) |
+| **Command line** | [macOS, Apple silicon](../../releases/latest/download/moonowl-cli-macos-arm64.tar.gz) / [macOS, Intel](../../releases/latest/download/moonowl-cli-macos-x64.tar.gz) / [Linux](../../releases/latest/download/moonowl-cli-linux-x86_64.tar.gz) / [Windows](../../releases/latest/download/moonowl-cli-windows-x64.zip) |
 
 Those links always point at the newest build; [every release](../../releases)
 is listed if you want a particular one.
