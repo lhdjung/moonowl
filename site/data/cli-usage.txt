@@ -1,0 +1,98 @@
+moonowl: read, combine, split and compare PDFs, and make scanned ones searchable.
+
+Usage:
+  moonowl text IN.pdf [PAGES]              The text of the document, or of the
+                                           pages named, for example 1-3,7.
+  moonowl search IN.pdf WORDS              Every place the words are, with the
+                                           page and the sentence around them.
+                                           Accents, ligatures and case are
+                                           ignored, as in the reader's Find.
+      --match-case                         Tell capitals from small letters.
+      --whole-words                        Find whole words only.
+  moonowl info IN.pdf                      The pages, details, contents,
+                                           signatures and attached files.
+  moonowl render IN.pdf PAGE OUT.png       Save a page as a picture, at 150 dpi.
+  moonowl combine OUT.pdf IN.pdf...        Put the pages of several files into one.
+  moonowl pages IN.pdf PAGES OUT.pdf       Save some pages as a new file, for
+                                           example PAGES = 1-3,7,10-.
+  moonowl split --chapters IN.pdf FOLDER   Save each chapter as a file of its own,
+                                           as the reader's organiser does.
+  moonowl compare A.pdf B.pdf REPORT.pdf   Compare two versions word by word and
+                                           save the report as a PDF.
+  moonowl ocr IN.pdf|FOLDER...             Save a copy of each file whose scanned
+                                           pages have searchable text, beside it
+                                           as IN-searchable.pdf. A folder means
+                                           every PDF in it. Several files are
+                                           recognised at once.
+      --to OUT.pdf                         The copy's name, for one file.
+      --into FOLDER                        Where the copies go, for any number.
+      --skip-existing                      Pass over files that have a copy
+                                           already, as after new scans are added
+                                           to a folder.
+  moonowl annotations list IN.pdf          Every highlight, underline, strike-out,
+                                           boxed area and drawing with its words
+                                           and comment, and every sticky note,
+                                           text box and note on a shape, by
+                                           page.
+  moonowl annotations remove IN.pdf OUT.pdf
+                                           Save a copy without highlights, notes
+                                           and comments, as the reader's Clean
+                                           copy does. Links, form fields and
+                                           signatures stay.
+      --highlights                         Take out only the marks: highlights,
+                                           underlines, strike-outs, areas and
+                                           drawings.
+      --notes                              Take out only the notes: sticky
+                                           notes, text boxes, and comments other
+                                           programs left on shapes.
+  moonowl annotations add IN.pdf FINDINGS.json OUT.pdf
+                                           Save a copy with each passage in
+                                           FINDINGS.json highlighted, with its
+                                           comment, for checking them in a
+                                           reader. FINDINGS.json is a list of
+                                           {"quote": "t(28) = 2.20, p = .036",
+                                           "page": 7, "comment": "p should be
+                                           .037", "color": "#f2b8b0"}, where
+                                           only the quote is needed. A quote is
+                                           looked for from its page outwards,
+                                           as search finds words. Other fields
+                                           are ignored. moonowl skill describes
+                                           the file in full.
+  moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
+                                           page (PAGE from 1, X and Y in points
+                                           from the top left).
+  moonowl synctex IN.pdf FILE.tex LINE     The place in the document that a
+                                           source line made.
+  moonowl skill                            Instructions for AI agents such as
+                                           Claude Code, as a SKILL.md file.
+
+Options for every command:
+  --                                       Every word after it is a name, even
+                                           one that begins with -.
+Options for every command but ocr:
+  --json                                   Print one JSON object, also when the
+                                           command fails. With --help, the usage
+                                           is {"usage": ...}.
+Options for text, search, info, render and annotations list:
+  --password-env NAME                      Open a locked document with the
+                                           password in the environment variable
+                                           NAME, which other users cannot see
+                                           as they can see a command line.
+
+No command writes over an existing file.
+
+Exit codes:
+  0  The command did what it was asked. A search that finds nothing has
+     still done that, and so has annotations remove on a document with
+     nothing to remove, which saves no copy.
+  1  The command failed, for example on a page the document does not
+     have, or because pdfium, which this tool reads documents with, is
+     missing.
+  2  The command was not given in a form this tool reads, for example with
+     a page that is not a number.
+  3  A document could not be found or read, as when it is damaged or is
+     not a PDF.
+  4  A document needs a password, or the password is wrong.
+  5  The file to be written exists already.
+When ocr recognises several files and they fail in different ways, the
+code is 1.

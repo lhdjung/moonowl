@@ -128,6 +128,7 @@ main { padding: 0 clamp(1rem, 4vw, 2.5rem); }
 .cards span { color: var(--faint); }
 
 code, kbd, pre { font-family: ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size: 0.9em; }
+:not(pre) > code { background: var(--line); border-radius: 5px; padding: 0.1em 0.35em; }
 pre { background: var(--raised); border: 1px solid var(--line); border-radius: var(--radius); padding: 0.8rem 1rem; overflow-x: auto; }
 kbd {
   display: inline-block; padding: 0 0.4em; margin: 0.1em 0;
@@ -136,9 +137,10 @@ kbd {
 }
 
 /* The keyboard tables are wider than the text, so they may scroll sideways. */
-table.keys { display: block; overflow-x: auto; border-collapse: collapse; font-size: 0.95rem; }
-table.keys th { text-align: left; font-weight: 600; color: var(--faint); padding: 0.4rem 1rem 0.4rem 0; }
-table.keys td { padding: 0.45rem 1rem 0.45rem 0; border-top: 1px solid var(--line); vertical-align: top; }
+table.keys { display: block; overflow-x: auto; }
+.prose table { border-collapse: collapse; font-size: 0.95rem; }
+.prose th { text-align: left; font-weight: 600; color: var(--faint); padding: 0.4rem 1rem 0.4rem 0; }
+.prose td { padding: 0.45rem 1rem 0.45rem 0; border-top: 1px solid var(--line); vertical-align: top; }
 .none { color: var(--faint); }
 
 footer {

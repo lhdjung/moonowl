@@ -16,3 +16,10 @@
 </table>
 {% endfor -%}
 {% endcomponent keys %}
+
+{# What `moonowl --help` prints, from data/cli-usage.txt, which
+   cli/tests/site.rs writes. A page shows it with {{ <cli_usage /> }}.
+   Markdown leaves the inside of a <pre> alone, so its indented lines stay. #}
+{% component cli_usage() %}
+<pre class="usage"><code>{{ load_data(path="data/cli-usage.txt", format="plain") }}</code></pre>
+{% endcomponent cli_usage %}
