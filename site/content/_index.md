@@ -1,22 +1,22 @@
 +++
 title = "A calm place to read PDFs"
-description = "Moonowl is a free PDF reader for macOS, Windows and Linux. Tidy interface, rich colour themes, and no paywall."
+description = "Moonowl is a free PDF reader for macOS, Windows, and Linux. Tidy interface, rich color themes, and no paywall."
 +++
 
-## Choose your theme or make your own
+## Choose a theme or make your own
 
 Twenty-one light and dark themes, including Sepia,
 Dracula, Gruvbox, Nord, Solarized and Catppuccin.
-Themes colour the page itself, not just the window around it.
+Themes color the page itself, not just the window around it.
 
-To make your own theme, pick its colours in Settings and see the
+To make your own theme, pick its colors in Settings and see the
 page change as you go. A theme is also a short text file, so you can share
 it, or ask an AI assistant to write one for you.
 
 ## A tidy, uncluttered screen
 
 Nothing intrusive on the screen. Controls are labeled in words, and you can hide them.
-No paywall.
+No paywalled features – everything is included.
 
 ## Compare two versions
 
@@ -38,7 +38,7 @@ changing one setting never changes another.
 
 ## Small and fast
 
-The whole app is about 27 MB, PDF engine included. It never connects to the
+The whole app is about 27 MB. Reactions are fast and snappy. The app never connects to the
 internet on its own. There is no account and no paid version.
 
 ## More features
