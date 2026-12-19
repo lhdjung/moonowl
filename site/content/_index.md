@@ -43,6 +43,11 @@ internet on its own. There is no account and no paid version.
 
 ## More features
 
-Highlights and comments, filling in forms,
-signatures, redaction, text recognition for scanned pages, reading aloud,
-and SyncTeX for LaTeX. See the [documentation](@/docs/_index.md).
+[Highlights and comments](@/docs/marking-up.md),
+[filling in forms](@/docs/forms-and-signing.md#filling-in-a-form),
+[signatures](@/docs/forms-and-signing.md#signing),
+[redaction](@/docs/redacting.md),
+[text recognition for scanned pages](@/docs/scanned-pages.md),
+[reading aloud](@/docs/reading.md#having-it-read-aloud),
+and [SyncTeX for LaTeX](@/docs/latex.md). The
+[documentation](@/docs/_index.md) has the rest.
