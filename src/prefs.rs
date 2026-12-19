@@ -883,7 +883,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
         }
         Field {
             label: "Editor command",
-            note: "Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run moonowl --synctex-forward LINE:0:FILE.tex FILE.pdf.",
+            note: "Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run the app, not the moonowl command-line tool: Moonowl --synctex-forward LINE:0:FILE.tex FILE.pdf.",
             TextField {
                 value: editor,
                 onchange: move |command: String| viewer.write().set_synctex_editor(command),
