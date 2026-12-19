@@ -30,4 +30,23 @@ After saving the file, press Reload on the Keyboard page. If a line cannot be
 read, or two actions ask for the same key, the page says so, and the rest of
 the file still applies.
 
+## Keys that always work
+
+These are not in `keys.toml`, so you can't change them.
+
+Tab moves from button to button, and Enter or Space presses the one you are
+on. In an open menu, ↑ and ↓ move through the entries, and Escape closes it.
+
+In the [page organizer](@/docs/arranging-pages.md), the arrow keys move the
+selection, and with Shift they extend it. Enter is the same as "Save as…".
+
+Some things need a key and the mouse together:
+
+| | Mac | Windows and Linux |
+|---|---|---|
+| Follow a reference that isn't a link, such as "[12]" | <kbd>⌘</kbd> click | <kbd>Ctrl</kbd> click |
+| Box in a figure | <kbd>⌥</kbd> drag | <kbd>Alt</kbd> drag |
+| Open the LaTeX source at this place | <kbd>⇧⌘</kbd> click | <kbd>Ctrl+Shift</kbd> click |
+| Move a wide page sideways | <kbd>⇧</kbd> and the wheel | <kbd>Shift</kbd> and the wheel |
+
 {{ <keys /> }}

@@ -12,9 +12,11 @@ someone.
 ## Highlighting a passage
 
 Select some text, and the highlight colors appear right under the
-selection. Click a color to highlight the passage in it. The same row
-offers Underline and Strike out: choose one first, and the colors then
-underline or strike out instead.
+selection. Click a color to highlight the passage in it. To write a
+comment at the same time, click Comment instead.
+
+The word Highlight after the colors is a button too. Click it to switch to
+Underline or Strike out, and the colors then do that until you switch back.
 
 If you would rather not see the colors every time you select, click Turn
 off at the end of the row. You can turn them back on in Settings, under
@@ -24,11 +26,17 @@ Windows and Linux) highlights the selection.
 ## Changing or removing a mark
 
 Click a highlight to open its menu. From there you can add a comment, change
-its color, copy its words, or remove it. A comment is stored in the
-highlight itself, where Preview and Acrobat also keep it.
+its color, turn it into an underline or a strike-out, copy its words, or remove
+it. A comment is stored in the highlight itself, where Preview and Acrobat also
+keep it.
 
 Every highlight in the document is listed in the sidebar, under Contents.
-Click one to go to it.
+Click one to go to it. To get rid of all of them at once, choose "Remove all
+highlights…" in the Document menu.
+
+Your name is saved with every mark. [Your files and
+privacy](@/docs/files-and-privacy.md#your-name-in-highlights) explains how to
+change it or leave it out.
 
 ## Boxing in a figure
 
@@ -55,7 +63,8 @@ until you click Done or press Escape.
 ⌘Z (Ctrl+Z on Windows and Linux) undoes the last change to the document,
 whether you highlighted, commented, drew or removed something. Moonowl keeps
 a copy of the file from before each change, so undoing puts the whole file
-back as it was.
+back as it was. ⇧⌘Z (Ctrl+Shift+Z) brings the change back again. Both work until
+you close the window.
 
 ## Choosing your colors
 
@@ -67,15 +76,17 @@ document keeps the color it was made in.
 ## When Moonowl cannot write into the file
 
 Some files cannot be changed: a file that is locked with a password, one that
-is read-only on your disk, or one over 100 MB. Moonowl then keeps your
-highlights itself, tells you so once, and shows them in the sidebar as not
-in the document.
+is read-only on your disk, one over 100 MB, or one whose author certified it
+against changes. Moonowl then keeps your highlights itself and tells you so
+once. In the sidebar, they are labeled "Only in Moonowl".
 
 A digitally signed document keeps its signature valid: your marks are added
 after the signed part of the file, rather than written into it.
 
-If you write in LaTeX and the PDF is compiled again, the new file has none of
-your marks. The sidebar then offers to restore them. Moonowl looks for each
+## When a LaTeX document is compiled again
+
+The new file has none of your marks, because LaTeX knows nothing about them.
+The sidebar then offers to restore your highlights. Moonowl looks for each
 marked passage in the new file and highlights it again, and tells you about
 any it could not find.
 
@@ -84,3 +95,7 @@ any it could not find.
 In the Document menu, Export has a Clean copy button. It saves a copy
 without your highlights, notes and comments. Links, form fields and
 signatures stay.
+
+Export also has a "Highlights and notes" button, which saves a list of
+everything you marked. [Saving and sharing copies](@/docs/copies.md) describes
+the other buttons.
