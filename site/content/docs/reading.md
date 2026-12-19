@@ -7,9 +7,12 @@ weight = 10
 ## Fitting the page
 
 The zoom in the menu bar is a button. Click it to fit the width or the whole
-page, or type a number next to "Zoom to". Moonowl opens the next document the
-same way, and a document you have read before opens at the place where you
-stopped.
+page, or type a number next to "Zoom to". Moonowl remembers whether you fit the
+width or the page, and opens the next document the same way. A number you type
+is only for the window you are in. To open every document at the same zoom,
+choose "Fixed" next to Zoom in Settings, under Reading.
+
+A document you have read before opens at the place where you stopped.
 
 If a book has wide margins, turn on "Trim the margins" in Settings, under
 Reading. Every page is trimmed by the same amount, so the text doesn't jump
@@ -57,7 +60,8 @@ starts at the top of the page you are on, or at your selection if there is one.
 To start somewhere else, right-click a sentence and choose "Read aloud from
 here". The sentence being read is marked on the page. Escape stops it.
 
-The voice is the one your system uses. On Linux, this needs
+The voice is the one your system uses. Reading aloud has not been tested on
+Windows yet. On Linux, it needs
 speech-dispatcher, which you may have to install:
 
 ```sh

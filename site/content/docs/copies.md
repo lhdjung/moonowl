@@ -30,8 +30,11 @@ nothing to gain, Moonowl says so and doesn't save a copy.
 Choose a password you won't forget. Moonowl doesn't keep it, and there is no
 way to get into the copy without it.
 
-Most of these copies can't be made from a digitally signed document, because
-the signature would no longer be valid in them.
+If the document is locked with a password, save an unlocked copy first. The
+flattened, clean and smaller copies can only be made from that.
+
+A digitally signed document can't be saved as a clean, smaller or unlocked copy,
+or as one with a password, because the signature would no longer be valid.
 
 ## Copying a page or a figure
 

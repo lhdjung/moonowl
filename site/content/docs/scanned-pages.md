@@ -23,8 +23,8 @@ Nothing is sent over the internet. The work is done on your computer.
 
 ## Linux needs Tesseract
 
-macOS and Windows have their own text recognition, and Moonowl uses it. On
-Linux, install Tesseract first:
+macOS and Windows have their own text recognition, and Moonowl uses it. It has
+not been tested on Windows yet. On Linux, install Tesseract first:
 
 ```sh
 sudo apt install tesseract-ocr     # Debian, Ubuntu

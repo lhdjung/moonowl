@@ -39,8 +39,11 @@ them as a new file.
 ## Combining files
 
 Press "Add files…" and choose PDFs, or PNG and JPEG pictures, which become
-pages of their own. You can also drag files onto the window. Headings and
-links come along with their pages.
+pages of their own. You can also drag files onto the window. The new pages go
+in after the last page you have selected, or at the end if none is selected. When
+you open the organizer, the page you were reading is already selected, so press
+Escape first if you want the new pages at the end. Headings and links come along
+with their pages.
 
 A PDF that is locked with a password can't be added. If you know the password,
 open the file and save an [unlocked copy](@/docs/copies.md) first.

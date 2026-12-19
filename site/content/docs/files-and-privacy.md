@@ -24,9 +24,13 @@ folder:
 You can open these files in any text editor. `settings.toml` has the settings,
 and `library.toml` has what you read and where you stopped.
 
-Anyone who uses your account can see what you have read. To empty the list,
-press "Clear list" on the start screen. That only clears the list: bookmarks
-and highlights stay. If you don't want Moonowl to remember your place in a
+Anyone who uses your computer account can see what you have read. "Clear list" on
+the start screen takes the files off the list there, but `library.toml` still has
+their names, the page you stopped at, your bookmarks and your highlights. To
+remove all of that, quit Moonowl and delete `library.toml`. Highlights that are
+written in your PDFs stay in them, but those labeled "Only in Moonowl" are lost.
+
+If you don't want Moonowl to remember your place in a
 document, turn off "Come back to where I stopped" in Settings, under Reading.
 
 ## Your name in highlights

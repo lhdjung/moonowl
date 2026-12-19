@@ -7,7 +7,8 @@ weight = 30
 ## Filling in a form
 
 Click a field and type. Press Enter or Escape, or click somewhere else, and
-the words are written into the file. Check boxes and radio buttons work with
+the words are written into the file. In a field with several lines, Enter starts
+a new line, so use Escape there. Check boxes and radio buttons work with
 one click. ⌘Z (Ctrl+Z on Windows and Linux) takes back whatever you did last.
 
 Drop-down lists can't be filled in yet. Forms that calculate their own totals
