@@ -77,6 +77,9 @@ pub struct Work {
     pub forget: bool,
     /// These headings are written as the outline (`outline::write`).
     pub outline: Vec<crate::outline::Entry>,
+    /// These headings, of pages put in from other files, go among the
+    /// headings the document has (`outline::add`).
+    pub headings: Vec<crate::outline::Entry>,
     /// These links are pointed at their pages again (`outline::relink`).
     pub relink: Vec<crate::outline::Relink>,
     /// Every other link on these pages (zero-based, as `slim`) loses a
@@ -190,6 +193,7 @@ impl Work {
             changed |= done.forgot > 0;
         }
         changed |= crate::outline::write(document, &self.outline);
+        changed |= crate::outline::add(document, &self.headings);
         if let Some((page, typed, printed)) = &self.number {
             match crate::labels::number_from(document, page.saturating_sub(1), typed, *printed) {
                 Ok(()) => changed = true,

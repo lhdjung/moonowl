@@ -739,7 +739,9 @@ are written as usual.
   forgets the page too: a part of it whose content was all on removed
   pages is taken out. A form field whose widgets were all on removed
   pages leaves the form, and an article's bead no longer names the
-  page. Then nothing keeps the page in the file. Saved pages and combined files carry their headings, and a
+  page. Then nothing keeps the page in the file. Saved pages, combined files
+  and pages put into the document from another file carry their headings
+  (the last go among the document's own, `outline::add`), and a
   heading that only groups others comes along while one of them does. Where lopdf cannot read the file, the
   outline is left as pdfium wrote it, and the notice says a heading now
   leads nowhere.

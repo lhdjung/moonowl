@@ -423,6 +423,31 @@ fn combined_files_bring_the_headings_of_each() {
     assert_eq!(contents(&to), expected(|page| Some(page + prose)));
 }
 
+/// Pages put into a document bring their headings, which go among the
+/// document's own by the page they lead to.
+#[test]
+fn inserted_pages_bring_their_headings() {
+    let dir = folder("headings-inserted");
+    let other = fixture::contents_pdf();
+    // Into a document with no headings, after its six pages.
+    let path = prose_in(&dir);
+    let mut sheets = keep(6, &[]);
+    sheets.extend((1..=12).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    assert_eq!(contents(&path), expected(|page| Some(page + 6)));
+    // Chapter One, on pages 3 to 7, put in before Chapter Two, on page 8,
+    // of a document that has headings of its own.
+    let path = path_of(&dir, "contents.pdf");
+    std::fs::copy(&other, &path).unwrap();
+    let mut sheets = keep(12, &[]);
+    sheets.splice(7..7, (3..=7).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    let mut want = expected(|page| (page < 8).then_some(page));
+    want.extend(expected(|page| (3..8).contains(&page).then_some(page + 5)));
+    want.extend(expected(|page| (page >= 8).then_some(page + 5)));
+    assert_eq!(contents(&path), want);
+}
+
 fn pages(path: &str) -> usize {
     render::open(path).unwrap().pages()
 }

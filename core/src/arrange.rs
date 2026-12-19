@@ -207,9 +207,10 @@ impl Edit {
     pub fn write_drafted(&self, path: &str, drafted: &Drafted) -> Result<Wrote, String> {
         let wrote = std::cell::Cell::new(Wrote::default());
         // The number of pages before the edit, and the links between pages
-        // put in from another file.
+        // put in from another file, with the headings of those pages.
         let had = std::cell::Cell::new(0);
         let links = std::cell::RefCell::new(Vec::new());
+        let headings = std::cell::RefCell::new(Vec::new());
         let behind = std::cell::Cell::new(false);
         // `forget` is whether to look for what led to removed pages.
         // The pages are put in order by lopdf, or by pdfium where lopdf
@@ -245,6 +246,7 @@ impl Edit {
                 follow: Some((self.clone(), had.get())),
                 forget,
                 relink: links.borrow().clone(),
+                headings: headings.borrow().clone(),
                 ..Default::default()
             };
             let reworked = crate::objects::rework(bytes, &work);
@@ -294,10 +296,11 @@ impl Edit {
                     let order = std::cell::RefCell::new(Vec::new());
                     let mut saved = crate::markup::saved_by_pdfium(path, bytes, |document| {
                         had.set(document.pages().len() as usize);
-                        let (placed, relinks, left) = arrange_in(document, sheets, others)?;
-                        *order.borrow_mut() = placed;
-                        *links.borrow_mut() = relinks;
-                        behind.set(left);
+                        let arranged = arrange_in(document, sheets, others)?;
+                        *order.borrow_mut() = arranged.order;
+                        *links.borrow_mut() = arranged.links;
+                        *headings.borrow_mut() = arranged.headings;
+                        behind.set(arranged.behind);
                         Ok(())
                     })?;
                     let removed = (1..=had.get()).any(|page| {
@@ -378,17 +381,26 @@ fn unchanged(drafted: &Drafted, path: &str) -> Result<(), String> {
     }
 }
 
+/// What [`arrange_in`] leaves to be done once pdfium has saved.
+struct Arranged {
+    /// Where each sheet's page is now, for `put_in_order`.
+    order: Vec<usize>,
+    /// The links between copied pages.
+    links: Vec<crate::outline::Relink>,
+    /// The headings of the copied pages.
+    headings: Vec<crate::outline::Entry>,
+    /// Whether a copied link led to a page that did not come along.
+    behind: bool,
+}
+
 /// The pages of every file in `others` that `sheets` use, copied in at the
 /// end of `document`, one import call per file; every sheet turned as it
-/// says; and every page of the document no sheet uses taken out. Answers
-/// where each sheet's page is now, for [`reorder`], the links between
-/// copied pages, to be written again once the pages are in order, and
-/// whether a copied link led to a page that did not come along.
+/// says; and every page of the document no sheet uses taken out.
 fn arrange_in(
     document: &mut PdfDocument<'static>,
     sheets: &[Sheet],
     others: Vec<(String, Source)>,
-) -> Result<(Vec<usize>, Vec<crate::outline::Relink>, bool), String> {
+) -> Result<Arranged, String> {
     if sheets.is_empty() {
         return Err("A document needs at least one page.".into());
     }
@@ -407,7 +419,7 @@ fn arrange_in(
         }
     }
     let pdfium = crate::pdfium::pdfium()?;
-    let (mut links, mut behind) = (Vec::new(), false);
+    let (mut links, mut headings, mut behind) = (Vec::new(), Vec::new(), false);
     for (path, source) in others {
         let source = load_source(pdfium, &path, source, None)?;
         let mine: Vec<usize> = (0..sheets.len())
@@ -449,6 +461,9 @@ fn arrange_in(
         let (kept, unkept) = links_kept(&source, copies);
         links.extend(kept);
         behind |= unkept;
+        let place = |page: usize| mine.iter().copied().find(|&i| sheets[i].page == page);
+        let (read, _) = crate::pdfium::read_outline(&source);
+        headings.extend(crate::outline::entries(&read, place));
     }
     for (index, sheet) in sheets.iter().enumerate() {
         if sheet.turn.rem_euclid(4) != 0 {
@@ -465,7 +480,12 @@ fn arrange_in(
     let order = (at.iter())
         .map(|&index| index - gone.iter().filter(|&&g| g < index).count())
         .collect();
-    Ok((order, links, behind))
+    Ok(Arranged {
+        order,
+        links,
+        headings: crate::outline::in_page_order(headings),
+        behind,
+    })
 }
 
 /// The document in `bytes` with its pages put in `order`: the page now at
