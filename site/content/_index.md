@@ -16,7 +16,7 @@ it, or ask an AI assistant to write one for you.
 ## A tidy, uncluttered screen
 
 Nothing intrusive on the screen. Controls are labeled in words, and you can hide them.
-No paywalled features – everything is included.
+Every feature is included.
 
 ## Compare two versions
 
@@ -38,7 +38,7 @@ changing one setting never changes another.
 
 ## Small and fast
 
-The whole app is about 27 MB. Reactions are fast and snappy. The app never connects to the
+The whole app is about 27 MB, PDF engine included. It never connects to the
 internet on its own. There is no account and no paid version.
 
 ## More features
