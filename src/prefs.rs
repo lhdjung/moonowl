@@ -636,6 +636,22 @@ fn Note(text: String) -> Element {
 
 /* ------------------------------------------------------------- the pages */
 
+/// The whole path of the app, in double quotes if it has spaces, for an
+/// editor to run. The name alone is not enough: the app is not on the PATH
+/// on macOS, and there and on Windows `Moonowl` also finds the command-line
+/// tool, `moonowl`. An AppImage runs from a folder that goes when it quits,
+/// so its own file is named instead.
+fn own_program() -> String {
+    let program = std::env::var_os("APPIMAGE")
+        .map(std::path::PathBuf::from)
+        .or_else(|| std::env::current_exe().ok())
+        .map_or("Moonowl".to_string(), |path| path.display().to_string());
+    match program.contains(' ') {
+        true => format!("\"{program}\""),
+        false => program,
+    }
+}
+
 #[component]
 fn Reading(viewer: Signal<Viewer>) -> Element {
     let held = viewer.read();
@@ -883,7 +899,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
         }
         Field {
             label: "Editor command",
-            note: "Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run the app, not the moonowl command-line tool: Moonowl --synctex-forward LINE:0:FILE.tex FILE.pdf.",
+            note: format!("Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run {} --synctex-forward LINE:0:FILE.tex FILE.pdf.", own_program()),
             TextField {
                 value: editor,
                 onchange: move |command: String| viewer.write().set_synctex_editor(command),

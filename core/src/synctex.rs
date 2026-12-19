@@ -5,8 +5,8 @@
 //! between words, each with the file and the line it came from, in scaled
 //! points from the page's top left. A click on the page with ⇧⌘ goes from
 //! a place to a line ([`line_at`]) and opens the editor there; an editor
-//! asks for the other way with `Moonowl --synctex-forward LINE:COLUMN:FILE
-//! PDF` ([`place_of`]).
+//! asks for the other way by running the app with
+//! `--synctex-forward LINE:COLUMN:FILE PDF` ([`place_of`]).
 //!
 //! The file is read a line at a time and never held whole, since a long
 //! book's runs to tens of megabytes once unpacked.

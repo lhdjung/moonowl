@@ -2128,7 +2128,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .field-head { display: flex; align-items: center; gap: 18px; }
 .field-label { flex: 1 1 auto; color: var(--text); font-weight: 500; }
 .field-control { flex: 0 0 auto; display: flex; align-items: center; }
-.field-note { margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5; }
+/* A note can name the path of the app, which is one long word. */
+.field-note {
+  margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5;
+  word-break: break-word; overflow-wrap: anywhere;
+}
 /* A narrow window leaves the pane about two hundred pixels, too little for a
    row of segments beside its label. There the control goes under its
    label when the two do not fit side by side, and the nav column gives up a

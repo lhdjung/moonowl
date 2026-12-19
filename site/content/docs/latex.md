@@ -45,16 +45,17 @@ If the path to your editor has spaces in it, put it in double quotes.
 ## From your editor to the PDF
 
 This direction is set up in the editor. Have it run Moonowl with the line
-number, the source file and the PDF:
+number, the source file and the PDF. On a Mac, that is:
 
 ```sh
-Moonowl --synctex-forward 57:0:paper.tex paper.pdf
+/Applications/Moonowl.app/Contents/MacOS/Moonowl --synctex-forward 57:0:paper.tex paper.pdf
 ```
 
 Here, 57 is the line. The number after it is the column, which Moonowl does
 not use, so 0 will do. Moonowl goes to the page and selects the line of text.
 
-The program is in a different place on each system:
+The program is in a different place on each system. Settings shows where yours
+is, in the note under "Editor command".
 
 | | |
 |---|---|
@@ -63,9 +64,11 @@ The program is in a different place on each system:
 | Linux, AppImage | the AppImage file itself |
 | Windows | `Moonowl.exe`, in the folder where it was installed |
 
-Use the capital M. `moonowl` in small letters is the separate
-[command-line tool](@/docs/command-line.md#finding-a-latex-source-line-moonowl-synctex),
-which looks up the same places but does not show them in the app.
+Write out the whole path. If you only write `Moonowl`, your system may start the
+separate
+[command-line tool](@/docs/command-line.md#finding-a-latex-source-line-moonowl-synctex)
+instead, because macOS and Windows don't tell its name, `moonowl`, apart from
+the app's. The tool looks up the same places but does not show them in the app.
 
 On macOS and Linux, the document moves in the window you already have open. On
 Windows, each call opens a new window for now.
