@@ -4030,3 +4030,48 @@ fn quitting_twice_keeps_a_comment_that_was_refused() {
     );
     assert_eq!(reader.field(".note-card-field"), "Worth a second look");
 }
+
+/// **Words typed while another document opens are written first**, and it
+/// takes this one's place once they are. If they are refused, this document
+/// stays, and so do the words.
+#[test]
+fn a_comment_typed_while_another_document_opens_is_written() {
+    use moonowl::app::Ask;
+    for refused in [false, true] {
+        let path = readable(&format!("typed-opening-{refused}"));
+        let other = path.replace(".pdf", "-other.pdf");
+        std::fs::copy(&path, &other).expect("a second document");
+        let mut reader = open(&path);
+        reader.while_opening(|reader| {
+            reader.hand_over(&other);
+            reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+            reader.click(".markup-comment");
+            reader.type_text("Worth a second look");
+            if refused {
+                let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+                markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("written");
+            }
+        });
+        let shown = (reader.asks().iter()).any(|ask| matches!(ask, Ask::Showing { .. }));
+        assert_eq!(shown, !refused, "{:?}", reader.asks());
+        let notes: Vec<String> = (render::open(&path).unwrap().markup().into_iter())
+            .map(|mark| mark.note)
+            .collect();
+        match refused {
+            false => assert_eq!(notes, ["Worth a second look"]),
+            true => {
+                let notice = reader.state().notice;
+                moonowl::store::flush();
+                let library = moonowl::library::load(&reader.config);
+                let kept = (library.files.iter())
+                    .flat_map(|file| &file.highlights)
+                    .any(|mark| mark.note == "Worth a second look");
+                assert!(kept, "{notice}");
+                assert!(
+                    notice.ends_with("The other document was not opened."),
+                    "{notice}"
+                );
+            }
+        }
+    }
+}

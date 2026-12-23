@@ -1945,8 +1945,10 @@ pub(super) enum Going {
     Leave(Ask),
     /// "Close file", which leaves the window on the start screen.
     CloseFile,
-    /// Another document opened in its place, with its password.
+    /// Another document to be opened in its place, with its password.
     Open(String, Option<String>),
+    /// …which has been read, and now takes its place.
+    Opened,
 }
 
 impl Going {
@@ -1955,6 +1957,7 @@ impl Going {
             Going::Leave(ask) => viewer.frame.ask(ask),
             Going::CloseFile => viewer.close_document(),
             Going::Open(path, password) => viewer.open_here_with(&path, password.as_deref()),
+            Going::Opened => viewer.opened(),
         }
     }
 }

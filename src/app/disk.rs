@@ -525,9 +525,6 @@ impl Viewer {
             // What went with the draft before is said beside the refusal.
             self.notice = format!("{} {adopted}", self.notice);
         }
-        if self.opening.is_some() {
-            self.opened();
-        }
         if std::mem::take(&mut self.reload_owed) {
             let path = self.document.path().to_string();
             self.document_changed(&path);
@@ -539,6 +536,15 @@ impl Viewer {
         // The first starts a write, and the others wait for it in turn.
         for (page, spot) in std::mem::take(&mut self.clicks_owed) {
             self.fill_field(page, spot, crate::forms::Fill::Click);
+        }
+        // After everything owed has begun, so that it is waited for too. A
+        // refusal leaves the reader's words in this document, or only in
+        // the notice, so the other document does not take its place.
+        if self.opening.is_some() {
+            match wrote {
+                true => self.opened(),
+                false => self.gives_up_opening(),
+            }
         }
         if self.forward_owed.take().is_some() {
             self.take_forward();
@@ -964,10 +970,20 @@ impl Viewer {
         let Some(landing) = self.opening.take() else {
             return;
         };
-        // A write of the reader's own began while it was opening. The
+        // The reader went on in this document while the other was opening.
+        // What they typed or changed is written first, and the other
         // document is taken up when the write lands, in `landed`.
-        if self.writing.is_some() && !self.reloading {
+        if !self.may_put_down(Going::Opened) {
             self.opening = Some(landing);
+            match self.writing.is_some() {
+                true => {
+                    self.notice =
+                        "The other document opens once the last change is written.".into();
+                }
+                // Nothing will land to go on with it: the document is busy,
+                // and the notice says with what.
+                false => self.gives_up_opening(),
+            }
             return;
         }
         let Some(Opened {
@@ -1059,6 +1075,19 @@ impl Viewer {
         });
         self.take_forward();
         self.swapped(path);
+    }
+
+    /// A document being opened is let go of, and this one stays, because
+    /// something of the reader's could not be written into it.
+    fn gives_up_opening(&mut self) {
+        if let Some(Opened { path, .. }) = self.opening.take().and_then(|landing| landing.take()) {
+            crate::synctex::forget_for(&path);
+        }
+        // What was to be said or done once the file opened is not when it
+        // opens later.
+        self.said_once_open = None;
+        self.swapping = None;
+        self.notice.push_str(" The other document was not opened.");
     }
 
     /// The document is put down and this window is showing none.
