@@ -630,6 +630,69 @@ fn a_field_a_signature_locks_is_not_filled_in() {
     }
 }
 
+/// The same where the lists the lock is found by, and its own, are objects
+/// of their own, as some programs write them.
+#[test]
+fn a_lock_written_in_objects_of_its_own_is_followed() {
+    let path = certified_in("locked-indirect", 2);
+    lock(&path, "Name");
+    let mut document = lopdf::Document::load(&path).unwrap();
+    let apart = |document: &mut lopdf::Document, key: &[u8]| {
+        let lists: Vec<_> = (document.objects.iter())
+            .filter_map(|(id, object)| {
+                let mut dictionary = object.as_dict().ok()?;
+                if key == b"Fields" && dictionary.has(b"Lock") {
+                    dictionary = dictionary.get(b"Lock").ok()?.as_dict().ok()?;
+                }
+                Some((*id, dictionary.get(key).ok()?.as_array().ok()?.clone()))
+            })
+            .collect();
+        for (id, list) in lists {
+            let list = document.add_object(list);
+            let mut dictionary = document.get_dictionary_mut(id).unwrap();
+            if key == b"Fields" && dictionary.has(b"Lock") {
+                dictionary = (dictionary.get_mut(b"Lock").unwrap())
+                    .as_dict_mut()
+                    .unwrap();
+            }
+            dictionary.set(key, list);
+        }
+    };
+    apart(&mut document, b"Fields");
+    document.save(&path).unwrap();
+    let at = render::open(&path).unwrap().fields_of(0)[0].spot;
+    let filled = forms::fill(&path, 1, at, Fill::Text("Ada".into()));
+    assert_eq!(filled, Err(moonowl::markup::LOCKED.to_string()));
+}
+
+/// A lock's `/P` says what may change after the signature, as a
+/// certification's does: 1 nothing, 2 a form, 3 annotations too.
+#[test]
+fn a_lock_on_the_whole_document_refuses_every_change() {
+    for permission in 1..=3 {
+        let path = certified_in(&format!("closed-{permission}"), 3);
+        lock(&path, "Other");
+        let mut document = lopdf::Document::load(&path).unwrap();
+        for object in document.objects.values_mut() {
+            if let Ok(lock) = (object.as_dict_mut()).and_then(|field| field.get_mut(b"Lock")) {
+                lock.as_dict_mut().unwrap().set("P", permission);
+            }
+        }
+        document.save(&path).unwrap();
+        let at = render::open(&path).unwrap().fields_of(0)[0].spot;
+        let filled = forms::fill(&path, 1, at, Fill::Text("Ada".into()));
+        assert_eq!(filled.is_ok(), permission >= 2, "{permission}: {filled:?}");
+        let on = render::Rect {
+            left: 60.0,
+            top: 60.0,
+            width: 80.0,
+            height: 12.0,
+        };
+        let marked = moonowl::markup::add(&path, &[(1, vec![on])], "#ffd43b", "Ada");
+        assert_eq!(marked.is_ok(), permission == 3, "{permission}: {marked:?}");
+    }
+}
+
 #[test]
 fn a_certification_that_allows_no_change_refuses_a_form() {
     let path = certified_in("refused", 1);

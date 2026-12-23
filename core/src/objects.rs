@@ -1034,6 +1034,19 @@ pub enum Update {
     Other,
 }
 
+impl Update {
+    /// Whether a certification or a signature's lock allows this, by its
+    /// `/P`: 1 allows nothing, 2 only forms and signatures, 3 annotations
+    /// too. None allows anything else.
+    fn allowed_by(self, permission: i64) -> bool {
+        match self {
+            Update::Fields => permission >= 2,
+            Update::Annotations => permission >= 3,
+            Update::Other => false,
+        }
+    }
+}
+
 /// Why [`incremental`] did not make an update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unwritten {
@@ -1042,6 +1055,8 @@ pub enum Unwritten {
     Certified,
     /// A signature locks a form field the change fills in.
     Locked,
+    /// A signature locks the whole document against such a change.
+    Closed,
     /// The update could not be made or did not check out.
     Failed,
     /// The other process that makes it took too long or ended partway.
@@ -1144,6 +1159,7 @@ enum Answer {
     Declined,
     Certified,
     Locked,
+    Closed,
     /// An attachment that unpacks to more than [`ATTACHMENT_MOST`].
     TooLarge,
     /// An attachment lopdf read the document for and could not find or
@@ -1331,6 +1347,7 @@ fn apart_with(
                     | Answer::Declined
                     | Answer::Certified
                     | Answer::Locked
+                    | Answer::Closed
                     | Answer::TooLarge
                     | Answer::Missing
                     | Answer::Unwritten(_) => Vec::new(),
@@ -1413,6 +1430,7 @@ pub fn serve() -> std::io::Result<()> {
                 Ok(bytes) => (Answer::Updated, bytes),
                 Err(Unwritten::Certified) => (Answer::Certified, Vec::new()),
                 Err(Unwritten::Locked) => (Answer::Locked, Vec::new()),
+                Err(Unwritten::Closed) => (Answer::Closed, Vec::new()),
                 Err(Unwritten::Failed | Unwritten::Stopped) => (Answer::Declined, Vec::new()),
             }
         }
@@ -1931,6 +1949,7 @@ pub fn incremental(original: &[u8], written: &[u8], update: Update) -> Result<Ve
         Some(Some((Answer::Updated, bytes))) => Ok(bytes),
         Some(Some((Answer::Certified, _))) => Err(Unwritten::Certified),
         Some(Some((Answer::Locked, _))) => Err(Unwritten::Locked),
+        Some(Some((Answer::Closed, _))) => Err(Unwritten::Closed),
         Some(Some(_)) => Err(Unwritten::Failed),
         Some(None) => Err(Unwritten::Stopped),
         None => incremental_here(original, written, update),
@@ -1946,8 +1965,16 @@ fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<V
     let new = (Document::load_mem(written).ok())
         .filter(read_whole)
         .ok_or(Unwritten::Failed)?;
-    if update == Update::Fields && fills_a_locked_field(&old, &new) {
+    // The `/P` of a signature's `/Lock` says what may change after it, as a
+    // certification's does.
+    let closed = locks_of(&old, &fields_of(&old))
+        .filter_map(|lock| old.dereference(lock.get(b"P").ok()?).ok()?.1.as_i64().ok())
+        .any(|allowed| !update.allowed_by(allowed));
+    if update == Update::Fields && (closed || fills_a_locked_field(&old, &new)) {
         return Err(Unwritten::Locked);
+    }
+    if closed {
+        return Err(Unwritten::Closed);
     }
     made_incremental(original, old, new).ok_or(Unwritten::Failed)
 }
@@ -1958,27 +1985,18 @@ fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<V
 /// invalid.
 fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
     let (before, after) = (fields_of(old), fields_of(new));
-    let mut locked = Vec::new();
-    for (_, field) in &before {
-        let signed =
-            field.get(b"FT").and_then(Object::as_name).ok() == Some(b"Sig") && field.has(b"V");
-        let Some(lock) = (field.get(b"Lock").ok())
-            .filter(|_| signed)
-            .and_then(|lock| old.dereference(lock).ok()?.1.as_dict().ok())
-        else {
-            continue;
-        };
-        let named: Vec<String> = (lock.get(b"Fields").and_then(Object::as_array).ok())
-            .into_iter()
-            .flatten()
-            .filter_map(|name| lopdf::decode_text_string(name).ok())
-            .collect();
-        match lock.get(b"Action").and_then(Object::as_name).ok() {
-            Some(b"Include") => locked.push(Locks::These(named)),
-            Some(b"Exclude") => locked.push(Locks::AllBut(named)),
-            _ => locked.push(Locks::AllBut(Vec::new())),
-        }
-    }
+    let locked: Vec<Locks> = locks_of(old, &before)
+        .map(|lock| {
+            let named = (array_in(old, lock, b"Fields").iter())
+                .filter_map(|name| lopdf::decode_text_string(old.dereference(name).ok()?.1).ok())
+                .collect();
+            match lock.get(b"Action").and_then(Object::as_name).ok() {
+                Some(b"Include") => Locks::These(named),
+                Some(b"Exclude") => Locks::AllBut(named),
+                _ => Locks::AllBut(Vec::new()),
+            }
+        })
+        .collect();
     fn value<'a>(fields: &[(String, &'a lopdf::Dictionary)], name: &str) -> Option<&'a Object> {
         (fields.iter())
             .find(|(other, _)| other == name)
@@ -1997,6 +2015,33 @@ fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
     })
 }
 
+/// The `/Lock` of every signature among `fields` that has been signed.
+fn locks_of<'a, 'b>(
+    document: &'a Document,
+    fields: &'b [(String, &'a lopdf::Dictionary)],
+) -> impl Iterator<Item = &'a lopdf::Dictionary> + use<'a, 'b> {
+    (fields.iter()).filter_map(move |(_, field)| {
+        let signature = field.get(b"FT").and_then(Object::as_name).ok() == Some(b"Sig");
+        let lock = field
+            .get(b"Lock")
+            .ok()
+            .filter(|_| signature && field.has(b"V"))?;
+        document.dereference(lock).ok()?.1.as_dict().ok()
+    })
+}
+
+/// The array at `key` in `dictionary`, written there or in an object of its
+/// own, or an empty one if there is none.
+fn array_in<'a>(
+    document: &'a Document,
+    dictionary: &'a lopdf::Dictionary,
+    key: &[u8],
+) -> &'a [Object] {
+    (dictionary.get(key).ok())
+        .and_then(|array| document.dereference(array).ok()?.1.as_array().ok())
+        .map_or(&[], |array| array.as_slice())
+}
+
 /// Which fields a signature's `/Lock` locks, by their full names.
 enum Locks {
     These(Vec<String>),
@@ -2004,49 +2049,41 @@ enum Locks {
 }
 
 /// Every form field of `document` that has a name, by its full name: the
-/// names of its parents and its own, joined by points. A tree deeper than
-/// 32 levels is taken to loop.
+/// names of its parents and its own, joined by points. A field is a child of
+/// one other, so one met again is not looked into: a tree that loops, or
+/// whose fields share their children, would otherwise be walked without end.
 fn fields_of(document: &Document) -> Vec<(String, &lopdf::Dictionary)> {
-    fn walk<'a>(
-        document: &'a Document,
-        node: &'a Object,
-        parent: &str,
-        depth: usize,
-        out: &mut Vec<(String, &'a lopdf::Dictionary)>,
-    ) {
-        let Some(field) = (depth < 32)
-            .then(|| document.dereference(node).ok())
-            .flatten()
-            .and_then(|(_, node)| node.as_dict().ok())
-        else {
-            return;
+    let form = (document.catalog().ok())
+        .and_then(|catalog| catalog.get(b"AcroForm").ok())
+        .and_then(|form| document.dereference(form).ok()?.1.as_dict().ok());
+    let Some(form) = form else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    // The first field is on top, and each one's children go above the next.
+    let mut waiting: Vec<(&Object, String)> = (array_in(document, form, b"Fields").iter().rev())
+        .map(|field| (field, String::new()))
+        .collect();
+    while let Some((node, parent)) = waiting.pop() {
+        let Ok((id, Object::Dictionary(field))) = document.dereference(node) else {
+            continue;
         };
-        let own = field
-            .get(b"T")
-            .ok()
-            .and_then(|t| lopdf::decode_text_string(t).ok());
-        let name = match (&own, parent.is_empty()) {
-            (Some(own), true) => own.clone(),
-            (Some(own), false) => format!("{parent}.{own}"),
-            (None, _) => parent.to_string(),
+        if id.is_some_and(|id| !seen.insert(id)) {
+            continue;
+        }
+        let own = (field.get(b"T").ok())
+            .and_then(|t| lopdf::decode_text_string(document.dereference(t).ok()?.1).ok());
+        let name = match &own {
+            Some(own) if parent.is_empty() => own.clone(),
+            Some(own) => format!("{parent}.{own}"),
+            None => parent,
         };
         if own.is_some() {
             out.push((name.clone(), field));
         }
-        if let Ok(Object::Array(kids)) = field.get(b"Kids") {
-            for kid in kids {
-                walk(document, kid, &name, depth + 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
-    let form = (document.catalog().ok())
-        .and_then(|catalog| catalog.get(b"AcroForm").ok())
-        .and_then(|form| document.dereference(form).ok()?.1.as_dict().ok());
-    if let Some(Ok(Object::Array(fields))) = form.map(|form| form.get(b"Fields")) {
-        for field in fields {
-            walk(document, field, "", 0, &mut out);
-        }
+        let kids = array_in(document, field, b"Kids").iter().rev();
+        waiting.extend(kids.map(|kid| (kid, name.clone())));
     }
     out
 }
@@ -2307,10 +2344,9 @@ fn read_whole(document: &Document) -> bool {
 }
 
 /// Whether a document allows `update` to be added. A document that is not
-/// certified allows any update. A certification's `/P` says what may
-/// change: 1 nothing, 2 only forms and signatures, 3 annotations too. No
-/// certification allows other changes, such as page labels or the
-/// document's details. A certification that cannot be read allows nothing.
+/// certified allows any update, and a certification what its `/P` says
+/// ([`Update::allowed_by`]). A certification that cannot be read allows
+/// nothing.
 fn certification_allows(document: &Document, update: Update) -> bool {
     fn dictionary<'a>(document: &'a Document, object: &'a Object) -> Option<&'a lopdf::Dictionary> {
         document.dereference(object).ok()?.1.as_dict().ok()
@@ -2331,18 +2367,19 @@ fn certification_allows(document: &Document, update: Update) -> bool {
     let Some(signature) = deref(signature) else {
         return false;
     };
-    let allowed = (signature.get(b"Reference").and_then(Object::as_array).ok())
-        .into_iter()
-        .flatten()
+    let allowed = (array_in(document, signature, b"Reference").iter())
         .filter_map(deref)
         .filter_map(|reference| deref(reference.get(b"TransformParams").ok()?))
-        .find_map(|params| params.get(b"P").and_then(Object::as_i64).ok())
+        .find_map(|params| {
+            (document
+                .dereference(params.get(b"P").ok()?)
+                .ok()?
+                .1
+                .as_i64())
+            .ok()
+        })
         .unwrap_or(2);
-    match update {
-        Update::Fields => allowed >= 2,
-        Update::Annotations => allowed >= 3,
-        Update::Other => false,
-    }
+    update.allowed_by(allowed)
 }
 
 /// Whether an object is part of how the file is laid out rather than of the

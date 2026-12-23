@@ -2090,6 +2090,10 @@ pub const CERTIFIED_BY: &str = "The author of this document certified it";
 pub const LOCKED: &str = "A signature in this document locks that field, so it was not changed. \
                       Changing it would make the signature invalid.";
 
+/// Said when a signature locks the whole document against the change.
+const CLOSED: &str = "A signature in this document allows no such change, \
+     which would make the signature invalid.";
+
 /// Said when a document's certification does not allow the change.
 const CERTIFIED: &str = "The author of this document certified it, \
      and the certification does not allow this change.";
@@ -2221,6 +2225,7 @@ fn changed(
                     return Err(match why {
                         Unwritten::Certified => CERTIFIED.to_string(),
                         Unwritten::Locked => LOCKED.to_string(),
+                        Unwritten::Closed => CLOSED.to_string(),
                         Unwritten::Failed => KEEPS_ITS_SIGNATURE.to_string(),
                         Unwritten::Stopped => format!(
                             "The change could not be added to this document: {}",
