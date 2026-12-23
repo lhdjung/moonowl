@@ -3961,3 +3961,24 @@ fn undo_after_a_refused_write_keeps_the_other_programs_mark() {
         .collect();
     assert_eq!(pages, [1, 2]);
 }
+
+/// A highlight made into an underline is an underline in the journal too,
+/// and comes back as one after a recompile.
+#[test]
+fn a_restyled_mark_is_put_back_in_its_new_style() {
+    let path = readable("restyled");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-style[data-style='underline']");
+    let style = |path: &str| render::open(path).unwrap().markup()[0].style;
+    assert_eq!(style(&path), markup::Style::Underline);
+    std::fs::copy(moonowl::fixture::prose_pdf(), &path).expect("recompiled");
+    reader.document_changed(&path);
+    reader.press_chord("mod+b");
+    reader.click("[data-tab=\"contents\"]");
+    reader.click(".markup-restore");
+    reader.settle();
+    assert_eq!(style(&path), markup::Style::Underline);
+}

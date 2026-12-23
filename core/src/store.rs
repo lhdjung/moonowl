@@ -284,6 +284,7 @@ fn same_journal(a: &[Highlight], b: &[Highlight]) -> bool {
                 && x.page == y.page
                 && x.quads == y.quads
                 && x.color == y.color
+                && x.style == y.style
                 && x.quote == y.quote
                 && x.note == y.note
                 && x.annotation_id == y.annotation_id
