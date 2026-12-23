@@ -215,20 +215,18 @@ impl Viewer {
         done: impl FnOnce(&mut Viewer, Result<(), String>) + 'static,
     ) {
         let touched = self.marked_pages(std::iter::empty());
-        self.write_step_on(Some(touched), journal, None, Paging::Same, work, done);
+        self.write_step_on(Some(touched), journal, Paging::Same, work, done);
     }
 
     /// [`Viewer::write_step`] naming the pages the reopen reads marks off,
     /// or `None` for all of them: a passage put back lands wherever it is
     /// found.
     ///
-    /// `marks` are the bookmarks as they were before a page edit, for undo to
-    /// put back; `paging` is what the write does to the pages.
+    /// `paging` is what the write does to the pages.
     pub(super) fn write_step_on(
         &mut self,
         touched: Option<Vec<usize>>,
         journal: Vec<crate::library::Highlight>,
-        marks: Option<Vec<crate::library::Mark>>,
         paging: Paging,
         work: impl FnOnce(&str) -> Result<(), String> + Send + 'static,
         done: impl FnOnce(&mut Viewer, Result<(), String>) + 'static,
@@ -237,9 +235,10 @@ impl Viewer {
         let keeping = before.keeper();
         // Undo takes a page edit back: each page goes back to where it was.
         let edited = match &paging {
-            Paging::Edit(edit) => Some((edit.clone(), self.document.pages())),
+            Paging::Edit(edit) => Some(edit.moved(self.document.pages())),
             _ => None,
         };
+        let marks = (edited.as_ref()).map_or(Vec::new(), |moved| self.marks_moved(moved).1);
         self.write_file(
             touched,
             paging,
@@ -254,7 +253,7 @@ impl Viewer {
                         journal,
                         file: Some(before),
                         marks,
-                        moved: edited.map(|(edit, was)| edit.moved(was).inverse(pages)),
+                        moved: edited.map(|moved| moved.inverse(pages)),
                     });
                 } else {
                     // A removal empties the journal before it writes. When

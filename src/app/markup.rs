@@ -260,7 +260,6 @@ impl Viewer {
         self.write_step_on(
             None,
             self.store.journal().to_vec(),
-            None,
             Paging::Same,
             move |path| {
                 let document = crate::render::open_with(path, password.as_deref())
@@ -1727,7 +1726,7 @@ impl Viewer {
         self.did(Step {
             journal,
             file: None,
-            marks: None,
+            marks: Vec::new(),
             moved: None,
         });
         self.store.keep_markup(kept);
@@ -1786,7 +1785,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 // Nothing said: the mark going from the page is the answer.
@@ -1892,7 +1891,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 self.store.set_journal(changed);
@@ -1977,7 +1976,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 self.store.set_journal(changed);
@@ -2098,7 +2097,7 @@ impl Viewer {
             return self.did(Step {
                 journal,
                 file: None,
-                marks: None,
+                marks: Vec::new(),
                 moved: None,
             });
         }
@@ -2192,13 +2191,18 @@ impl Viewer {
         // What the step put back, to keep it if the write is refused.
         let (journal, step_marks) = (step.journal.clone(), step.marks.clone());
         self.store.set_journal(step.journal);
-        // A page edit put its bookmarks back with the file, and the ones
-        // there now go to the other side of the step.
-        let marks = step.marks.map(|marks| {
-            let now = self.store.marks().to_vec();
-            self.store.set_marks(marks);
-            now
-        });
+        // A page edit put back moves the bookmarks with the pages. The ones
+        // on pages it takes out go to the other side of the step, and the
+        // ones that side holds come back with their pages.
+        let marks_now = self.store.marks().to_vec();
+        let mut marks = Vec::new();
+        if let Some(moved) = &step.moved {
+            let (mut kept, gone) = self.marks_moved(moved);
+            kept.extend(step.marks);
+            kept.sort_by_key(|mark| mark.page);
+            self.store.set_marks(kept);
+            marks = gone;
+        }
         let Some(before) = step.file else {
             return self.opposite(redoing, now, None, marks, None);
         };
@@ -2232,8 +2236,8 @@ impl Viewer {
                 }
                 Err(refused) => {
                     viewer.store.set_journal(now);
-                    if let Some(marks) = marks {
-                        viewer.store.set_marks(marks);
+                    if moved.is_some() {
+                        viewer.store.set_marks(marks_now);
                     }
                     // A document that changed on disk can never take the
                     // step, and neither can a copy that has gone. Any other
@@ -2272,7 +2276,7 @@ impl Viewer {
         redoing: bool,
         journal: Vec<crate::library::Highlight>,
         file: Option<crate::markup::Before>,
-        marks: Option<Vec<crate::library::Mark>>,
+        marks: Vec<crate::library::Mark>,
         moved: Option<crate::arrange::Moved>,
     ) {
         let other = if redoing {

@@ -482,9 +482,11 @@ pub const CHANGING_BREAKS_A_SIGNATURE: &str = "This document carries a digital s
 struct Step {
     journal: Vec<crate::library::Highlight>,
     file: Option<crate::markup::Before>,
-    /// The bookmarks as they were, for a page edit, which moves them with
-    /// the pages. A highlight leaves them alone.
-    marks: Option<Vec<crate::library::Mark>>,
+    /// The bookmarks that were on pages the step brings back, for a page
+    /// edit, which took them out with the pages. Every other bookmark moves
+    /// with its page by `moved`, so that one set or taken off since the
+    /// edit stays as it is.
+    marks: Vec<crate::library::Mark>,
     /// Where each page of the document goes when the step is taken, for a
     /// page edit: the reader's place, the selection and the history follow
     /// it.

@@ -729,9 +729,10 @@ are written as usual.
   follows it: the reader's place, the way back, the bookmarks and the
   journal move with the pages, and the pages' spaces are carried over
   (`Edit::spaces`). A failed write moved nothing. Undo puts the whole file
-  back and the bookmarks and journal with it (`Paging::Back`). The step
-  carries the edit's `Moved` inverted, so the reader's place and the
-  history follow the pages back. The pages are measured again. A removal
+  back and the journal with it (`Paging::Back`). The step
+  carries the edit's `Moved` inverted, so the reader's place, the
+  history and the bookmarks follow the pages back, and one set since the
+  edit stays. The step also holds the bookmarks that were on removed pages. The pages are measured again. A removal
   of more than `arrange::ASK_BEYOND` pages asks first. An organiser open on
   the document is put away when the document changes on disk.
 - Both ways of putting pages in order keep each page the same object, so
