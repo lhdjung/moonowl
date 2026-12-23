@@ -1674,11 +1674,10 @@ pub(crate) fn slimmed(
             .get_object(stream)
             .and_then(Object::as_stream)
             .ok()?;
-        if stream.dict.has(b"Filter") && stream.decompressed_content().is_err() {
-            return None;
-        }
+        crate::objects::content_of(stream)?;
     }
-    let used = names_in(document.get_page_content(page))?;
+    let content = document.get_page_content_with_limit(page, crate::objects::COMPARED);
+    let used = names_in(content.ok()?)?;
     let slim = keep_named(document, resources, &used)?;
     // pdfium also draws an annotation's appearance that has no resources of
     // its own with the page's.
@@ -1828,11 +1827,7 @@ pub(crate) fn named_by(
 ) -> Option<lopdf::Dictionary> {
     let mut used = Named::new();
     for stream in contents {
-        let content = match stream.dict.has(b"Filter") {
-            true => stream.decompressed_content().ok()?,
-            false => stream.content.clone(),
-        };
-        for (category, names) in names_in(content)? {
+        for (category, names) in names_in(crate::objects::content_of(stream)?)? {
             // A category the stream's own resources do not have is looked
             // up in whatever draws it.
             if !own.has(category) {
@@ -1845,13 +1840,14 @@ pub(crate) fn named_by(
 }
 
 /// The resource dictionary `page` draws with: its own, or the nearest one
-/// up the page tree. `None` when there is none, or it cannot be read.
+/// up the page tree. `None` when there is none, or it cannot be read. The
+/// walk is bounded, since a broken tree can lead round.
 pub(crate) fn resources_of(
     document: &lopdf::Document,
     page: lopdf::ObjectId,
 ) -> Option<&lopdf::Dictionary> {
     let mut node = document.get_dictionary(page).ok()?;
-    loop {
+    for _ in 0..64 {
         if let Ok(found) = node.get(b"Resources") {
             return document.dereference(found).ok()?.1.as_dict().ok();
         }
@@ -1861,6 +1857,7 @@ pub(crate) fn resources_of(
             .ok()?;
         node = document.get_dictionary(parent).ok()?;
     }
+    None
 }
 
 /// Whether drawing `stream`, whose resources are `own`, may look a name up
@@ -1874,10 +1871,7 @@ fn takes_from_page(
     own: Option<&lopdf::Object>,
     stream: &lopdf::Stream,
 ) -> Option<bool> {
-    let content = match stream.dict.has(b"Filter") {
-        true => stream.decompressed_content().ok()?,
-        false => stream.content.clone(),
-    };
+    let content = crate::objects::content_of(stream)?;
     let Some(own) = own else {
         return Some(!content.iter().all(u8::is_ascii_whitespace));
     };
@@ -2464,6 +2458,18 @@ mod tests {
         // The last page gone, a reader on it lands on the last left.
         let moved = arranged(&[1, 2]).moved(3);
         assert_eq!(moved.landing(3), 2);
+    }
+
+    /// A page tree whose node is its own parent, with no resources on the
+    /// way, is not walked for ever.
+    #[test]
+    fn a_page_tree_that_leads_round_has_no_resources() {
+        let mut document = lopdf::Document::with_version("1.7");
+        let tree = document.new_object_id();
+        let page = document.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => tree });
+        let node = lopdf::dictionary! { "Type" => "Pages", "Parent" => tree };
+        document.objects.insert(tree, node.into());
+        assert!(resources_of(&document, page).is_none());
     }
 
     #[test]

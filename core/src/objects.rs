@@ -48,6 +48,29 @@ fn changed_at(executable: &std::path::Path) -> Option<std::time::SystemTime> {
         .ok()
 }
 
+/// The most that one stream of objects may unpack to as a document is read.
+/// Programs put a few hundred objects into each, so a real one is far
+/// smaller, while a file of two kilobytes can hold one that unpacks to
+/// gigabytes.
+const PACKED_MOST: usize = 64 << 20;
+
+/// How every document is read: with no stream of objects larger than
+/// [`PACKED_MOST`]. lopdf leaves out one that is, which [`read_whole`]
+/// notices.
+fn bounded(password: Option<&str>) -> lopdf::LoadOptions {
+    let mut options = lopdf::LoadOptions::with_max_decompressed_size(PACKED_MOST);
+    options.password = password.map(str::to_string);
+    options
+}
+
+fn read_bytes(bytes: &[u8]) -> lopdf::Result<Document> {
+    Document::load_mem_with_options(bytes, bounded(None))
+}
+
+fn read_file(path: &str, password: Option<&str>) -> lopdf::Result<Document> {
+    Document::load_with_options(path, bounded(password))
+}
+
 /// Do lopdf's work in a process of its own, by running `executable` with
 /// [`APART`]. The app names itself at start; a test names the binary cargo
 /// built.
@@ -254,7 +277,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     };
     // Read first and compared after, so that a file replaced while it is
     // read is not taken for the one the areas were drawn on.
-    let original = Document::load(&asked.from).ok();
+    let original = read_file(&asked.from, None).ok();
     if crate::render::stamp_of(&asked.from) != asked.read {
         done.refused = Some("The document changed on disk. Check the areas and save again.".into());
         return;
@@ -268,6 +291,10 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     // A table rebuilt by scanning the file can give a number to another
     // object than pdfium does, and the checks below go by numbers.
     if original.xref_recovery == Some(lopdf::xref::XrefRecovery::Reconstructed) {
+        return unsafe_copy(done);
+    }
+    // An object left out could be what names a redacted page's picture.
+    if !read_whole(&original) {
         return unsafe_copy(done);
     }
     // What the redacted pages name for their marked content, which can
@@ -1523,7 +1550,7 @@ pub(crate) fn as_jpeg(picture: &image::DynamicImage) -> Option<Vec<u8>> {
 fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
     use lopdf::{EncryptionState, EncryptionVersion, Permissions};
-    let mut document = Document::load_mem(bytes).ok()?;
+    let mut document = read_bytes(bytes).ok()?;
     // lopdf leaves out an object it cannot read, and the copy would be
     // written without it.
     if document.is_encrypted() || !read_whole(&document) {
@@ -1600,8 +1627,7 @@ fn reads_back(
     plain: &std::collections::BTreeMap<lopdf::ObjectId, Object>,
     was: &Shape,
 ) -> bool {
-    let options = lopdf::LoadOptions::with_password(password);
-    let Ok(read) = Document::load_mem_with_options(written, options) else {
+    let Ok(read) = Document::load_mem_with_options(written, bounded(Some(password))) else {
         return false;
     };
     read.xref_recovery.is_none()
@@ -1781,11 +1807,7 @@ pub const ATTACHMENT_MOST: usize = 1 << 30;
 /// file on a page is its annotation's `/FS`. The name must be the one pdfium
 /// gave, or nothing is written.
 fn attachment_here(asked: &Attachment) -> Answer {
-    let document = match &asked.password {
-        Some(password) => Document::load_with_password(&asked.from, password),
-        None => Document::load(&asked.from),
-    };
-    match document {
+    match read_file(&asked.from, asked.password.as_deref()) {
         Ok(document) => found_attachment(&document, asked).unwrap_or(Answer::Missing),
         // pdfium may read what lopdf cannot.
         Err(_) => Answer::Declined,
@@ -1925,7 +1947,7 @@ fn leaves<'a>(
 
 /// The most a stream is inflated to while two versions of it are compared.
 /// A stream larger than this is taken to have changed.
-const COMPARED: usize = 256 * 1024 * 1024;
+pub(crate) const COMPARED: usize = 256 * 1024 * 1024;
 
 /// `written`, which pdfium saved from the document that was `original`, as
 /// an incremental update of `original`: the original bytes unchanged, with
@@ -1958,11 +1980,11 @@ pub fn incremental(original: &[u8], written: &[u8], update: Update) -> Result<Ve
 
 /// [`incremental`], done in this process.
 fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<Vec<u8>, Unwritten> {
-    let old = Document::load_mem(original).map_err(|_| Unwritten::Failed)?;
+    let old = read_bytes(original).map_err(|_| Unwritten::Failed)?;
     if !certification_allows(&old, update) {
         return Err(Unwritten::Certified);
     }
-    let new = (Document::load_mem(written).ok())
+    let new = (read_bytes(written).ok())
         .filter(read_whole)
         .ok_or(Unwritten::Failed)?;
     // The `/P` of a signature's `/Lock` says what may change after it, as a
@@ -2119,7 +2141,7 @@ fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option
     }
     let mut bytes = Vec::new();
     update.save_to(&mut bytes).ok()?;
-    let read = Document::load_mem(&bytes).ok()?;
+    let read = read_bytes(&bytes).ok()?;
     if read.xref_recovery.is_some() {
         return None;
     }
@@ -2200,7 +2222,7 @@ fn rework_here(bytes: Vec<u8>, work: &Work, limit: usize) -> Result<(Vec<u8>, Do
     if bytes.len() > limit {
         return Err(bytes);
     }
-    match Document::load_mem(&bytes) {
+    match read_bytes(&bytes) {
         Ok(mut document) if !document.was_encrypted() && read_whole(&document) => {
             let was = Shape::of(&document);
             let mut done = Done::default();
@@ -2282,7 +2304,7 @@ fn smaller(
     {
         return Err(bytes);
     }
-    let Ok(read) = Document::load_mem(&written) else {
+    let Ok(read) = read_bytes(&written) else {
         return Err(bytes);
     };
     if read.xref_recovery.is_some() || !Shape::of(&read).holds(&was) {
@@ -2490,7 +2512,7 @@ fn each_reference(object: &mut Object, change: &mut impl FnMut(&mut ObjectId)) {
 }
 
 /// What a stream holds once its filters are undone, if that can be said.
-fn content_of(stream: &lopdf::Stream) -> Option<Vec<u8>> {
+pub(crate) fn content_of(stream: &lopdf::Stream) -> Option<Vec<u8>> {
     match stream.dict.has(b"Filter") {
         true => stream.decompressed_content_with_limit(COMPARED).ok(),
         false => Some(stream.content.clone()),
@@ -2631,6 +2653,55 @@ mod tests {
     /// **A copy with a password is read back decrypted**, and refused when
     /// what it decrypts to is not the document. One byte of a stream's
     /// ciphertext is changed here, which leaves the file's shape as it was.
+    /// A stream of objects that unpacks to more than [`PACKED_MOST`] is not
+    /// unpacked, and what it held is noticed to be missing.
+    #[test]
+    fn a_stream_of_objects_that_unpacks_without_end_is_left_out() {
+        for (spaces, whole) in [(1 << 10, true), (PACKED_MOST, false)] {
+            let mut packed = b"9 0 (within)".to_vec();
+            packed.resize(packed.len() + spaces, b' ');
+            let mut packed = lopdf::Stream::new(lopdf::Dictionary::new(), packed);
+            packed.compress().unwrap();
+            let mut bytes = b"%PDF-1.7\n".to_vec();
+            let mut entries = vec![0u8; 7];
+            let mut add = |bytes: &mut Vec<u8>, number: u32, written: &[u8]| {
+                entries.push(1);
+                entries.extend((bytes.len() as u32).to_be_bytes());
+                entries.extend([0, 0]);
+                bytes.extend(format!("{number} 0 obj\n").into_bytes());
+                bytes.extend(written);
+                bytes.extend(b"\nendobj\n");
+                entries.clone()
+            };
+            add(&mut bytes, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
+            add(&mut bytes, 2, b"<< /Type /Pages /Kids [] /Count 0 >>");
+            let mut written = format!(
+                "<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length {} >>\nstream\n",
+                packed.content.len()
+            )
+            .into_bytes();
+            written.extend(&packed.content);
+            written.extend(b"\nendstream");
+            let mut entries = add(&mut bytes, 3, &written);
+            // Object 9 is the first in object 3.
+            entries.extend([2, 0, 0, 0, 3, 0, 0]);
+            let table = bytes.len();
+            bytes.extend(
+                format!(
+                    "4 0 obj\n<< /Type /XRef /Size 10 /Root 1 0 R /W [1 4 2] /Index [0 4 9 1] \
+                     /Length {} >>\nstream\n",
+                    entries.len()
+                )
+                .into_bytes(),
+            );
+            bytes.extend(&entries);
+            bytes.extend(format!("\nendstream\nendobj\nstartxref\n{table}\n%%EOF\n").into_bytes());
+            let read = read_bytes(&bytes).unwrap();
+            assert_eq!(read.objects.contains_key(&(9, 0)), whole, "{spaces}");
+            assert_eq!(read_whole(&read), whole, "{spaces}");
+        }
+    }
+
     #[test]
     fn a_password_copy_that_decrypts_to_something_else_is_refused() {
         let bytes = std::fs::read(crate::fixture::prose_pdf()).unwrap();

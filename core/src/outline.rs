@@ -745,7 +745,8 @@ fn forget_structure(
 
     /// `kids`, a `/K`, without what is only on removed pages, where `page`
     /// is the page the element they belong to is on. `None` when nothing
-    /// is left.
+    /// is left. An element more than 256 deep is left as it is, or a tree
+    /// deep enough would run out of stack.
     fn kept(
         document: &mut Document,
         kids: Object,
@@ -753,12 +754,16 @@ fn forget_structure(
         removed: &HashSet<ObjectId>,
         gone: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
+        depth: usize,
     ) -> Option<Object> {
+        if depth > 256 {
+            return Some(kids);
+        }
         let Object::Array(items) = kids else {
-            return kept_one(document, kids, page, removed, gone, seen);
+            return kept_one(document, kids, page, removed, gone, seen, depth);
         };
         let items: Vec<Object> = (items.into_iter())
-            .filter_map(|item| kept_one(document, item, page, removed, gone, seen))
+            .filter_map(|item| kept_one(document, item, page, removed, gone, seen, depth))
             .collect();
         (!items.is_empty()).then_some(Object::Array(items))
     }
@@ -771,6 +776,7 @@ fn forget_structure(
         removed: &HashSet<ObjectId>,
         gone_objects: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
+        depth: usize,
     ) -> Option<Object> {
         let on = |entries: &Dictionary| {
             (entries.get(b"Pg").and_then(Object::as_reference).ok()).or(page)
@@ -804,8 +810,8 @@ fn forget_structure(
             return (!gone(at) && !names_gone(&element)).then_some(kid);
         }
         let kids = element.get(b"K").ok().cloned();
-        let left =
-            (kids.clone()).and_then(|kids| kept(document, kids, at, removed, gone_objects, seen));
+        let left = (kids.clone())
+            .and_then(|kids| kept(document, kids, at, removed, gone_objects, seen, depth + 1));
         // What is left of the element names its own pages, so it no longer
         // needs the removed one.
         if gone(element.get(b"Pg").and_then(Object::as_reference).ok()) {
@@ -832,7 +838,7 @@ fn forget_structure(
     else {
         return;
     };
-    let left = kept(document, kids, None, removed, gone, &mut HashSet::new());
+    let left = kept(document, kids, None, removed, gone, &mut HashSet::new(), 0);
     if let Ok(root) = document.get_dictionary_mut(root) {
         match left {
             Some(left) => root.set("K", left),
@@ -1400,6 +1406,30 @@ mod tests {
             .filter(|(id, object)| **id != removed && refers(object))
             .count();
         assert_eq!(left, 0, "nothing leads to the removed page");
+    }
+
+    /// A structure tree as deep as a broken file likes is read without
+    /// running out of stack.
+    #[test]
+    fn a_structure_tree_of_any_depth_is_read() {
+        let mut document = Document::with_version("1.7");
+        let tree = document.new_object_id();
+        let kept = document.add_object(dictionary! { "Type" => "Page", "Parent" => tree });
+        document.add_object(dictionary! { "Type" => "Page", "Parent" => tree });
+        let pages = dictionary! { "Type" => "Pages", "Kids" => vec![kept.into()], "Count" => 1 };
+        document.objects.insert(tree, Object::Dictionary(pages));
+        let mut kid = Object::Integer(0);
+        for _ in 0..50_000 {
+            let element = dictionary! { "Type" => "StructElem", "S" => "P", "K" => kid };
+            kid = document.add_object(element).into();
+        }
+        let root = document.add_object(dictionary! { "Type" => "StructTreeRoot", "K" => kid });
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => tree, "StructTreeRoot" => root,
+        });
+        document.trailer.set("Root", catalog);
+        forget_gone(&mut document);
+        assert!(document.get_dictionary(root).unwrap().has(b"K"));
     }
 
     #[test]
