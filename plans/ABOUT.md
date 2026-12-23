@@ -140,7 +140,8 @@ editor can show the matching place in the PDF.
 - **The downloads are not signed by Apple or Microsoft.** macOS and Windows
   warn you the first time you open the app, and you have to allow it once.
   The [README](../README.md) explains the steps.
-- **Printing on Windows has not been tried on a real Windows computer yet.**
+- **Printing, text recognition and reading aloud have not been tried on a
+  real Windows computer yet.**
 
 ## Getting it
 
