@@ -467,19 +467,22 @@ fn kept_outside(document: &Document, kept: &std::collections::HashSet<ObjectId>)
     {
         said.push("its form fields".to_string());
     }
-    let dictionaries = || (kept.iter()).filter_map(|id| document.get_dictionary(*id).ok());
-    let carried = dictionaries().filter(|d| d.has(b"EF")).count();
+    // An attached file or a script can be written straight into the
+    // dictionary that names it, with no number of its own.
+    let (mut carried, mut scripted) = (0, false);
+    for object in kept.iter().filter_map(|id| document.get_object(*id).ok()) {
+        each_dictionary(object, &mut |dictionary| {
+            carried += usize::from(dictionary.has(b"EF"));
+            let action = dictionary.get(b"S").and_then(Object::as_name);
+            scripted |= action.is_ok_and(|action| action == b"JavaScript");
+        });
+    }
     match carried {
         0 => {}
         1 => said.push("1 attached file".to_string()),
         carried => said.push(format!("{carried} attached files")),
     }
     let names = entry(document, catalog, b"Names").and_then(|names| names.as_dict().ok());
-    let scripted = (dictionaries()).any(|d| {
-        d.get(b"S")
-            .and_then(Object::as_name)
-            .is_ok_and(|s| s == b"JavaScript")
-    });
     if scripted || entry(document, names, b"JavaScript").is_some() {
         said.push("its scripts".to_string());
     }
@@ -491,6 +494,13 @@ fn kept_outside(document: &Document, kept: &std::collections::HashSet<ObjectId>)
     }
     if entry(document, catalog, b"PageLabels").is_some() {
         said.push("its page labels".to_string());
+    }
+    // Pages that no reader shows until a script adds them.
+    if entry(document, names, b"Templates").is_some() {
+        said.push("its hidden pages".to_string());
+    }
+    if entry(document, catalog, b"Threads").is_some() {
+        said.push("the titles of its articles".to_string());
     }
     said
 }
@@ -2411,6 +2421,21 @@ fn reached_from<'a>(
         }
     }
     reached
+}
+
+/// `see` shown every dictionary written in `object`, itself included, and
+/// none that it refers to.
+fn each_dictionary(object: &Object, see: &mut impl FnMut(&lopdf::Dictionary)) {
+    let dictionary = match object {
+        Object::Dictionary(dictionary) => dictionary,
+        Object::Stream(stream) => &stream.dict,
+        Object::Array(items) => {
+            return (items.iter()).for_each(|item| each_dictionary(item, see));
+        }
+        _ => return,
+    };
+    see(dictionary);
+    (dictionary.iter()).for_each(|(_, value)| each_dictionary(value, see));
 }
 
 /// `change` done to every reference in `object`.

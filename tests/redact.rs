@@ -852,6 +852,53 @@ fn a_redacted_copy_says_what_it_keeps() {
     }
 }
 
+/// So it does where they are written straight into the dictionary that
+/// names them, with no object of their own, and for the places few files
+/// use: pages kept as templates, and articles.
+#[test]
+fn a_redacted_copy_says_what_it_keeps_inline() {
+    use lopdf::{dictionary, Object};
+    let dir = scratch("kept-inline");
+    let from = shared_changed(&dir, |document| {
+        let file = document.add_object(lopdf::Stream::new(dictionary! {}, b"words".to_vec()));
+        let attached = dictionary! {
+            "Type" => "Filespec", "F" => Object::string_literal("a.txt"),
+            "EF" => dictionary! { "F" => file },
+        };
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set(
+            "Names",
+            dictionary! {
+                "EmbeddedFiles" => dictionary! {
+                    "Names" => vec![Object::string_literal("a.txt"), attached.into()],
+                },
+                "Templates" => dictionary! { "Names" => Vec::<Object>::new() },
+            },
+        );
+        catalog.set(
+            "OpenAction",
+            dictionary! { "S" => "JavaScript", "JS" => Object::string_literal("app.alert(1)") },
+        );
+        let titled = dictionary! { "Title" => Object::string_literal("An article") };
+        catalog.set("Threads", vec![dictionary! { "I" => titled }.into()]);
+    });
+    let to = dir.join("inline.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to)
+        .expect("redacted");
+    for said in [
+        "1 attached file",
+        "its scripts",
+        "its hidden pages",
+        "the titles of its articles",
+    ] {
+        assert!(
+            redacted.kept.contains(&said.to_string()),
+            "{said}: {redacted:?}"
+        );
+    }
+}
+
 /// A redacted page loses its associated files and actions, and the
 /// document its XMP, which can hold a picture of the first page.
 #[test]
