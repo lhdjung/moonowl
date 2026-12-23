@@ -3938,3 +3938,26 @@ fn the_swatches_offer_a_line_its_own_colour() {
     assert_eq!(chosen(&reader), ["#1c3d8f"]);
     let _ = std::fs::remove_dir_all(&config);
 }
+
+/// A write refused because another program had changed the document brings
+/// that program's draft in, so no step of undo is left that would put the
+/// file from before it back.
+#[test]
+fn undo_after_a_refused_write_keeps_the_other_programs_mark() {
+    let path = readable("refused-undo");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+    markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("theirs is written");
+    reader.sweep_page(1, (0.10, LINE), (0.35, LINE));
+    reader.click(".markup-swatch");
+    assert_eq!(reader.state().notice, markup::CHANGED);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Nothing to undo.");
+    let pages: Vec<usize> = (render::open(&path).unwrap().markup().iter())
+        .map(|mark| mark.page)
+        .collect();
+    assert_eq!(pages, [1, 2]);
+}

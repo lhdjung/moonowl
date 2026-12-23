@@ -484,7 +484,8 @@ lands), and off every page after `INK_STAYS`.
 - **Undo puts the whole file back** from a copy taken before the change
   (`markup::Before`, in the config dir), with the journal as it was. Every
   write of the reader's own — highlights, signatures, passages put back —
-  goes through `write_step`; a change on disk forgets every step.
+  goes through `write_step`; a change on disk forgets every step, and so
+  does a write refused because of one (`Viewer::landed`).
 - **The journal (`Highlight` in `library.rs`) is a cache and recovery log,
   never an authority.** It is rebuilt from the file on open; what survives is
   only what the file cannot carry, held with `annotation_id: null` and marked

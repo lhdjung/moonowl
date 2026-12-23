@@ -463,7 +463,7 @@ impl Viewer {
         let (landing, _) = self.writing.as_ref()?;
         let (written, left, reopened, markup, paged) = landing.take()?;
         let (_, done) = self.writing.take()?;
-        self.left = reopened.is_err().then_some(left).flatten();
+        self.left = left.filter(|_| reopened.is_err());
         // A document that did not reopen after a write of the reader's own
         // is read again, as one changed on disk is. Until it is, the
         // highlights listed and the pages' sizes are the old file's, and a
@@ -473,16 +473,35 @@ impl Viewer {
         if unread && !self.reloading {
             self.reload_owed = true;
         }
+        let wrote = written.is_ok();
+        // Whether the document read again is another program's draft, and
+        // not the one this window wrote, or had before a write that failed.
+        let had = if wrote { left } else { self.document.stamp() };
+        let theirs = reopened.as_ref().is_ok_and(|now| now.stamp() != had);
+        // A write refused because of that draft brought it in, as a reload
+        // does, and what is a place in the draft before it goes as well.
+        self.reloading |= theirs && !wrote;
+        let earlier = std::mem::take(&mut self.notice);
         let restarted = self.adopt(reopened, markup, paged);
         // The page keeps it in its texture until the new draft is drawn.
         self.marking.clear();
-        let wrote = written.is_ok();
-        let said = std::mem::take(&mut self.notice);
+        let adopted = std::mem::take(&mut self.notice);
         done(self, written.map_err(plainly));
+        // Undo puts a whole file back, which would take their draft away.
+        // After `done`, which adds the step of a write that went in.
+        if theirs {
+            self.forget_steps();
+        }
         // The reload that follows forgets every step, so what the write
         // says, which may offer undo, gives way to why it is reloaded.
         if (unread && wrote) || self.notice.is_empty() {
-            self.notice = said;
+            self.notice = match adopted.is_empty() {
+                true => earlier,
+                false => adopted,
+            };
+        } else if theirs && !adopted.is_empty() {
+            // What went with the draft before is said beside the refusal.
+            self.notice = format!("{} {adopted}", self.notice);
         }
         if self.opening.is_some() {
             self.opened();
