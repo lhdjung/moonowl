@@ -2410,6 +2410,11 @@ pub struct Viewer {
     /// outlives the find bar and would otherwise stop being copyable for no
     /// reason the reader could see.
     texts: RefCell<Vec<(usize, Rc<PageText>)>>,
+    /// Whether a screen reader has asked what is in the window. Until one
+    /// has, the pages do not say their words. See [`Viewer::words_on`].
+    read_out: bool,
+    /// The words of the mounted pages, for a screen reader.
+    words: RefCell<HashMap<usize, words::PageWords>>,
     /// The lines of the last few pages' texts, each with the band the
     /// reading line puts under it, in the page's own space. See
     /// `Viewer::bands_of`.
@@ -3018,6 +3023,8 @@ impl Viewer {
             pictures: RefCell::new(HashMap::new()),
             annotations: Default::default(),
             texts: RefCell::new(Vec::new()),
+            read_out: false,
+            words: RefCell::new(HashMap::new()),
             reading_bands: RefCell::new(Vec::new()),
             selection: None,
             markup: Vec::new(),
@@ -4747,7 +4754,7 @@ impl Viewer {
         if links.len() <= ANNOTATED_KEPT {
             return;
         }
-        let mounted = self.layout.mounted(self.scroll_top);
+        let mounted = self.mounted();
         let here = mounted.first().copied().unwrap_or(0);
         let mut far: Vec<usize> = (links.keys().copied())
             .filter(|index| *index != taken && !mounted.contains(index))
@@ -6067,7 +6074,7 @@ impl Viewer {
         // with the pages mounted, which `OVERSCAN` caps, and shrinks back
         // once they are fewer.
         if held.len() > TEXT_CACHE {
-            let mounted = self.layout.mounted(self.scroll_top);
+            let mounted = self.mounted();
             let shown = |at: &usize| mounted.contains(&(at - 1));
             while held.len() > TEXT_CACHE {
                 let Some(oldest) = held.iter().position(|(at, _)| !shown(at)) else {
@@ -7982,6 +7989,11 @@ struct Placed {
     fields: Vec<(Rect, crate::render::Field)>,
     /// The text field being typed in on this page, and its words.
     filling: Option<(Rect, String)>,
+    /// What a screen reader reads on this page. See [`Viewer::words_on`].
+    words: Option<words::PageWords>,
+    /// Whether it is far enough away not to be drawn. See
+    /// [`Viewer::mounted`].
+    unseen: bool,
 }
 
 /// The whole window.
@@ -8561,7 +8573,7 @@ pub fn Reader(
     let opened = held.opened;
     let mounted = match held.put_away {
         true => Vec::new(),
-        false => held.layout.mounted(held.scroll_top),
+        false => held.mounted(),
     };
     let content_width = held.layout.content_width();
     let content_height = held.layout.content_height();
@@ -8734,6 +8746,8 @@ pub fn Reader(
                     .clone()
                     .filter(|_| held.markup_at.is_some_and(|(page, _)| page == index + 1)),
                 fields: held.field_areas(index + 1),
+                words: held.words_on(index + 1),
+                unseen: held.is_ahead(index),
                 filling: (held.filling.as_ref())
                     .filter(|filling| filling.page == index + 1)
                     .map(|filling| {
@@ -9398,6 +9412,8 @@ pub fn Reader(
                             ink: placed.ink,
                             commenting: placed.commenting,
                             fields: placed.fields,
+                            words: placed.words,
+                            unseen: placed.unseen,
                             filling: placed.filling,
                             drawn: placed.drawn,
                             colours: offered_colours.clone(),
@@ -9660,7 +9676,8 @@ pub fn Reader(
                         (true, true) => "notice-line under-find",
                         (false, true) => "notice-line tucked under-find",
                     },
-                    div { class: "notice",
+                    // `status` has a screen reader say it as it appears.
+                    div { class: "notice", role: "status",
                         "{notice}"
                         if notice_offers {
                             button {
@@ -10026,6 +10043,16 @@ fn style_name(style: crate::markup::Style) -> &'static str {
     }
 }
 
+/// The tick of a menu item that is in force. A screen reader says it too.
+#[component]
+pub(crate) fn Tick(on: bool, stroke: String) -> Element {
+    rsx! {
+        span { class: "menu-tick", "aria-label": on.then_some("Chosen"),
+            if on { Icon { name: "check", stroke } }
+        }
+    }
+}
+
 /// One icon, at the size the chrome wants it.
 ///
 /// **The colour is an attribute rather than `currentColor`, and that is
@@ -10321,6 +10348,10 @@ fn Page(
     /// See [`Viewer::press_field`].
     fields: Vec<(Rect, crate::render::Field)>,
     filling: Option<(Rect, String)>,
+    /// What a screen reader reads on this page. See [`Viewer::words_on`].
+    words: Option<words::PageWords>,
+    /// Whether the page is mounted for its words alone, and not drawn.
+    unseen: bool,
     /// The size this page's texture is drawn at, which is its box except
     /// under a zoom gesture. See [`Viewer::zoom_held_at`].
     drawn: (f64, f64),
@@ -10493,15 +10524,17 @@ fn Page(
                 }
                 viewer.write().begin_sweep(index + 1, on, (client.x, client.y));
             },
-            object {
-                "data": widget,
-                // A widget laid out at 0×0 is a blank window with nothing to
-                // say why, which is what `display: block` costs to avoid.
-                style: "display: block; width: {width}px; height: {height}px;",
-            }
-            object {
-                "data": detail,
-                style: "position: absolute; top: 0; left: 0; display: block; width: {width}px; height: {height}px; pointer-events: none;",
+            if !unseen {
+                object {
+                    "data": widget,
+                    // A widget laid out at 0×0 is a blank window with nothing to
+                    // say why, which is what `display: block` costs to avoid.
+                    style: "display: block; width: {width}px; height: {height}px;",
+                }
+                object {
+                    "data": detail,
+                    style: "position: absolute; top: 0; left: 0; display: block; width: {width}px; height: {height}px; pointer-events: none;",
+                }
             }
             if let Some(area) = area {
                 div {
@@ -10933,6 +10966,9 @@ fn Page(
             if let Some((area, draft)) = filling {
                 FormField { viewer, area, draft }
             }
+            if let Some(words) = words {
+                words::PageSays { words }
+            }
             for (at, (area, target)) in links.iter().enumerate() {
                 div {
                     key: "l{at}",
@@ -11152,6 +11188,8 @@ mod reading;
 mod search;
 mod synctex;
 mod toolbar;
+mod words;
+pub use words::place_on_page;
 
 use actions::perform;
 use dialogs::{DetailsWindow, PasswordWindow, ProtectWindow, ReportWindow, SignWindow};

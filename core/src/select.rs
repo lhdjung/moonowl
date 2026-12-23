@@ -395,6 +395,23 @@ pub fn paragraph_around(text: &PageText, caret: usize) -> (usize, usize) {
     (lines[first].0, lines[last].1)
 }
 
+/// Every paragraph on the page, in the page's own order. See
+/// [`paragraph_around`].
+pub fn paragraphs(text: &PageText) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut before = None;
+    for line in lines(text) {
+        match out.last_mut() {
+            Some(last) if before.is_some_and(|before| continues(text, before, line)) => {
+                last.1 = line.1;
+            }
+            _ => out.push(line),
+        }
+        before = Some(line);
+    }
+    out
+}
+
 /// The sentence the caret is in, as a range, inside its paragraph.
 ///
 /// A sentence ends at a full stop, a question or an exclamation mark — with
@@ -845,6 +862,12 @@ mod tests {
             said(&text, paragraph_around(&text, 100)),
             "After a gap, a third."
         );
+        // The whole page at once is the same paragraphs, each of them once.
+        let all: Vec<_> = (paragraphs(&text).into_iter())
+            .map(|range| (range, paragraph_around(&text, range.0)))
+            .collect();
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|(range, around)| range == around));
     }
 
     #[test]

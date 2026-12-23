@@ -789,7 +789,7 @@ pub(super) fn Toolbar(
                     button {
                         class: "page-now",
                         style: "width: {page_box}px;",
-                        "aria-label": "Go to page",
+                        "aria-label": "Page {page_field}. Go to another page",
                         onclick: move |_| viewer.write().open_page_field(),
                         "{page_field}"
                     }
@@ -815,14 +815,14 @@ pub(super) fn Toolbar(
                                     button {
                                         class: if numbering_printed { "menu-item on" } else { "menu-item" },
                                         onclick: move |_| { viewer.write().set_page_numbering(true); viewer.write().close_menu(); },
-                                        span { class: "menu-tick", if numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                        Tick { on: numbering_printed, stroke: ink_on.clone() }
                                         span { class: "menu-label", "{numbering_as_printed}" }
                                         span { class: "menu-key", "As printed" }
                                     }
                                     button {
                                         class: if !numbering_printed { "menu-item on" } else { "menu-item" },
                                         onclick: move |_| { viewer.write().set_page_numbering(false); viewer.write().close_menu(); },
-                                        span { class: "menu-tick", if !numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                        Tick { on: !numbering_printed, stroke: ink_on.clone() }
                                         span { class: "menu-label", "{numbering_by_position}" }
                                         span { class: "menu-key", "Count from 1" }
                                     }
@@ -937,6 +937,7 @@ pub(super) fn Toolbar(
                                         span { class: "menu-row-label", "Zoom to" }
                                     }
                                     crate::prefs::Stepper {
+                                        label: "Zoom to",
                                         value: shown_percent,
                                         min: 25.0,
                                         max: 600.0,
@@ -954,21 +955,21 @@ pub(super) fn Toolbar(
                                 button {
                                     class: if fit == Fit::Width { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().set_fit(Fit::Width),
-                                    span { class: "menu-tick", if fit == Fit::Width { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: fit == Fit::Width, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Fit width" }
                                     span { class: "menu-key", "{key_fit_width}" }
                                 }
                                 button {
                                     class: if fit == Fit::Page { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().set_fit(Fit::Page),
-                                    span { class: "menu-tick", if fit == Fit::Page { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: fit == Fit::Page, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Fit page" }
                                     span { class: "menu-key", "{key_fit_page}" }
                                 }
                                 button {
                                     class: if actual_100 { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().actual_size(),
-                                    span { class: "menu-tick", if actual_100 { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: actual_100, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Actual size" }
                                     span { class: "menu-key", "{key_actual}" }
                                 }
@@ -981,7 +982,7 @@ pub(super) fn Toolbar(
                                                 key: "{percent}",
                                                 class: if on { "menu-item on" } else { "menu-item" },
                                                 onclick: move |_| viewer.write().set_zoom(percent / 100.0),
-                                                span { class: "menu-tick", if on { Icon { name: "check", stroke: ink_on.clone() } } }
+                                                Tick { on, stroke: ink_on.clone() }
                                                 span { class: "menu-label", "{percent:.0}%" }
                                             }
                                         }
@@ -993,7 +994,7 @@ pub(super) fn Toolbar(
                                 button {
                                     class: if reading_line { "menu-item reading-line on" } else { "menu-item reading-line" },
                                     onclick: move |_| viewer.write().set_reading_line(!reading_line),
-                                    span { class: "menu-tick", if reading_line { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: reading_line, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Reading line" }
                                 }
                                 // Stopped by any press, key or wheel. See
@@ -1049,6 +1050,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_dark}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Dark mode",
                                     on: dark_now,
                                     onchange: move |on: bool| viewer.write().set_dark(on),
                                 }
@@ -1062,6 +1064,7 @@ pub(super) fn Toolbar(
                                     }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Follow the system",
                                     on: following,
                                     onchange: move |on: bool| viewer.write().set_follow_system(on),
                                 }
@@ -1090,7 +1093,7 @@ pub(super) fn Toolbar(
                                                 // The list opens scrolled to the theme in use.
                                                 "data-reveal": worn.then_some("current"),
                                                 onclick: move |_| viewer.write().set_theme(index),
-                                                span { class: "menu-tick", if worn { Icon { name: "check", stroke: ink_on.clone() } } }
+                                                Tick { on: worn, stroke: ink_on.clone() }
                                                 // A letter in the theme's own
                                                 // colours, read through
                                                 // `palette`: a swatch that
@@ -1099,6 +1102,7 @@ pub(super) fn Toolbar(
                                                 // cannot read.
                                                 span {
                                                     class: "swatch",
+                                                    "aria-hidden": "true",
                                                     style: "background: {paper}; color: {ink};",
                                                     "A"
                                                 }
@@ -1225,6 +1229,7 @@ pub(super) fn Toolbar(
                                 // toolbar off leaves it anchored to
                                 // nothing.
                                 crate::prefs::Toggle {
+                                    label: "Show menu bar",
                                     on: toolbar_set,
                                     onchange: move |_| {
                                         viewer.write().toggle_toolbar();
@@ -1242,6 +1247,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_fullscreen}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Full screen",
                                     on: full_screen,
                                     onchange: move |on: bool| {
                                         viewer.write().set_full_screen(on);
@@ -1269,6 +1275,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_present}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Presenting",
                                     on: false,
                                     onchange: {
                                         let frame = frame.clone();
@@ -1288,7 +1295,7 @@ pub(super) fn Toolbar(
                                     viewer.write().set_scroll_mode(crate::layout::Mode::Continuous);
                                     viewer.write().close_menu();
                                 },
-                                span { class: "menu-tick", if scroll_mode == crate::layout::Mode::Continuous { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: scroll_mode == crate::layout::Mode::Continuous, stroke: ink_on.clone() }
                                 span { class: "menu-label", "Continuous scrolling" }
                                 span { class: "menu-key", "Default" }
                             }
@@ -1298,7 +1305,7 @@ pub(super) fn Toolbar(
                                     viewer.write().set_scroll_mode(crate::layout::Mode::Paged);
                                     viewer.write().close_menu();
                                 },
-                                span { class: "menu-tick", if scroll_mode == crate::layout::Mode::Paged { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: scroll_mode == crate::layout::Mode::Paged, stroke: ink_on.clone() }
                                 span { class: "menu-label", "One page at a time" }
                             }
                             div { class: "menu-rule" }
@@ -1314,7 +1321,7 @@ pub(super) fn Toolbar(
                                         viewer.write().set_spread(choice);
                                         viewer.write().close_menu();
                                     },
-                                    span { class: "menu-tick", if spread == choice { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: spread == choice, stroke: ink_on.clone() }
                                     span { class: "menu-label", "{label}" }
                                 }
                             }
@@ -1326,6 +1333,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "Only when the menu bar is hidden." }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Show page number while scrolling",
                                     on: page_pill,
                                     onchange: move |on: bool| viewer.write().set_page_pill(on),
                                 }
@@ -1335,14 +1343,14 @@ pub(super) fn Toolbar(
                             button {
                                 class: if numbering_printed { "menu-item on" } else { "menu-item" },
                                 onclick: move |_| { viewer.write().set_page_numbering(true); viewer.write().close_menu(); },
-                                span { class: "menu-tick", if numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: numbering_printed, stroke: ink_on.clone() }
                                 span { class: "menu-label", "As printed on the page" }
                                 span { class: "menu-key", "Default" }
                             }
                             button {
                                 class: if !numbering_printed { "menu-item on" } else { "menu-item" },
                                 onclick: move |_| { viewer.write().set_page_numbering(false); viewer.write().close_menu(); },
-                                span { class: "menu-tick", if !numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: !numbering_printed, stroke: ink_on.clone() }
                                 span { class: "menu-label", "Count from 1" }
                             }
                             div { class: "menu-rule" }
@@ -1483,6 +1491,7 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
                 // typing replaces it. See [`place_carets`].
                 "data-caret": "all {find_asked}",
                 placeholder: "Search this document",
+                "aria-label": "Search this document",
                 // While the bar is up, this is the element that wants
                 // the keyboard, inside the one that otherwise does —
                 // which is what makes `give_keyboard_back`'s rule "the
@@ -1539,7 +1548,13 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
             // no `:empty`.
             button {
                 class: if find_count.is_empty() { "find-count" } else { "find-count ready" },
-                "aria-label": "Show every match",
+                "aria-label": if find_count.is_empty() {
+                    "Show every match".to_string()
+                } else {
+                    format!("{find_count}. Show every match")
+                },
+                // Said as it changes, since it is the answer to a search.
+                "aria-live": "polite",
                 onmousedown: move |event| event.stop_propagation(),
                 onclick: move |_| viewer.write().show_results(),
                 "{find_count}"

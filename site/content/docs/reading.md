@@ -81,3 +81,16 @@ On Windows and Linux, each document has its own window.
 
 You can also drop a PDF onto a Moonowl window. If that window already shows
 something, the PDF opens next to it and doesn't replace it.
+
+## Using a screen reader
+
+On macOS and Windows, a screen reader such as VoiceOver can read Moonowl's
+buttons, menus and settings, and the text of the document one paragraph at a
+time. Each page begins with a heading that gives its number. When you go on
+past the end of a page, the next one follows.
+
+A page that is only a picture has no text to read, and Moonowl says so. See
+[scanned pages](@/docs/scanned-pages.md) for how to recognize its text.
+
+This has not been tested on Windows yet, and it does not work on Linux. "Read
+aloud" does work there.

@@ -360,6 +360,7 @@ pub(crate) fn Field(
     #[props(default)] note: Option<String>,
     children: Element,
 ) -> Element {
+    use_context_provider(|| FieldName(label.clone()));
     if !use_shown(&format!("{label} {}", note.as_deref().unwrap_or(""))) {
         return rsx! {};
     }
@@ -375,6 +376,16 @@ pub(crate) fn Field(
             }
         }
     }
+}
+
+/// What a [`Field`] is called, for the control inside it to tell a screen
+/// reader.
+#[derive(Clone)]
+struct FieldName(String);
+
+/// The name a control was given, or else that of the field it is in.
+fn named(label: Option<String>) -> Option<String> {
+    label.or_else(|| try_consume_context::<FieldName>().map(|name| name.0))
 }
 
 /// A setting that is a switch: the words beside it flip it too, as a label
@@ -399,7 +410,7 @@ pub(crate) fn SwitchField(
                     onclick: move |_| onchange.call(!on),
                     "{label}"
                 }
-                div { class: "field-control", Toggle { on, onchange } }
+                div { class: "field-control", Toggle { label, on, onchange } }
             }
             if let Some(note) = note {
                 p { class: "field-note", "{note}" }
@@ -411,11 +422,12 @@ pub(crate) fn SwitchField(
 /// A switch. `role="switch"` and `aria-checked`, because it is a button that
 /// answers a yes-or-no question and the shape of it says nothing.
 #[component]
-pub(crate) fn Toggle(on: bool, onchange: EventHandler<bool>) -> Element {
+pub(crate) fn Toggle(label: String, on: bool, onchange: EventHandler<bool>) -> Element {
     rsx! {
         button {
             class: if on { "switch on" } else { "switch" },
             role: "switch",
+            "aria-label": label,
             "aria-checked": if on { "true" } else { "false" },
             onclick: move |_| onchange.call(!on),
             span { class: "switch-knob" }
@@ -455,6 +467,8 @@ fn Segmented(
                         let value = value.clone();
                         move |_| onchange.call(value.clone())
                     },
+                    // Two words, though they stand in one line.
+                    "aria-label": (default == Some(value.as_str())).then(|| format!("{label}, default")),
                     "{label}"
                     if default == Some(value.as_str()) {
                         span { class: "segment-default", "Default" }
@@ -479,6 +493,9 @@ pub(crate) fn Stepper(
     max: f64,
     step: f64,
     #[props(default)] unit: Option<String>,
+    /// What the number is, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
     /// Whether every keystroke is applied, or only the finished number.
     ///
     /// Live by default, which is what a setting wants: the page gap moves
@@ -567,6 +584,7 @@ pub(crate) fn Stepper(
             // on the page and not let go of it on a click elsewhere.
             input {
                 class: "step-field",
+                "aria-label": named(label),
                 style: "width: {width}px;",
                 r#type: "text",
                 value: "{showing}",
@@ -1057,6 +1075,7 @@ fn Appearance(viewer: Signal<Viewer>) -> Element {
                         // and cannot otherwise see until they meet a link.
                         div {
                             class: "theme-swatch",
+                            "aria-hidden": "true",
                             style: "background: {colours[0]}; color: {colours[1]};",
                             span { class: "swatch-body", "Aa" }
                             span { class: "swatch-link", style: "color: {colours[2]};", "Link" }
@@ -1559,6 +1578,7 @@ pub(crate) fn MarkupColours(viewer: Signal<Viewer>) -> Element {
                     div { class: "colours-row",
                         span { class: "colours-label", "Name" }
                         TextField {
+                            label: "Name",
                             value: draft.name.clone(),
                             onchange: move |name| viewer.write().set_palette_name(name),
                         }
@@ -1568,6 +1588,7 @@ pub(crate) fn MarkupColours(viewer: Signal<Viewer>) -> Element {
                             span { class: "colours-label", "Colour {index + 1}" }
                             ColorField {
                                 viewer,
+                                label: "Colour {index + 1}",
                                 field: *key,
                                 upward: index >= 3,
                                 value: colour.clone(),
@@ -1682,11 +1703,18 @@ fn typing_is_not_a_shortcut(event: &KeyboardEvent, root: crate::app::RootFocus) 
 ///
 /// What is typed is taken as it is typed, so Enter only leaves the field.
 #[component]
-pub(crate) fn TextField(value: String, onchange: EventHandler<String>) -> Element {
+pub(crate) fn TextField(
+    value: String,
+    /// What it is, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
+    onchange: EventHandler<String>,
+) -> Element {
     let root: crate::app::RootFocus = use_context();
     rsx! {
         input {
             class: "text-field",
+            "aria-label": named(label),
             r#type: "text",
             value: "{value}",
             oninput: move |event| onchange.call(event.value()),
@@ -1859,6 +1887,9 @@ pub(crate) fn ColorField(
     /// [`Viewer::picking`].
     field: &'static str,
     value: String,
+    /// What the colour is of, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
     /// Where a change goes, when it is not a theme draft — the highlight
     /// colours write straight to the settings.
     #[props(default)]
@@ -1986,6 +2017,7 @@ pub(crate) fn ColorField(
             }
             input {
                 class: if unreadable { "text-field color-hex unreadable" } else { "text-field color-hex" },
+                "aria-label": named(label),
                 r#type: "text",
                 value: "{showing}",
                 onkeydown: move |event: KeyboardEvent| {

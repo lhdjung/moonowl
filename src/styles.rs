@@ -712,6 +712,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    cross-reference, following the link is the gesture that meant something. */
 .link { z-index: 2; cursor: pointer; }
 
+/* What a screen reader reads on a page. See `words.rs`. */
+.says { position: absolute; pointer-events: none; }
+
 /* **A note somebody left in the document.** pdfium paints the annotation's
    own appearance into the page — a sticky note arrives as the little icon it
    was drawn as — so nothing is painted here: this is the hit area over it,

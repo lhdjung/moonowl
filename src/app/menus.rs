@@ -117,7 +117,7 @@ pub(super) fn document_items(
             },
             Icon { name: "mark", stroke: ink.clone() }
             span { class: "menu-label", "{bookmark}" }
-            span { class: "menu-tick", if marked { Icon { name: "check", stroke: accent.clone() } } }
+            Tick { on: marked, stroke: accent.clone() }
             span { class: "menu-key", "{key_mark}" }
         }
         // **Signing** — see [`crate::sign`]. From a right-click it goes
@@ -1259,7 +1259,7 @@ pub(super) fn title_menu(mut viewer: Signal<Viewer>) -> Element {
                         held.close_menu();
                         held.set_decorative_title(on);
                     },
-                    span { class: "menu-tick", if decorative == on { Icon { name: "check", stroke: accent.clone() } } }
+                    Tick { on: decorative == on, stroke: accent.clone() }
                     span { class: "menu-label", "{label}" }
                 }
             }

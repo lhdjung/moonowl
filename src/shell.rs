@@ -128,6 +128,16 @@ struct Wanted(
     Option<std::sync::mpsc::SyncSender<()>>,
 );
 
+/// What a screen reader asks a window for.
+pub enum ReadOut {
+    /// What is in the window. It is asked once, and by any program that
+    /// reads windows, such as one that arranges them.
+    Everything,
+    /// To have something on this page in sight, by its place in the page's
+    /// box.
+    OnPage(usize, crate::render::Rect),
+}
+
 /// This window, closed, from inside one of its own event handlers.
 struct CloseOne(WindowId);
 
@@ -345,6 +355,8 @@ pub struct Shell {
     focus: Option<Box<dyn FnMut(String, bool)>>,
     /// Told when a window can no longer be seen, or can be again.
     seen: Option<Box<dyn FnMut(String, bool)>>,
+    /// Told what a screen reader asks for. See [`Shell::on_read_out`].
+    read_out: Option<Box<dyn FnMut(String, ReadOut)>>,
     /// The windows that are minimised, on Windows and X11, which do not say
     /// when a window is minimised.
     #[cfg(not(target_os = "macos"))]
@@ -447,6 +459,7 @@ impl Shell {
             swap: None,
             focus: None,
             seen: None,
+            read_out: None,
             #[cfg(not(target_os = "macos"))]
             minimised: std::collections::HashSet::new(),
             painted: std::collections::HashSet::new(),
@@ -624,6 +637,36 @@ impl Shell {
     /// window keeps its pages.
     pub fn on_seen(&mut self, tell: impl FnMut(String, bool) + 'static) {
         self.seen = Some(Box::new(tell));
+    }
+
+    /// Passes on what only the window can answer. See
+    /// [`Shell::on_read_out`].
+    fn read_out_asked(&mut self, id: WindowId, asked: &blitz_shell::accesskit_xplat::WindowEvent) {
+        use blitz_dom::accesskit::Action;
+        use blitz_shell::accesskit_xplat::WindowEvent as Asked;
+        let wanted = match asked {
+            Asked::InitialTreeRequested => Some(ReadOut::Everything),
+            Asked::ActionRequested(request) if request.action == Action::ScrollIntoView => {
+                (self.inner.windows.get(&id))
+                    .and_then(|view| {
+                        let node = blitz_dom::NodeId::from_u64(request.target_node.0);
+                        crate::app::place_on_page(&view.doc.inner(), node)
+                    })
+                    .map(|(page, place)| ReadOut::OnPage(page, place))
+            }
+            _ => None,
+        };
+        if let (Some(wanted), Some(tell), Some(label)) =
+            (wanted, self.read_out.as_mut(), self.labels.get(&id))
+        {
+            tell(label.clone(), wanted);
+        }
+    }
+
+    /// Told what a screen reader asks for that the window has to answer and
+    /// Blitz cannot. The rest, such as pressing a button, Blitz does.
+    pub fn on_read_out(&mut self, tell: impl FnMut(String, ReadOut) + 'static) {
+        self.read_out = Some(Box::new(tell));
     }
 
     /// Where every window is, in logical pixels — what a new one cascades
@@ -1681,6 +1724,9 @@ impl ApplicationHandler for Shell {
                 if self.ready_early.remove(&window_id) {
                     continue;
                 }
+            }
+            if let BlitzShellEvent::Accessibility { window_id, data } = &event {
+                self.read_out_asked(*window_id, data);
             }
             self.inner.handle_blitz_shell_event(event_loop, event);
         }

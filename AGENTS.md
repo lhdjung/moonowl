@@ -80,7 +80,9 @@ started one over `auto`; an attribute Dioxus sets is in no namespace, or no
 `[data-…]` selector matches it; a textarea starts from its `value`; measuring
 text leaves the lines it is painted in as they were; a cursor style that
 changes under a still pointer reaches the window; hit testing skips a node
-removed since the last layout). Bumping a
+removed since the last layout; the AccessKit tree has names, places and
+states, and a press asked for by a screen reader is made — see "Screen
+readers"). Bumping a
 pin means rebasing the branch and moving the rev; the older `moonowl`
 branches stay, so older commits still build.
 
@@ -113,7 +115,8 @@ src/              the app: the interface, the windows, the keyboard
                   markup.rs, forms.rs, search.rs, synctex.rs, reading.rs (the
                   reading line), aloud.rs (reading aloud), compare.rs, disk.rs, pages.rs (writing page edits),
                   organise.rs (the organiser's Viewer half), focus.rs
-                  (the keyboard and the focus after a click) — child
+                  (the keyboard and the focus after a click), words.rs (the
+                  pages' words for a screen reader) — child
                   modules, so they see the Viewer's private fields
   launch.rs       what the command line asks for
   keymap.rs       every action, its default chords, and event → chord
@@ -606,6 +609,34 @@ speech-dispatcher on a Unix socket, run there.
 
 The words are pdfium's order on the page, so a
 page with two columns is read in whatever order its text was written.
+
+## Screen readers (`app/words.rs`)
+
+Blitz builds an AccessKit tree of the DOM when something asks for it, and
+again after each change, which takes well under a millisecond. A button is
+named by the text inside it, and by its `aria-label` where the toolbar can
+fold it down to its icon. `tests/screen_reader.rs` goes through the screens
+and fails on anything that can be pressed or typed into and has no name.
+
+- **A page is a picture to Blitz, so its words are boxes over it**: a heading
+  with the page's number and an empty box for each paragraph
+  (`Viewer::words_on`, `words::PageSays`). They are there only once a screen
+  reader has asked for the tree (`Shell::on_read_out`, `Event::ReadOut`). On
+  macOS any program that reads windows asks, such as one that arranges them,
+  and nothing says when it stops.
+- **The page after the last one mounted is there for its words alone**
+  (`Viewer::mounted`, `unseen`) and is not drawn. A page whose words end far
+  above its foot would otherwise be the last thing a screen reader finds.
+- **Pages are brought into sight by the Viewer** (`Event::ShowOnPage`), since
+  Blitz does not scroll them. Everything else, it does itself: a press is a
+  press and a release over the middle of the element, so it does what a click
+  does, and nothing if something covers the element.
+- A control in a `prefs::Field` takes its name from the field. One outside of
+  a field is given a `label`.
+- macOS and Windows only. On Linux it needs AccessKit's D-Bus crates, which
+  are not taken. Only the macOS half has been tried, through the
+  Accessibility API. Neither the caret nor the selection in a text field is
+  said.
 
 ## Redaction (`redact.rs`)
 

@@ -137,6 +137,8 @@ pub(super) async fn listen(
                 }
             }
             Event::Spoken(token, read) => viewer.write().spoken(token, read),
+            Event::ReadOut => viewer.write().read_out = true,
+            Event::ShowOnPage(page, band) => viewer.write().show_band(page, band),
             // The fingers stopped moving. See [`Viewer::settle_zoom`].
             Event::ZoomSettled(token) => {
                 if viewer.read().zoom_token == token {

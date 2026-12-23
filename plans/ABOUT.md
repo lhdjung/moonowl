@@ -101,6 +101,9 @@ editor can show the matching place in the PDF.
   signature valid when you highlight in it.
 - **Read aloud** with the system's own voice, a sentence at a time, with
   the sentence being read highlighted.
+- **Use a screen reader** such as VoiceOver, on macOS and Windows: it reads
+  the buttons, the menus and the text of the pages. Not on Linux yet, and not
+  tested on Windows.
 - **Redact**: black out areas of pages in a copy, where the words under
   them are gone from the file rather than covered.
 - **Put a picture on a page**, with a description that screen readers
