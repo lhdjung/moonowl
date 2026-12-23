@@ -1339,3 +1339,20 @@ fn a_stream_of_a_later_generation_is_not_left_either() {
     moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
     assert!(!holds(&every_byte(to), "secretword"));
 }
+
+/// A font called `/SD` on a page left as it was is kept. An action has an
+/// `/SD` too, which leads into the structure tree, and that one goes.
+#[test]
+fn a_font_named_as_a_structure_key_stays() {
+    let dir = scratch("named");
+    let from = written_in(&dir, &["BT /F1 12 Tf 72 700 Td (secretword) Tj ET"]);
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    let copy = lopdf::Document::load(to).unwrap();
+    let page = copy.get_dictionary(copy.get_pages()[&2]).unwrap();
+    let resources = page.get(b"Resources").unwrap().as_dict().unwrap();
+    let fonts = resources.get(b"Font").unwrap().as_dict().unwrap();
+    assert!(fonts.has(b"SD"), "{fonts:?}");
+}

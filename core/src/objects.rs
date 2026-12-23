@@ -380,7 +380,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     // as it was drawn, wherever it is kept, so it goes from the document,
     // from every page and from every form.
     for object in document.objects.values_mut() {
-        forget_keys(object, &[b"SE", b"SD", b"PieceInfo"]);
+        forget_structure(object);
     }
     // Every annotation's appearance is drawn too, and may draw a picture.
     for &page in &pages {
@@ -507,25 +507,26 @@ fn properties_of<'a>(
         .flat_map(|entries| entries.iter().map(|(_, value)| value.clone()))
 }
 
-/// `object` with `keys` taken out of every dictionary in it.
-fn forget_keys(object: &mut Object, keys: &[&[u8]]) {
+/// `object` without what leads into the structure tree, a bookmark's
+/// `/SE` and an action's `/SD`, and without any program's private data. Only
+/// a dictionary with a `/Title` is taken for a bookmark, and only one that
+/// names its kind in `/S` for an action, since a font, a picture or a check
+/// box's state can be called `/SE` or `/SD` too.
+fn forget_structure(object: &mut Object) {
     let dictionary = match object {
         Object::Dictionary(dictionary) => dictionary,
         Object::Stream(stream) => &mut stream.dict,
-        Object::Array(items) => {
-            for item in items {
-                forget_keys(item, keys);
-            }
-            return;
-        }
+        Object::Array(items) => return items.iter_mut().for_each(forget_structure),
         _ => return,
     };
-    for key in keys {
-        dictionary.remove(key);
+    if dictionary.has(b"Title") {
+        dictionary.remove(b"SE");
     }
-    for (_, value) in dictionary.iter_mut() {
-        forget_keys(value, keys);
+    if matches!(dictionary.get(b"S"), Ok(Object::Name(_))) {
+        dictionary.remove(b"SD");
     }
+    dictionary.remove(b"PieceInfo");
+    (dictionary.iter_mut()).for_each(|(_, value)| forget_structure(value));
 }
 
 /// Every object `roots` reach, with the resources of a form, a pattern, a
