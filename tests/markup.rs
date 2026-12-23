@@ -3982,3 +3982,51 @@ fn a_restyled_mark_is_put_back_in_its_new_style() {
     reader.settle();
     assert_eq!(style(&path), markup::Style::Underline);
 }
+
+/// Quitting while a change is being written waits for it, and then goes by
+/// itself.
+#[test]
+fn quitting_during_a_write_goes_once_it_is_written() {
+    use moonowl::app::Ask;
+    let path = readable("quit-writing");
+    let mut reader = open(&path);
+    reader.while_writing(|reader| {
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-swatch");
+        reader.close_asked(true);
+        assert!(reader.asks().is_empty(), "{:?}", reader.asks());
+        assert_eq!(
+            reader.state().notice,
+            "Moonowl quits once the last change is written."
+        );
+    });
+    assert_eq!(reader.asks(), [Ask::QuitAnswered]);
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
+}
+
+/// A comment whose write is refused comes back to the window, so quitting a
+/// second time while it is being written does not take the window.
+#[test]
+fn quitting_twice_keeps_a_comment_that_was_refused() {
+    let path = readable("quit-twice");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("Worth a second look");
+    let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+    markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("theirs is written");
+    reader.while_writing(|reader| {
+        reader.close_asked(true);
+        reader.close_asked(true);
+    });
+    assert!(reader.asks().is_empty(), "{:?}", reader.asks());
+    let state = reader.state();
+    assert!(
+        state.notice.starts_with(markup::CHANGED),
+        "{}",
+        state.notice
+    );
+    assert_eq!(reader.field(".note-card-field"), "Worth a second look");
+}

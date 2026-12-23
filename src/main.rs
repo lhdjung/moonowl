@@ -247,7 +247,7 @@ fn main() {
     {
         // The close button and the application menu's Quit ask the window
         // first, as ⌘W and ⌘Q do, so pages arranged and not saved are asked
-        // about. See `Viewer::asks_before_closing`.
+        // about. See `Viewer::may_put_down`.
         let exchange = exchange.clone();
         shell.on_closing(move |label, quit| {
             exchange.post(News {

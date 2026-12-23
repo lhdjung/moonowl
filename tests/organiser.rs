@@ -1783,3 +1783,48 @@ fn an_empty_window_says_links_were_lost_in_the_file_it_opens() {
         "Links in this document to pages that were left out do not work."
     );
 }
+
+/// **A document opened while pages are being arranged does not take the
+/// other one's arrangement.** Off macOS, the file picker leaves the window
+/// free, so pages can be arranged while it is open.
+#[test]
+fn opening_a_document_asks_about_the_pages_arranged() {
+    let dir = folder("open-under");
+    let path = prose_in(&dir);
+    let other = path_of(&dir, "other.pdf");
+    fixture::draft(std::path::Path::new(&other), 6);
+    let (mine, was) = (words(&path), words(&other));
+    let shows = |reader: &Reader, document: &str| {
+        let shown = |ask: &moonowl::app::Ask| match ask {
+            moonowl::app::Ask::Showing { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        let document = std::fs::canonicalize(document).unwrap();
+        (reader.asks().iter().rev().find_map(shown)).is_some_and(|path| document == *path)
+    };
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    click_sheet(&mut reader, 1, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    reader.hand_over(&other);
+    reader.settle();
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_some());
+    reader.hand_over(&other);
+    reader.settle();
+    reader.click(".ask-go");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &other));
+    assert_eq!(words(&path), mine);
+    assert_eq!(words(&other), was);
+    // With nothing arranged yet, there is nothing to ask about.
+    arrange(&mut reader);
+    reader.hand_over(&path);
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &path));
+}

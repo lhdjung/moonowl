@@ -145,30 +145,53 @@ impl Viewer {
         None
     }
 
-    /// Whether a write is still in flight, said if so. One at a time: the
-    /// second would be editing a file the first is about to replace.
-    /// Whether a write of the reader's own is still going into this document —
-    /// which, unlike a reload, cannot be let go of: what it lands as is the
-    /// only thing that keeps the highlight when the write is refused, and it
-    /// keeps it in this document's entry. So the document stays until then.
-    fn writing_own(&mut self) -> bool {
+    /// **Whether the document may be put down**, for whatever `going` says.
+    /// Closing the window or the file, quitting, and opening another
+    /// document all ask here, so that none of them loses what another keeps.
+    /// If it may not go yet, the notice or a question says why.
+    ///
+    /// - Words typed and not yet written, and a drawing, are written first.
+    /// - A write under way is waited for. If it is refused, it gives the
+    ///   words back to this window, and a window that has gone keeps
+    ///   nothing.
+    /// - Pages arranged and not saved are asked about, and `going` is done
+    ///   once the reader closes them without saving. Files being combined
+    ///   are not the document's, so only closing the window asks about them.
+    ///
+    /// A reload does not ask, since the draft on screen has gone from the
+    /// disk already. [`Viewer::adopt`] keeps what it can of the same things.
+    pub(super) fn may_put_down(&mut self, going: Going) -> bool {
+        self.quits_after = None;
         if self.keeps_typed_words() {
-            return true;
+            return false;
         }
-        let writing = self.writing.is_some() && !self.reloading;
-        if writing {
+        if self.writing.is_some() && !self.reloading {
             self.notice = Self::WRITING.into();
+            // Nobody should have to quit twice because a highlight was
+            // still being written. See `landed`.
+            if let Going::Leave(quit @ (Ask::Quit | Ask::QuitAnswered)) = going {
+                self.notice = "Moonowl quits once the last change is written.".into();
+                self.quits_after = Some(quit);
+            }
+            return false;
         }
-        writing
-    }
-
-    /// Whether the window or tab may go. Not while a write of its own is
-    /// going into the document: a write that is refused keeps the highlight
-    /// in this window's journal, and a window that has gone keeps nothing.
-    /// Pages arranged and not saved are asked about first, and the window
-    /// goes if the reader closes without saving.
-    pub fn may_close(&mut self) -> bool {
-        !self.writing_own() && !self.asks_before_closing(Ask::Close)
+        let leaving = matches!(going, Going::Leave(_));
+        let Some(organiser) =
+            (self.organiser.as_ref()).filter(|organiser| leaving || organiser.own().is_some())
+        else {
+            return true;
+        };
+        // A draft being saved is waited for, or a set of files would be
+        // left half written. Chapters being read are not: the cuts are then
+        // not made.
+        if organiser.busy || organiser.changed() {
+            self.discarding(move |viewer| going.go(viewer));
+            return false;
+        }
+        if !leaving {
+            self.organiser = None;
+        }
+        true
     }
 
     pub(super) fn busy(&mut self) -> bool {
@@ -519,6 +542,13 @@ impl Viewer {
         }
         if self.forward_owed.take().is_some() {
             self.take_forward();
+        }
+        // The reader quit while this was being written. If it was refused, the
+        // window stays, and says why.
+        if let Some(quit) = self.quits_after.take().filter(|_| wrote) {
+            if self.may_put_down(Going::Leave(quit.clone())) {
+                self.frame.ask(quit);
+            }
         }
         restarted
     }
@@ -874,9 +904,6 @@ impl Viewer {
     /// which takes seconds on a large scanned volume. [`Viewer::opened`] is
     /// the second half.
     pub(super) fn open_here_with(&mut self, path: &str, password: Option<&str>) {
-        if self.writing_own() {
-            return;
-        }
         // The picker, a drop and a handover all arrive here; the command line
         // and the socket were made absolute at the door. See `config::absolute`.
         let path = &crate::config::absolute(path);
@@ -896,6 +923,10 @@ impl Viewer {
             if self.empty() && self.locked.is_none() && self.tabs.get() {
                 self.frame.ask(Ask::Close);
             }
+            return;
+        }
+        let going = Going::Open(path.clone(), password.map(str::to_string));
+        if !self.may_put_down(going) {
             return;
         }
         let landing = Landing::new();
@@ -1043,7 +1074,7 @@ impl Viewer {
     /// Everything [`Viewer::open_here`] clears is cleared, and what takes the
     /// document's place is [`crate::render::Nothing`].
     pub fn close_document(&mut self) {
-        if self.empty() || self.writing_own() {
+        if self.empty() || !self.may_put_down(Going::CloseFile) {
             return;
         }
         // Where they got to, written while the store still points at the file
@@ -1156,7 +1187,7 @@ impl Viewer {
     fn take_up(&mut self, place: Option<crate::layout::Anchor>) {
         // A reload still in flight was of the document put down, and what it
         // lands as is nothing this one wants. A write of our own never gets
-        // here: see [`Viewer::writing_own`].
+        // here: see [`Viewer::may_put_down`].
         self.writing = None;
         self.marking.clear();
         // A drawing just written was on the pages of the document put down.

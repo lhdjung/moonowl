@@ -414,6 +414,15 @@ on the debug build (release is stripped).
   raised by every path that ends the app. A close never writes an *empty* list, since closing
   the last window is how most people quit. This write goes through the
   scribe, in order, so racing closes cannot leave the stalest list.
+- **One function says whether a document may be put down**
+  (`Viewer::may_put_down`): closing the window or the file, quitting, and
+  opening another document all ask it, and it is told what for (`Going`).
+  Words typed are written first, a write under way is waited for, and pages
+  arranged and not saved are asked about. A Quit during a write goes by
+  itself once the write lands, unless it was refused. Anything new that a
+  window must not lose is added there, never in one of the callers. A
+  reload does not ask, since the draft on screen has gone from the disk
+  already, and `Viewer::adopt` keeps what it can.
 - **The close button and the application menu's Quit ask the window
   first** (`Shell::on_closing`, `Event::CloseAsked`): the window answers
   with `Ask::Close` or `Ask::QuitAnswered` when it may go, so a draft of
@@ -538,7 +547,7 @@ its field's name (`render::Spot`), and the write finds it by the rectangle
 and the name when the place has moved, as it does when a highlight before
 it is taken out. Words being
 typed, in a field or a comment, are written before the window, the file or
-the app goes (`Viewer::keeps_typed_words`).
+the app goes (`Viewer::keeps_typed_words`, asked by `Viewer::may_put_down`).
 "Add text here…" in a page's right-click menu opens the same field where
 the click was, and writes the words as the Sign window's typed line
 (`sign::place_text`), for a form that is only a scan or a flat page.

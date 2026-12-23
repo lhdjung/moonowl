@@ -245,12 +245,9 @@ pub(super) async fn listen(
             // The system's close button, or its Quit: the same question the
             // keymap's ⌘W and ⌘Q ask, and the same answer.
             Event::CloseAsked(quit) => {
-                let may = match quit {
-                    true => !viewer.write().asks_before_closing(Ask::QuitAnswered),
-                    false => viewer.write().may_close(),
-                };
-                if may {
-                    frame.ask(if quit { Ask::QuitAnswered } else { Ask::Close });
+                let ask = if quit { Ask::QuitAnswered } else { Ask::Close };
+                if viewer.write().may_put_down(Going::Leave(ask.clone())) {
+                    frame.ask(ask);
                 }
             }
             // The same document, through the other door: the picker was

@@ -647,7 +647,7 @@ pub(super) fn Toolbar(
                         move |_| {
                             viewer.write().close_menu();
                             if viewer.read().tabs.get() {
-                                if viewer.write().may_close() {
+                                if viewer.write().may_put_down(Going::Leave(Ask::Close)) {
                                     frame.ask(Ask::Close);
                                 }
                                 return;

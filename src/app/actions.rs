@@ -281,13 +281,13 @@ pub(super) fn perform(
         Action::PreviousTab => frame.ask(Ask::StepTab(false)),
         Action::NextTab => frame.ask(Ask::StepTab(true)),
         Action::CloseWindow => {
-            if viewer.write().may_close() {
+            if viewer.write().may_put_down(Going::Leave(Ask::Close)) {
                 frame.ask(Ask::Close);
             }
         }
         Action::Minimize => frame.ask(Ask::Minimize),
         Action::Quit => {
-            if !viewer.write().asks_before_closing(Ask::Quit) {
+            if viewer.write().may_put_down(Going::Leave(Ask::Quit)) {
                 frame.ask(Ask::Quit);
             }
         }

@@ -1938,6 +1938,27 @@ impl Paged {
     }
 }
 
+/// What the document is put down for, and so what is done once it may be.
+/// See [`Viewer::may_put_down`].
+pub(super) enum Going {
+    /// The window goes, or the app: the [`Ask`] that says which.
+    Leave(Ask),
+    /// "Close file", which leaves the window on the start screen.
+    CloseFile,
+    /// Another document opened in its place, with its password.
+    Open(String, Option<String>),
+}
+
+impl Going {
+    fn go(self, viewer: &mut Viewer) {
+        match self {
+            Going::Leave(ask) => viewer.frame.ask(ask),
+            Going::CloseFile => viewer.close_document(),
+            Going::Open(path, password) => viewer.open_here_with(&path, password.as_deref()),
+        }
+    }
+}
+
 /// A document opened on its thread for [`Viewer::open_here`]: which file,
 /// whether a password was given for it, and how the open went.
 pub struct Opened {
@@ -2454,6 +2475,9 @@ pub struct Viewer {
     /// document was changing on disk, are written again when the window
     /// closes, as a form field's are.
     refused_comment: Option<String>,
+    /// The reader quit while a change was being written: what the window
+    /// answers once it is. See [`Viewer::may_put_down`].
+    quits_after: Option<Ask>,
     /// The form's text field being typed in. See [`Viewer::press_field`].
     pub filling: Option<forms::Filling>,
     /// Whether the comment was confirmed while another write was under way.
@@ -3007,6 +3031,7 @@ impl Viewer {
             comment_menu: false,
             commenting: None,
             refused_comment: None,
+            quits_after: None,
             filling: None,
             comment_owed: false,
             clicks_owed: Vec::new(),
