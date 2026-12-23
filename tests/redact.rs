@@ -1210,3 +1210,132 @@ fn a_signed_document_is_refused() {
     assert!(refused.contains("signed"), "{refused}");
     assert!(!to.exists());
 }
+
+/// A document of two pages, whose first page has `streams` as its content,
+/// in that order. Its second page names its font `/SD`.
+fn written_in(dir: &std::path::Path, streams: &[&str]) -> String {
+    use lopdf::{dictionary, Object, Stream};
+    let mut document = lopdf::Document::with_version("1.7");
+    let tree = document.new_object_id();
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let mut page = |streams: &[&str], font_name: &str| -> Object {
+        let contents: Vec<Object> = (streams.iter())
+            .map(|content| {
+                let stream = Stream::new(dictionary! {}, content.as_bytes().to_vec());
+                document.add_object(stream).into()
+            })
+            .collect();
+        let page = dictionary! {
+            "Type" => "Page", "Parent" => tree, "Contents" => contents,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { font_name => font } },
+        };
+        document.add_object(page).into()
+    };
+    let pages = vec![
+        page(streams, "F1"),
+        page(&["BT /SD 14 Tf 72 700 Td (Second page) Tj ET"], "SD"),
+    ];
+    document.objects.insert(
+        tree,
+        dictionary! { "Type" => "Pages", "Kids" => pages, "Count" => 2 }.into(),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    document.trailer.set("Root", catalog);
+    let path = dir.join("written.pdf");
+    document.save(&path).expect("written");
+    path.to_str().unwrap().to_string()
+}
+
+/// **A content stream that names the words without drawing them is not left
+/// on the page.** pdfium rewrites only the streams it took something out of,
+/// and a page's content can be split between any two tokens: a word can sit
+/// in one stream and the operator that shows it in the next.
+#[test]
+fn words_in_a_stream_that_draws_nothing_go_too() {
+    let dir = scratch("split");
+    let rest = "BT /F1 12 Tf 72 600 Td (Visible) Tj ET";
+    let whole = format!("BT /F1 12 Tf 72 700 Td (secretword) Tj ET {rest}");
+    let shown_next = format!("Tj ET {rest}");
+    for (name, streams) in [
+        ("whole", vec![whole.as_str()]),
+        (
+            "shown by the next stream",
+            vec!["BT /F1 12 Tf 72 700 Td (secretword)", &shown_next],
+        ),
+        (
+            "alternate text",
+            vec![
+                "/Span << /ActualText (secretword) >> BDC",
+                "BT /F1 12 Tf 72 700 Td (secretword) Tj ET EMC",
+                rest,
+            ],
+        ),
+        ("a comment", vec!["% secretword\nq", &whole, "Q"]),
+    ] {
+        let from = written_in(&dir, &streams);
+        let area = box_of(&from, 1, "secretword");
+        let was = box_of(&from, 1, "Visible");
+        let to = dir.join(format!("{name}.pdf"));
+        let to = to.to_str().unwrap();
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect(name);
+        assert!(!holds(&every_byte(to), "secretword"), "{name}");
+        let now = box_of(to, 1, "Visible");
+        assert!((now.left - was.left).abs() < 1.0, "{name}: {was:?} {now:?}");
+    }
+}
+
+/// The page's picture is placed by the operators a stream of the original
+/// leaves behind, so those stay, and the picture is where the page was.
+#[test]
+fn a_page_scaled_by_a_stream_of_its_own_keeps_its_place() {
+    let dir = scratch("scaled");
+    let words = "BT /F1 40 Tf 144 1400 Td (secretword) Tj 0 -400 Td (Visible) Tj ET Q";
+    let from = written_in(&dir, &["q 0.5 0 0 0.5 0 0 cm (secretword)", words]);
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert!(!holds(&every_byte(to), "secretword"));
+    // The black box is where the word was, and nothing else is black.
+    let copy = render::open(to).expect("opens");
+    let drawn = copy
+        .render_owned(0, 612, 792, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    let at = |x: f64, y: f64| drawn.bgra[(y as usize * 612 + x as usize) * 4];
+    let (x, y) = (area.left + area.width / 2.0, area.top + area.height / 2.0);
+    assert!(at(x, y) < 40, "the area is black");
+    assert!(at(x, y + 60.0) > 200, "and what is under it is not");
+}
+
+/// The same stream, numbered with a generation other than 0, which pdfium
+/// does not keep when it saves.
+#[test]
+fn a_stream_of_a_later_generation_is_not_left_either() {
+    let dir = scratch("generation");
+    let from = written_in(
+        &dir,
+        &[
+            "/Span << /ActualText (secretword) >> BDC",
+            "BT /F1 12 Tf 72 700 Td (secretword) Tj ET",
+            "EMC",
+        ],
+    );
+    let mut document = lopdf::Document::load(&from).unwrap();
+    let page = document.get_pages()[&1];
+    let first = document.get_page_contents(page)[0];
+    let stream = document.objects.remove(&first).unwrap();
+    let later = (first.0, 1);
+    document.objects.insert(later, stream);
+    let contents = document.get_dictionary_mut(page).unwrap();
+    let contents = contents.get_mut(b"Contents").unwrap().as_array_mut();
+    contents.unwrap()[0] = later.into();
+    document.save(&from).expect("written");
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert!(!holds(&every_byte(to), "secretword"));
+}

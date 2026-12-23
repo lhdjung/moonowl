@@ -638,9 +638,13 @@ alternate text can repeat its words, the copy is refused. So it is when
 lopdf counts the pages differently from pdfium (a page the page tree
 counts but the file does not have), and when lopdf had to rebuild the
 file's table of objects, since its numbers may then not be pdfium's. pdfium rewrites only the content streams it took
-something out of, so a redacted page that still has a stream it made
-nothing of, such as one it could not parse, refuses the copy if that
-stream draws anything.
+something out of. Any other stream of the original that is still on a
+redacted page is replaced by one with only its `q`, `Q` and `cm`
+operators, which place the page's picture (`objects::only_state_kept`):
+what it draws nothing with can still name the words, such as text shown by
+an operator in the next stream, or `/ActualText`. If the stream is as it
+was and draws something, pdfium could not parse it, and the copy is
+refused.
 The copy is read back, and refused if a character lies in an area or an
 annotation is drawn over one. What is outside the pages' content is left
 as it was: the headings, the document's details, the words of comments

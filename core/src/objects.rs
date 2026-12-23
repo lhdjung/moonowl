@@ -242,9 +242,8 @@ impl Work {
 /// with other pages, as scans often do, would keep its picture in the file.
 /// For the same reason, every form, pattern, soft mask and Type3 font that
 /// is drawn keeps only the resources its own content uses.
-/// A redacted page that still has a content stream as it was, which
-/// draws, is refused: pdfium made nothing of it, so it is not in the
-/// picture that took the page's place.
+/// A content stream of the original that is still on a redacted page keeps
+/// only the operators the picture is placed by ([`only_state_kept`]).
 /// A page whose content cannot be read keeps a copy of all its resources,
 /// and the copy is refused if they still reach a picture, a form or a
 /// tiling pattern that a redacted page could draw in the document it was
@@ -278,6 +277,11 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         (asked.pages.iter())
             .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
             .flat_map(|resources| properties_of(&original, resources))
+            .map(|mut named| {
+                // pdfium writes every generation as 0.
+                each_reference(&mut named, &mut |(_, generation)| *generation = 0);
+                named
+            })
             .collect()
     };
     let before: std::collections::HashSet<u32> = {
@@ -302,21 +306,20 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
             .collect()
     };
     // pdfium rewrites only the content streams it took page objects out
-    // of, so one it made nothing of, such as one it could not parse, stays
-    // on a redacted page as it was, only compressed. One that draws, or
-    // that cannot be read, is refused.
-    let untouched: std::collections::HashMap<ObjectId, Option<Vec<u8>>> = {
+    // of, so any other stays on a redacted page as it was, only compressed.
+    // By number alone, since pdfium writes every generation as 0, and page
+    // by page, since a number it no longer uses may go to a new stream.
+    let as_they_were: std::collections::HashMap<usize, Streams> = {
         let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
         (asked.pages.iter())
-            .filter_map(|&at| pages.get(at))
-            .flat_map(|&page| original.get_page_contents(page))
-            .filter_map(|id| {
-                Some((
-                    id,
-                    content_of(original.get_object(id).ok()?.as_stream().ok()?),
-                ))
+            .filter_map(|&at| {
+                let streams = original.get_page_contents(*pages.get(at)?).into_iter();
+                let streams = streams.filter_map(|id| {
+                    let stream = original.get_object(id).ok()?.as_stream().ok()?;
+                    Some((id.0, content_of(stream)))
+                });
+                Some((at, streams.collect()))
             })
-            .filter(|(_, content)| content.as_ref().is_none_or(|content| draws(content)))
             .collect()
     };
     drop(original);
@@ -325,18 +328,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     let mut used = Vec::new();
     for (at, &page) in pages.iter().enumerate() {
         let redacted = asked.pages.contains(&at);
-        // A stream that cannot be read is taken to be as it was.
-        let kept_as_it_was = |id: ObjectId| {
-            let now = (document.get_object(id).ok())
-                .and_then(|stream| content_of(stream.as_stream().ok()?));
-            (untouched.get(&id)).is_some_and(|was| was.is_none() || now.is_none() || now == *was)
-        };
-        if redacted
-            && document
-                .get_page_contents(page)
-                .into_iter()
-                .any(kept_as_it_was)
-        {
+        if (as_they_were.get(&at)).is_some_and(|were| !only_state_kept(document, page, were)) {
             done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
             return;
         }
@@ -634,6 +626,71 @@ fn draws(content: &[u8]) -> bool {
                 | "b*"
         )
     })
+}
+
+/// The content streams of a page, by their numbers, with what each holds if
+/// that can be said.
+type Streams = std::collections::HashMap<u32, Option<Vec<u8>>>;
+
+/// Every content stream on `page` that is one of `as_they_were`, the
+/// streams its page had in the original, put in its place
+/// as a new stream with only the operators the page's picture is placed by
+/// (`q`, `Q` and `cm`). The rest can hold the words blacked out without
+/// drawing them: text whose operator begins the next stream, a marked
+/// content's `/ActualText`, or a comment. The new stream is one of the
+/// page's own, since another page may draw with the old one.
+///
+/// Answers whether it could be done. It cannot when a stream does not read
+/// to its end, or when it is as it was and draws: pdfium made nothing of
+/// it, so what it draws is not in the picture either.
+fn only_state_kept(document: &mut Document, page: ObjectId, as_they_were: &Streams) -> bool {
+    let mut contents: Vec<Object> = Vec::new();
+    for id in document.get_page_contents(page) {
+        let Some(was) = as_they_were.get(&id.0) else {
+            contents.push(id.into());
+            continue;
+        };
+        let now =
+            (document.get_object(id).ok()).and_then(|stream| content_of(stream.as_stream().ok()?));
+        let (Some(was), Some(now)) = (was, now) else {
+            return false;
+        };
+        if now == *was && draws(&now) {
+            return false;
+        }
+        let Some(state) = state_in(now) else {
+            return false;
+        };
+        let state = lopdf::Stream::new(lopdf::Dictionary::new(), state);
+        contents.push(document.add_object(state).into());
+    }
+    (document.get_dictionary_mut(page).map(|page| {
+        page.set("Contents", contents);
+    }))
+    .is_ok()
+}
+
+/// The `q`, `Q` and `cm` operators of page content, or `None` if lopdf does
+/// not read it to its end, which a marker added there shows.
+fn state_in(mut content: Vec<u8>) -> Option<Vec<u8>> {
+    content.extend_from_slice(b"\n/MoonowlEnd MP\n");
+    let mut content = lopdf::content::Content::decode(&content).ok()?;
+    let end = content.operations.pop()?;
+    if end.operator != "MP"
+        || end.operands.last().and_then(|o| o.as_name().ok()) != Some(b"MoonowlEnd")
+    {
+        return None;
+    }
+    let number = |operand: &Object| matches!(operand, Object::Integer(_) | Object::Real(_));
+    (content.operations).retain_mut(|operation| match operation.operator.as_str() {
+        "q" | "Q" => {
+            operation.operands.clear();
+            true
+        }
+        "cm" => operation.operands.len() == 6 && operation.operands.iter().all(number),
+        _ => false,
+    });
+    content.encode().ok()
 }
 
 fn is_type3(font: &lopdf::Dictionary) -> bool {
@@ -2205,30 +2262,15 @@ fn generations(new: &mut Document, old: &Document) {
     if later.is_empty() {
         return;
     }
-    fn renumber(object: &mut Object, later: &std::collections::HashMap<u32, u16>) {
-        let entries = match object {
-            Object::Reference((number, generation)) => {
-                if *generation == 0 {
-                    *generation = later.get(number).copied().unwrap_or(0);
-                }
-                return;
-            }
-            Object::Array(items) => {
-                items.iter_mut().for_each(|item| renumber(item, later));
-                return;
-            }
-            Object::Dictionary(entries) => entries,
-            Object::Stream(stream) => &mut stream.dict,
-            _ => return,
-        };
-        entries
-            .iter_mut()
-            .for_each(|(_, value)| renumber(value, later));
-    }
+    let mut again = |(number, generation): &mut ObjectId| {
+        if *generation == 0 {
+            *generation = later.get(number).copied().unwrap_or(0);
+        }
+    };
     new.objects = std::mem::take(&mut new.objects)
         .into_iter()
         .map(|((number, generation), mut object)| {
-            renumber(&mut object, &later);
+            each_reference(&mut object, &mut again);
             let generation = match generation {
                 0 => later.get(&number).copied().unwrap_or(0),
                 given => given,
@@ -2236,7 +2278,7 @@ fn generations(new: &mut Document, old: &Document) {
             ((number, generation), object)
         })
         .collect();
-    (new.trailer.iter_mut()).for_each(|(_, value)| renumber(value, &later));
+    (new.trailer.iter_mut()).for_each(|(_, value)| each_reference(value, &mut again));
 }
 
 /// Whether lopdf read every object the file lists. Reading leniently, it
@@ -2368,6 +2410,20 @@ fn reached_from<'a>(
         }
     }
     reached
+}
+
+/// `change` done to every reference in `object`.
+fn each_reference(object: &mut Object, change: &mut impl FnMut(&mut ObjectId)) {
+    let entries = match object {
+        Object::Reference(id) => return change(id),
+        Object::Array(items) => {
+            return (items.iter_mut()).for_each(|item| each_reference(item, change));
+        }
+        Object::Dictionary(entries) => entries,
+        Object::Stream(stream) => &mut stream.dict,
+        _ => return,
+    };
+    (entries.iter_mut()).for_each(|(_, value)| each_reference(value, change));
 }
 
 /// What a stream holds once its filters are undone, if that can be said.
