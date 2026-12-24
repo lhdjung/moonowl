@@ -3,6 +3,8 @@ moonowl: read, combine, split and compare PDFs, and make scanned ones searchable
 Usage:
   moonowl text IN.pdf [PAGES]              The text of the document, or of the
                                            pages named, for example 1-3,7.
+      --blocks                             As headings, paragraphs, captions,
+                                           footnotes and pictures.
   moonowl search IN.pdf WORDS              Every place the words are, with the
                                            page and the sentence around them.
                                            Accents, ligatures and case are

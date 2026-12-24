@@ -96,6 +96,32 @@ With `--json`, the answer is `{"file", "pages"}`, and each page named is
 listed as `{"page", "label", "text"}`, with an empty text if the page has
 none.
 
+### Headings, paragraphs and pictures: `--blocks`
+
+```sh
+moonowl text --blocks paper.pdf 5
+```
+
+This takes each page apart into headings, paragraphs, captions, footnotes
+and pictures, in the order they are read in. Columns are read one after the
+other, words broken at the end of a line are put together again, and running
+heads and page numbers are left out.
+
+A PDF does not say what a table or an equation is, and some do not say
+which characters they show. Figures, tables, displayed equations and
+anything else that could come out wrong are therefore given as pictures,
+with their place on the page in points:
+`[Picture on page 5, 387.3 by 227.1 points at 76.5, 70]`. `moonowl render`
+shows the page itself. For a symbol or a fraction inside a line that could
+come out wrong, the text has the character U+FFFC.
+
+With `--json`, each page has its `width`, its `height` and its `blocks`.
+Each block is `{"kind", "area", "text", "printed"}`. The kind is `heading`,
+`text`, `caption`, `note` or `picture`. The area is the left edge, the top
+edge, the width and the height, in points from the top left corner of the
+page. `printed` lists the areas of the symbols left out of the text, in
+order.
+
 ## Searching: `moonowl search`
 
 ```sh

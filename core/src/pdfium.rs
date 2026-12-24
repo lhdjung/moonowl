@@ -1292,6 +1292,19 @@ impl PageSource for Document {
         self.text_held(index)
     }
 
+    fn set_aside(&self, index: usize) -> Option<(PageText, Vec<crate::render::Set>)> {
+        let _library = library_when_free();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(page) = held.document.as_ref()?.pages().get(index as i32) else {
+            return Some(Default::default());
+        };
+        self.learn(index, crate::markup::Space::of(&page));
+        let text = read_text(&page);
+        let set = read_set(&page);
+        // The two are read by the same rule, so they are as long.
+        (set.len() == text.chars.len()).then_some((text, set))
+    }
+
     fn pictures_of(&self, index: usize) -> Vec<(Rect, f64)> {
         let _library = library();
         self.pictures_held(index)
@@ -1930,6 +1943,196 @@ pub(crate) fn whole(value: u32, high: &mut Option<u16>) -> Option<char> {
             .and_then(Result::ok),
         _ => char::from_u32(value),
     }
+}
+
+/// How each of the characters [`read_text`] reads is set. The font is asked
+/// once for each run of characters the file draws together.
+fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
+    use crate::render::Set;
+    let space = crate::markup::Space::of(page);
+    let bindings = page.bindings();
+    let text = unsafe { bindings.FPDFText_LoadPage(bindings.get_handle_from_page(page)) };
+    if text.is_null() {
+        return Vec::new();
+    }
+    let count = unsafe { bindings.FPDFText_CountChars(text) };
+    let mut out = Vec::with_capacity(count.max(0) as usize);
+    let mut high = None;
+    let mut run = (std::ptr::null_mut(), 0u8, 0u8);
+    // The characters whose shape is not theirs, and how many were asked.
+    let (mut wrong, mut asked) = (Vec::new(), 0);
+    for at in 0..count {
+        let value = unsafe { bindings.FPDFText_GetUnicode(text, at) };
+        let Some(c) = whole(value, &mut high) else {
+            continue;
+        };
+        let object = unsafe { bindings.FPDFText_GetTextObject(text, at) };
+        if object != run.0 || object.is_null() {
+            let (mut name, mut flags) = ([0u8; 128], 0);
+            let length = unsafe {
+                bindings.FPDFText_GetFontInfo(
+                    text,
+                    at,
+                    name.as_mut_ptr().cast(),
+                    name.len() as _,
+                    &mut flags,
+                )
+            };
+            let name = &name[..(length as usize).saturating_sub(1).min(name.len())];
+            let weight = unsafe { bindings.FPDFText_GetFontWeight(text, at) };
+            let name = String::from_utf8_lossy(name);
+            // Fonts one publisher makes, which draw "=" and call it "¼".
+            // And fonts of symbols alone, which have no letters.
+            let own = name
+                .split('+')
+                .next_back()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let symbols = [
+                "cmsy",
+                "cmex",
+                "cmbsy",
+                "msam",
+                "mtsy",
+                "mtex",
+                "mathematicalpi",
+                "symbol",
+            ];
+            let borrowed = match own.starts_with("adv") {
+                true => 1,
+                false if symbols.iter().any(|font| own.starts_with(font)) => 2,
+                false => 0,
+            };
+            run = (object, font_flags(&name, flags, weight), borrowed);
+        }
+        let mut flags = run.1;
+        let borrowed = run.2 == 1 && matches!(c, '\u{a1}'..='\u{bf}' | 'Æ' | 'ð' | 'þ' | 'Þ' | 'ł' | 'Ł')
+            // A brace that calls itself an "f".
+            || run.2 == 2 && (c.is_ascii_lowercase() || c.is_ascii_digit());
+        if borrowed || unsafe { bindings.FPDFText_HasUnicodeMapError(text, at) } == 1 {
+            flags |= Set::UNSURE;
+        }
+        let mut matrix = pdfium_render::prelude::FS_MATRIX {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        unsafe { bindings.FPDFText_GetMatrix(text, at, &mut matrix) };
+        // Where the text's own right goes on the page as drawn.
+        let (from, to) = (
+            space.point_down(0.0, 0.0),
+            space.point_down(matrix.a as f64, matrix.b as f64),
+        );
+        let (across, down) = (to.0 - from.0, to.1 - from.1);
+        if down.abs() > 0.1 * across.abs() || across < 0.0 {
+            flags |= Set::TURNED;
+        }
+        let size =
+            unsafe { bindings.FPDFText_GetFontSize(text, at) } as f32 * matrix.c.hypot(matrix.d);
+        let [mut left, mut right, mut bottom, mut top] = [0.0f64; 4];
+        let boxed = unsafe {
+            bindings.FPDFText_GetCharBox(text, at, &mut left, &mut right, &mut bottom, &mut top)
+        };
+        let (width, height) = ((right - left) as f32 / size, (top - bottom) as f32 / size);
+        // Type set sideways has the two the other way round, and no size is a
+        // character pdfium put in.
+        let (width, height) = match space.point_down(1.0, 0.0).1 != space.point_down(0.0, 0.0).1 {
+            true => (height, width),
+            false => (width, height),
+        };
+        if boxed != 0 && width > 0.0 && height > 0.0 && flags & Set::TURNED == 0 {
+            asked += 1;
+            if misshapen(c, width, height) {
+                wrong.push(out.len());
+            }
+        }
+        let (mut x, mut y) = (0.0, 0.0);
+        unsafe { bindings.FPDFText_GetCharOrigin(text, at, &mut x, &mut y) };
+        out.push(Set {
+            size,
+            base: space.point_down(x, y).1 as f32,
+            flags,
+        });
+    }
+    unsafe { bindings.FPDFText_ClosePage(text) };
+    // Where a good part of them fail, the boxes are what is wrong: text
+    // recognised on a scan is often in a font with no shapes.
+    if wrong.len() * 5 < asked {
+        wrong.iter().for_each(|&at| out[at].flags |= Set::UNSURE);
+    }
+    // A page that is all bold is in a font whose weight is not told rightly.
+    let bold = out.iter().filter(|how| how.is(Set::BOLD)).count();
+    if bold * 2 > out.len() {
+        out.iter_mut().for_each(|how| how.flags &= !Set::BOLD);
+    }
+    out
+}
+
+/// Whether a character cannot be the one pdfium says it is, since it is drawn
+/// `width` by `height` ems large. A font with no table of its characters has
+/// its codes taken for characters: a dash comes out as a "3", a bracket as
+/// an "Œ", and nothing in the file says that this is wrong.
+fn misshapen(c: char, width: f32, height: f32) -> bool {
+    match c {
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '_' => height > 0.3,
+        '.' | ',' | '\u{b7}' | '\'' | '\u{2019}' => height > 0.5 || width > 0.45,
+        ':' | ';' | '|' | '[' | ']' | '(' | ')' | '!' => width > 0.6 || height < 0.25,
+        '\u{af}' | '\u{b0}' | '\u{b4}' | '\u{a8}' | '`' => height > 0.5,
+        '\u{b1}' | '\u{ae}' | '\u{a9}' => height < 0.3 || width < 0.3,
+        'i' | 'j' | 'l' | 'I' => width > 0.75 || height < 0.3,
+        'm' | 'w' | 'M' | 'W' | '\u{152}' | '\u{153}' | '\u{c6}' | '%' => {
+            width < 0.35 || height < 0.3
+        }
+        'J' | '1' => height < 0.3 || width > 1.3,
+        c if c.is_ascii_digit() => height < 0.3 || width > 1.3 || width < 0.12,
+        c if c.is_uppercase() && c < '\u{250}' && !matches!(c, '\u{cc}'..='\u{cf}') => {
+            height < 0.3 || width > 1.3 || width < 0.2
+        }
+        c if c.is_alphabetic() && c < '\u{250}' => height < 0.25 || width > 1.3,
+        _ => false,
+    }
+}
+
+/// What a font's name, its flags in the file and its weight say about it.
+fn font_flags(name: &str, flags: i32, weight: i32) -> u8 {
+    use crate::render::Set;
+    let name = name.to_ascii_lowercase();
+    // The six letters before the name of a font that is only partly in the
+    // file.
+    let name = name.split_once('+').map_or(name.as_str(), |(_, name)| name);
+    let any = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+    let starts = |parts: &[&str]| parts.iter().any(|part| name.starts_with(part));
+    let mut out = 0;
+    // Computer Modern's bold and its text italic are named by letters.
+    if weight >= 600
+        || any(&["bold", "black", "heavy", "semibold", "demi"])
+        || starts(&["cmbx", "sfbx", "cmssbx"])
+    {
+        out |= Set::BOLD;
+    }
+    if flags & (1 << 6) != 0
+        || any(&["italic", "oblique", "slanted"])
+        || starts(&["cmti", "cmsl", "sfti", "sfsl"])
+    {
+        out |= Set::ITALIC;
+    }
+    if flags & 1 != 0 || any(&["mono", "courier", "consolas", "menlo"]) || starts(&["cmtt", "sftt"])
+    {
+        out |= Set::MONO;
+    }
+    if any(&["math", "symbol", "mtsy", "mtmi", "mtex", "rmtmi"])
+        || starts(&[
+            "cmmi", "cmsy", "cmex", "cmbsy", "cmmib", "msam", "msbm", "eufm", "eusm", "rsfs",
+            "stmary", "wasy", "txsy", "txmi", "txex", "pxsy", "pxmi", "pxex", "esint", "bbm",
+            "lmsy", "lmmi", "lmex",
+        ])
+    {
+        out |= Set::MATH;
+    }
+    out
 }
 
 /// The numbers printed on the pages, when the file does not say what they are.

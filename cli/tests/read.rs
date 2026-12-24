@@ -65,6 +65,26 @@ fn a_document_is_read_searched_and_described() {
             && heading["label"] == "3"));
 }
 
+/// **A page in columns is given as its heading and its columns, one after the
+/// other, and a scan as a picture with its place.**
+#[test]
+fn a_page_is_given_as_blocks() {
+    let columns = moonowl_core::fixture::columns_pdf();
+    let (told, code) = json(&["text", "--blocks", &columns, "1"]);
+    assert_eq!(code, 0, "{told}");
+    let page = &told["pages"][0];
+    let kinds: Vec<_> = (page["blocks"].as_array().unwrap().iter())
+        .map(|block| block["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["heading", "text", "text"], "{told}");
+    assert_eq!(page["blocks"][0]["area"].as_array().unwrap().len(), 4);
+    assert!(page["width"].as_f64().unwrap() > 0.0);
+
+    let scan = moonowl_core::fixture::scanned_pdf();
+    let plain = String::from_utf8(run(&["text", "--blocks", &scan, "1"]).stdout).unwrap();
+    assert!(plain.starts_with("[Picture on page 1, "), "{plain}");
+}
+
 /// **A page is saved as a picture, and nothing is written over.**
 #[test]
 fn a_page_is_saved_as_a_picture() {

@@ -151,6 +151,9 @@ core/src/         moonowl-core: documents, settings and themes
   palette.rs      a theme's colours resolved, and the chrome shades derived
   crop.rs         trimmed margins, measured off a sample
   select.rs       selecting words on a page
+  blocks.rs       a page as headings, paragraphs, captions, notes and
+                  pictures in reading order; what it is not sure of is a
+                  picture of that part of the page
   store.rs        the library: where you were, what was open, what you marked
   markup.rs       highlights written into the document, and taken back out
   objects.rs      the file's own objects through lopdf, after pdfium has saved:

@@ -2081,7 +2081,7 @@ fn text_above(text: &PageText, around: &[PageText], down: f64, height: f64) -> b
 /// One line of a page's text.
 pub(crate) struct Line {
     /// The height of its middle, in points from the top of the page.
-    middle: f64,
+    pub(crate) middle: f64,
     /// Whether it holds only a page number: "12", "xii", "– 12 –" or
     /// "Page 12".
     page_number: bool,
@@ -2090,15 +2090,15 @@ pub(crate) struct Line {
     /// every page.
     words: String,
     /// The same with its digits.
-    exact: String,
+    pub(crate) exact: String,
     /// Where its characters are in the page's text.
-    at: Vec<usize>,
+    pub(crate) at: Vec<usize>,
 }
 
 /// Which characters of a page's text are a running head or a page number:
 /// lines in the top or bottom [`MARGIN_BAND`] of the page, `height` points
-/// tall, that one of the pages `around` it repeats at the same height, or
-/// that hold only a page number where one of them has a page number at the
+/// tall, and the first and last line of a full page, that one of the pages `around` it
+/// repeats at the same height, or that hold only a page number where one of them has a page number at the
 /// same height. A line longer than [`HEAD_AT_MOST`] characters has to be
 /// repeated with its digits too: the first lines of the captions "Figure
 /// 1. …" and "Figure 2. …" at the foot of two pages are not running heads.
@@ -2120,9 +2120,13 @@ pub(crate) fn furniture_of(
 ) -> Vec<bool> {
     let near = || around.iter().flat_map(|lines| lines.iter());
     let mut out = vec![false; count];
-    for line in lines {
-        let in_margin =
-            line.middle < height * MARGIN_BAND || line.middle > height * (1.0 - MARGIN_BAND);
+    for (nth, line) in lines.iter().enumerate() {
+        // A small page set on a large sheet has its first and last lines
+        // further in. On a page with little on it they are its text.
+        let ends = lines.len() >= 8 && (nth == 0 || nth + 1 == lines.len());
+        let in_margin = line.middle < height * MARGIN_BAND
+            || line.middle > height * (1.0 - MARGIN_BAND)
+            || ends;
         let level = |other: &Line| (other.middle - line.middle).abs() <= SAME_HEIGHT;
         let repeated = || {
             let short = line.words.chars().count() <= HEAD_AT_MOST;

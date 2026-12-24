@@ -354,6 +354,35 @@ pub struct PageText {
     pub boxes: Vec<Cell>,
 }
 
+/// How one character is set, beside its box in [`PageText`]. See
+/// [`PageSource::set_aside`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Set {
+    /// The type size, in points as the page shows it.
+    pub size: f32,
+    /// How far down the page its baseline is.
+    pub base: f32,
+    /// Any of the flags below.
+    pub flags: u8,
+}
+
+impl Set {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+    pub const MONO: u8 = 4;
+    /// It is in a font made for mathematics.
+    pub const MATH: u8 = 8;
+    /// The font does not say which character it is, so what pdfium answers
+    /// is a guess.
+    pub const UNSURE: u8 = 16;
+    /// It does not stand upright on the page as shown.
+    pub const TURNED: u8 = 32;
+
+    pub fn is(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
+}
+
 /// A character's box as [`PageText`] keeps it: a [`Rect`] in `f32`.
 ///
 /// Half the size of a `Rect`, and there is one per character of every page
@@ -634,6 +663,14 @@ pub trait PageSource: Send + Sync {
     /// again afterwards cannot hide.
     fn text_aside(&self, index: usize) -> Option<PageText> {
         Some(self.text_of(index))
+    }
+
+    /// A page's text with how each character is set, one [`Set`] for each
+    /// character, waiting its turn as [`PageSource::text_aside`] does.
+    fn set_aside(&self, index: usize) -> Option<(PageText, Vec<Set>)> {
+        let text = self.text_aside(index)?;
+        let set = vec![Set::default(); text.chars.len()];
+        Some((text, set))
     }
 
     /// The pictures on page `index`: where each is on the page as drawn,

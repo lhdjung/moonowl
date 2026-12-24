@@ -11,6 +11,7 @@ and SyncTeX lookups. Every command is a thin layer over `moonowl-core`
 
 ```sh
 moonowl text paper.pdf 5-9                  # the text of pages 5 to 9
+moonowl text --blocks paper.pdf 5           # as headings, paragraphs and pictures
 moonowl search paper.pdf "error rate"       # every place, with its sentence
 moonowl info paper.pdf                      # pages, details, contents, signatures
 moonowl render paper.pdf 7 page7.png        # a page as a picture

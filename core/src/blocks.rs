@@ -1,0 +1,2120 @@
+//! A page taken apart into headings, paragraphs, notes and pictures, in the
+//! order they are read in, for the text view, for reading aloud and for the
+//! command line.
+//!
+//! **What this is not sure of is a picture.** A PDF does not say what a
+//! paragraph is, so this works it out and will sometimes be wrong. Three
+//! things turn a part of the page into a [`Kind::Picture`] of that part: ink
+//! that no character on the page explains, which is a figure, a rule or the
+//! bar of a fraction; characters the font does not name; and text set in a
+//! table's cells or as displayed mathematics. Nothing on the page is left out
+//! but its running head, its page number and type set sideways in its margin.
+//!
+//! Every letter keeps the place in [`PageText`] it came from, so that
+//! whatever is done to the text is done to the page.
+
+use crate::render::{PageSource, PageText, Rect, Set};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Kind {
+    /// With its level: 1 for the largest type on the page, or else 2.
+    Heading(u8),
+    Text,
+    /// The words under or over a figure or a table.
+    Caption,
+    /// A footnote.
+    Note,
+    /// A part of the page to be shown as it is printed.
+    Picture,
+}
+
+impl Kind {
+    pub fn name(self) -> &'static str {
+        match self {
+            Kind::Heading(_) => "heading",
+            Kind::Text => "text",
+            Kind::Caption => "caption",
+            Kind::Note => "note",
+            Kind::Picture => "picture",
+        }
+    }
+}
+
+/// One letter of a block.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Letter {
+    pub c: char,
+    /// Its character in the page's [`PageText`]. A space put in for a line's
+    /// end has the one before it, and the letters of a ligature share theirs.
+    pub at: u32,
+    /// [`Set`]'s flags, and [`RAISED`] or [`LOWERED`].
+    pub look: u8,
+}
+
+/// A letter's look: set above the line, as an exponent is, or below it.
+/// These take the place of flags of [`Set`] that no letter shown has.
+pub const RAISED: u8 = Set::UNSURE;
+pub const LOWERED: u8 = Set::TURNED;
+
+/// The letter that stands for a small picture inside a line: a symbol the
+/// font does not name, or a fraction.
+pub const PRINTED: char = '\u{fffc}';
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Block {
+    pub kind: Kind,
+    /// Where it is on the page, in the page's points.
+    pub area: Rect,
+    /// Its letters, and none for a picture.
+    pub letters: Vec<Letter>,
+    /// The parts of its lines that are shown as they are printed, one for
+    /// each [`PRINTED`] among its letters, in order.
+    pub printed: Vec<Rect>,
+    /// The characters it holds, as ranges of the page's own: a picture's too,
+    /// so that a word found in one can be shown.
+    pub runs: Vec<(usize, usize)>,
+}
+
+impl Block {
+    pub fn text(&self) -> String {
+        self.letters.iter().map(|letter| letter.c).collect()
+    }
+}
+
+/// How many pixels a point the page is drawn at to look for ink.
+const PROBE: f64 = 2.0;
+/// How far from the page's own shade a pixel has to be to count as ink. Less
+/// than that is the shade behind a box of text.
+const FAINT: i32 = 28;
+
+/// The blocks of page `index` with its text, waiting its turn at the document
+/// as [`PageSource::text_aside`] does. `None` when the document has been let
+/// go of.
+pub fn read(document: &dyn PageSource, index: usize) -> Option<(PageText, Vec<Block>)> {
+    let (text, set) = document.set_aside(index)?;
+    let size = document.size_of(index);
+    let (width, height) = (
+        (size.width * PROBE).round().clamp(1.0, 4000.0) as u32,
+        (size.height * PROBE).round().clamp(1.0, 4000.0) as u32,
+    );
+    let grey = document.grey_aside(index, width, height, None).ok()?;
+    let near = (index.saturating_sub(2)..=index + 2)
+        .filter(|&page| page != index && page < document.pages())
+        .map(|page| Some((page, document.text_aside(page)?)))
+        .collect::<Option<Vec<_>>>()?;
+    let furniture = furniture(index, &text, &near, size.height);
+    let ink = Ink {
+        grey: &grey,
+        width: width as usize,
+        height: height as usize,
+        across: width as f64 / size.width.max(1.0),
+        down: height as f64 / size.height.max(1.0),
+    };
+    let blocks = blocks(&text, &set, &furniture, &ink);
+    Some((text, blocks))
+}
+
+/// The running heads and page numbers of page `index`, as
+/// [`crate::arrange::furniture_of`] finds them, and a line at the head or the
+/// foot of the page that counts along with one at the same height on the
+/// pages `near` it: a section's title beside the page number is not the same
+/// from page to page.
+fn furniture(index: usize, text: &PageText, near: &[(usize, PageText)], height: f64) -> Vec<bool> {
+    use crate::arrange::{furniture_of, lines};
+    let here = lines(text);
+    let around: Vec<_> = near
+        .iter()
+        .map(|(page, text)| (*page, lines(text)))
+        .collect();
+    let others: Vec<_> = around.iter().map(|(_, lines)| lines.as_slice()).collect();
+    let mut out = furniture_of(&here, text.chars.len(), &others, height);
+    // "Table 1" at the head of a page is not its running head, though the next
+    // page has "Table 2" there.
+    for line in &here {
+        let (Some(from), Some(to)) = (line.at.iter().min(), line.at.iter().max()) else {
+            continue;
+        };
+        if names_a_figure(text, *from, to + 1) {
+            line.at.iter().for_each(|&at| out[at] = false);
+        }
+    }
+    let numbers = |said: &str| -> [Option<i64>; 2] {
+        let first = said.split(|c: char| !c.is_ascii_digit()).next();
+        let last = said.rsplit(|c: char| !c.is_ascii_digit()).next();
+        [first, last].map(|number| number?.parse().ok())
+    };
+    let ends = |count: usize| [0, 1, count.wrapping_sub(2), count.wrapping_sub(1)];
+    for nth in ends(here.len()) {
+        let Some(line) = here.get(nth) else { continue };
+        let said = numbers(&line.exact);
+        let counts = around.iter().any(|(page, lines)| {
+            let step = *page as i64 - index as i64;
+            ends(lines.len())
+                .iter()
+                .filter_map(|&nth| lines.get(nth))
+                .any(|other| {
+                    let there = numbers(&other.exact);
+                    (other.middle - line.middle).abs() <= 3.0
+                        && said
+                            .iter()
+                            .flatten()
+                            .any(|n| there.iter().flatten().any(|m| m - n == step))
+                })
+        });
+        if counts && line.exact.chars().count() < 120 {
+            line.at.iter().for_each(|&at| out[at] = true);
+        }
+    }
+    // A page has to have something besides them.
+    if (out.iter().zip(&text.chars)).all(|(&out, c)| out || c.is_whitespace()) {
+        out.fill(false);
+    }
+    out
+}
+
+/// A page drawn in grey, a byte a pixel, and how many pixels a point is.
+pub struct Ink<'a> {
+    pub grey: &'a [u8],
+    pub width: usize,
+    pub height: usize,
+    pub across: f64,
+    pub down: f64,
+}
+
+/// A rectangle by its edges, which is what all of this compares.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Area {
+    left: f64,
+    top: f64,
+    right: f64,
+    bottom: f64,
+}
+
+impl Area {
+    fn width(&self) -> f64 {
+        self.right - self.left
+    }
+    fn height(&self) -> f64 {
+        self.bottom - self.top
+    }
+    fn with(self, other: Area) -> Area {
+        Area {
+            left: self.left.min(other.left),
+            top: self.top.min(other.top),
+            right: self.right.max(other.right),
+            bottom: self.bottom.max(other.bottom),
+        }
+    }
+    fn grown(self, by: f64) -> Area {
+        Area {
+            left: self.left - by,
+            top: self.top - by,
+            right: self.right + by,
+            bottom: self.bottom + by,
+        }
+    }
+    fn meets(&self, other: &Area) -> bool {
+        self.left < other.right
+            && other.left < self.right
+            && self.top < other.bottom
+            && other.top < self.bottom
+    }
+    /// How much of this one is inside `other`.
+    fn inside(&self, other: &Area) -> f64 {
+        let across = (self.right.min(other.right) - self.left.max(other.left)).max(0.0);
+        let down = (self.bottom.min(other.bottom) - self.top.max(other.top)).max(0.0);
+        across * down / (self.width() * self.height()).max(0.01)
+    }
+    fn rect(&self) -> Rect {
+        Rect {
+            left: self.left,
+            top: self.top,
+            width: self.width(),
+            height: self.height(),
+        }
+    }
+}
+
+/// Characters that follow each other along one line, with no more than a
+/// word's space between any two.
+#[derive(Clone, Debug)]
+struct Piece {
+    from: usize,
+    to: usize,
+    area: Area,
+    base: f64,
+    size: f64,
+    letters: usize,
+    bold: usize,
+    italic: usize,
+    /// How many are mathematics, by their font or by what they are.
+    maths: usize,
+    /// How many are not known. See [`odd`].
+    odd: usize,
+    turned: bool,
+}
+
+impl Piece {
+    /// Type that is read as words, and not a label or a cell.
+    fn long(&self) -> bool {
+        self.letters >= 20 && self.maths * 3 < self.letters
+    }
+}
+
+fn unknown(c: char) -> bool {
+    matches!(c, '\0'..='\u{1}' | '\u{3}'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
+        | '\u{fffd}'..='\u{ffff}' | '\u{e000}'..='\u{f8ff}')
+        // The parts tall brackets are made of, and a root, whose reach is
+        // drawn and not said.
+        || matches!(c, '\u{239b}'..='\u{23b3}' | '\u{221a}')
+        // Scripts and signs the papers this is for do not use, which a font
+        // with no table of its characters is taken for.
+        || matches!(c, '\u{2500}'..='\u{257f}' | '\u{d80}'..='\u{dff}')
+}
+
+fn mathematical(c: char) -> bool {
+    matches!(c, '=' | '+' | '<' | '>' | '\u{b1}' | '\u{d7}' | '\u{2200}'..='\u{22ff}'
+        | '\u{2190}'..='\u{21ff}' | '\u{27c0}'..='\u{27ef}' | '\u{2980}'..='\u{2aff}'
+        | '\u{1d400}'..='\u{1d7ff}')
+}
+
+/// **The characters that are not shown as letters**: those the font does not
+/// name, and those over and under a fraction's bar or a root's, which text
+/// alone cannot say. A rule close under its type is an underline, and one
+/// between two whole lines is neither.
+///
+/// With them comes how each character is set, those of a fraction inside a
+/// line having that line's baseline.
+fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
+    let mut level = set.to_vec();
+    let mut out: Vec<bool> = (text.chars.iter().zip(set))
+        .map(|(&c, how)| how.is(Set::UNSURE) || unknown(c))
+        .collect();
+    let drawn = |at: usize| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace();
+    let edges = |at: usize| {
+        let cell = text.boxes[at];
+        (cell.left as f64, (cell.left + cell.width) as f64)
+    };
+    // "ûnd" and "®nd" are "find" from a font that does not say it has an
+    // "fi". English has none of these letters before another.
+    let words: String = text.chars.iter().collect();
+    if words.matches(" the ").count() >= 3 {
+        for at in 0..text.chars.len().saturating_sub(1) {
+            let ligature = matches!(
+                text.chars[at],
+                '\u{fb}'
+                    | '\u{ae}'
+                    | '\u{af}'
+                    | '\u{b0}'
+                    | '\u{de}'
+                    | '\u{fe}'
+                    | '\u{f0}'
+                    | '\u{ff}'
+            );
+            out[at] |= ligature && text.chars[at + 1].is_alphabetic();
+        }
+    }
+    for rule in rules {
+        let near: Vec<usize> = (0..text.chars.len())
+            .filter(|&at| drawn(at) && !set[at].is(Set::TURNED))
+            .filter(|&at| (set[at].base as f64 - rule.top).abs() < 2.0 * set[at].size as f64)
+            .collect();
+        let over = |at: usize| {
+            let (left, right) = edges(at);
+            (left + right) / 2.0 > rule.left && (left + right) / 2.0 < rule.right
+        };
+        let up = |at: usize| (rule.top - set[at].base as f64) / set[at].size.max(1.0) as f64;
+        let mut above: Vec<usize> = near
+            .iter()
+            .copied()
+            .filter(|&at| over(at) && (0.08..0.95).contains(&up(at)))
+            .collect();
+        let mut below: Vec<usize> = near
+            .iter()
+            .copied()
+            .filter(|&at| over(at) && (-1.5..-0.45).contains(&up(at)))
+            .collect();
+        // And their exponents and indices.
+        for (these, reach) in [(&mut above, 0.0..1.9), (&mut below, -2.2..-0.3)] {
+            let more: Vec<usize> = near
+                .iter()
+                .copied()
+                .filter(|&at| over(at) && !these.contains(&at))
+                .filter(|&at| {
+                    these.iter().any(|&one| {
+                        let up = (rule.top - set[at].base as f64) / set[one].size.max(1.0) as f64;
+                        one.abs_diff(at) <= 4
+                            && set[at].size < 0.9 * set[one].size
+                            && reach.contains(&up)
+                    })
+                })
+                .collect();
+            these.extend(more);
+        }
+        // Whether these go on past the rule's ends, as a line of text does.
+        let goes_on = |these: &[usize]| {
+            these.iter().any(|&one| {
+                near.iter().any(|&at| {
+                    let (left, right) = edges(at);
+                    let reach = 0.35 * set[at].size as f64;
+                    !over(at)
+                        && (set[at].base - set[one].base).abs() < 0.1 * set[at].size
+                        && right > rule.left - reach
+                        && left < rule.right + reach
+                })
+            })
+        };
+        // A fraction's bar is as long as what stands over or under it, where
+        // a table's rule is longer.
+        let spans = |above: &[usize], below: &[usize]| {
+            let reach = |these: &[usize]| {
+                let ends = these.iter().map(|&at| edges(at));
+                let (left, right) = ends.fold((f64::MAX, f64::MIN), |all, one| {
+                    (all.0.min(one.0), all.1.max(one.1))
+                });
+                right - left
+            };
+            let size = set[below[0]].size as f64;
+            rule.width() < reach(above).max(reach(below)) + 1.5 * size
+        };
+        let root = near.iter().copied().find(|&at| {
+            text.chars[at] == '\u{221a}'
+                && (edges(at).1 - rule.left).abs() < 0.4 * set[at].size as f64
+        });
+        let size = below
+            .iter()
+            .map(|&at| set[at].size as f64)
+            .fold(0.0, f64::max);
+        if let Some(root) = root {
+            out[root] = true;
+            below.iter().for_each(|&at| out[at] = true);
+        } else if above.len().max(below.len()) <= 40
+            && !above.is_empty()
+            && !below.is_empty()
+            && spans(&above, &below)
+            && !goes_on(&above)
+            && !goes_on(&below)
+        {
+            above.iter().chain(&below).for_each(|&at| out[at] = true);
+            // The line it stands in, if it stands in one.
+            let line = near.iter().copied().find(|&at| {
+                let (left, right) = edges(at);
+                let beside = rule.left - right < size && left - rule.right < size;
+                !over(at) && beside && (-0.45..-0.1).contains(&up(at))
+            });
+            if let Some(line) = line {
+                for &at in above.iter().chain(&below) {
+                    level[at].base = set[line].base;
+                }
+            }
+        } else if rule.width() < 2.0 * size && below.len() <= 3 {
+            // A bar over a letter, as a mean has.
+            below.iter().for_each(|&at| out[at] = true);
+        }
+    }
+    // What is drawn over a character that is not known, as the stroke of
+    // "≠" is over its "=", is not known either.
+    for at in 0..out.len() {
+        if !out[at] || text.boxes[at].height <= 0.0 {
+            continue;
+        }
+        let (left, right) = edges(at);
+        for near in at.saturating_sub(3)..(at + 4).min(out.len()) {
+            let (from, to) = edges(near);
+            let shared = right.min(to) - left.max(from);
+            let same = (set[near].base - set[at].base).abs() < 0.6 * set[at].size;
+            if drawn(near)
+                && same
+                && (shared > 0.3 * (to - from)
+                    || right - left < 0.5 && from - right < 0.5 && from > left - 0.5)
+            {
+                out[near] = true;
+            }
+        }
+    }
+    // The limits of a sum that is not known belong to it.
+    let mut last = 0;
+    for at in 1..out.len() {
+        if !drawn(at) {
+            continue;
+        }
+        let before = std::mem::replace(&mut last, at);
+        let limit = out[before] && set[at].size < 0.85 * line_size(set, text, at);
+        let sum = (0..at)
+            .rev()
+            .take_while(|&near| out[near] || !drawn(near))
+            .filter(|&near| out[near])
+            .last();
+        if limit
+            && sum.is_some_and(|sum| set[sum].is(Set::MATH) && set[sum].size > 1.15 * set[at].size)
+        {
+            out[at] = true;
+        }
+    }
+    (out, level)
+}
+
+/// **An accent drawn by itself over a letter**, as TeX's older fonts do it,
+/// and the letter it belongs to: "H¨unermund" is one name with an "ü". The
+/// two are one character where there is one, and a small picture of the page
+/// where there is not, as for the mean "x̄".
+fn accents(
+    text: &PageText,
+    set: &[Set],
+    odd: &mut [bool],
+) -> std::collections::HashMap<usize, Option<char>> {
+    let mut out = std::collections::HashMap::new();
+    for at in 0..text.chars.len() {
+        let mark = match text.chars[at] {
+            '`' | '\u{2cb}' => '\u{300}',
+            '\u{b4}' | '\u{2ca}' => '\u{301}',
+            '^' | '\u{2c6}' => '\u{302}',
+            '~' | '\u{2dc}' => '\u{303}',
+            '\u{af}' | '\u{2c9}' => '\u{304}',
+            '\u{2d8}' => '\u{306}',
+            '\u{2d9}' => '\u{307}',
+            '\u{a8}' => '\u{308}',
+            '\u{2da}' => '\u{30a}',
+            '\u{2dd}' => '\u{30b}',
+            '\u{2c7}' => '\u{30c}',
+            '\u{b8}' => '\u{327}',
+            c @ '\u{300}'..='\u{36f}' => c,
+            // Any other sign over a letter is not what it says.
+            c if !c.is_alphanumeric() && !c.is_whitespace() && c > '\u{7e}' => '\0',
+            _ => continue,
+        };
+        let cell = text.boxes[at];
+        if cell.width <= 0.0 {
+            continue;
+        }
+        let middle = cell.left + cell.width / 2.0;
+        let under = (at.saturating_sub(3)..(at + 4).min(text.chars.len())).find(|&near| {
+            let other = text.boxes[near];
+            near != at
+                && text.chars[near].is_alphabetic()
+                && middle > other.left + 0.1 * other.width
+                && middle < other.left + 0.9 * other.width
+                && (set[near].base - set[at].base).abs() < 0.8 * set[at].size
+        });
+        let Some(under) = under else { continue };
+        let letter = match text.chars[under] {
+            '\u{131}' => 'i',
+            '\u{237}' => 'j',
+            c => c,
+        };
+        match unicode_normalization::char::compose(letter, mark)
+            .filter(|_| !set[under].is(Set::MATH))
+        {
+            Some(whole) => {
+                out.insert(under, Some(whole));
+                // With the space pdfium puts between the two.
+                (at.min(under)..=at.max(under))
+                    .filter(|&between| between != under)
+                    .for_each(|between| _ = out.insert(between, None));
+            }
+            None => {
+                odd[at] = true;
+                odd[under] = true;
+            }
+        }
+    }
+    out
+}
+
+/// The largest size within a few characters of one.
+fn line_size(set: &[Set], text: &PageText, at: usize) -> f32 {
+    (at.saturating_sub(12)..(at + 12).min(set.len()))
+        .filter(|&near| text.boxes[near].width > 0.0)
+        .map(|near| set[near].size)
+        .fold(0.0, f32::max)
+}
+
+/// TeX's roots, sums and tall brackets hang from their origin instead of
+/// standing on it, which would put them on a line of their own. They are
+/// given the baseline of the character beside them.
+fn stood_up(text: &PageText, set: &[Set]) -> Vec<Set> {
+    let mut out = set.to_vec();
+    let drawn: Vec<usize> = (0..set.len())
+        .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+        .collect();
+    for (nth, &at) in drawn.iter().enumerate() {
+        if !set[at].is(Set::MATH) && !unknown(text.chars[at]) {
+            continue;
+        }
+        let beside = [nth.checked_sub(1), Some(nth + 1)];
+        let beside = beside.iter().flatten().filter_map(|&near| drawn.get(near));
+        for &near in beside {
+            let drop = out[near].base - set[at].base;
+            let level = (text.boxes[near].left - text.boxes[at].left).abs() < 3.0 * set[at].size;
+            if level
+                && (0.42 * set[at].size..1.5 * set[at].size).contains(&drop)
+                && set[near].size < 1.06 * set[at].size
+            {
+                out[at].base = out[near].base;
+            }
+        }
+    }
+    out
+}
+
+fn pieces(text: &PageText, set: &[Set], furniture: &[bool], odd: &[bool]) -> Vec<Piece> {
+    let mut out: Vec<Piece> = Vec::new();
+    // Whether the piece being made is still being made.
+    let mut open = false;
+    for at in 0..text.chars.len() {
+        let (c, cell, how) = (text.chars[at], text.boxes[at], set[at]);
+        if cell.width <= 0.0 || cell.height <= 0.0 || c.is_whitespace() {
+            continue;
+        }
+        if furniture.get(at) == Some(&true) {
+            open = false;
+            continue;
+        }
+        // Some fonts say a size that has nothing to do with the type.
+        let tall = cell.height as f64;
+        let size = match how.size as f64 {
+            size if size > tall * 0.4 && size < tall * 2.5 => size,
+            _ => tall * 0.85,
+        };
+        let turned = how.is(Set::TURNED);
+        let base = match turned {
+            true => (cell.top + cell.height) as f64,
+            false => how.base as f64,
+        };
+        let area = Area {
+            left: cell.left as f64,
+            right: (cell.left + cell.width) as f64,
+            top: if turned {
+                cell.top as f64
+            } else {
+                base - 0.74 * size
+            },
+            bottom: base + if turned { 0.0 } else { 0.22 * size },
+        };
+        let maths = how.is(Set::MATH) || mathematical(c);
+        if let Some(last) = out.last_mut().filter(|_| open) {
+            let big = last.size.max(size);
+            let gap = area.left - last.area.right;
+            // A large first letter that reaches down beside the lines after
+            // it belongs to the first of them.
+            let begins = !turned && !last.turned && last.letters == 1 && last.size > 1.6 * size;
+            if begins && gap.abs() < 1.2 * size && base > last.area.top && base < last.area.bottom {
+                (last.base, last.size) = (base, size);
+                (last.area.top, last.area.bottom) = (area.top, area.bottom);
+            }
+            let big = if begins { size.max(last.size) } else { big };
+            let level = (base - last.base).abs() <= 0.5 * big;
+            if !turned && !last.turned && level && gap <= 1.1 * big && gap >= -1.2 * big {
+                last.to = at + 1;
+                // The line is the larger type's: what is smaller and off it
+                // is an exponent or an index.
+                if size > last.size * 1.05 {
+                    (last.base, last.size) = (base, size);
+                    last.area.top = area.top;
+                    last.area.bottom = area.bottom;
+                }
+                last.area.left = last.area.left.min(area.left);
+                last.area.right = last.area.right.max(area.right);
+                last.letters += 1;
+                last.bold += how.is(Set::BOLD) as usize;
+                last.italic += how.is(Set::ITALIC) as usize;
+                last.maths += maths as usize;
+                last.odd += odd[at] as usize;
+                continue;
+            }
+        }
+        open = !turned;
+        out.push(Piece {
+            from: at,
+            to: at + 1,
+            area,
+            base,
+            size,
+            letters: 1,
+            bold: how.is(Set::BOLD) as usize,
+            italic: how.is(Set::ITALIC) as usize,
+            maths: maths as usize,
+            odd: odd[at] as usize,
+            turned,
+        });
+    }
+    // The size and the baseline most of its letters have, since a symbol in
+    // a line may be from a font that is larger.
+    for piece in out
+        .iter_mut()
+        .filter(|piece| piece.letters > 2 && !piece.turned)
+    {
+        let drawn = || {
+            (piece.from..piece.to).filter(|&at| text.boxes[at].width > 0.0 && set[at].size > 0.0)
+        };
+        let all_odd = piece.odd == piece.letters;
+        let drawn = || drawn().filter(|&at| all_odd || !odd[at]);
+        let size = |at: usize| (set[at].size * 4.0).round() as i64;
+        let mut counts: std::collections::BTreeMap<i64, usize> = Default::default();
+        drawn().for_each(|at| *counts.entry(size(at)).or_default() += 1);
+        let Some((most, _)) = counts.into_iter().max_by_key(|&(_, count)| count) else {
+            continue;
+        };
+        let mut bases: Vec<f32> = drawn()
+            .filter(|&at| size(at) == most)
+            .map(|at| set[at].base)
+            .collect();
+        bases.sort_by(f32::total_cmp);
+        let (base, size) = (bases[bases.len() / 2] as f64, most as f64 / 4.0);
+        if size > 0.7 * piece.size {
+            (piece.base, piece.size) = (base, size);
+            piece.area.top = base - 0.74 * size;
+            piece.area.bottom = base + 0.22 * size;
+        }
+    }
+    out
+}
+
+/// The size most of the letters are set in.
+fn body_size(set: &[Set], text: &PageText) -> f64 {
+    let mut sizes: std::collections::BTreeMap<i64, usize> = Default::default();
+    for (at, how) in set.iter().enumerate() {
+        // Within a word: a plot may draw its points as hundreds of "o".
+        let word = (text.chars[at..].iter().take(3)).all(|c| c.is_alphabetic());
+        if word && !how.is(Set::TURNED) && how.size > 3.0 {
+            *sizes.entry((how.size * 4.0).round() as i64).or_default() += 1;
+        }
+    }
+    (sizes.into_iter())
+        .max_by_key(|&(_, count)| count)
+        .map_or(10.0, |(size, _)| size as f64 / 4.0)
+}
+
+/// A patch of ink that no character explains.
+struct Patch {
+    area: Area,
+    /// Nearly all of it is along its edges, or it is of one shade: a frame,
+    /// or a box with a colour of its own. What is inside may be text.
+    hollow: bool,
+}
+
+fn patches(ink: &Ink, text: &PageText, body: f64) -> Vec<Patch> {
+    let (width, height) = (ink.width, ink.height);
+    if ink.grey.len() < width * height || width == 0 {
+        return Vec::new();
+    }
+    let mut shades = [0usize; 256];
+    ink.grey.iter().for_each(|&grey| shades[grey as usize] += 1);
+    let paper = (0..256).max_by_key(|&shade| shades[shade]).unwrap_or(255) as i32;
+    let mut left: Vec<bool> = (ink.grey.iter())
+        .map(|&grey| (grey as i32 - paper).abs() > FAINT)
+        .collect();
+    // Take out what the characters draw, and a little around them, since
+    // a slanted letter leans out of its box.
+    let pixels = |area: Area| {
+        let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64) as usize;
+        (
+            edge(area.left, ink.across, width)..edge(area.right + 1.0, ink.across, width),
+            edge(area.top, ink.down, height)..edge(area.bottom + 1.0, ink.down, height),
+        )
+    };
+    for (cell, c) in text.boxes.iter().zip(&text.chars) {
+        if cell.width <= 0.0 || c.is_whitespace() {
+            continue;
+        }
+        let rect = Rect::from(*cell);
+        let around = (rect.height * 0.12).clamp(1.0, 4.0);
+        let area = Area {
+            left: rect.left - around,
+            top: rect.top,
+            right: rect.left + rect.width + around,
+            bottom: rect.top + rect.height,
+        };
+        let (columns, rows) = pixels(area);
+        for row in rows {
+            left[row * width + columns.start..row * width + columns.end].fill(false);
+        }
+    }
+    // What is left, patch by patch.
+    let mut out = Vec::new();
+    let mut waiting = Vec::new();
+    let mut patch = Vec::new();
+    for start in 0..left.len() {
+        if !left[start] {
+            continue;
+        }
+        left[start] = false;
+        waiting.push(start);
+        patch.clear();
+        while let Some(at) = waiting.pop() {
+            patch.push(at);
+            let (x, y) = (at % width, at / width);
+            for near_y in y.saturating_sub(1)..=(y + 1).min(height - 1) {
+                for near_x in x.saturating_sub(1)..=(x + 1).min(width - 1) {
+                    let near = near_y * width + near_x;
+                    if left[near] {
+                        left[near] = false;
+                        waiting.push(near);
+                    }
+                }
+            }
+        }
+        let xs = || patch.iter().map(|at| at % width);
+        let ys = || patch.iter().map(|at| at / width);
+        let (x0, x1) = (xs().min().unwrap_or(0), xs().max().unwrap_or(0));
+        let (y0, y1) = (ys().min().unwrap_or(0), ys().max().unwrap_or(0));
+        let area = Area {
+            left: x0 as f64 / ink.across,
+            right: (x1 + 1) as f64 / ink.across,
+            top: y0 as f64 / ink.down,
+            bottom: (y1 + 1) as f64 / ink.down,
+        };
+        // A speck, which is the overhang of a letter, a bullet or dust.
+        if area.width() < 0.6 * body && area.height() < 0.6 * body {
+            continue;
+        }
+        let edge = patch.iter().filter(|&&at| {
+            let (x, y) = (at % width, at / width);
+            x < x0 + 6 || x + 6 > x1 || y < y0 + 6 || y + 6 > y1
+        });
+        let shade = ink.grey[patch[patch.len() / 2]] as i32;
+        let same = (patch.iter()).filter(|&&at| (ink.grey[at] as i32 - shade).abs() <= 6);
+        let large = area.width() > 6.0 * body && area.height() > 1.5 * body;
+        let hollow = large
+            && (edge.count() * 20 >= patch.len() * 19 || same.count() * 20 >= patch.len() * 17);
+        out.push(Patch { area, hollow });
+    }
+    out
+}
+
+/// Whether a line begins as the words under a figure do: "Figure 3" or
+/// "Table 2.", in the languages the papers are mostly in.
+fn names_a_figure(text: &PageText, from: usize, to: usize) -> bool {
+    const NAMES: [&str; 16] = [
+        "figure",
+        "fig",
+        "table",
+        "tab",
+        "scheme",
+        "box",
+        "algorithm",
+        "listing",
+        "chart",
+        "plate",
+        "abbildung",
+        "abb",
+        "tabelle",
+        "tableau",
+        "exhibit",
+        "extendeddatafig",
+    ];
+    let said: String = (text.chars[from..to.min(from + 40)].iter())
+        .filter(|c| !c.is_whitespace())
+        .flat_map(|c| match c {
+            '\u{fb01}' => vec!['f', 'i'],
+            c => c.to_lowercase().collect(),
+        })
+        .collect();
+    NAMES.iter().any(|name| {
+        said.strip_prefix(name).is_some_and(|rest| {
+            let rest = rest.trim_start_matches('.');
+            // "Table 3 shows that" is a sentence, not a caption.
+            let sentence = (text.chars[from..to].split(|c| c.is_whitespace()))
+                .filter(|word| !word.is_empty())
+                .skip_while(|word| !word.iter().any(char::is_ascii_digit))
+                .collect::<Vec<_>>();
+            let sentence = matches!(sentence.as_slice(), [number, next, ..]
+                if number.last().is_some_and(|c| c.is_alphanumeric()) && next[0].is_lowercase());
+            !sentence && rest.starts_with(|c: char| c.is_ascii_digit())
+                || (rest.starts_with(['i', 'v', 'x', 'a', 's'])
+                    && rest[1..].starts_with(|c: char| !c.is_alphabetic()))
+        })
+    })
+}
+
+/// The parts of the page that are shown as pictures of it.
+fn regions(
+    text: &PageText,
+    pieces: &[Piece],
+    rules: &[Area],
+    rest: Vec<Patch>,
+    body: f64,
+) -> Vec<Area> {
+    // A frame around running text, or a shade behind it, is not a figure.
+    let mut found: Vec<Area> = Vec::new();
+    for patch in rest {
+        let words = (pieces.iter())
+            .filter(|piece| piece.long() && piece.area.inside(&patch.area) > 0.8)
+            .count();
+        // A line down the page between two columns or beside a paragraph.
+        let upright = patch.area.width() <= 2.7;
+        let drawn = match upright {
+            true => patch.area.height() < 6.0 * body,
+            false => !(patch.hollow && words >= 2),
+        };
+        if drawn {
+            found.push(patch.area);
+        }
+    }
+    let captions: Vec<bool> = (pieces.iter())
+        .map(|piece| names_a_figure(text, piece.from, piece.to))
+        .collect();
+    // Whether a piece is a line of a paragraph: long, with another line like
+    // it right above or below.
+    let running: Vec<bool> = (pieces.iter())
+        .map(|piece| {
+            piece.long()
+                && !piece.turned
+                && (piece.letters >= 45
+                    || pieces.iter().any(|other| {
+                        let apart = (other.base - piece.base).abs();
+                        other.long()
+                            && apart > 0.5 * piece.size
+                            && apart < 1.9 * piece.size
+                            && (other.size - piece.size).abs() < 0.1 * piece.size
+                            && (other.area.left - piece.area.left).abs() < 2.5 * piece.size
+                    }))
+        })
+        .collect();
+
+    // **Tables**: between two rules that begin and end at the same places,
+    // with short pieces side by side.
+    let mut rules_down = rules.to_vec();
+    rules_down.sort_by(|a, b| a.top.total_cmp(&b.top));
+    for (at, rule) in rules_down.iter().enumerate() {
+        if rule.width() < 6.0 * body {
+            continue;
+        }
+        let level = |other: &&Area| {
+            (other.left - rule.left).abs() < 5.0 && (other.right - rule.right).abs() < 5.0
+        };
+        let Some(next) = rules_down[at + 1..]
+            .iter()
+            .filter(|other| other.top > rule.bottom + 3.0)
+            .find(level)
+        else {
+            continue;
+        };
+        let between = rule.with(*next);
+        let inside: Vec<usize> = (0..pieces.len())
+            .filter(|&at| pieces[at].area.inside(&between.grown(2.0)) > 0.6)
+            .collect();
+        let long = inside.iter().filter(|&&at| running[at]).count();
+        let beside = inside.iter().any(|&a| {
+            inside.iter().any(|&b| {
+                a != b
+                    && (pieces[a].base - pieces[b].base).abs() < 0.4 * body
+                    && pieces[b].area.left > pieces[a].area.right
+            })
+        });
+        if beside && long * 2 <= inside.len() {
+            found.push(between);
+        }
+    }
+
+    // **Displayed mathematics**: a line of it with no running text beside it.
+    let odd = |piece: &Piece| {
+        !piece.turned
+            && (piece.odd > 0 && piece.letters < 45
+                || piece.maths * 5 >= piece.letters * 2 && piece.letters >= 2)
+    };
+    let beside_text = |piece: &Piece| {
+        pieces.iter().zip(&running).any(|(other, &running)| {
+            running
+                && !std::ptr::eq(piece, other)
+                && other.area.top < piece.area.bottom
+                && piece.area.top < other.area.bottom
+                && (other.area.left - piece.area.right < 1.5 * body)
+                && (piece.area.left - other.area.right < 1.5 * body)
+        })
+    };
+    // The last line of a paragraph, under a line of it.
+    let ends_text = |piece: &Piece| {
+        pieces.iter().zip(&running).any(|(other, &running)| {
+            let apart = piece.base - other.base;
+            running
+                && (0.8 * other.size..1.5 * other.size).contains(&apart)
+                && (piece.area.left - other.area.left).abs() < 0.6 * other.size
+        })
+    };
+    let mut shown: Vec<Area> = (pieces.iter().zip(&running))
+        .filter(|&(piece, &running)| odd(piece) && !running && !beside_text(piece))
+        .filter(|(piece, _)| !ends_text(piece))
+        .map(|(piece, _)| piece.area)
+        .collect();
+    merge(&mut shown, 1.3 * body, 0.9 * body);
+    // With the number beside it.
+    for region in &mut shown {
+        let number = pieces.iter().zip(&running).filter(|(piece, &running)| {
+            !running
+                && piece.letters <= 8
+                && matches!(text.chars[piece.from], '(' | '[')
+                && piece.area.left > region.right
+                && piece.area.left - region.right < 30.0 * body
+                && piece.area.top < region.bottom
+                && region.top < piece.area.bottom
+        });
+        let number = number.map(|(piece, _)| piece.area);
+        if let Some(number) = number.min_by(|a, b| a.left.total_cmp(&b.left)) {
+            *region = region.with(number);
+        }
+    }
+
+    // Figures drawn in parts are one, with the labels in and around them.
+    merge(&mut found, 1.4 * body, 1.2 * body);
+    for _ in 0..6 {
+        let before = found.clone();
+        for region in &mut found {
+            for (at, piece) in pieces.iter().enumerate() {
+                let within = piece.area.inside(region) > 0.35;
+                let near = piece.area.meets(&region.grown(0.9 * body));
+                // The title of a plot, which stands in the middle of it.
+                let middle = |area: &Area| (area.left + area.right) / 2.0;
+                let centred = (middle(&piece.area) - middle(region)).abs() < 1.5 * body
+                    && piece.area.width() < 0.8 * region.width();
+                let label = !running[at] && !captions[at] && (piece.letters < 40 || piece.turned);
+                if within && !(captions[at] && piece.area.inside(region) < 0.8)
+                    || near && label && (!is_heading(piece, body) || centred)
+                {
+                    *region = region.with(piece.area);
+                }
+            }
+            for rule in rules {
+                if rule.meets(&region.grown(4.0)) && rule.width() < region.width() * 1.5 {
+                    *region = region.with(*rule);
+                }
+            }
+        }
+        merge(&mut found, 1.4 * body, 1.2 * body);
+        if found == before {
+            break;
+        }
+    }
+    // What stands on an equation's own line, and the limits over and under
+    // its signs.
+    for _ in 0..4 {
+        let before = shown.clone();
+        for region in &mut shown {
+            for (piece, &running) in pieces.iter().zip(&running) {
+                let level = piece.letters < 40
+                    && piece.area.top < region.bottom - 0.3 * body
+                    && region.top + 0.3 * body < piece.area.bottom;
+                let reach = if level { 1.3 } else { 0.5 };
+                if !piece.turned
+                    && !running
+                    && (level || piece.letters <= 3)
+                    && piece.area.meets(&region.grown(reach * body))
+                {
+                    *region = region.with(piece.area);
+                }
+            }
+        }
+        merge(&mut shown, 1.0, 1.0);
+        if shown == before {
+            break;
+        }
+    }
+    found.extend(shown);
+    merge(&mut found, 0.0, 0.0);
+    found
+}
+
+/// Large or bold type, which a figure under it does not take in.
+fn is_heading(piece: &Piece, body: f64) -> bool {
+    piece.size > 1.15 * body && piece.letters >= 4
+        || piece.bold * 10 >= piece.letters * 9 && piece.letters >= 8 && piece.size >= 0.95 * body
+}
+
+/// Makes one of every two areas no further apart than `across` and `down`.
+fn merge(areas: &mut Vec<Area>, across: f64, down: f64) {
+    let mut at = 0;
+    while at < areas.len() {
+        let reach = Area {
+            left: areas[at].left - across,
+            right: areas[at].right + across,
+            top: areas[at].top - down,
+            bottom: areas[at].bottom + down,
+        };
+        match (at + 1..areas.len()).find(|&other| areas[other].meets(&reach)) {
+            Some(other) => {
+                areas[at] = areas[at].with(areas[other]);
+                areas.swap_remove(other);
+                // It may reach one it had been held against already.
+                at = 0;
+            }
+            None => at += 1,
+        }
+    }
+}
+
+/// What is put in order: a piece of a line, or a picture.
+#[derive(Clone, Copy, Debug)]
+struct Unit {
+    area: Area,
+    letters: usize,
+    piece: Option<usize>,
+}
+
+/// **The columns of a part of the page, left to right, and what stands above
+/// and below them**, taken apart again and again until each part is one
+/// column.
+fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit>>) {
+    if units.is_empty() {
+        return;
+    }
+    units.sort_by(|a, b| a.area.top.total_cmp(&b.area.top));
+    // The bands of the page between which nothing stands, from the top.
+    let mut bands: Vec<(Area, Vec<Unit>)> = Vec::new();
+    for unit in units.iter() {
+        match bands.last_mut() {
+            Some((area, held)) if unit.area.top < area.bottom => {
+                *area = area.with(unit.area);
+                held.push(*unit);
+            }
+            _ => bands.push((unit.area, vec![*unit])),
+        }
+    }
+    let whole = units
+        .iter()
+        .skip(1)
+        .fold(units[0].area, |all, unit| all.with(unit.area));
+    let sides = |band: &[Unit], at: f64| -> Option<(usize, usize)> {
+        let (mut left, mut right) = (0, 0);
+        for unit in band {
+            if unit.area.right <= at {
+                left += unit.letters;
+            } else if unit.area.left >= at {
+                right += unit.letters;
+            } else {
+                return None;
+            }
+        }
+        Some((left, right))
+    };
+    // Where a gutter may be: the middle of every space between two units
+    // of a band.
+    let mut tried: Vec<f64> = Vec::new();
+    for (_, band) in &bands {
+        let mut across: Vec<&Unit> = band.iter().collect();
+        across.sort_by(|a, b| a.area.left.total_cmp(&b.area.left));
+        let mut right = f64::MAX;
+        for unit in across {
+            let gap = unit.area.left - right;
+            if gap > 0.6 * body {
+                tried.push(right + gap / 2.0);
+            }
+            right = if right == f64::MAX {
+                unit.area.right
+            } else {
+                right.max(unit.area.right)
+            };
+        }
+    }
+    tried.sort_by(f64::total_cmp);
+    tried.dedup_by(|a, b| (*a - *b).abs() < 1.5);
+    let score = |at: f64| -> usize {
+        let (mut left, mut right) = (0usize, 0usize);
+        for (_, band) in &bands {
+            if let Some((l, r)) = sides(band, at).filter(|&(l, r)| l > 0 && r > 0) {
+                left += l;
+                right += r;
+            }
+        }
+        left.min(right)
+    };
+    let best = (tried.into_iter())
+        .filter(|at| {
+            let least = (0.13 * whole.width()).max(5.0 * body);
+            at - whole.left > least && whole.right - at > least
+        })
+        .map(|at| (score(at), at))
+        .max_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
+    let Some((_, gutter)) = best.filter(|(score, _)| *score >= 80 && depth < 8) else {
+        out.push(units);
+        return;
+    };
+    // The stretches of bands the gutter runs through.
+    let parted: Vec<Option<(usize, usize)>> =
+        bands.iter().map(|(_, band)| sides(band, gutter)).collect();
+    let mut at = 0;
+    let mut alone: Vec<Unit> = Vec::new();
+    while at < bands.len() {
+        let mut end = at;
+        while end < bands.len() && parted[end].is_some() {
+            end += 1;
+        }
+        // A line on the left alone at the start of a stretch is the end of
+        // what stands above the columns, or a heading over them.
+        let mut from = at;
+        while from < end && parted[from].is_some_and(|(_, right)| right == 0) {
+            from += 1;
+        }
+        let both: usize = (from..end)
+            .filter_map(|band| parted[band])
+            .map(|(left, right)| left.min(right))
+            .sum();
+        if from == end || both < 40 {
+            // No columns here: the stretch, and the band after it that the
+            // gutter does not run through.
+            let end = (end + 1).min(bands.len());
+            alone.extend(
+                bands[at..end]
+                    .iter()
+                    .flat_map(|(_, band)| band.iter().copied()),
+            );
+            at = end;
+            continue;
+        }
+        alone.extend(
+            bands[at..from]
+                .iter()
+                .flat_map(|(_, band)| band.iter().copied()),
+        );
+        columns(std::mem::take(&mut alone), body, depth + 1, out);
+        let (left, right): (Vec<Unit>, Vec<Unit>) = (bands[from..end].iter())
+            .flat_map(|(_, band)| band.iter().copied())
+            .partition(|unit| unit.area.right <= gutter);
+        columns(left, body, depth + 1, out);
+        columns(right, body, depth + 1, out);
+        at = end;
+    }
+    if alone.len() < units.len() {
+        columns(alone, body, depth + 1, out);
+    } else {
+        out.push(alone);
+    }
+}
+
+/// A line of one column.
+#[derive(Clone, Debug)]
+struct Line {
+    pieces: Vec<usize>,
+    area: Area,
+    base: f64,
+    size: f64,
+    letters: usize,
+    bold: bool,
+    italic: bool,
+}
+
+enum Item {
+    Line(Line),
+    Picture(Area),
+}
+
+/// The lines and the pictures of a column, from the top.
+fn lines_of(units: &[Unit], pieces: &[Piece]) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    let mut at: Vec<usize> = units.iter().filter_map(|unit| unit.piece).collect();
+    at.sort_by(|&a, &b| pieces[a].base.total_cmp(&pieces[b].base));
+    let mut lines: Vec<Line> = Vec::new();
+    for at in at {
+        let piece = &pieces[at];
+        let level = lines.iter_mut().rev().take(3).find(|line| {
+            (line.base - piece.base).abs() < 0.45 * line.size.max(piece.size)
+                && line.pieces.iter().all(|&other| {
+                    let other = &pieces[other].area;
+                    other.right <= piece.area.left + 1.0 || piece.area.right <= other.left + 1.0
+                })
+        });
+        match level {
+            Some(line) => {
+                line.pieces.push(at);
+                line.area = line.area.with(piece.area);
+                if piece.letters > line.letters {
+                    (line.size, line.base) = (piece.size, piece.base);
+                }
+                line.letters += piece.letters;
+                line.bold &= piece.bold * 10 >= piece.letters * 9;
+                line.italic &= piece.italic * 10 >= piece.letters * 7;
+            }
+            None => lines.push(Line {
+                pieces: vec![at],
+                area: piece.area,
+                base: piece.base,
+                size: piece.size,
+                letters: piece.letters,
+                bold: piece.bold * 10 >= piece.letters * 9,
+                italic: piece.italic * 10 >= piece.letters * 7,
+            }),
+        }
+    }
+    for line in &mut lines {
+        line.pieces
+            .sort_by(|&a, &b| pieces[a].area.left.total_cmp(&pieces[b].area.left));
+    }
+    out.extend(lines.into_iter().map(Item::Line));
+    let pictures = units.iter().filter(|unit| unit.piece.is_none());
+    out.extend(pictures.map(|unit| Item::Picture(unit.area)));
+    let top = |item: &Item| match item {
+        Item::Line(line) => line.area.top,
+        Item::Picture(area) => area.top,
+    };
+    out.sort_by(|a, b| top(a).total_cmp(&top(b)));
+    out
+}
+
+/// Three lines or more that each have three pieces apart from one another,
+/// beginning at the same places, are a table with no rules.
+fn unruled_tables(items: Vec<Item>, pieces: &[Piece]) -> Vec<Item> {
+    let cells = |item: &Item| match item {
+        Item::Line(line) if line.pieces.len() >= 3 => Some(line.clone()),
+        _ => None,
+    };
+    let aligned = |a: &Line, b: &Line| {
+        let starts = |line: &Line| -> Vec<f64> {
+            (line.pieces.iter())
+                .flat_map(|&at| [pieces[at].area.left, pieces[at].area.right])
+                .collect()
+        };
+        let other = starts(b);
+        let same = (starts(a).iter())
+            .filter(|x| other.iter().any(|y| (*x - y).abs() < 3.0))
+            .count();
+        same >= 3
+    };
+    let mut out: Vec<Item> = Vec::new();
+    let mut run: Vec<Line> = Vec::new();
+    let close = |run: &mut Vec<Line>, out: &mut Vec<Item>| {
+        if run.len() >= 3 {
+            let area = run
+                .iter()
+                .skip(1)
+                .fold(run[0].area, |all, line| all.with(line.area));
+            out.push(Item::Picture(area.grown(1.0)));
+            run.clear();
+        } else {
+            out.extend(run.drain(..).map(Item::Line));
+        }
+    };
+    for item in items {
+        match cells(&item) {
+            Some(line) if run.last().is_none_or(|last| aligned(last, &line)) => run.push(line),
+            Some(line) => {
+                close(&mut run, &mut out);
+                run.push(line);
+            }
+            None => {
+                close(&mut run, &mut out);
+                out.push(item);
+            }
+        }
+    }
+    close(&mut run, &mut out);
+    out
+}
+
+/// Lines of a program are shown as they are printed, since where they end and
+/// how far they are set in are part of what they say.
+fn programs(items: Vec<Item>, text: &PageText, set: &[Set], pieces: &[Piece]) -> Vec<Item> {
+    let mono = |line: &Line| {
+        (line.pieces.iter())
+            .flat_map(|&at| pieces[at].from..pieces[at].to)
+            .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+            .all(|at| set[at].is(Set::MONO))
+    };
+    let mut out: Vec<Item> = Vec::new();
+    let mut last = false;
+    for item in items {
+        let line = match &item {
+            Item::Line(line) if mono(line) => line,
+            _ => {
+                last = false;
+                out.push(item);
+                continue;
+            }
+        };
+        let (area, size) = (line.area, line.size);
+        match out.last_mut() {
+            Some(Item::Picture(above)) if last && area.top - above.bottom < 1.2 * size => {
+                *above = above.with(area);
+            }
+            _ => out.push(Item::Picture(area)),
+        }
+        last = true;
+    }
+    out
+}
+
+/// A paragraph being put together from its lines.
+struct Paragraph {
+    lines: Vec<Line>,
+    picture: Option<Area>,
+}
+
+/// A bullet or a number that begins an item of a list.
+fn begins_an_item(text: &PageText, line: &Line, pieces: &[Piece]) -> bool {
+    let first = &pieces[line.pieces[0]];
+    let word: String = (first.from..first.to)
+        .map(|at| text.chars[at])
+        .take_while(|c| !c.is_whitespace())
+        .take(6)
+        .collect();
+    let numbered = |word: &str| {
+        let inner = word.trim_start_matches(['(', '[']);
+        let bare = inner.trim_end_matches([')', '.', ']']);
+        bare.len() < inner.len()
+            && (bare.chars().all(|c| c.is_ascii_digit()) && !bare.is_empty() && bare.len() <= 3
+                || bare.len() == 1
+                    && bare.chars().all(|c| c.is_ascii_alphabetic())
+                    && inner != word)
+    };
+    matches!(
+        word.as_str(),
+        "\u{2022}"
+            | "\u{25cf}"
+            | "\u{25aa}"
+            | "\u{25e6}"
+            | "\u{2013}"
+            | "\u{2014}"
+            | "\u{2023}"
+            | "\u{25a0}"
+            | "\u{2219}"
+            | "\u{b7}"
+            | "-"
+            | "*"
+            | "\u{f0b7}"
+    ) || numbered(&word)
+}
+
+fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragraph> {
+    let lines: Vec<&Line> = (items.iter())
+        .filter_map(|item| match item {
+            Item::Line(line) => Some(line),
+            Item::Picture(_) => None,
+        })
+        .collect();
+    // The usual distance from line to line, for each line's size.
+    let mut leads: Vec<f64> = (lines.windows(2))
+        .filter(|two| (two[0].size - two[1].size).abs() < 0.1 * two[0].size)
+        .map(|two| (two[1].base - two[0].base) / two[0].size)
+        .filter(|lead| (0.8..2.6).contains(lead))
+        .collect();
+    leads.sort_by(f64::total_cmp);
+    let lead = leads.get(leads.len() * 2 / 5).copied().unwrap_or(1.25);
+    // How far to the right a column's long lines go.
+    let right_of = |line: &Line| {
+        (lines.iter())
+            .filter(|other| (other.size - line.size).abs() < 0.12 * line.size)
+            .filter(|other| (other.base - line.base).abs() < 14.0 * line.size)
+            .map(|other| other.area.right)
+            .fold(line.area.right, f64::max)
+    };
+    let first_word = |line: &Line| {
+        let piece = &pieces[line.pieces[0]];
+        let mut end = piece.from;
+        while end + 1 < piece.to && !text.chars[end + 1].is_whitespace() {
+            end += 1;
+        }
+        let cell = text.glyph(end);
+        cell.left + cell.width - piece.area.left
+    };
+    let full = |line: &Line, next: &Line| {
+        line.area.right + 0.25 * line.size + first_word(next) > right_of(line) - 0.3 * line.size
+    };
+    let stops = |line: &Line| {
+        let last = &pieces[line.pieces[line.pieces.len() - 1]];
+        let end = (last.from..last.to)
+            .rev()
+            .map(|at| text.chars[at])
+            .find(|c| !c.is_whitespace());
+        matches!(end, Some('.' | '!' | '?' | ':'))
+    };
+    // Whether the entries here hang: their first lines stand out to the left
+    // and end full, where a paragraph's indented line comes after a short one.
+    let (mut hangs, mut indents) = (0, 0);
+    for two in lines.windows(2) {
+        let step = two[1].area.left - two[0].area.left;
+        if two[1].base - two[0].base < 1.6 * lead * two[0].size
+            && (0.7 * two[0].size..5.0 * two[0].size).contains(&step)
+        {
+            match full(two[0], two[1]) {
+                true => hangs += 1,
+                false => indents += 1,
+            }
+        }
+    }
+    let hanging = hangs >= 3 && hangs > 2 * indents;
+    let mut out: Vec<Paragraph> = Vec::new();
+    for item in &items {
+        let line = match item {
+            Item::Picture(area) => {
+                out.push(Paragraph {
+                    lines: Vec::new(),
+                    picture: Some(*area),
+                });
+                continue;
+            }
+            Item::Line(line) => line.clone(),
+        };
+        let goes_on = out
+            .last()
+            .filter(|last| last.picture.is_none())
+            .and_then(|last| last.lines.last().map(|before| (before, last.lines.len())))
+            .is_some_and(|(before, count)| {
+                let size = before.size;
+                let apart = (line.base - before.base) / size;
+                let step = line.area.left - before.area.left;
+                let middle = |line: &Line| (line.area.left + line.area.right) / 2.0;
+                let centred =
+                    (middle(&line) - middle(before)).abs() < 0.4 * size && step.abs() > 0.8 * size;
+                (line.size - size).abs() < 0.12 * size
+                    && (line.bold == before.bold || full(before, &line) && !stops(before))
+                    && apart > 0.0
+                    && apart < (lead * 1.28).max(lead + 0.2)
+                    && !begins_an_item(text, &line, pieces)
+                    && (centred && !full(before, &line)
+                        || centred && line.size > 11.5
+                        || (full(before, &line)
+                            && match hanging {
+                                // An entry's second line steps in, and the
+                                // rest of them stay there.
+                                true => step > -0.7 * size && (step < 0.7 * size || count == 1),
+                                // A first line that was indented is followed
+                                // by one that is not.
+                                false => step < 0.7 * size && (step > -0.7 * size || count == 1),
+                            }))
+            });
+        match out.last_mut().filter(|_| goes_on) {
+            Some(last) => last.lines.push(line),
+            None => out.push(Paragraph {
+                lines: vec![line],
+                picture: None,
+            }),
+        }
+    }
+    out
+}
+
+/// The blocks of a page. `furniture` says which characters are its running
+/// head and its page number, which are left out.
+pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Vec<Block> {
+    let set = &stood_up(text, set);
+    let body = body_size(set, text);
+    let page = Area {
+        left: 0.0,
+        top: 0.0,
+        right: ink.width as f64 / ink.across.max(0.01),
+        bottom: ink.height as f64 / ink.down.max(0.01),
+    };
+    let thin = |area: &Area| area.height() <= 2.7 && area.width() >= 0.4 * body;
+    let (rules, rest): (Vec<Patch>, Vec<Patch>) =
+        (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area));
+    let rules: Vec<Area> = rules.into_iter().map(|patch| patch.area).collect();
+    let (mut odd, level) = odd(text, set, &rules);
+    // The letters with their accents on, so that everything after this sees
+    // the words.
+    let mut spelled = text.clone();
+    for (at, whole) in accents(text, set, &mut odd) {
+        match whole {
+            Some(whole) => spelled.chars[at] = whole,
+            // A mark that is on its letter now takes no place of its own.
+            None => spelled.chars[at] = '\u{ad}',
+        }
+    }
+    let text = &spelled;
+    let mut pieces = pieces(text, &level, furniture, &odd);
+    // A small sign drawn in a line of text, as "⊥⊥" often is, is shown with
+    // the character it covers, or with the one nearest to it.
+    let (signs, rest): (Vec<Patch>, Vec<Patch>) = rest.into_iter().partition(|patch| {
+        let area = patch.area;
+        area.height() < 1.5 * body
+            && area.width() < 5.0 * body
+            && pieces.iter().any(|piece| {
+                let middle = (area.top + area.bottom) / 2.0;
+                piece.long()
+                    && (piece.area.top - 0.2 * body..piece.area.bottom + 0.2 * body)
+                        .contains(&middle)
+                    && area.left < piece.area.right + 1.5 * body
+                    && area.right > piece.area.left - 1.5 * body
+            })
+    });
+    let signs: Vec<Area> = signs.into_iter().map(|patch| patch.area).collect();
+    for sign in &signs {
+        let away = |at: usize| {
+            let cell = text.glyph(at);
+            let across = (cell.left - sign.right)
+                .max(sign.left - cell.left - cell.width)
+                .max(0.0);
+            let down = (cell.top - sign.bottom)
+                .max(sign.top - cell.top - cell.height)
+                .max(0.0);
+            let line = cell.top < sign.bottom && sign.top < cell.top + cell.height;
+            across + if line { 0.0 } else { 10.0 * body } + down
+        };
+        let letters = |piece: &Piece| {
+            (piece.from..piece.to)
+                .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+                .collect::<Vec<_>>()
+        };
+        let all: Vec<usize> = pieces
+            .iter()
+            .filter(|piece| !piece.turned)
+            .flat_map(letters)
+            .collect();
+        let covered: Vec<usize> = all.iter().copied().filter(|&at| away(at) <= 0.0).collect();
+        let nearest = all
+            .iter()
+            .copied()
+            .min_by(|&a, &b| away(a).total_cmp(&away(b)));
+        for at in covered
+            .iter()
+            .copied()
+            .chain(nearest.filter(|_| covered.is_empty()))
+        {
+            if !std::mem::replace(&mut odd[at], true) {
+                let held = pieces
+                    .iter_mut()
+                    .find(|piece| (piece.from..piece.to).contains(&at));
+                held.into_iter().for_each(|piece| piece.odd += 1);
+            }
+        }
+    }
+    let mut regions = regions(text, &pieces, &rules, rest, body);
+    // Type set sideways in the margin is the publisher's stamp. Anywhere
+    // else it is shown as it is printed.
+    let mut sideways: Vec<Area> = Vec::new();
+    for piece in pieces.iter().filter(|piece| piece.turned) {
+        let margin = piece.area.right < 0.1 * page.right || piece.area.left > 0.9 * page.right;
+        if !margin {
+            sideways.push(piece.area);
+        }
+    }
+    // More than a label or two is a table set sideways, with whatever is
+    // drawn between its cells.
+    if sideways.len() > 200 {
+        let table = sideways
+            .iter()
+            .fold(sideways[0], |all, area| all.with(*area));
+        sideways = vec![table];
+    }
+    merge(&mut sideways, 1.5 * body, 1.5 * body);
+    regions.extend(sideways);
+    merge(&mut regions, 2.0, 2.0);
+    // A coloured strip or a tab at the page's edge is the publisher's too.
+    regions.retain(|region| {
+        let at_edge = region.left < 6.0 || region.right > page.right - 6.0;
+        let words = (pieces.iter()).any(|piece| !piece.turned && piece.area.inside(region) > 0.5);
+        words || !at_edge || region.width() > 0.1 * page.right
+    });
+
+    let mut units: Vec<Unit> = (regions.iter())
+        .map(|area| Unit {
+            area: *area,
+            letters: ((area.height() / body * area.width() / body) as usize).max(4),
+            piece: None,
+        })
+        .collect();
+    for (at, piece) in pieces.iter().enumerate() {
+        if piece.turned
+            || regions
+                .iter()
+                .any(|region| piece.area.inside(region) > 0.35)
+        {
+            continue;
+        }
+        units.push(Unit {
+            area: piece.area,
+            letters: piece.letters,
+            piece: Some(at),
+        });
+    }
+    let mono = set.iter().filter(|how| how.is(Set::MONO)).count();
+    let typewritten = mono * 5 > set.len() * 3;
+    let mut parts = Vec::new();
+    columns(units, body, 0, &mut parts);
+
+    let mut out: Vec<Block> = Vec::new();
+    let mut notes: Vec<Block> = Vec::new();
+    for part in parts {
+        let mut items = unruled_tables(lines_of(&part, &pieces), &pieces);
+        if !typewritten {
+            items = programs(items, text, set, &pieces);
+        }
+        let made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
+            .map(|paragraph| block(text, set, &odd, &signs, &pieces, paragraph, body))
+            .collect();
+        // The small type at a column's foot is its footnotes, if the first of
+        // it begins with a mark. They are read after the page.
+        let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
+        let foot = made.len() - made.iter().rev().take_while(|block| small(block)).count();
+        let marked = made[foot..].iter().position(|block| {
+            block.area.top > 0.45 * page.bottom
+                && block.letters.first().is_some_and(|first| {
+                    first.look & RAISED != 0
+                        || first.c.is_ascii_digit()
+                        || matches!(
+                            first.c,
+                            '*' | '\u{2217}' | '\u{2020}' | '\u{2021}' | '\u{a7}' | '\u{b6}'
+                        )
+                })
+        });
+        let foot = match marked {
+            Some(at) if foot > 0 => foot + at,
+            _ => made.len(),
+        };
+        for (at, mut block) in made.into_iter().enumerate() {
+            if at >= foot {
+                block.kind = Kind::Note;
+                notes.push(block);
+            } else {
+                out.push(block);
+            }
+        }
+    }
+    let mut out = joined(text, out);
+    out.extend(notes);
+    // The characters in a picture, for a word found there.
+    for block in out.iter_mut().filter(|block| block.kind == Kind::Picture) {
+        let area = Area {
+            left: block.area.left,
+            top: block.area.top,
+            right: block.area.left + block.area.width,
+            bottom: block.area.top + block.area.height,
+        };
+        if block.runs.is_empty() {
+            block.runs = (pieces.iter())
+                .filter(|piece| piece.area.inside(&area) > 0.35)
+                .map(|piece| (piece.from, piece.to))
+                .collect();
+        }
+        // A little room, held on the page.
+        let shown = Area {
+            left: (area.left - 3.0).max(page.left),
+            top: (area.top - 3.0).max(page.top),
+            right: (area.right + 3.0).min(page.right),
+            bottom: (area.bottom + 3.0).min(page.bottom),
+        };
+        block.area = shown.rect();
+    }
+    out
+}
+
+/// The size most of a block's letters are set in, from its first forty.
+fn size_of(set: &[Set], block: &Block) -> f64 {
+    let mut sizes: Vec<f32> = (block.letters.iter().take(40))
+        .map(|letter| set[letter.at as usize].size)
+        .collect();
+    sizes.sort_by(f32::total_cmp);
+    sizes.get(sizes.len() * 3 / 4).copied().unwrap_or(0.0) as f64
+}
+
+/// A paragraph that stops in the middle of a sentence goes on in the next one
+/// of its own kind: over a column's end, or on the other side of a figure.
+fn joined(text: &PageText, blocks: Vec<Block>) -> Vec<Block> {
+    let mut out: Vec<Block> = Vec::new();
+    // The last paragraph, and whether only what floats has come since.
+    let mut last: Option<usize> = None;
+    for block in blocks {
+        match block.kind {
+            Kind::Text => {
+                let first = block.letters.first().map_or(' ', |letter| letter.c);
+                let before = last.and_then(|at| out.get_mut(at)).filter(|before| {
+                    let end = before.letters.last().map_or('.', |letter| letter.c);
+                    let stops = matches!(end, '.' | '!' | '?' | ':' | ';')
+                        || end == '\u{201d}'
+                        || end == ')' && !first.is_lowercase();
+                    first.is_lowercase() && !stops && before.letters.len() > 40
+                });
+                match before {
+                    Some(before) => {
+                        let hyphen = before
+                            .runs
+                            .last()
+                            .is_some_and(|&(_, to)| breaks(text, &[], to));
+                        if !hyphen {
+                            let at = before.letters.last().map_or(0, |letter| letter.at);
+                            before.letters.push(Letter {
+                                c: ' ',
+                                at,
+                                look: 0,
+                            });
+                        }
+                        before.letters.extend(block.letters);
+                        before.printed.extend(block.printed);
+                        before.runs.extend(block.runs);
+                    }
+                    None => {
+                        out.push(block);
+                        last = Some(out.len() - 1);
+                    }
+                }
+            }
+            Kind::Heading(_) => {
+                last = None;
+                out.push(block);
+            }
+            // An equation stands inside a sentence: what follows it is read
+            // after it.
+            Kind::Picture if block.area.height < 60.0 => {
+                last = None;
+                out.push(block);
+            }
+            _ => out.push(block),
+        }
+    }
+    out
+}
+
+/// Whether the character before `to`, or at it, is the hyphen of a word that
+/// was only broken by a line's end.
+fn breaks(text: &PageText, odd: &[bool], to: usize) -> bool {
+    let is = |at: usize| {
+        odd.get(at) != Some(&true)
+            && matches!(text.chars.get(at), Some('\u{2}' | '\u{fffe}' | '\u{ad}'))
+    };
+    to > 0 && is(to - 1) || is(to)
+}
+
+fn block(
+    text: &PageText,
+    set: &[Set],
+    odd: &[bool],
+    signs: &[Area],
+    pieces: &[Piece],
+    paragraph: Paragraph,
+    body: f64,
+) -> Block {
+    if let Some(area) = paragraph.picture {
+        return Block {
+            kind: Kind::Picture,
+            area: area.rect(),
+            letters: Vec::new(),
+            printed: Vec::new(),
+            runs: Vec::new(),
+        };
+    }
+    let lines = paragraph.lines;
+    let area = lines
+        .iter()
+        .skip(1)
+        .fold(lines[0].area, |all, line| all.with(line.area));
+    let held = || {
+        lines
+            .iter()
+            .flat_map(|line| &line.pieces)
+            .map(|&at| &pieces[at])
+    };
+    let runs: Vec<(usize, usize)> = held().map(|piece| (piece.from, piece.to)).collect();
+    // **Not sure of many of its letters: the paragraph is shown as it is
+    // printed.** A few are small pictures in its lines.
+    let (unknown, all) = held().fold((0, 0), |(odd, all), piece| {
+        (odd + piece.odd, all + piece.letters)
+    });
+    if unknown * 4 > all {
+        return Block {
+            kind: Kind::Picture,
+            area: area.rect(),
+            letters: Vec::new(),
+            printed: Vec::new(),
+            runs,
+        };
+    }
+    let mut letters: Vec<Letter> = Vec::new();
+    let mut printed: Vec<Rect> = Vec::new();
+    for line in &lines {
+        for (nth, &at) in line.pieces.iter().enumerate() {
+            let piece = &pieces[at];
+            let gap = match nth {
+                0 => f64::MAX,
+                _ => piece.area.left - pieces[line.pieces[nth - 1]].area.right,
+            };
+            let ends = letters.last().map(|letter| letter.at as usize);
+            if let Some(end) =
+                ends.filter(|&end| gap > 0.15 * line.size && !breaks(text, odd, end + 1))
+            {
+                // A hyphen the page draws at a line's end is a word's own.
+                let own = nth == 0 && letters.last().is_some_and(|letter| letter.c == '-');
+                if !own {
+                    letters.push(Letter {
+                        c: ' ',
+                        at: end as u32,
+                        look: 0,
+                    });
+                }
+            }
+            spell(
+                text,
+                set,
+                odd,
+                signs,
+                piece,
+                line,
+                &mut letters,
+                &mut printed,
+            );
+        }
+    }
+    while letters.last().is_some_and(|letter| letter.c == ' ') {
+        letters.pop();
+    }
+    let count: usize = lines.iter().map(|line| line.letters).sum();
+    let size = lines[0].size;
+    let first = &pieces[lines[0].pieces[0]];
+    let ends = letters.last().map_or(' ', |letter| letter.c);
+    let words = letters
+        .iter()
+        .filter(|letter| letter.c.is_alphabetic())
+        .count();
+    let kind = if names_a_figure(text, first.from, first.to) {
+        Kind::Caption
+    } else if lines.len() <= 4
+        && count <= 220
+        && words >= 2
+        && (size >= 1.35 * body
+            || size >= 1.12 * body && ends != '.'
+            || !matches!(ends, '.' | ',' | ';' | ':')
+                && size >= 0.93 * body
+                && (lines.iter().all(|line| line.bold)
+                    || lines.len() <= 2
+                        && count <= 90
+                        && lines.iter().all(|line| line.italic)
+                        && letters[0].c != PRINTED
+                        && !letters[0].c.is_lowercase()))
+    {
+        Kind::Heading(if size >= 1.35 * body { 1 } else { 2 })
+    } else {
+        Kind::Text
+    };
+    Block {
+        kind,
+        area: area.rect(),
+        letters,
+        printed,
+        runs,
+    }
+}
+
+/// A piece's characters as letters.
+#[allow(clippy::too_many_arguments)]
+fn spell(
+    text: &PageText,
+    set: &[Set],
+    odd: &[bool],
+    signs: &[Area],
+    piece: &Piece,
+    line: &Line,
+    out: &mut Vec<Letter>,
+    printed: &mut Vec<Rect>,
+) {
+    for at in piece.from..piece.to {
+        let c = text.chars[at];
+        if odd[at] && text.boxes[at].height > 0.0 {
+            let (cell, how) = (text.glyph(at), set[at]);
+            let size = (how.size as f64).min(1.3 * line.size);
+            let base = how.base as f64;
+            let area = Area {
+                left: cell.left - 0.3,
+                right: cell.left + cell.width + 0.3,
+                top: base - 0.9 * size,
+                bottom: base + 0.3 * size,
+            };
+            let area = (signs.iter())
+                .filter(|sign| sign.meets(&area.grown(0.5 * size)))
+                .fold(area, |all, sign| all.with(*sign));
+            // Those that follow each other are one picture.
+            let follows = (out.iter().rev()).find(|letter| letter.c != ' ');
+            let follows = follows.is_some_and(|letter| letter.c == PRINTED);
+            let near = |last: &Rect| {
+                area.left - (last.left + last.width) < 0.3 * line.size
+                    && last.top < area.bottom + 0.3 * line.size
+                    && area.top < last.top + last.height + 0.3 * line.size
+            };
+            match printed.last_mut().filter(|last| follows && near(last)) {
+                Some(last) => {
+                    let all = Area {
+                        left: last.left,
+                        top: last.top,
+                        right: last.left + last.width,
+                        bottom: last.top + last.height,
+                    };
+                    *last = all.with(area).rect();
+                }
+                None => {
+                    printed.push(area.rect());
+                    out.push(Letter {
+                        c: PRINTED,
+                        at: at as u32,
+                        look: 0,
+                    });
+                }
+            }
+            continue;
+        }
+        let mut put = |c: char, look: u8| {
+            out.push(Letter {
+                c,
+                at: at as u32,
+                look,
+            })
+        };
+        if c.is_whitespace() {
+            if !matches!(out.last(), Some(letter) if letter.c == ' ') {
+                out.push(Letter {
+                    c: ' ',
+                    at: at as u32,
+                    look: 0,
+                });
+            }
+            continue;
+        }
+        let how = set[at];
+        let mut look = how.flags & (Set::BOLD | Set::ITALIC | Set::MONO);
+        // Smaller type off the line is an exponent or an index.
+        let off = (line.base - how.base as f64) / line.size;
+        if (how.size as f64) < 0.88 * line.size {
+            if off > 0.12 {
+                look |= RAISED;
+            } else if off < -0.06 {
+                look |= LOWERED;
+            }
+        }
+        // The letters of formulas that are characters of their own, "𝑛" and
+        // "𝐱", are shown in the text's font.
+        let plain = {
+            let mut plain = c;
+            unicode_normalization::char::decompose_compatible(c, |first| plain = first);
+            plain
+        };
+        let (c, look) = match c {
+            '\u{1d400}'..='\u{1d433}' | '\u{1d7ce}'..='\u{1d7d7}' => (plain, look | Set::BOLD),
+            '\u{1d434}'..='\u{1d467}' | '\u{1d6e2}'..='\u{1d71b}' => (plain, look | Set::ITALIC),
+            '\u{210e}' => ('h', look | Set::ITALIC),
+            c => (c, look),
+        };
+        match c {
+            '\u{2}' | '\u{fffe}' | '\u{ad}' => {}
+            '\u{fb00}' => "ff".chars().for_each(|c| put(c, look)),
+            '\u{fb01}' => "fi".chars().for_each(|c| put(c, look)),
+            '\u{fb02}' => "fl".chars().for_each(|c| put(c, look)),
+            '\u{fb03}' => "ffi".chars().for_each(|c| put(c, look)),
+            '\u{fb04}' => "ffl".chars().for_each(|c| put(c, look)),
+            '\u{fb05}' | '\u{fb06}' => "st".chars().for_each(|c| put(c, look)),
+            c => put(c, look),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn read_first(path: &str) -> (PageText, Vec<Block>) {
+        let document = crate::render::open(path).unwrap();
+        read(document.as_ref(), 0).unwrap()
+    }
+
+    /// Two columns are read one after the other, and never across.
+    #[test]
+    fn columns_are_read_one_after_the_other() {
+        let (_, blocks) = read_first(&crate::fixture::columns_pdf());
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Heading(1), Kind::Text, Kind::Text]);
+        assert_eq!(
+            blocks[0].text(),
+            "A title across the whole width of the page"
+        );
+        let (left, right) = (&blocks[1].area, &blocks[2].area);
+        assert!(left.left + left.width < right.left);
+        assert!((left.top - right.top).abs() < 1.0);
+        assert!(blocks[1]
+            .text()
+            .starts_with("Lorem ipsum dolor sit amet, consectetur elit Lorem"));
+    }
+
+    /// A letter keeps its place in the page's text.
+    #[test]
+    fn a_letter_knows_its_character() {
+        let (text, blocks) = read_first(&crate::fixture::columns_pdf());
+        for letter in blocks.iter().flat_map(|block| &block.letters) {
+            assert!(letter.c == ' ' || text.chars[letter.at as usize] == letter.c);
+        }
+    }
+
+    /// A figure is a picture, and the picture is where it is printed.
+    #[test]
+    fn what_is_drawn_is_a_picture() {
+        let (_, blocks) = read_first(&crate::fixture::margins_pdf());
+        assert!(blocks.iter().any(|block| block.kind == Kind::Picture));
+    }
+
+    /// The page of a scan is one picture.
+    #[test]
+    fn a_scan_is_a_picture_of_its_page() {
+        let (_, blocks) = read_first(&crate::fixture::scanned_pdf());
+        assert!(!blocks.is_empty());
+        assert!(blocks.iter().all(|block| block.kind == Kind::Picture));
+    }
+
+    /// Characters a font does not name are never shown as letters.
+    #[test]
+    fn what_has_no_name_is_shown_as_it_is_printed() {
+        let line = |said: &str| -> (PageText, Vec<Set>) {
+            let mut text = PageText::default();
+            for (at, c) in said.chars().enumerate() {
+                text.chars.push(c);
+                let cell = Rect {
+                    left: 72.0 + 5.0 * at as f64,
+                    top: 100.0,
+                    width: if c == ' ' { 0.0 } else { 5.0 },
+                    height: 10.0,
+                };
+                text.boxes.push(cell.into());
+            }
+            let set = vec![
+                Set {
+                    size: 10.0,
+                    base: 108.0,
+                    flags: 0
+                };
+                text.chars.len()
+            ];
+            (text, set)
+        };
+        let (text, set) =
+            line("A line of text where one sign \u{fffd} is not known to anybody at all");
+        let grey = vec![255u8; 600 * 800];
+        let ink = Ink {
+            grey: &grey,
+            width: 600,
+            height: 800,
+            across: 1.0,
+            down: 1.0,
+        };
+        let made = blocks(&text, &set, &[], &ink);
+        assert_eq!(made.len(), 1);
+        assert_eq!(made[0].text().matches(PRINTED).count(), 1);
+        assert_eq!(made[0].printed.len(), 1);
+        assert!(!made[0].text().contains('\u{fffd}'));
+        // And when most of them are unknown, the whole line is a picture.
+        let (text, set) = line("\u{fffd}\u{fffd}\u{fffd}\u{fffd} a \u{fffd}\u{fffd}\u{fffd}\u{fffd} b \u{fffd}\u{fffd}\u{fffd}");
+        let made = blocks(&text, &set, &[], &ink);
+        assert!(
+            made.iter().all(|block| block.kind == Kind::Picture),
+            "{made:?}"
+        );
+    }
+
+    /// The rule everything here serves: a character on the page is in a
+    /// block's text, or in a picture, or it is part of the running head.
+    #[test]
+    fn nothing_on_the_page_is_left_out() {
+        for path in [
+            crate::fixture::columns_pdf(),
+            crate::fixture::prose_pdf(),
+            crate::fixture::notes_pdf(),
+            crate::fixture::margins_pdf(),
+            crate::fixture::links_pdf(),
+        ] {
+            let (text, blocks) = read_first(&path);
+            let lost: String = (0..text.chars.len())
+                .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+                .filter(|&at| {
+                    !blocks.iter().any(|block| {
+                        block
+                            .runs
+                            .iter()
+                            .any(|&(from, to)| (from..to).contains(&at))
+                    })
+                })
+                .map(|at| text.chars[at])
+                .collect();
+            assert_eq!(lost, "", "{path}");
+        }
+    }
+}

@@ -23,6 +23,7 @@ page numbers that come back are exact.
 moonowl info paper.pdf --json          # pages, details, contents with pages, signatures
 moonowl text paper.pdf --json          # the text of every page, by page
 moonowl text paper.pdf 5-9             # the text of pages 5 to 9
+moonowl text paper.pdf 5 --blocks --json  # its headings, paragraphs and pictures
 moonowl search paper.pdf "error rate" --json
 moonowl render paper.pdf 7 page7.png   # look at a page: figures, tables, scans
 moonowl annotations list paper.pdf --json
@@ -34,6 +35,15 @@ moonowl annotations list paper.pdf --json
   heading in `info`'s `outline` that leads to no page has `null` for both.
 - `info --json` gives `details` such as `author`, `subject`, `keywords`,
   `creator`, `producer` and `pdf_version`, each where the document has it.
+- `text --blocks` puts a page with columns in the order it is read in,
+  and leaves out running heads and page numbers. In JSON, each page has its
+  `width` and `height` and a list of `blocks`, each with a `kind`
+  (`heading`, `text`, `caption`, `note` for a footnote, or `picture`), its
+  `text`, and its `area` as left, top, width and height in points. A figure,
+  a table, a displayed equation, or anything whose characters the document
+  does not name reliably is a `picture` with no text: use `render` to look
+  at the page. "\ufffc" in a text stands for a symbol or a fraction in the
+  line that is the same case, and `printed` lists where each of them is.
 - `search` ignores accents, ligatures and case, as the reader's Find does.
   `--match-case` and `--whole-words` narrow it. Finding nothing is not a
   failure: the count is 0.

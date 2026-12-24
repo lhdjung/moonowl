@@ -3,7 +3,8 @@
 //! same code the reader runs.
 
 use moonowl_core::{
-    arrange, compare, config, export, markup, objects, ocr, render, report, search, select, synctex,
+    arrange, blocks, compare, config, export, markup, objects, ocr, render, report, search, select,
+    synctex,
 };
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -14,6 +15,8 @@ moonowl: read, combine, split and compare PDFs, and make scanned ones searchable
 Usage:
   moonowl text IN.pdf [PAGES]              The text of the document, or of the
                                            pages named, for example 1-3,7.
+      --blocks                             As headings, paragraphs, captions,
+                                           footnotes and pictures.
   moonowl search IN.pdf WORDS              Every place the words are, with the
                                            page and the sentence around them.
                                            Accents, ligatures and case are
@@ -271,6 +274,7 @@ fn main() -> ExitCode {
         ["split", ..] => &["--chapters"],
         ["annotations", "remove", ..] => &["--highlights", "--notes"],
         ["search", ..] => &["--match-case", "--whole-words"],
+        ["text", ..] => &["--blocks"],
         _ => &[],
     };
     let stray = (args.iter()).position(|arg| arg.starts_with('-') && !options.contains(arg));
@@ -302,8 +306,10 @@ fn main() -> ExitCode {
     };
     let said = |done: Result<String, Failure>| done.map(Out::Said);
     let done = match args.as_slice() {
-        ["text", input] => text(input, None),
-        ["text", input, pages] => text(input, Some(pages)),
+        ["text", input] if flags.is_empty() => text(input, None),
+        ["text", input, pages] if flags.is_empty() => text(input, Some(pages)),
+        ["text", input] => blocks_of(input, None),
+        ["text", input, pages] => blocks_of(input, Some(pages)),
         ["search", input, words] => {
             let options = search::Options {
                 match_case: flags.contains(&"--match-case"),
@@ -496,6 +502,53 @@ fn text(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
             texts.push(words.to_string());
         }
         listed.push(json!({ "page": page, "label": label(&labels, page), "text": words }));
+    }
+    Ok(Out::Data {
+        text: texts.join("\n\n"),
+        json: json!({ "file": input, "pages": listed }),
+    })
+}
+
+/// The pages `wanted` names, or every page, taken apart into headings,
+/// paragraphs, captions, footnotes and pictures in the order they are read
+/// in. A picture is a part of the page that has no text to give, or whose
+/// text may be wrong, so its place is given instead.
+fn blocks_of(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
+    let document = open(input)?;
+    let count = document.pages();
+    let pages = match wanted {
+        Some(wanted) => page_list(wanted, count)?,
+        None => (1..=count).collect(),
+    };
+    let labels = document.labels();
+    let mut texts = Vec::new();
+    let mut listed = Vec::new();
+    for page in pages {
+        let (_, blocks) = blocks::read(document.as_ref(), page - 1)
+            .ok_or_else(|| Failure::from(format!("Page {page} could not be read.")))?;
+        let mut here = Vec::new();
+        for block in blocks {
+            let sides = |area: &render::Rect| {
+                [area.left, area.top, area.width, area.height]
+                    .map(|side| (side * 10.0).round() / 10.0)
+            };
+            let area = sides(&block.area);
+            let printed: Vec<_> = block.printed.iter().map(sides).collect();
+            let said = block.text();
+            texts.push(match block.kind {
+                blocks::Kind::Picture => format!(
+                    "[Picture on page {page}, {} by {} points at {}, {}]",
+                    area[2], area[3], area[0], area[1]
+                ),
+                _ => said.clone(),
+            });
+            here.push(json!({ "kind": block.kind.name(), "area": area, "text": said, "printed": printed }));
+        }
+        let size = document.size_of(page - 1);
+        listed.push(json!({
+            "page": page, "label": label(&labels, page),
+            "width": size.width, "height": size.height, "blocks": here,
+        }));
     }
     Ok(Out::Data {
         text: texts.join("\n\n"),
