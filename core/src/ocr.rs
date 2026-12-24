@@ -559,12 +559,8 @@ fn png(grey: &[u8], width: u32, height: u32, dpi: f64) -> Result<Vec<u8>, String
     Ok(out)
 }
 
-/// The words Tesseract finds, read from its table of words. It reads
-/// English.
-///
-/// ponytail: Tesseract is asked to read English only. If scans in other
-/// languages come out wrong, it should be given the reader's languages with
-/// `-l`.
+/// The words Tesseract finds, read from its table of words. It is asked for
+/// the reader's languages and English, as far as they are installed.
 pub fn tesseract(
     grey: &[u8],
     width: u32,
@@ -572,9 +568,15 @@ pub fn tesseract(
     dpi: f64,
     stop: &AtomicBool,
 ) -> Result<Vec<Word>, String> {
+    let program = tesseract_program();
+    // Asked for every picture, which takes a few milliseconds beside the
+    // seconds the picture takes, so that a language installed while the app
+    // runs is used at once.
+    let languages = languages_for(&locales(), &installed_languages(&program, stop));
     tesseract_at(
-        &tesseract_program(),
+        &program,
         TESSERACT_LIMIT,
+        languages.as_deref(),
         grey,
         width,
         height,
@@ -582,6 +584,109 @@ pub fn tesseract(
         stop,
     )
 }
+
+/// The languages this Tesseract can read, by its own names for them, or
+/// none if it does not say.
+fn installed_languages(program: &str, stop: &AtomicBool) -> Vec<String> {
+    let Ok(child) = tesseract_command(program).arg("--list-langs").spawn() else {
+        return Vec::new();
+    };
+    let limit = std::time::Duration::from_secs(10);
+    let Ok((_, said)) = answered(child, None, limit, stop, "Tesseract") else {
+        return Vec::new();
+    };
+    // A heading first, which has spaces in it, and then a name on each line.
+    (String::from_utf8_lossy(&said).lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains(' '))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The locales the reader's system is set to, such as "de_DE.UTF-8", the
+/// language of its words first and then that of its dates, since many people
+/// keep a system in English and their own country's formats.
+fn locales() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, room: i32) -> i32;
+        }
+        // `LOCALE_NAME_MAX_LENGTH`. The length answered counts the final zero.
+        let mut name = [0u16; 85];
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), 85) };
+        let length = usize::try_from(length - 1).unwrap_or(0);
+        vec![String::from_utf16_lossy(&name[..length])]
+    }
+    #[cfg(not(windows))]
+    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG", "LC_TIME"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        // `LANGUAGE` is a list.
+        .flat_map(|value| value.split(':').map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
+
+/// What Tesseract's `-l` is given: the languages of `locales` in their
+/// order and then English, which much of what people scan is in, each only
+/// if it is `installed`. `None` if none is, and Tesseract then goes by its
+/// own default.
+fn languages_for(locales: &[String], installed: &[String]) -> Option<String> {
+    let mut asked: Vec<&str> = Vec::new();
+    let wanted = locales
+        .iter()
+        .filter_map(|locale| tesseract_language(locale));
+    for language in wanted.chain(["eng"]) {
+        if installed.iter().any(|had| had == language) && !asked.contains(&language) {
+            asked.push(language);
+        }
+    }
+    (!asked.is_empty()).then(|| asked.join("+"))
+}
+
+/// Tesseract's name for the language of a locale such as "de_DE.UTF-8" or
+/// "zh-Hant-TW". Tesseract goes by three letters where a locale has two.
+fn tesseract_language(locale: &str) -> Option<&'static str> {
+    let locale = locale.to_ascii_lowercase();
+    let mut parts = locale.split(['_', '-', '.', '@']);
+    let language = parts.next()?;
+    let has = |names: &[&str]| parts.clone().any(|part| names.contains(&part));
+    match language {
+        "zh" if has(&["hant", "tw", "hk", "mo"]) => return Some("chi_tra"),
+        "sr" if has(&["latn", "latin"]) => return Some("srp_latn"),
+        _ => {}
+    }
+    (TESSERACT_LANGUAGES.iter())
+        .find(|(short, _)| *short == language)
+        .map(|(_, name)| *name)
+}
+
+/// The languages Tesseract has data for and a locale has two letters for.
+#[rustfmt::skip]
+const TESSERACT_LANGUAGES: &[(&str, &str)] = &[
+    ("af", "afr"), ("am", "amh"), ("ar", "ara"), ("as", "asm"), ("az", "aze"),
+    ("be", "bel"), ("bg", "bul"), ("bn", "ben"), ("bo", "bod"), ("br", "bre"),
+    ("bs", "bos"), ("ca", "cat"), ("co", "cos"), ("cs", "ces"), ("cy", "cym"),
+    ("da", "dan"), ("de", "deu"), ("dv", "div"), ("dz", "dzo"), ("el", "ell"),
+    ("en", "eng"), ("eo", "epo"), ("es", "spa"), ("et", "est"), ("eu", "eus"),
+    ("fa", "fas"), ("fi", "fin"), ("fo", "fao"), ("fr", "fra"), ("fy", "fry"),
+    ("ga", "gle"), ("gd", "gla"), ("gl", "glg"), ("gu", "guj"), ("he", "heb"),
+    ("hi", "hin"), ("hr", "hrv"), ("ht", "hat"), ("hu", "hun"), ("hy", "hye"),
+    ("id", "ind"), ("is", "isl"), ("it", "ita"), ("iu", "iku"), ("ja", "jpn"),
+    ("jv", "jav"), ("ka", "kat"), ("kk", "kaz"), ("km", "khm"), ("kn", "kan"),
+    ("ko", "kor"), ("ky", "kir"), ("la", "lat"), ("lb", "ltz"), ("lo", "lao"),
+    ("lt", "lit"), ("lv", "lav"), ("mi", "mri"), ("mk", "mkd"), ("ml", "mal"),
+    ("mn", "mon"), ("mr", "mar"), ("ms", "msa"), ("mt", "mlt"), ("my", "mya"),
+    ("nb", "nor"), ("ne", "nep"), ("nl", "nld"), ("nn", "nor"), ("no", "nor"),
+    ("oc", "oci"), ("or", "ori"), ("pa", "pan"), ("pl", "pol"), ("ps", "pus"),
+    ("pt", "por"), ("qu", "que"), ("ro", "ron"), ("ru", "rus"), ("sa", "san"),
+    ("sd", "snd"), ("si", "sin"), ("sk", "slk"), ("sl", "slv"), ("sq", "sqi"),
+    ("sr", "srp"), ("su", "sun"), ("sv", "swe"), ("sw", "swa"), ("ta", "tam"),
+    ("te", "tel"), ("tg", "tgk"), ("th", "tha"), ("ti", "tir"), ("to", "ton"),
+    ("tr", "tur"), ("tt", "tat"), ("ug", "uig"), ("uk", "ukr"), ("ur", "urd"),
+    ("uz", "uzb"), ("vi", "vie"), ("yi", "yid"), ("yo", "yor"), ("zh", "chi_sim"),
+];
 
 /// The Tesseract to run. On Windows, the usual installer puts it in its own
 /// folder under Program Files, or under the user's own programs when it is
@@ -608,28 +713,12 @@ pub fn tesseract_program() -> String {
 /// recognising thread, and with it every write, until the app is quit.
 pub const TESSERACT_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// [`tesseract`], with the program and the time it may take named, for the
-/// tests.
-pub fn tesseract_at(
-    program: &str,
-    limit: std::time::Duration,
-    grey: &[u8],
-    width: u32,
-    height: u32,
-    dpi: f64,
-    stop: &AtomicBool,
-) -> Result<Vec<Word>, String> {
+/// `program` with its answer piped and nothing of it shown.
+fn tesseract_command(program: &str) -> std::process::Command {
     use std::process::{Command, Stdio};
-    let png = png(grey, width, height, dpi)?;
     let mut command = Command::new(program);
-    // Several pages are read at once, each by a Tesseract of its own, so
-    // each uses one thread rather than its own several.
-    if engines() > 1 {
-        command.env("OMP_THREAD_LIMIT", "1");
-    }
     command
-        .args(["stdin", "stdout", "tsv"])
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
@@ -644,6 +733,34 @@ pub fn tesseract_at(
     // real one as its child.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+}
+
+/// [`tesseract`], with the program, the time it may take and the languages
+/// it is asked for (its `-l`) named, for the tests.
+#[allow(clippy::too_many_arguments)]
+pub fn tesseract_at(
+    program: &str,
+    limit: std::time::Duration,
+    languages: Option<&str>,
+    grey: &[u8],
+    width: u32,
+    height: u32,
+    dpi: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<Word>, String> {
+    let png = png(grey, width, height, dpi)?;
+    let mut command = tesseract_command(program);
+    // Several pages are read at once, each by a Tesseract of its own, so
+    // each uses one thread rather than its own several.
+    if engines() > 1 {
+        command.env("OMP_THREAD_LIMIT", "1");
+    }
+    command.args(["stdin", "stdout"]);
+    if let Some(languages) = languages {
+        command.args(["-l", languages]);
+    }
+    command.arg("tsv").stdin(std::process::Stdio::piped());
     let child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NO_ENGINE.to_string(),
         _ => format!("Tesseract could not be started: {e}"),
@@ -1410,6 +1527,31 @@ mod tests {
         assert!((at.left - 0.45).abs() < 1e-9 && (at.width - 0.35).abs() < 1e-9);
         // The line's top and height, not the word's own.
         assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
+    }
+
+    /// Tesseract is asked for the languages the system is set to, by its own
+    /// names for them, and for English, and only for those installed.
+    #[test]
+    fn tesseract_is_asked_for_the_readers_languages() {
+        let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let installed = owned(&["chi_tra", "deu", "eng", "fra", "nor", "osd"]);
+        for (locales, asked) in [
+            (&["de_DE.UTF-8"][..], "deu+eng"),
+            (&["en_US.UTF-8", "de_DE.UTF-8"], "eng+deu"),
+            (&["fr-CH", "de-CH", "fr"], "fra+deu+eng"),
+            (&["nb_NO"], "nor+eng"),
+            (&["zh-Hant-TW"], "chi_tra+eng"),
+            // Not installed, no language at all, and no locale.
+            (&["pl_PL.UTF-8"], "eng"),
+            (&["C.UTF-8", "POSIX", ""], "eng"),
+            (&[], "eng"),
+        ] {
+            let found = languages_for(&owned(locales), &installed);
+            assert_eq!(found.as_deref(), Some(asked), "{locales:?}");
+        }
+        assert_eq!(languages_for(&owned(&["de_DE"]), &[]), None);
+        assert_eq!(tesseract_language("zh_CN.UTF-8"), Some("chi_sim"));
+        assert_eq!(tesseract_language("sr_RS@latin"), Some("srp_latn"));
     }
 
     /// Windows' answer is read in any language, with a word given its

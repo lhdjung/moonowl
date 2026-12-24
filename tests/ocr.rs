@@ -174,6 +174,7 @@ fn a_tesseract_that_does_not_answer_is_given_up_on() {
         let answer = ocr::tesseract_at(
             program.to_str().unwrap(),
             std::time::Duration::from_millis(300),
+            None,
             &noise,
             512,
             512,
@@ -196,6 +197,7 @@ fn a_tesseract_that_does_not_answer_is_given_up_on() {
         let answer = ocr::tesseract_at(
             program.to_str().unwrap(),
             std::time::Duration::from_secs(30),
+            None,
             &noise,
             512,
             512,
@@ -671,6 +673,38 @@ fn a_stop_during_the_last_page_saves_no_copy() {
     }
 }
 
+/// The languages named are what Tesseract is run with.
+#[cfg(unix)]
+#[test]
+fn tesseract_is_run_with_the_languages_named() {
+    let dir = std::env::temp_dir().join(format!("moonowl-tesseract-langs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("tesseract");
+    let asked = dir.join("asked");
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\necho \"$@\" > '{}'\n",
+        asked.display()
+    );
+    write_script(&program, &script);
+    for (languages, with) in [
+        (Some("deu+eng"), "stdin stdout -l deu+eng tsv\n"),
+        (None, "stdin stdout tsv\n"),
+    ] {
+        let words = ocr::tesseract_at(
+            program.to_str().unwrap(),
+            std::time::Duration::from_secs(30),
+            languages,
+            &[0; 64],
+            8,
+            8,
+            72.0,
+            &Default::default(),
+        );
+        assert_eq!(words, Ok(Vec::new()));
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), with);
+    }
+}
+
 /// A Tesseract that is a script ends with the program it started when it
 /// is given up on. It is stopped once the script has written down its
 /// child, rather than after a time that a busy machine might overrun.
@@ -695,6 +729,7 @@ fn a_tesseract_given_up_on_ends_what_it_started() {
             ocr::tesseract_at(
                 program.to_str().unwrap(),
                 std::time::Duration::from_secs(60),
+                None,
                 &[0; 64],
                 8,
                 8,

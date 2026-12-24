@@ -44,27 +44,22 @@ not anyone has asked for it. In the order they are worth doing.
    text fields and check boxes already go through, chooses an option
    with `FORM_SetIndexSelected`. A form's own scripts stay out: pdfium
    is built without a JavaScript engine. Small to medium.
-3. **Tesseract in the reader's languages.** It is asked for English
-   only, so a German or French scan comes out with its accents wrong on
-   Linux. `tesseract --list-langs` says what is installed, and the
-   system's languages say what to ask for. Vision and Windows' own
-   recognition already read the reader's languages. Small.
-4. **A trimmed copy**, under Export: the margins `crop.rs` already
+3. **A trimmed copy**, under Export: the margins `crop.rs` already
    measures, written into a new file as each page's `/CropBox`, so a
    paper reads on an e-reader or a phone. A copy rather than a change to
    the document, since every other program would show the document
    trimmed. Small.
-5. **Lines and arrows**, for pointing at a figure or a row (Preview,
+4. **Lines and arrows**, for pointing at a figure or a row (Preview,
    Okular). The pen and the area box are built, so this is a third tool
    in the same bar, written as `/Line` with arrow ends, which every
    reader shows. Medium, for the handles to move the ends afterwards.
-6. **`moonowl split --ranges`**, with a page in several parts (a cover in
+5. **`moonowl split --ranges`**, with a page in several parts (a cover in
    every part), from `pdfmt-assessment.md`. Small. The rest of that
    assessment's list, an `<area> <action>` grammar for every command and
    shell completions, is not worth its cost: the commands are few, the
    readers who script them are mostly agents, which read `SKILL.md`, and
    a renamed command breaks the scripts already written.
-7. **Opening a list of findings in the reader.** `moonowl annotations add`
+6. **Opening a list of findings in the reader.** `moonowl annotations add`
    writes them into a copy as highlights. The reader could also take the
    JSON file itself and list the findings in the sidebar, each marked as
    checked or not, without a copy. Worth it only if checking from a copy

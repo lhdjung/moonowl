@@ -722,7 +722,9 @@ more. The engine is Vision on macOS (through `objc2`, with no
 crate of its own), `Windows.Media.Ocr` on Windows, through Windows
 PowerShell, in the reader's own languages (`ocr::windows_ocr`, which has
 not been run yet), and the `tesseract` command elsewhere, or on a Windows
-with no recognition for the reader's languages; a box is the word's width
+with no recognition for the reader's languages. Tesseract is asked for the
+languages of the system's locales and for English, as far as they are
+installed (`ocr::languages_for`); a box is the word's width
 and its line's height on all three. CI installs Tesseract on Linux and sets
 `MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
 Tesseract fails the tests rather than skipping them. A signed document is refused,

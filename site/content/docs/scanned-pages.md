@@ -31,8 +31,19 @@ sudo apt install tesseract-ocr     # Debian, Ubuntu
 sudo dnf install tesseract         # Fedora
 ```
 
-Moonowl asks Tesseract for English only at the moment. A scan in another
-language still works to a degree, but accented letters often come out wrong.
+Tesseract reads the languages your system is set to, and English. Each language
+is a package of its own, so for a German scan, install German as well:
+
+```sh
+sudo apt install tesseract-ocr-deu          # Debian, Ubuntu
+sudo dnf install tesseract-langpack-deu     # Fedora
+```
+
+If a language is missing, the scan is read as English. That works to a degree,
+but accented letters often come out wrong. To read a scan in a language that
+your system isn't set to, such as French, use the
+[command-line tool](@/docs/command-line.md#making-scanned-pages-searchable-moonowl-ocr):
+`LANGUAGE=fr moonowl ocr scan.pdf`.
 
 ## How good is it?
 
