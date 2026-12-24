@@ -2650,9 +2650,6 @@ mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
 
-    /// **A copy with a password is read back decrypted**, and refused when
-    /// what it decrypts to is not the document. One byte of a stream's
-    /// ciphertext is changed here, which leaves the file's shape as it was.
     /// A stream of objects that unpacks to more than [`PACKED_MOST`] is not
     /// unpacked, and what it held is noticed to be missing.
     #[test]
@@ -2702,6 +2699,9 @@ mod tests {
         }
     }
 
+    /// **A copy with a password is read back decrypted**, and refused when
+    /// what it decrypts to is not the document. One byte of a stream's
+    /// ciphertext is changed here, which leaves the file's shape as it was.
     #[test]
     fn a_password_copy_that_decrypts_to_something_else_is_refused() {
         let bytes = std::fs::read(crate::fixture::prose_pdf()).unwrap();
