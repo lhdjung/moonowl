@@ -1989,11 +1989,15 @@ fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<V
         .ok_or(Unwritten::Failed)?;
     // The `/P` of a signature's `/Lock` says what may change after it, as a
     // certification's does.
-    let closed = locks_of(&old, &fields_of(&old))
+    let before = fields_of(&old).ok_or(Unwritten::Failed)?;
+    let closed = locks_of(&old, &before)
         .filter_map(|lock| old.dereference(lock.get(b"P").ok()?).ok()?.1.as_i64().ok())
         .any(|allowed| !update.allowed_by(allowed));
-    if update == Update::Fields && (closed || fills_a_locked_field(&old, &new)) {
-        return Err(Unwritten::Locked);
+    if update == Update::Fields {
+        let after = fields_of(&new).ok_or(Unwritten::Failed)?;
+        if closed || fills_a_locked_field(&old, &before, &after) {
+            return Err(Unwritten::Locked);
+        }
     }
     if closed {
         return Err(Unwritten::Closed);
@@ -2001,13 +2005,15 @@ fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<V
     made_incremental(original, old, new).ok_or(Unwritten::Failed)
 }
 
-/// Whether `new` gives a form field another value than `old` gave it where
-/// a signature in `old` locks that field (its `/Lock`, which the
-/// specification calls FieldMDP). Filling it in would make the signature
-/// invalid.
-fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
-    let (before, after) = (fields_of(old), fields_of(new));
-    let locked: Vec<Locks> = locks_of(old, &before)
+/// Every form field that has a name, by its full name. See [`fields_of`].
+type Fields<'a> = Vec<(String, &'a lopdf::Dictionary)>;
+
+/// Whether `after`, the fields of a new version of `old`, gives one another
+/// value than `before`, the fields of `old`, where a signature in `old`
+/// locks that field (its `/Lock`, which the specification calls FieldMDP).
+/// Filling it in would make the signature invalid.
+fn fills_a_locked_field(old: &Document, before: &Fields, after: &Fields) -> bool {
+    let locked: Vec<Locks> = locks_of(old, before)
         .map(|lock| {
             let named = (array_in(old, lock, b"Fields").iter())
                 .filter_map(|name| lopdf::decode_text_string(old.dereference(name).ok()?.1).ok())
@@ -2025,7 +2031,7 @@ fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
             .and_then(|(_, field)| field.get(b"V").ok())
     }
     (after.iter()).any(|(name, field)| {
-        let changed = match (value(&before, name), field.get(b"V").ok()) {
+        let changed = match (value(before, name), field.get(b"V").ok()) {
             (Some(was), Some(is)) => !same(was, is),
             (was, is) => was.is_some() != is.is_some(),
         };
@@ -2074,14 +2080,19 @@ enum Locks {
 /// names of its parents and its own, joined by points. A field is a child of
 /// one other, so one met again is not looked into: a tree that loops, or
 /// whose fields share their children, would otherwise be walked without end.
-fn fields_of(document: &Document) -> Vec<(String, &lopdf::Dictionary)> {
+///
+/// `None` if the names come to more than [`NAMES_MOST`]. Every name holds
+/// those of the fields above it, so a small file with fields nested
+/// thousands deep could fill the memory with them.
+fn fields_of(document: &Document) -> Option<Fields<'_>> {
     let form = (document.catalog().ok())
         .and_then(|catalog| catalog.get(b"AcroForm").ok())
         .and_then(|form| document.dereference(form).ok()?.1.as_dict().ok());
     let Some(form) = form else {
-        return Vec::new();
+        return Some(Vec::new());
     };
     let mut out = Vec::new();
+    let mut held = 0;
     let mut seen = std::collections::HashSet::new();
     // The first field is on top, and each one's children go above the next.
     let mut waiting: Vec<(&Object, String)> = (array_in(document, form, b"Fields").iter().rev())
@@ -2101,14 +2112,23 @@ fn fields_of(document: &Document) -> Vec<(String, &lopdf::Dictionary)> {
             Some(own) => format!("{parent}.{own}"),
             None => parent,
         };
+        let kids = array_in(document, field, b"Kids");
+        // Counted before it is copied, for the field and each of its kids.
+        held += name.len() * (kids.len() + 1);
+        if held > NAMES_MOST {
+            return None;
+        }
         if own.is_some() {
             out.push((name.clone(), field));
         }
-        let kids = array_in(document, field, b"Kids").iter().rev();
-        waiting.extend(kids.map(|kid| (kid, name.clone())));
+        waiting.extend(kids.iter().rev().map(|kid| (kid, name.clone())));
     }
-    out
+    Some(out)
 }
+
+/// The most bytes the full names of a form's fields may take. A form of ten
+/// thousand fields takes about one megabyte.
+const NAMES_MOST: usize = 64 << 20;
 
 /// The update itself, once the certification allows it.
 fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option<Vec<u8>> {
@@ -2696,6 +2716,27 @@ mod tests {
             let read = read_bytes(&bytes).unwrap();
             assert_eq!(read.objects.contains_key(&(9, 0)), whole, "{spaces}");
             assert_eq!(read_whole(&read), whole, "{spaces}");
+        }
+    }
+
+    /// A form's fields nested thousands deep are not read, since each full
+    /// name repeats the ones above it. Fields nested deeper than any real
+    /// form's, with names that come to little, are.
+    #[test]
+    fn field_names_that_would_fill_the_memory_are_not_read() {
+        for (deep, length, read) in [(100, 10, true), (1000, 2000, false)] {
+            let mut document = Document::with_version("1.7");
+            let name = document.add_object(Object::string_literal("n".repeat(length)));
+            let mut field = document.add_object(dictionary! { "T" => name });
+            for _ in 1..deep {
+                field =
+                    document.add_object(dictionary! { "T" => name, "Kids" => vec![field.into()] });
+            }
+            let form = document.add_object(dictionary! { "Fields" => vec![field.into()] });
+            let catalog = document.add_object(dictionary! { "AcroForm" => form });
+            document.trailer.set("Root", catalog);
+            let fields = fields_of(&document).map(|fields| fields.len());
+            assert_eq!(fields, read.then_some(deep));
         }
     }
 
