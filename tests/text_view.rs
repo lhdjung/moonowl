@@ -266,3 +266,33 @@ fn a_long_document_keeps_few_pages_as_text() {
     reader.settle();
     assert_eq!(reader.state().page, 390);
 }
+
+/// "Choose a font…" opens Settings where the fonts are, ready to search them.
+#[test]
+fn choosing_a_font_opens_the_list_of_fonts_and_searches_it() {
+    let mut reader = open(&fixture::prose_pdf());
+    reader.click(".chip.fit");
+    reader.click(".choose-font");
+    let (_, top, _, height) = reader.box_of(".window-body").expect("Settings");
+    let (_, fonts, _, tall) = reader.box_of(".fonts").expect("the fonts");
+    assert!(
+        fonts >= top && fonts + tall <= top + height,
+        "the fonts are in sight: {fonts} and {tall} in {top} and {height}"
+    );
+    let all = reader.text_all(".font-list .menu-item").len();
+    reader.type_text("DEJA");
+    let found = reader.text_all(".font-list .menu-item");
+    assert!(!found.is_empty() && found.len() < all, "{found:?}");
+    assert!(
+        found.iter().all(|name| name.contains("DejaVu")),
+        "{found:?}"
+    );
+    reader.click(".font-list .menu-item");
+    assert_eq!(reader.text_all(".font-list .on"), found[..1]);
+
+    // Escape empties the search and stays in Settings.
+    reader.click(".font-search");
+    reader.press("Escape");
+    assert_eq!(reader.text_all(".font-list .menu-item").len(), all);
+    assert!(reader.harness.query(".settings-pane").is_some());
+}

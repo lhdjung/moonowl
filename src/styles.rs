@@ -1371,6 +1371,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   color: var(--faint); white-space: nowrap; pointer-events: none;
 }
 .cut { cursor: pointer; }
+.fonts { display: flex; flex-direction: column; gap: 6px; width: 240px; }
+.font-find { display: flex; align-items: center; gap: 8px; }
+.font-search { flex: 1 1 auto; }
+.font-none { padding: 6px 10px; color: var(--note); }
 .font-list {
   width: 240px; height: 190px; overflow-x: hidden; overflow-y: scroll;
   border: 1px solid var(--line); border-radius: 9px; padding: 4px;

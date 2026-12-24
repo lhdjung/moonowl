@@ -28,9 +28,9 @@ sentence both ways, and Moonowl remembers for each document how you last read
 it. The file isn't changed.
 
 The − and + in the menu bar now change the size of the text. Click the size
-between them to set "Line spacing" and "Column width" as well, or to choose a
-font. All of these are in Settings too, under Reading. They don't change the
-zoom of the pages.
+between them to set "Line spacing" and "Column width" as well, or to search
+the fonts on your computer for one you like. All of these are in Settings too,
+under Reading. They don't change the zoom of the pages.
 
 The numbers in the margin are those of the printed pages, so you can still
 cite a page or go to one. Searching, highlights, comments and links work as

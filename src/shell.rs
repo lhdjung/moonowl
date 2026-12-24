@@ -1419,10 +1419,12 @@ impl Shell {
         // placed once the field has an editor. See [`crate::app::place_carets`].
         if let Some(view) = self.inner.windows.get_mut(&window_id) {
             let mut doc = view.doc.inner_mut();
-            // See [`crate::sidebar::reveal_rows`], which wants the same.
+            // See [`crate::sidebar::reveal_rows`], which wants the same. It
+            // comes after `scroll_to_top`, which would undo it in a Settings
+            // that opens at the fonts.
             let moved = crate::app::place_carets(&mut doc)
-                | crate::sidebar::reveal_rows(&mut doc)
                 | crate::prefs::scroll_to_top(&mut doc)
+                | crate::sidebar::reveal_rows(&mut doc)
                 | crate::app::keyboard_if_lost(&mut doc);
             if moved {
                 drop(doc);

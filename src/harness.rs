@@ -1129,8 +1129,8 @@ impl Reader {
                 self.harness.pump();
                 // What the shell does after every event. See `app::place_carets`.
                 crate::app::place_carets(&mut self.harness.doc.inner_mut());
-                crate::sidebar::reveal_rows(&mut self.harness.doc.inner_mut());
                 crate::prefs::scroll_to_top(&mut self.harness.doc.inner_mut());
+                crate::sidebar::reveal_rows(&mut self.harness.doc.inner_mut());
                 crate::prefs::hide_empty(&mut self.harness.doc.inner_mut());
                 crate::app::keyboard_if_lost(&mut self.harness.doc.inner_mut());
             }

@@ -956,7 +956,7 @@ pub(super) fn Toolbar(
                                 div { class: "menu-rule" }
                                 button {
                                     class: "menu-item choose-font",
-                                    onclick: move |_| viewer.write().show_pane(Pane::Reading),
+                                    onclick: move |_| viewer.write().choose_font(),
                                     span { class: "menu-tick" }
                                     span { class: "menu-label", "Choose a font…" }
                                 }

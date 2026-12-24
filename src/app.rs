@@ -2311,6 +2311,9 @@ pub struct Viewer {
     /// How many times ⌘F has been pressed over Settings. Each press remounts
     /// the window's search field, and a mounted field takes the focus.
     pub settings_search_asked: u32,
+    /// Whether Settings is to open at the list of fonts. The list takes this
+    /// back once it is there. See [`Viewer::choose_font`].
+    pub choosing_font: bool,
     /// And which page it was on when it was last put away, so that reopening
     /// it comes back to where the reader was.
     pane_last: Pane,
@@ -3020,6 +3023,7 @@ impl Viewer {
             sign_here: None,
             pane: None,
             settings_search_asked: 0,
+            choosing_font: false,
             pane_last: Pane::Reading,
             thumb_scroll: 0.0,
             column: Column::default(),
@@ -3837,6 +3841,14 @@ impl Viewer {
     /// is the same shape for the same reason.
     pub fn close_picker(&mut self) -> bool {
         self.picking.take().is_some()
+    }
+
+    /// Open Settings at the list of fonts for the document as text, with the
+    /// keyboard in its search field.
+    pub fn choose_font(&mut self) {
+        self.close_menu();
+        self.show_pane(Pane::Reading);
+        self.choosing_font = true;
     }
 
     pub fn show_pane(&mut self, pane: Pane) {

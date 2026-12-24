@@ -259,16 +259,7 @@ fn SettingsWindow(viewer: Signal<Viewer>, frame: crate::app::Frame) -> Element {
                                 }
                             },
                             oninput: move |event| typed.set(event.value()),
-                            // Escape empties the field first, and leaves it
-                            // only once it is empty.
-                            onkeydown: move |event: KeyboardEvent| {
-                                if event.key() == Key::Escape && !typed.peek().is_empty() {
-                                    event.stop_propagation();
-                                    typed.set(String::new());
-                                } else {
-                                    typing_is_not_a_shortcut(&event, root);
-                                }
-                            },
+                            onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
                         }
                     }
                     button {
@@ -689,22 +680,58 @@ fn program_file(
 /// that the list, which can be hundreds of names, is only made again when the
 /// choice changes.
 #[component]
-fn FontList(chosen: String, onchange: EventHandler<String>) -> Element {
+fn FontList(viewer: Signal<Viewer>, chosen: String, onchange: EventHandler<String>) -> Element {
+    let root: crate::app::RootFocus = use_context();
     let families = use_hook(|| std::rc::Rc::new(crate::typeset::families()));
-    let rows = std::iter::once(("", "The system's font"))
-        .chain(families.iter().map(|name| (name.as_str(), name.as_str())));
+    // Whether Settings was opened to choose a font, and so opens here.
+    let asked = use_hook(|| viewer.peek().choosing_font);
+    let ink = crate::palette::hex(viewer.peek().palette().muted());
+    let mut typed = use_signal(String::new);
+    let query = typed.read().trim().to_string();
+    let rows: Vec<(&str, &str)> = std::iter::once(("", "The system's font"))
+        .chain(families.iter().map(|name| (name.as_str(), name.as_str())))
+        .filter(|(_, label)| matches(&query, label))
+        .collect();
     rsx! {
-        div { class: "font-list",
-            for (name, label) in rows {
-                button {
-                    key: "{name}",
-                    class: if name == chosen { "menu-item on" } else { "menu-item" },
-                    "aria-pressed": "{name == chosen}",
-                    onclick: {
-                        let name = name.to_string();
-                        move |_| onchange.call(name.clone())
+        div { class: "fonts", "data-reveal": asked.then_some("true"),
+            // Blitz draws no placeholder, so the symbol says what the field is.
+            div { class: "font-find",
+                Icon { name: "search", stroke: ink }
+                input {
+                    class: "text-field font-search",
+                    r#type: "text",
+                    placeholder: "Search fonts",
+                    "aria-label": "Search fonts",
+                    value: "{typed}",
+                    onmounted: move |event| {
+                        // Taken back, so that the list does not take the keyboard
+                        // when a search of all settings makes it anew.
+                        if viewer.peek().choosing_font {
+                            viewer.write().choosing_font = false;
+                            let task = event.data().set_focus(true);
+                            spawn(async move { let _ = task.await; });
+                        }
                     },
-                    span { class: "menu-label", "{label}" }
+                    oninput: move |event| typed.set(event.value()),
+                    onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
+                }
+            }
+            div { class: "font-list",
+                if rows.is_empty() {
+                    p { class: "font-none", "No font has this name." }
+                }
+                for (name, label) in rows {
+                    button {
+                        key: "{name}",
+                        class: if name == chosen { "menu-item on" } else { "menu-item" },
+                        "aria-pressed": "{name == chosen}",
+                        "data-reveal": (name == chosen).then_some("true"),
+                        onclick: {
+                            let name = name.to_string();
+                            move |_| onchange.call(name.clone())
+                        },
+                        span { class: "menu-label", "{label}" }
+                    }
                 }
             }
         }
@@ -884,6 +911,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
             label: "Font",
             note: "The font of the document as text, out of those on this computer.",
             FontList {
+                viewer,
                 chosen: text_font,
                 onchange: move |name: String| viewer.write().set_text_setting("text_font", serde_json::json!(name)),
             }
@@ -1788,6 +1816,17 @@ fn typing_is_not_a_shortcut(event: &KeyboardEvent, root: crate::app::RootFocus) 
         || crate::keymap::edits_a_field(&event.key(), event.code(), modifiers)
     {
         event.stop_propagation();
+    }
+}
+
+/// A key pressed in a search field. Escape empties the field first, and leaves
+/// it only once it is empty.
+fn search_key(event: &KeyboardEvent, mut typed: Signal<String>, root: crate::app::RootFocus) {
+    if event.key() == Key::Escape && !typed.peek().is_empty() {
+        event.stop_propagation();
+        typed.set(String::new());
+    } else {
+        typing_is_not_a_shortcut(event, root);
     }
 }
 
