@@ -52,7 +52,12 @@ impl Viewer {
         if !self.read_out {
             return None;
         }
-        let text = self.text_known(page)?;
+        let Some(text) = self.text_known(page) else {
+            // It may have been read and let go of since, as the reader went
+            // on through the document.
+            self.ask_text(page);
+            return None;
+        };
         let view = crate::layout::View {
             rotation: self.layout.rotation,
             crop: self.layout.crop,

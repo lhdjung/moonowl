@@ -231,3 +231,21 @@ fn a_window_that_opens_over_the_document_is_announced() {
     let focus = (tree.nodes.iter()).find(|(id, _)| *id == tree.focus);
     assert_eq!(focus.and_then(|(_, node)| node.label()), Some("Settings"));
 }
+
+/// A page whose text was let go of while the reader was far away says its
+/// words again when they come back.
+#[test]
+fn a_page_come_back_to_says_its_words_again() {
+    let mut reader = Reader::open(&Reader::book());
+    reader.read_out();
+    let words = read(&reader);
+    assert!(words.contains(&"Page 1".to_string()), "{words:?}");
+    for _ in 0..90 {
+        reader.press(" ");
+    }
+    let far: usize = reader.state().label.parse().unwrap();
+    assert!(far > moonowl::app::TEXT_CACHE, "only on page {far}");
+    reader.press("Home");
+    reader.settle();
+    assert_eq!(read(&reader), words);
+}
