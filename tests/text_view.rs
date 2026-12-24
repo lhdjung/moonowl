@@ -322,3 +322,51 @@ fn choosing_a_font_opens_the_list_of_fonts_and_searches_it() {
     assert_eq!(reader.text_all(".font-list .menu-item").len(), all);
     assert!(reader.harness.query(".settings-pane").is_some());
 }
+
+/// The band is under a line of the column, and stays under the same words
+/// when the pages become text.
+#[test]
+fn the_reading_line_goes_through_the_lines_of_the_text() {
+    let mut reader = Reader::open_with(
+        &fixture::long_prose_pdf(),
+        Options {
+            settings: vec![("reading_line".into(), true.into())],
+            ..Default::default()
+        },
+    );
+    // Past the heading, which the text view has not got, to "Line 1".
+    for _ in 0..2 {
+        reader.press("ArrowDown");
+    }
+    switch(&mut reader);
+    let (left, top, _, _) = reader.box_of(".page").expect("a page");
+    // The lines are 27 pixels apart, and the strip is left of their letters.
+    let under = |reader: &mut Reader| -> Vec<usize> {
+        let shot = reader.screenshot();
+        let paper = shot.at(left as u32 - 12, top as u32 + 10);
+        (0..12)
+            .filter(|line| shot.at(left as u32 - 2, top as u32 + 10 + 27 * line) != paper)
+            .map(|line| line as usize)
+            .collect()
+    };
+    let first = under(&mut reader);
+    assert_eq!(first.len(), 1, "{first:?}");
+    let scroll = reader.state().scroll;
+    reader.press("ArrowDown");
+    assert_eq!(under(&mut reader), [first[0] + 1]);
+    reader.press("ArrowUp");
+    assert_eq!(under(&mut reader), first);
+    assert_eq!(reader.state().scroll, scroll, "nothing was scrolled");
+
+    // On through the next pages, which the window follows.
+    for _ in 0..60 {
+        reader.press("ArrowDown");
+    }
+    assert!(reader.state().scroll > scroll);
+    assert!(reader.state().page > 3);
+
+    reader.click(".chip.fit");
+    reader.click(".menu.text-view .reading-line");
+    reader.press("Escape");
+    assert!(under(&mut reader).is_empty(), "the menu switches it off");
+}

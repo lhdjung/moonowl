@@ -215,6 +215,31 @@ impl Flow {
         })
     }
 
+    /// Its lines of letters, from the top: the first character of each, and
+    /// the box around its letters.
+    pub fn text_lines(&self) -> impl Iterator<Item = (usize, Rect)> + '_ {
+        self.lines.iter().filter_map(|line| {
+            let letters = &self.letters[line.letters.clone()];
+            let from = letters.iter().map(|letter| letter.at).min()?;
+            let left = letters.iter().map(|l| l.left).reduce(f32::min)?;
+            let right = (letters.iter().map(|l| l.left + l.width)).reduce(f32::max)?;
+            let around = Rect {
+                left: f64::from(left),
+                top: line.top,
+                width: f64::from(right - left),
+                height: line.height,
+            };
+            Some((from as usize, around))
+        })
+    }
+
+    /// The line that character `at` of the page is on, as
+    /// [`Flow::text_lines`] has it, if the character is shown.
+    pub fn line_of(&self, at: usize) -> Option<(usize, Rect)> {
+        let top = self.place_of(at)?.top;
+        self.text_lines().find(|(_, line)| line.top == top)
+    }
+
     /// The middle of its last line of letters. Nought if it has none.
     pub fn foot(&self) -> f64 {
         let last = self.lines.iter().rfind(|line| !line.letters.is_empty());
@@ -368,6 +393,9 @@ pub(crate) mod tests {
         let flow = small();
         assert_eq!(flow.down_to(4), 30.0);
         assert_eq!(flow.first_at(30.0), Some(3));
+        let (from, line) = flow.line_of(4).unwrap();
+        assert_eq!((from, line.top, line.width), (3, 30.0, 60.0));
+        assert_eq!(flow.line_of(8), None);
         assert_eq!(flow.first_at(500.0), Some(6));
         assert!((30.0..500.0).contains(&flow.foot()));
         assert_eq!(flow.down(298.0), 100.0);

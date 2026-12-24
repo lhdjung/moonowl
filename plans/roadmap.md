@@ -72,7 +72,6 @@ for later, each worth doing only if somebody misses it:
   paragraph into the next takes in what lies between them in the file.
 - **Tagged documents** name their paragraphs and headings in the structure
   tree, which `blocks.rs` does not read.
-- **The reading line** is on the pages only.
 - **Letters kept on the graphics card.** Every letter in the window is drawn
   afresh in each frame, which takes 6 milliseconds at the size of a 14-inch
   MacBook's window, against 1.5 for pages. Measured on a book of 1,312 pages,

@@ -960,12 +960,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-tick" }
                                     span { class: "menu-label", "Choose a font…" }
                                 }
-                                button {
-                                    class: "menu-item scroll-by-itself",
-                                    onclick: move |_| viewer.write().scroll_by_itself(),
-                                    span { class: "menu-tick" }
-                                    span { class: "menu-label", "Auto-scroll" }
-                                }
+                                ReadingItems { viewer, reading_line, stroke: ink_on.clone() }
                             }
                         } else if menu == Some(Menu::View) {
                             div { class: "menu view", style: "{menu_vars}", role: "menu", "aria-label": "View",
@@ -1047,22 +1042,7 @@ pub(super) fn Toolbar(
                                     }
                                 }
                                 div { class: "menu-rule" }
-                                // A band under the line being read. See
-                                // [`Viewer::set_reading_line`].
-                                button {
-                                    class: if reading_line { "menu-item reading-line on" } else { "menu-item reading-line" },
-                                    onclick: move |_| viewer.write().set_reading_line(!reading_line),
-                                    Tick { on: reading_line, stroke: ink_on.clone() }
-                                    span { class: "menu-label", "Reading line" }
-                                }
-                                // Stopped by any press, key or wheel. See
-                                // [`Viewer::scroll_by_itself`].
-                                button {
-                                    class: "menu-item scroll-by-itself",
-                                    onclick: move |_| viewer.write().scroll_by_itself(),
-                                    span { class: "menu-tick" }
-                                    span { class: "menu-label", "Auto-scroll" }
-                                }
+                                ReadingItems { viewer, reading_line, stroke: ink_on.clone() }
                             }
                         }
                     }
@@ -1681,6 +1661,29 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
                 "Whole words"
             }
         }
+        }
+    }
+}
+
+/// The end of the menu behind the zoom, which is the same for the pages and
+/// for the text.
+#[component]
+fn ReadingItems(viewer: Signal<Viewer>, reading_line: bool, stroke: String) -> Element {
+    rsx! {
+        // A band under the line being read. See [`Viewer::set_reading_line`].
+        button {
+            class: if reading_line { "menu-item reading-line on" } else { "menu-item reading-line" },
+            onclick: move |_| viewer.write().set_reading_line(!reading_line),
+            Tick { on: reading_line, stroke }
+            span { class: "menu-label", "Reading line" }
+        }
+        // Stopped by any press, key or wheel. See
+        // [`Viewer::scroll_by_itself`].
+        button {
+            class: "menu-item scroll-by-itself",
+            onclick: move |_| viewer.write().scroll_by_itself(),
+            span { class: "menu-tick" }
+            span { class: "menu-label", "Auto-scroll" }
         }
     }
 }

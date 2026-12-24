@@ -32,10 +32,15 @@ impl Viewer {
     /// under the first line in the window. Asked once a frame, since the
     /// first line in the window is looked for line by line.
     pub fn reading_place(&self) -> Option<(usize, usize)> {
-        if !self.reading_line_on() || self.as_text() {
+        if !self.reading_line_on() {
             return None;
         }
-        self.reading.or_else(|| self.first_line_in_view(false))
+        // The text view may not show the line the band was under on the page,
+        // such as one of a table, which is a picture there.
+        let shown = |&(page, from): &(usize, usize)| {
+            (self.layout.flow(page - 1)).is_none_or(|flow| flow.line_of(from).is_some())
+        };
+        (self.reading.filter(shown)).or_else(|| self.first_line_in_view(false))
     }
 
     /// The band on page `page`, in CSS pixels from the top left of its box,
@@ -50,9 +55,6 @@ impl Viewer {
     /// instead. Answers whether there was a line to go to, so that a page
     /// with no text on it still scrolls.
     pub fn step_reading_line(&mut self, forwards: bool) -> bool {
-        if self.as_text() {
-            return false;
-        }
         let next = match self.reading {
             Some((page, from)) if !self.in_view(page, from) => self.first_line_in_view(true),
             here => (here.or_else(|| self.first_line_in_view(true)))
@@ -71,6 +73,10 @@ impl Viewer {
     /// `page`: the line's letters, with a little room around them.
     fn band_at(&self, page: usize, from: usize) -> Option<Rect> {
         self.layout.box_of(page - 1)?;
+        if self.as_text() {
+            let (_, line) = self.layout.flow(page - 1)?.line_of(from)?;
+            return Some(with_room(line));
+        }
         let text = self.text_on(page);
         let (line, _) = crate::select::extent(&text, crate::select::line_around(&text, from))?;
         Some(self.layout.place_on(page - 1, with_room(line)))
@@ -116,11 +122,20 @@ impl Viewer {
 
     /// The first line whose top is in the window. Without `wait`, as on
     /// every frame, a page whose text cannot be read without waiting for
-    /// the renderer is passed over until it has been read.
+    /// the renderer is passed over until it has been read. In the text view
+    /// there is no such line until the pages before it have been set.
     fn first_line_in_view(&self, wait: bool) -> Option<(usize, usize)> {
         let first = self.layout.anchor(self.scroll_top).page;
-        (first..=(first + READING_PAGES).min(self.pages())).find_map(|page| {
+        let mut pages = (first..=(first + READING_PAGES).min(self.pages()))
+            .take_while(|&page| !self.unset(page));
+        pages.find_map(|page| {
             let area = self.layout.box_of(page - 1)?;
+            if let Some(flow) = self.layout.flow(page - 1) {
+                return flow.text_lines().find_map(|(from, line)| {
+                    let top = area.top + with_room(line).top;
+                    (top >= self.scroll_top).then_some((page, from))
+                });
+            }
             let text = self.text_reading(page, wait)?;
             self.bands_of(&text).iter().find_map(|&(from, band)| {
                 let band = self.layout.place_on(page - 1, band);
@@ -132,13 +147,17 @@ impl Viewer {
     /// The line after or before the one beginning at `here`, on this page
     /// or on the next pages that have text.
     fn line_beside(&self, (page, from): (usize, usize), forwards: bool) -> Option<(usize, usize)> {
-        let lines = crate::select::lines(&self.text_on(page));
-        let at = lines.iter().position(|&(a, b)| (a..b).contains(&from))?;
+        let lines = self.lines_on(page)?;
+        let from = match self.layout.flow(page - 1) {
+            Some(flow) => flow.line_of(from)?.0,
+            None => crate::select::line_around(&self.text_on(page), from).0,
+        };
+        let at = lines.iter().position(|&line| line == from)?;
         let on_page = match forwards {
             true => lines.get(at + 1),
             false => at.checked_sub(1).and_then(|at| lines.get(at)),
         };
-        if let Some(&(from, _)) = on_page {
+        if let Some(&from) = on_page {
             return Some((page, from));
         }
         let pages: Vec<usize> = match forwards {
@@ -147,15 +166,29 @@ impl Viewer {
                 .rev()
                 .collect(),
         };
-        pages.into_iter().find_map(|page| {
-            let lines = crate::select::lines(&self.text_on(page));
+        for page in pages {
+            let lines = self.lines_on(page)?;
             let line = if forwards {
                 lines.first()
             } else {
                 lines.last()
             };
-            line.map(|&(from, _)| (page, from))
-        })
+            if let Some(&from) = line {
+                return Some((page, from));
+            }
+        }
+        None
+    }
+
+    /// The character each line of page `page` begins at, in the order they
+    /// are read. None in the text view while the page has not been set.
+    fn lines_on(&self, page: usize) -> Option<Vec<usize>> {
+        if self.as_text() {
+            let flow = self.layout.flow(page - 1)?;
+            return Some(flow.text_lines().map(|(from, _)| from).collect());
+        }
+        let lines = crate::select::lines(&self.text_on(page));
+        Some(lines.into_iter().map(|(from, _)| from).collect())
     }
 }
 
