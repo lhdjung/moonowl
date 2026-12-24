@@ -218,8 +218,9 @@ impl Viewer {
     /// Answers whether it stays.
     pub(super) fn keeps_typed_words(&mut self) -> bool {
         // A drawing not yet written is written first, as typed words are.
-        // Areas boxed to black out are never written into the document, so
-        // they go with it, and so does a drawing the document refused.
+        // Areas boxed to black out are never written into the document, and
+        // neither is a drawing the document refused. They are no reason to
+        // stay, and go once the document does.
         if (self.drawing.as_ref()).is_some_and(|drawing| {
             !drawing.redact && !drawing.refused && !drawing.strokes.is_empty()
         }) {
@@ -233,13 +234,7 @@ impl Viewer {
         // A picture is placed only when the reader says so, and its card
         // is a comment's, which would otherwise be saved below.
         self.drop_picture();
-        // Areas boxed go only once the window is sure to go: while words are
-        // still being written it stays, and the areas stay with it.
-        let stays = self.keeps_words_written();
-        if !stays {
-            self.drawing = None;
-        }
-        stays
+        self.keeps_words_written()
     }
 
     /// The half of [`Viewer::keeps_typed_words`] for comments and form fields.

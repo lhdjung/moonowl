@@ -107,6 +107,8 @@ impl Viewer {
             organiser.click(page - 1, false, false);
             organiser.reveal(page - 1);
         }
+        // Areas boxed to black out, or a drawing the document refused.
+        self.drawing = None;
         self.organiser = Some(organiser);
     }
 

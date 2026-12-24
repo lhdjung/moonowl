@@ -2120,6 +2120,11 @@ impl<T> Landing<T> {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).take()
     }
 
+    /// An answer taken and not wanted yet, put back to be taken again.
+    pub(super) fn put_back(&self, answer: T) {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(answer);
+    }
+
     /// Whether the window has let go of the slot, so the answer is not
     /// wanted any more.
     pub(super) fn abandoned(&self) -> bool {

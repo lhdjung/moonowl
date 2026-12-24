@@ -972,22 +972,6 @@ impl Viewer {
         let Some(landing) = self.opening.take() else {
             return;
         };
-        // The reader went on in this document while the other was opening.
-        // What they typed or changed is written first, and the other
-        // document is taken up when the write lands, in `landed`.
-        if !self.may_put_down(Going::Opened) {
-            self.opening = Some(landing);
-            match self.writing.is_some() {
-                true => {
-                    self.notice =
-                        "The other document opens once the last change is written.".into();
-                }
-                // Nothing will land to go on with it: the document is busy,
-                // and the notice says with what.
-                false => self.gives_up_opening(),
-            }
-            return;
-        }
         let Some(Opened {
             path,
             with_password,
@@ -1041,6 +1025,30 @@ impl Viewer {
                 return;
             }
         };
+        // The reader went on in this document while the other was opening.
+        // What they typed or changed is written first, and the other
+        // document is taken up when the write lands, in `landed`. Asked only
+        // now that the other one is sure to take this one's place: one that
+        // is still opening, or did not open, is no reason to put down what
+        // the reader is doing here.
+        if !self.may_put_down(Going::Opened) {
+            landing.put_back(Opened {
+                path: path.clone(),
+                with_password,
+                opened: Ok(opened),
+            });
+            self.opening = Some(landing);
+            match self.writing.is_some() {
+                true => {
+                    self.notice =
+                        "The other document opens once the last change is written.".into();
+                }
+                // Nothing will land to go on with it: the document is busy,
+                // and the notice says with what.
+                false => self.gives_up_opening(),
+            }
+            return;
+        }
         // Another document opened instead of the one that asked for its
         // password: an editor's request for that one is not taken up.
         if let Some(locked) = self.locked.take().filter(|locked| locked.path != *path) {

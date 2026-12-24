@@ -1403,3 +1403,33 @@ fn a_font_named_as_a_structure_key_stays() {
     let fonts = resources.get(b"Font").unwrap().as_dict().unwrap();
     assert!(fonts.has(b"SD"), "{fonts:?}");
 }
+
+/// **A document that does not open puts nothing away.** The areas boxed on
+/// this one stay when the other needs a password or cannot be read, whether
+/// they were boxed before it was opened or while it was opening.
+#[test]
+fn a_document_that_does_not_open_leaves_the_areas_boxed() {
+    let dir = scratch("other-refused");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let broken = dir.join("broken.pdf");
+    std::fs::write(&broken, "not a document").unwrap();
+    let broken = broken.to_str().unwrap().to_string();
+    for (other, asks) in [(moonowl::fixture::locked_pdf(), true), (broken, false)] {
+        let mut reader = Reader::open(from.to_str().unwrap());
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='redact']");
+        reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+        reader.while_opening(|reader| {
+            reader.hand_over(&other);
+            reader.sweep_page(1, (0.05, 0.3), (0.6, 0.35));
+        });
+        assert_eq!(reader.harness.query(".ask-window").is_some(), asks);
+        assert_eq!(
+            reader.harness.query_all(".ink .redaction").len(),
+            2,
+            "{}",
+            reader.state().notice
+        );
+    }
+}

@@ -4078,3 +4078,20 @@ fn a_comment_typed_while_another_document_opens_is_written() {
         }
     }
 }
+
+/// A comment being typed is left as it is when the document that was
+/// opening turns out not to open: nothing takes this one's place.
+#[test]
+fn a_document_that_does_not_open_leaves_the_comment_being_typed() {
+    let path = readable("typed-broken");
+    let broken = path.replace(".pdf", "-broken.pdf");
+    std::fs::write(&broken, "not a document").expect("a broken file");
+    let mut reader = open(&path);
+    reader.while_opening(|reader| {
+        reader.hand_over(&broken);
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-comment");
+        reader.type_text("Worth a sec");
+    });
+    assert_eq!(reader.field(".note-card-field"), "Worth a sec");
+}
