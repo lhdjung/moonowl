@@ -1024,6 +1024,10 @@ impl Reader {
             let _ = crate::library::set_open(&options.config, std::slice::from_ref(&path));
         }
 
+        // And the document as text is set in the same one font.
+        if !options.system_font {
+            let _ = crate::typeset::PINNED.set(pinned_font);
+        }
         // `Harness::from_vdom`, taken apart for the one field it does not
         // offer: the fonts.
         let mut doc = DioxusDocument::new(

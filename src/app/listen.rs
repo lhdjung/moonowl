@@ -186,6 +186,7 @@ pub(super) async fn listen(
             }
             Event::DocumentOpened => viewer.write().opened(),
             Event::AnnotationsRead => viewer.write().annotations_read(),
+            Event::TextRead => viewer.write().text_read(),
             // A document is over the window, and whether it is one this
             // reader would open. Both answers are worth having: a hint that
             // says "drop to open" over a folder is a promise nothing keeps.

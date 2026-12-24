@@ -5,6 +5,20 @@
 
 use super::*;
 
+/// The page, its text, and the sentences found in it.
+pub(super) type Sentences = (usize, Rc<PageText>, Rc<Vec<crate::blocks::Sentence>>);
+
+/// Where on a page to begin reading.
+#[derive(Clone, Copy)]
+enum From {
+    /// At the sentence with this place among the page's.
+    Sentence(usize),
+    /// At this character, in the middle of its sentence or not.
+    Character(usize),
+    /// At the beginning of the sentence that holds this character.
+    Around(usize),
+}
+
 impl Viewer {
     /// "Read aloud" in the Document menu, from the selection or from the
     /// top of the page in view, and "Read aloud from here" on a page's
@@ -15,22 +29,21 @@ impl Viewer {
         if self.stop_reading_aloud() || self.empty() {
             return;
         }
-        let (page, index) = match (here, self.selection) {
+        let (page, from) = match (here, self.selection) {
             (Some((page, on)), _) => {
                 let (x, y) = self.layout.unplace_on(page - 1, on.0, on.1);
                 let text = self.text_on(page);
-                let caret = crate::select::caret_at(&text, x, y);
-                (page, crate::select::sentence_around(&text, caret).0)
+                (page, From::Around(crate::select::caret_at(&text, x, y)))
             }
             (None, Some(sweep)) => {
                 let (from, _) = sweep.span();
-                (from.page, from.index)
+                (from.page, From::Character(from.index))
             }
-            (None, None) => (self.page(), 0),
+            (None, None) => (self.page(), From::Sentence(0)),
         };
         // The sentence being read is painted in the selection's place.
         self.clear_selection();
-        self.speak_from(page, index);
+        self.speak_from(page, from);
     }
 
     /// Stops the voice. `false` when it was not reading.
@@ -46,11 +59,14 @@ impl Viewer {
     /// If it failed to read it, it stops, since it would fail on every
     /// sentence after it as quickly, and says why.
     pub fn spoken(&mut self, token: u64, read: Result<(), String>) {
-        let Some(aloud) = self.aloud.filter(|aloud| aloud.token == token) else {
+        let Some(aloud) = (self.aloud.as_ref()).filter(|aloud| aloud.token == token) else {
             return;
         };
         match read {
-            Ok(()) => self.speak_from(aloud.page, aloud.to),
+            Ok(()) => {
+                let (page, next) = (aloud.page, aloud.nth + 1);
+                self.speak_from(page, From::Sentence(next));
+            }
             Err(why) if !why.is_empty() => {
                 self.stop_reading_aloud();
                 self.notice = why;
@@ -71,25 +87,67 @@ impl Viewer {
         }
     }
 
-    /// Reads the first sentence that begins at character `index` of page
-    /// `page` or after it, on that page or a later one, and keeps it in
-    /// sight. It looks at most [`SILENT_PAGES`] pages on for one, and stops
-    /// if they have none.
+    /// The sentences of page `page`, in the order they are read in.
     ///
-    /// ponytail: those pages are read on this thread, which a long scan
-    /// makes wait a moment. A thread is the upgrade if the window ever
-    /// shows it.
-    fn speak_from(&mut self, mut page: usize, mut index: usize) {
+    /// ponytail: a page the text view has not read is taken apart on this
+    /// thread, once a page, which takes some 30ms on a dense one. The thread
+    /// that reads pages for the text view is the upgrade.
+    fn sentences_on(&mut self, page: usize) -> Rc<Vec<crate::blocks::Sentence>> {
+        let text = self.text_on(page);
+        if text.is_empty() {
+            return Rc::default();
+        }
+        if let Some((on, of, known)) = &self.sentences {
+            if *on == page && Rc::ptr_eq(of, &text) {
+                return Rc::clone(known);
+            }
+        }
+        let read = self.page_apart(page - 1);
+        let found = Rc::new(read.map(|read| read.sentences()).unwrap_or_default());
+        self.sentences = Some((page, text, Rc::clone(&found)));
+        found
+    }
+
+    /// Reads the sentence `from` names on page `page`, or the first one on a
+    /// later page, and keeps it in sight. It looks at most [`SILENT_PAGES`]
+    /// pages on for one, and stops if they have none.
+    fn speak_from(&mut self, mut page: usize, mut from: From) {
         let starting = self.aloud.is_none();
         // The page the last sentence was on, and as many after it.
         let last = self.pages().min(page + SILENT_PAGES);
         while page <= last {
-            let text = self.text_on(page);
-            let Some((from, to)) = crate::speech::sentence_from(&text, index) else {
-                (page, index) = (page + 1, 0);
+            let sentences = self.sentences_on(page);
+            // The one that holds the character, or else the next one after it.
+            // A click beside a line is after its last character.
+            let holds = |at: usize| {
+                let on = |at: usize| {
+                    (sentences.iter())
+                        .position(|one| (one.runs().iter()).any(|run| (run.0..run.1).contains(&at)))
+                };
+                on(at)
+                    .or_else(|| on(at.checked_sub(1)?))
+                    .or_else(|| {
+                        let after = |one: &(usize, &crate::blocks::Sentence)| one.1.begins() >= at;
+                        let later = sentences.iter().enumerate().filter(after);
+                        later.min_by_key(|one| one.1.begins()).map(|one| one.0)
+                    })
+                    .unwrap_or(sentences.len())
+            };
+            let nth = match from {
+                From::Sentence(nth) => nth,
+                From::Around(at) | From::Character(at) => holds(at),
+            };
+            let Some(sentence) = sentences.get(nth) else {
+                (page, from) = (page + 1, From::Sentence(0));
                 continue;
             };
-            let words = crate::select::quote_on_one_line(&text, from, to);
+            let part = match from {
+                From::Character(at) => sentence.from(at),
+                _ => None,
+            };
+            let sentence = part.unwrap_or_else(|| sentence.clone());
+            let (words, runs) = (sentence.words(), sentence.runs());
+            let text = self.text_on(page);
             // A token is never given twice, so that a voice still answering
             // for a reading that was stopped is not taken for this one.
             static TOKENS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -101,12 +159,12 @@ impl Viewer {
             }
             self.aloud = Some(Aloud {
                 page,
-                from,
-                to,
+                nth,
+                runs: runs.clone(),
                 token,
             });
             let band = move |viewer: &Self| {
-                let (rect, _) = crate::select::extent(&text, (from, to))?;
+                let (rect, _) = crate::select::extent(&text, *runs.first()?)?;
                 Some(viewer.layout.place_on(page - 1, rect))
             };
             self.show_on(page, band, 0.9, REVEAL);

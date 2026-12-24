@@ -158,6 +158,11 @@ pub struct Entry {
     /// measured again, so that it does not open whole and then shrink.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crop: Option<[f64; 4]>,
+    /// That the document was last read as text, and the character at the top
+    /// of the window, counted on that page. The page and the offset beside
+    /// it say about the same place for a reader going back to the pages.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<u32>,
     /// These two serialise as arrays of tables, and TOML puts every plain key
     /// of a parent before its tables — so both have to come after every plain
     /// field above, or those fields land inside the last mark instead of on
@@ -278,7 +283,14 @@ pub fn touch(dir: &Path, file: &str, title: &str, now: i64) -> Result<Library, S
     Ok(library)
 }
 
-pub fn remember(dir: &Path, file: &str, page: u32, offset: f64, label: &str) -> Result<(), String> {
+pub fn remember(
+    dir: &Path,
+    file: &str,
+    page: u32,
+    offset: f64,
+    label: &str,
+    text: Option<u32>,
+) -> Result<(), String> {
     let _guard = crate::config::hold(&LOCK, &path(dir));
     let mut library = read(dir)?;
     // An entry pushed off the list meanwhile — another process trimming it
@@ -298,9 +310,10 @@ pub fn remember(dir: &Path, file: &str, page: u32, offset: f64, label: &str) -> 
         }
     };
     let entry = &mut library.files[at];
-    if entry.page == page && (entry.offset - offset).abs() < 0.0005 {
+    if entry.page == page && (entry.offset - offset).abs() < 0.0005 && entry.text == text {
         return Ok(());
     }
+    entry.text = text;
     entry.page = page;
     entry.offset = offset;
     // A document read on after the list was cleared is recently read again.
@@ -627,7 +640,7 @@ mod tests {
         let doc = doc.to_string_lossy().to_string();
 
         touch(&dir, &doc, "paper.pdf", 100).expect("touch");
-        remember(&dir, &doc, 12, 0.25, "12").expect("remember");
+        remember(&dir, &doc, 12, 0.25, "12", None).expect("remember");
         set_open(&dir, std::slice::from_ref(&doc)).expect("set open");
 
         // The one thing this file's shape can get wrong: `open` is a plain key
@@ -871,7 +884,7 @@ mod tests {
         fs::write(path(&dir), typo).expect("write");
 
         assert!(touch(&dir, "/b.pdf", "b.pdf", 1).is_err());
-        assert!(remember(&dir, "/a.pdf", 3, 0.0, "3").is_err());
+        assert!(remember(&dir, "/a.pdf", 3, 0.0, "3", None).is_err());
         assert_eq!(fs::read_to_string(path(&dir)).expect("read"), typo);
     }
 }

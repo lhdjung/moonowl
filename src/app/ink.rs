@@ -31,6 +31,7 @@ impl Viewer {
             self.notice = format!("{}, so it cannot be signed.", self.standing.refused);
             return false;
         }
+        self.back_to_pages();
         self.signing = Some(Signing {
             kept: self.signatures(),
             // The pad opens empty and the name opens empty with it. A default
@@ -377,6 +378,10 @@ impl Viewer {
     /// "Sign here…": the Sign window, and wherever the right-click was is
     /// where what is chosen in it goes.
     pub fn open_signing_at(&mut self, page: usize, on: (f64, f64)) {
+        let on = match self.as_text() {
+            true => self.back_to_pages_at(page, on),
+            false => on,
+        };
         if self.open_signing() {
             let point = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
             self.sign_here = Some((page, point, self.text_edition));
@@ -562,6 +567,7 @@ impl Viewer {
             .and_then(|last| self.offered_as(last, style))
             .or_else(|| self.markup_colors(style).into_iter().next())
             .unwrap_or_else(|| crate::sign::INK.to_string());
+        self.back_to_pages();
         self.drawing = Some(Drawing {
             nib: self.last_nib,
             colour,
@@ -600,6 +606,7 @@ impl Viewer {
         self.mark_open = None;
         self.area = None;
         self.placing = None;
+        self.back_to_pages();
         self.drawing = Some(Drawing {
             colour: "#000000".into(),
             redact: true,

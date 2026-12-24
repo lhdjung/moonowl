@@ -306,7 +306,7 @@ impl Viewer {
             .quads_on(hit.page)
             .into_iter()
             .filter(|(_, current)| *current)
-            .map(|(quad, _)| self.layout.place_on(hit.page - 1, quad))
+            .flat_map(|(quad, _)| self.layout.places_on(hit.page - 1, quad))
             .fold(
                 (
                     f64::INFINITY,
@@ -428,7 +428,8 @@ impl Viewer {
             .filter(|held| held.page as usize == page && !held.lost)
             .flat_map(|held| {
                 (crate::markup::unflat(&held.quads, height).into_iter())
-                    .map(|rect| (self.layout.place_on(index, rect), held.color.clone()))
+                    .flat_map(|rect| self.layout.places_on(index, rect))
+                    .map(|area| (area, held.color.clone()))
             })
             .collect()
     }
@@ -449,7 +450,9 @@ impl Viewer {
             .quads_on(page)
             .into_iter()
             .filter(|(_, current)| self.highlight_all || *current)
-            .map(|(quad, current)| (self.layout.place_on(page - 1, quad), current))
+            .flat_map(|(quad, current)| {
+                (self.layout.places_on(page - 1, quad).into_iter()).map(move |area| (area, current))
+            })
             .collect()
     }
 
@@ -671,7 +674,7 @@ impl Viewer {
     pub(super) fn reveal_line(&mut self, page: usize, line: Rect, figure: bool) {
         let from = self.layout.anchor(self.scroll_top);
         let lead = if figure { 2.0 / 3.0 } else { REVEAL };
-        let placed = |viewer: &Self| Some(viewer.layout.place_on(page - 1, line));
+        let placed = move |viewer: &Self| Some(viewer.layout.place_on(page - 1, line));
         self.show_on(page, placed, 0.0, lead);
         if self.note_jump(from) {
             self.offer_back();
@@ -687,10 +690,14 @@ impl Viewer {
     pub(super) fn show_on(
         &mut self,
         page: usize,
-        band: impl FnOnce(&Self) -> Option<Rect>,
+        band: impl FnOnce(&Self) -> Option<Rect> + 'static,
         reach: f64,
         lead: f64,
     ) {
+        if self.unset(page) {
+            let band = text::Landing::Band(Box::new(band), reach, lead);
+            return self.land_later(page, band);
+        }
         if self.layout.box_of(page - 1).is_none() {
             self.go_to(Anchor { page, offset: 0.0 });
         }

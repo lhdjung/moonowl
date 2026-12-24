@@ -317,6 +317,12 @@ mac = ["⌘D"]
 other = ["Ctrl+D"]
 
 [[group.action]]
+action = "as-text"
+label = "Show the document as text, or as its pages again"
+mac = ["⇧⌘R"]
+other = ["Ctrl+Shift+R"]
+
+[[group.action]]
 action = "sidebar"
 label = "Show or hide the sidebar"
 mac = ["⌘B"]

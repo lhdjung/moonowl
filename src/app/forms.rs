@@ -79,7 +79,8 @@ impl Viewer {
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
         };
-        if self.layout.box_of(index).is_none() {
+        // The text view shows what is filled in and fills nothing in.
+        if self.layout.box_of(index).is_none() || self.as_text() {
             return Vec::new();
         }
         self.fields_on(index)
@@ -387,6 +388,7 @@ impl Viewer {
             return;
         }
         self.save_field();
+        let on = self.back_to_pages_at(page, on);
         let index = page.saturating_sub(1);
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
         let turn = self.layout.rotation;

@@ -48,6 +48,7 @@ internet on its own. There is no account and no paid version.
 [signatures](@/docs/forms-and-signing.md#signing),
 [redaction](@/docs/redacting.md),
 [text recognition for scanned pages](@/docs/scanned-pages.md),
+[a view of the document as text](@/docs/reading.md#reading-a-document-as-text),
 [reading aloud](@/docs/reading.md#having-it-read-aloud),
 and [SyncTeX for LaTeX](@/docs/latex.md). The
 [documentation](@/docs/_index.md) has the rest.

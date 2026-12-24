@@ -857,7 +857,10 @@ impl Viewer {
         let sizes = (0..self.document.pages())
             .map(|index| self.document.size_of(index))
             .collect();
+        let same_pages = paged.moved().is_none() && self.layout.pages() == self.document.pages();
+        let printed = self.layout.kept(at);
         self.layout.replace_sizes(sizes);
+        self.leaves_changed(same_pages);
         // The thumbnail column is laid out from those sizes, and a draft of a
         // different length leaves it a page short or a page long. `resize`
         // rebuilds it for a window that changed, and the window did not.
@@ -874,7 +877,10 @@ impl Viewer {
         self.look_up_again(paged.moved());
         // Clamped by `go_to`, so a draft that lost its last chapter lands on
         // the end of what is left rather than nowhere.
-        self.go_to(at);
+        match self.unset(at.page) {
+            true => self.land_later(at.page, text::Landing::Down(printed.offset)),
+            false => self.go_to(at),
+        }
         // A new draft under the reader is not the reader scrolling.
         self.relaid_at = self.scroll_top;
         // Forgotten whether or not the bar is up: a menu puts the bar away
@@ -1074,9 +1080,7 @@ impl Viewer {
         // the store stops pointing at it. `remember` hands it to the scribe,
         // which keeps one place per document — so this cannot be skipped on
         // the grounds that the scroll has not moved since the last one.
-        let at = self.layout.anchor(self.scroll_top);
-        self.store
-            .remember(self.layout.kept(at), self.label(at.page));
+        self.write_place();
         let declared = opened.title();
         if self.document.path() != path.as_str() {
             self.forget_forward();
@@ -1138,9 +1142,7 @@ impl Viewer {
         // Where they got to, written while the store still points at the file
         // it is about. Exactly as `open_here` does it, and for the same
         // reason: this is the last moment either half is true.
-        let at = self.layout.anchor(self.scroll_top);
-        self.store
-            .remember(self.layout.kept(at), self.label(at.page));
+        self.write_place();
         // **Written now rather than eventually**, which is the one place in
         // this reader that waits for the scribe: the screen about to go up
         // says, on its first row, where the reader stopped in the document
@@ -1317,7 +1319,10 @@ impl Viewer {
         let sizes = (0..self.document.pages())
             .map(|index| self.document.size_of(index))
             .collect();
+        self.layout.column = None;
         self.layout.replace_sizes(sizes);
+        // Each document is opened as it was last read, as text or as pages.
+        self.begin_text(self.store.as_text().is_some() && !self.empty());
         if self.trimming {
             self.measure_crop();
         }
@@ -1331,13 +1336,10 @@ impl Viewer {
         // The place is kept as a fraction of the whole upright page, and
         // this window may be turned, or have the margins the document was
         // last trimmed by in already.
-        self.go_to(
-            self.layout
-                .from_kept(place.unwrap_or(crate::layout::Anchor {
-                    page: 1,
-                    offset: 0.0,
-                })),
-        );
+        self.go_to_kept(place.unwrap_or(crate::layout::Anchor {
+            page: 1,
+            offset: 0.0,
+        }));
         self.relaid_at = self.scroll_top;
         self.relay_column();
         self.revealed = false;

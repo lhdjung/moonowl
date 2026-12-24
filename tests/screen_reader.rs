@@ -127,17 +127,17 @@ fn a_page_says_its_words_once_a_screen_reader_asks() {
     let words = read(&reader);
     assert_eq!(words[0], "Page 1");
     assert!(words.len() > 2, "{words:#?}");
+    assert!(
+        words.iter().any(|said| said.contains("Line 9 of page 1 ")),
+        "{words:#?}"
+    );
     let heading = find(&reader, "Page 1").unwrap();
     assert_eq!(heading.role(), Role::Heading);
 
     // Each paragraph is inside the page, and the next one is further down.
     let (left, top, width, height) = reader.box_of(".page").unwrap();
     let mut last = 0.0;
-    for said in words
-        .iter()
-        .filter(|said| !said.starts_with("Page "))
-        .take(3)
-    {
+    for said in words.iter().skip(1).take_while(|said| *said != "Page 2") {
         let node = find(&reader, said).unwrap();
         assert_eq!(node.role(), Role::Label);
         let at = node.bounds().unwrap();

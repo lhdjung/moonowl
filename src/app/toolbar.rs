@@ -49,6 +49,8 @@ pub(super) struct Bar {
     shown_percent: f64,
     actual_100: bool,
     reading_line: bool,
+    /// How the document is set as text, if it is shown as text.
+    as_text: Option<crate::typeset::Style>,
     theme_name: String,
     theme_rows: Vec<ThemeRow>,
     theme_index: usize,
@@ -95,6 +97,7 @@ pub(super) struct Bar {
     key_help: String,
     key_rotate_left: String,
     key_rotate_right: String,
+    key_as_text: String,
     /// The Document menu's items, while it is open.
     document: Option<super::menus::DocumentFacts>,
 }
@@ -118,14 +121,14 @@ struct ThemeRow {
 }
 
 /// What the bar shows that changes seldom — the Theme menu's rows, drawn
-/// from every theme's colours, and sixteen chords looked up in the keymap —
+/// from every theme's colours, and seventeen chords looked up in the keymap —
 /// read again only when the themes or the keys are replaced, which
 /// `Store::themes_rev` and `Viewer::keys_rev` say. [`Bar::of`] runs on every
 /// write of the viewer, so a scroll frame; this does not.
 #[derive(Clone, Debug, PartialEq)]
 struct Seldom {
     theme_rows: Vec<ThemeRow>,
-    keys: [String; 16],
+    keys: [String; 17],
 }
 
 impl Seldom {
@@ -169,6 +172,7 @@ impl Seldom {
                 Action::Help,
                 Action::RotateLeft,
                 Action::RotateRight,
+                Action::AsText,
             ]
             .map(|action| held.chord_for(action)),
         }
@@ -177,7 +181,7 @@ impl Seldom {
 
 impl Bar {
     fn of(held: &Viewer, seldom: &Seldom) -> Bar {
-        let [key_open, key_new_window, key_new_tab, key_mark, key_print, key_fit_width, key_fit_page, key_actual, key_dark, key_toolbar, key_fullscreen, key_present, key_settings, key_help, key_rotate_left, key_rotate_right] =
+        let [key_open, key_new_window, key_new_tab, key_mark, key_print, key_fit_width, key_fit_page, key_actual, key_dark, key_toolbar, key_fullscreen, key_present, key_settings, key_help, key_rotate_left, key_rotate_right, key_as_text] =
             seldom.keys.clone();
         let wearing = held.palette();
         let on_bar = wearing.on_bars();
@@ -230,6 +234,7 @@ impl Bar {
             numbering_by_position,
             fit: held.layout.fit,
             zoom: match held.layout.fit {
+                _ if held.as_text() => format!("{:.0} px", held.text_style().size),
                 Fit::Width => "Fit width".to_string(),
                 Fit::Page => "Fit page".to_string(),
                 Fit::Actual => format!("{:.0}%", held.layout.zoom * 100.0),
@@ -242,6 +247,7 @@ impl Bar {
             // only when both are true.
             actual_100: held.layout.fit == Fit::Actual && (zoom_now - 100.0).abs() < 0.5,
             reading_line: held.reading_line_on(),
+            as_text: held.as_text().then(|| held.text_style()),
             theme_name: held.theme_name(),
             theme_rows: seldom.theme_rows.clone(),
             theme_index: held.store.theme_index(),
@@ -278,6 +284,7 @@ impl Bar {
             key_help,
             key_rotate_left,
             key_rotate_right,
+            key_as_text,
             document: (held.menu == Some(Menu::Document))
                 .then(|| super::menus::DocumentFacts::of(held, None)),
         }
@@ -330,6 +337,7 @@ pub(super) fn Toolbar(
         shown_percent,
         actual_100,
         reading_line,
+        as_text,
         theme_name,
         theme_rows,
         theme_index,
@@ -366,6 +374,7 @@ pub(super) fn Toolbar(
         key_help,
         key_rotate_left,
         key_rotate_right,
+        key_as_text,
         document,
     } = bar();
     // The window, for the two switches in the Settings menu that ask it to go
@@ -869,6 +878,7 @@ pub(super) fn Toolbar(
                 // turning a page that came in sideways is one press, free,
                 // which is a point about this reader — Acrobat Reader
                 // meets the same wish with a paywall.
+                if as_text.is_none() {
                 button {
                     class: "chip rotate-left",
                     "aria-label": "Turn the page left",
@@ -886,6 +896,20 @@ pub(super) fn Toolbar(
                     span { class: "chip-label", "Right" }
                 }
                 }
+                // The one switch between the pages and the document as text.
+                button {
+                    class: if as_text.is_some() { "chip as-text on" } else { "chip as-text" },
+                    "aria-label": "Text",
+                    "aria-pressed": "{as_text.is_some()}",
+                    title: if as_text.is_some() { "Show the pages again — {key_as_text}" } else { "Show the document as text — {key_as_text}" },
+                    onclick: {
+                        let on = as_text.is_none();
+                        move |_| viewer.write().show_as_text(on)
+                    },
+                    Icon { name: "text", stroke: if as_text.is_some() { bar_ink_on.clone() } else { bar_ink.clone() } }
+                    span { class: "chip-label", "Text" }
+                }
+                }
                 if !empty {
                 // The chip *says* what is in force, which is how the harness
                 // and a reader both read it, and clicking shows the choices
@@ -898,7 +922,7 @@ pub(super) fn Toolbar(
                 div { class: "zoom-group",
                     button {
                         class: "chip zoom-out",
-                        "aria-label": "Zoom out",
+                        "aria-label": if as_text.is_some() { "Smaller text" } else { "Zoom out" },
                         onclick: move |_| viewer.write().zoom(false),
                         Icon { name: "minus", stroke: bar_ink.clone() }
                     }
@@ -909,7 +933,41 @@ pub(super) fn Toolbar(
                             onclick: move |_| viewer.write().show_menu(Menu::View),
                             "{zoom}"
                         }
-                        if menu == Some(Menu::View) {
+                        if let (Some(style), Some(Menu::View)) = (&as_text, menu) {
+                            div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Text",
+                                onmousedown: move |event| event.stop_propagation(),
+                                for (label, key, value, (min, max), step, unit) in [
+                                    ("Text size", "text_size", style.size, super::text::TEXT_SIZES, 1.0, "px"),
+                                    ("Line spacing", "text_spacing", style.spacing, super::text::TEXT_SPACINGS, 0.1, "×"),
+                                    ("Column width", "text_width", viewer.peek().store.number("text_width"), super::text::TEXT_WIDTHS, 20.0, "px"),
+                                ] {
+                                    div { key: "{key}", class: "menu-row",
+                                        label { class: "menu-row-text",
+                                            span { class: "menu-row-label", "{label}" }
+                                        }
+                                        crate::prefs::Stepper {
+                                            label, value, min, max, step,
+                                            unit: unit.to_string(),
+                                            live: false,
+                                            onchange: move |value: f64| viewer.write().set_text_setting(key, json!(value)),
+                                        }
+                                    }
+                                }
+                                div { class: "menu-rule" }
+                                button {
+                                    class: "menu-item choose-font",
+                                    onclick: move |_| viewer.write().show_pane(Pane::Reading),
+                                    span { class: "menu-tick" }
+                                    span { class: "menu-label", "Choose a font…" }
+                                }
+                                button {
+                                    class: "menu-item scroll-by-itself",
+                                    onclick: move |_| viewer.write().scroll_by_itself(),
+                                    span { class: "menu-tick" }
+                                    span { class: "menu-label", "Scroll by itself" }
+                                }
+                            }
+                        } else if menu == Some(Menu::View) {
                             div { class: "menu view", style: "{menu_vars}", role: "menu", "aria-label": "View",
                                 style: "max-height: {menu_reach}px;",
                                 // A press inside a menu is not a press outside it: the root
@@ -1010,7 +1068,7 @@ pub(super) fn Toolbar(
                     }
                     button {
                         class: "chip zoom-in",
-                        "aria-label": "Zoom in",
+                        "aria-label": if as_text.is_some() { "Larger text" } else { "Zoom in" },
                         onclick: move |_| viewer.write().zoom(true),
                         Icon { name: "plus", stroke: bar_ink.clone() }
                     }

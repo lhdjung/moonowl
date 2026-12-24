@@ -685,6 +685,32 @@ fn program_file(
     appimage.filter(|_| inside).or(exe)
 }
 
+/// The fonts installed, to choose one from. It is a component of its own so
+/// that the list, which can be hundreds of names, is only made again when the
+/// choice changes.
+#[component]
+fn FontList(chosen: String, onchange: EventHandler<String>) -> Element {
+    let families = use_hook(|| std::rc::Rc::new(crate::typeset::families()));
+    let rows = std::iter::once(("", "The system's font"))
+        .chain(families.iter().map(|name| (name.as_str(), name.as_str())));
+    rsx! {
+        div { class: "font-list",
+            for (name, label) in rows {
+                button {
+                    key: "{name}",
+                    class: if name == chosen { "menu-item on" } else { "menu-item" },
+                    "aria-pressed": "{name == chosen}",
+                    onclick: {
+                        let name = name.to_string();
+                        move |_| onchange.call(name.clone())
+                    },
+                    span { class: "menu-label", "{label}" }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn Reading(viewer: Signal<Viewer>) -> Element {
     let held = viewer.read();
@@ -714,6 +740,39 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
     let fourth = held.store.text("fourth_click");
     let author = held.store.text("author");
     let editor = held.store.text("synctex_editor");
+    let text_font = held.store.text("text_font");
+    // The document as text. See [`Viewer::show_as_text`].
+    use crate::app::text::{TEXT_SIZES, TEXT_SPACINGS, TEXT_WIDTHS};
+    let number = |key| held.store.number(key);
+    let text_fields = [
+        (
+            "Text size",
+            "The size of the words when the document is shown as text. The zoom of the pages stays as it is.",
+            "text_size",
+            number("text_size"),
+            TEXT_SIZES,
+            1.0,
+            "px",
+        ),
+        (
+            "Line spacing",
+            "The height of a line of that text, as a multiple of its size.",
+            "text_spacing",
+            number("text_spacing"),
+            TEXT_SPACINGS,
+            0.1,
+            "×",
+        ),
+        (
+            "Column width",
+            "How wide the text is. A window with less room than that shows it narrower.",
+            "text_width",
+            number("text_width"),
+            TEXT_WIDTHS,
+            20.0,
+            "px",
+        ),
+    ];
     drop(held);
     // The editor whose command is in the field, if it is one Settings offers.
     let preset = (crate::synctex::EDITORS.iter())
@@ -809,6 +868,24 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
                     live: false,
                     onchange: move |value: f64| viewer.write().set_zoom(value / 100.0),
                 }
+            }
+        }
+        for (label, note, key, value, (min, max), step, unit) in text_fields {
+            Field { key: "{key}",
+                label, note,
+                Stepper {
+                    value, min, max, step, unit,
+                    live: false,
+                    onchange: move |value: f64| viewer.write().set_text_setting(key, serde_json::json!(value)),
+                }
+            }
+        }
+        Field {
+            label: "Font",
+            note: "The font of the document as text, out of those on this computer.",
+            FontList {
+                chosen: text_font,
+                onchange: move |name: String| viewer.write().set_text_setting("text_font", serde_json::json!(name)),
             }
         }
         SwitchField {

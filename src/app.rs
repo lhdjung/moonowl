@@ -1759,13 +1759,13 @@ pub struct Locked {
     pub wrong: bool,
 }
 
-/// The sentence being read aloud: on page `page` (one-based), characters
-/// `from` to `to`, and the token its voice answers with.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// The sentence being read aloud: on page `page` (one-based), its place among
+/// the page's sentences, its characters, and the token its voice answers with.
+#[derive(Clone, Debug, PartialEq)]
 pub struct Aloud {
     pub page: usize,
-    pub from: usize,
-    pub to: usize,
+    pub nth: usize,
+    pub runs: Vec<(usize, usize)>,
     pub token: u64,
 }
 
@@ -2618,6 +2618,8 @@ pub struct Viewer {
     /// begins at. `None` puts it under the first line in the window. See
     /// [`Viewer::step_reading_line`].
     reading: Option<(usize, usize)>,
+    /// The document as text. See [`Viewer::show_as_text`].
+    text: text::TextView,
     /// The other version the document is being compared with, and what
     /// changed. See [`Viewer::compare_with`].
     pub comparing: Option<Comparing>,
@@ -2766,6 +2768,9 @@ pub struct Viewer {
     /// The sentence being read aloud, if one is. See
     /// [`Viewer::read_aloud`].
     pub aloud: Option<Aloud>,
+    /// The sentences of the page being read aloud, with its number and the
+    /// text they were found in. See [`Viewer::sentences_on`].
+    sentences: Option<aloud::Sentences>,
     /// Whether the window is one tab of several, and what it last said. The
     /// toolbar's "Close tab" reads the second, which is asked again when the
     /// window comes forward; closing a document asks the window itself.
@@ -3086,6 +3091,7 @@ impl Viewer {
             back_held: false,
             glance: None,
             reading: None,
+            text: Default::default(),
             comparing: None,
             report_options: None,
             glance_rests: 0,
@@ -3126,6 +3132,7 @@ impl Viewer {
             launch: Launch::to_the_system(),
             voice: Voice::silent(),
             aloud: None,
+            sentences: None,
             tabs: Tabs::new(|| false),
             tabbed: false,
             writing: None,
@@ -3263,6 +3270,9 @@ impl Viewer {
             self.layout.crop = self.remembered_crop();
             self.measure_crop();
         }
+        if self.store.as_text().is_some() && !self.empty() {
+            self.begin_text(true);
+        }
         self.layout.relayout();
         self.chosen.set(self.store.palette());
         // Two things can be wrong with the reader's files at startup and there
@@ -3317,6 +3327,8 @@ impl Viewer {
         self.layout.relayout();
         self.scroll_top = self.layout.scroll_target(anchor);
         self.relaid_at = self.scroll_top;
+        // A narrower window may leave the text less room.
+        self.set_text_anew();
         // The column is laid out for a panel of a width and clamped against a
         // panel of a height, and this is where both of those move.
         self.relay_column();
@@ -3329,7 +3341,7 @@ impl Viewer {
         if let Some(place) = self.place.take() {
             // Kept of the whole upright page, and the margins may be in
             // already.
-            self.go_to(self.layout.from_kept(place));
+            self.go_to_kept(place);
             self.relaid_at = self.scroll_top;
         }
     }
@@ -3914,6 +3926,9 @@ impl Viewer {
         if self.empty() {
             return;
         }
+        if self.as_text() {
+            return self.pinch_text(factor);
+        }
         let current = if self.layout.fit == Fit::Actual {
             self.layout.zoom
         } else {
@@ -4475,7 +4490,7 @@ impl Viewer {
     /// moves the reader goes through this, so nothing else has to know which
     /// mode is on.
     pub fn go_to(&mut self, anchor: Anchor) {
-        if self.layout.mode == Mode::Paged {
+        if self.layout.mode_now() == Mode::Paged {
             let page = anchor.page.clamp(1, self.pages().max(1));
             if page != self.layout.current {
                 self.layout.current = page;
@@ -4498,7 +4513,7 @@ impl Viewer {
     /// the top and the bottom of what is laid out.
     pub fn to_start(&mut self) {
         let from = self.layout.anchor(self.scroll_top);
-        match self.layout.mode {
+        match self.layout.mode_now() {
             Mode::Paged => self.go_to(Anchor {
                 page: 1,
                 offset: 0.0,
@@ -4512,7 +4527,7 @@ impl Viewer {
 
     pub fn to_end(&mut self) {
         let from = self.layout.anchor(self.scroll_top);
-        match self.layout.mode {
+        match self.layout.mode_now() {
             Mode::Paged => {
                 let last = self.pages().max(1);
                 self.go_to(Anchor {
@@ -4543,7 +4558,7 @@ impl Viewer {
     /// The same, asked by a wheel: one flick is a stream of events and the
     /// page is turned by the first of them. See [`TURN_GAP`].
     pub fn wheel_nudge(&mut self, delta: f64) {
-        if self.layout.mode == Mode::Paged
+        if self.layout.mode_now() == Mode::Paged
             && self.at_edge(delta)
             && self.turned_at.is_some_and(|then| since(then) < TURN_GAP)
         {
@@ -4560,7 +4575,7 @@ impl Viewer {
     /// reader pushes and nothing happens, which is the gesture everybody tries
     /// first.
     pub fn nudge(&mut self, delta: f64) {
-        if self.layout.mode == Mode::Continuous || delta == 0.0 {
+        if self.layout.mode_now() == Mode::Continuous || delta == 0.0 {
             let to = self.scroll_by(delta);
             self.scroll_to(to);
             return;
@@ -4644,10 +4659,14 @@ impl Viewer {
     /// `offset` is as the document states it, down the page's own height;
     /// see [`Layout::shown_down`].
     pub fn jump_to(&mut self, page: usize, offset: f64) -> bool {
-        let offset = self.layout.shown_down(offset);
         let from = self.layout.anchor(self.scroll_top);
         let to = page.clamp(1, self.pages().max(1));
-        self.go_to(Anchor { page: to, offset });
+        if self.unset(to) && offset != 0.0 {
+            self.land_later(to, text::Landing::Down(offset));
+        } else {
+            let offset = self.layout.shown_down(to, offset);
+            self.go_to(Anchor { page: to, offset });
+        }
         self.note_jump(from)
     }
 
@@ -4895,7 +4914,10 @@ impl Viewer {
         }
         self.links_on(index)
             .iter()
-            .map(|link| (self.layout.place_on(index, link.rect), link.target.clone()))
+            .flat_map(|link| {
+                (self.layout.places_on(index, link.rect).into_iter())
+                    .map(|area| (area, link.target.clone()))
+            })
             .collect()
     }
 
@@ -4903,7 +4925,7 @@ impl Viewer {
     fn link_tints(&self, page: usize) -> Vec<Rect> {
         let index = page - 1;
         (self.links_on(index).iter())
-            .map(|link| self.layout.place_on(index, link.tint))
+            .flat_map(|link| self.layout.places_on(index, link.tint))
             .collect()
     }
 
@@ -5321,7 +5343,11 @@ impl Viewer {
             None => glance
                 .spot
                 .and_then(|spot| self.document.place(glance.to, spot))
-                .map_or(0.0, |down| self.layout.shown_down(down)),
+                .map_or(0.0, |down| match self.as_text() {
+                    // The card shows the page as it is printed.
+                    true => down,
+                    false => self.layout.shown_down(glance.to, down),
+                }),
         };
         let begins = (down - 0.1 * band).clamp(0.0, 1.0 - band);
         let link_top = from.top - self.scroll_top + glance.area.top;
@@ -5387,8 +5413,23 @@ impl Viewer {
         }
         self.notes_on(index)
             .iter()
-            .map(|note| (self.layout.place_on(index, note.rect), note.clone()))
+            .map(|note| (self.place_note(index, note), note.clone()))
             .collect()
+    }
+
+    /// Where one note is. The icon of a sticky note is in the text view beside
+    /// the line it is pinned to, since the picture of it is on the page.
+    fn place_note(&self, index: usize, note: &crate::render::Note) -> Rect {
+        let place = self.layout.place_on(index, note.rect);
+        match note.icon && self.as_text() {
+            true => Rect {
+                left: -20.0,
+                top: place.top,
+                width: 16.0,
+                height: 16.0,
+            },
+            false => place,
+        }
     }
 
     /// **The lines a comment is about, placed as its page's notes are**: the
@@ -5413,7 +5454,7 @@ impl Viewer {
         }
         quads
             .into_iter()
-            .map(|quad| self.layout.place_on(index, quad))
+            .flat_map(|quad| self.layout.places_on(index, quad))
             .collect()
     }
 
@@ -6352,7 +6393,7 @@ impl Viewer {
         marks.into_iter().find_map(|mark| {
             mark.quads
                 .iter()
-                .map(|quad| self.layout.place_on(index, *quad))
+                .flat_map(|quad| self.layout.places_on(index, *quad))
                 .find(|area| {
                     x >= area.left
                         && x <= area.left + area.width
@@ -6519,22 +6560,49 @@ impl Viewer {
             .iter()
             .filter(|mark| mark.page == page)
             .filter_map(|mark| {
-                let colour = crate::page::Inked::read(mark.style, &mark.color)?;
-                let painted = crate::markup::painted(mark.style, &mark.quads);
-                Some((painted, Some(colour), Some(colour)))
+                let colour = Some(crate::page::Inked::read(mark.style, &mark.color)?);
+                Some((self.painted_on(index, mark), colour, colour))
             });
         let going = self
             .marking
             .iter()
             .filter(|(on, ..)| *on == page)
-            .map(|(_, quads, from, to)| (quads.clone(), *from, *to));
+            // The line on its way under words is where the page has it, so
+            // the text view shows it once it is in the file.
+            .filter(|(.., from, to)| {
+                !self.as_text() || to.or(*from).is_none_or(|mark| mark.highlight)
+            })
+            .map(|(_, quads, from, to)| {
+                let areas = quads
+                    .iter()
+                    .flat_map(|quad| self.layout.places_on(index, *quad));
+                (areas.collect(), *from, *to)
+            });
         held.chain(going)
-            .flat_map(|(quads, from, to)| {
-                quads
+            .flat_map(|(areas, from, to)| {
+                (areas as Vec<Rect>)
                     .into_iter()
-                    .map(move |quad| (self.layout.place_on(index, quad), from, to))
+                    .map(move |area| (area, from, to))
             })
             .collect()
+    }
+
+    /// Where a mark puts its colour on page `index`, placed as the page is.
+    /// In the text view a line under words is under them where they are now,
+    /// and a box or a drawing is only shown on a picture, which has it on it
+    /// already.
+    fn painted_on(&self, index: usize, mark: &crate::markup::Mark) -> Vec<Rect> {
+        use crate::markup::{painted, Style};
+        let place = |quads: Vec<Rect>| -> Vec<Rect> {
+            (quads.into_iter())
+                .flat_map(|quad| self.layout.places_on(index, quad))
+                .collect()
+        };
+        match (self.as_text(), mark.style) {
+            (false, _) => place(painted(mark.style, &mark.quads)),
+            (true, Style::Area | Style::Ink) => Vec::new(),
+            (true, _) => painted(mark.style, &place(mark.quads.clone())),
+        }
     }
 
     /// Where the selection lies on page `page` (one-based), placed as the
@@ -6547,16 +6615,13 @@ impl Viewer {
         if self.layout.box_of(index).is_none() {
             return Vec::new();
         }
-        let aloud = (self.aloud.filter(|aloud| aloud.page == page)).map(|aloud| Selection {
-            anchor: Spot {
-                page,
-                index: aloud.from,
-            },
-            head: Spot {
-                page,
-                index: aloud.to,
-            },
-        });
+        // Its runs, since it may go on in the next column.
+        let aloud = (self.aloud.iter().filter(|aloud| aloud.page == page))
+            .flat_map(|aloud| &aloud.runs)
+            .map(|&(from, to)| Selection {
+                anchor: Spot { page, index: from },
+                head: Spot { page, index: to },
+            });
         let mut areas = Vec::new();
         for sweep in self.selection.into_iter().chain(aloud) {
             if !sweep.pages().contains(&page) {
@@ -6567,7 +6632,7 @@ impl Viewer {
                 continue;
             };
             let quads = text.quads(from, to).into_iter();
-            areas.extend(quads.map(|quad| self.layout.place_on(index, quad)));
+            areas.extend(quads.flat_map(|quad| self.layout.places_on(index, quad)));
         }
         areas
     }
@@ -7138,6 +7203,9 @@ impl Viewer {
         if self.empty() {
             return;
         }
+        if self.as_text() {
+            return self.step_text(closer);
+        }
         let current = if self.layout.fit == Fit::Actual {
             self.layout.zoom
         } else {
@@ -7292,7 +7360,10 @@ impl Viewer {
         // undo it.
         let on = self.layout.anchor(self.scroll_top).page;
         if self.layout.row_of(on - 1).contains(&(page - 1)) {
-            let offset = self.layout.shown_down(offset);
+            if self.unset(page) {
+                return self.land_later(page, text::Landing::Down(offset));
+            }
+            let offset = self.layout.shown_down(page, offset);
             self.go_to(Anchor { page, offset });
         }
     }
@@ -7393,7 +7464,7 @@ impl Viewer {
     pub fn rotate(&mut self, quarter_turns: i32) {
         // On the start screen there is nothing to turn, and a turn kept by the
         // window would open the next document sideways.
-        if self.empty() {
+        if self.empty() || self.only_on_pages("Turning") {
             return;
         }
         // The places Back and Forward go to are fractions of the page as it
@@ -7665,9 +7736,36 @@ impl Viewer {
         if self.place.is_some() {
             return;
         }
+        self.write_place();
+    }
+
+    /// Hand the reader's place to the scribe: the page and how far down it,
+    /// and in the text view the character at the top of the window too.
+    fn write_place(&self) {
         let at = self.layout.anchor(self.scroll_top);
-        self.store
-            .remember(self.layout.kept(at), self.label(at.page));
+        // A page that has not been set yet has no character to name, and the
+        // place that waits for it is the one to keep.
+        if self.unset(at.page) && self.text_lands_on(at.page) {
+            return;
+        }
+        let (at, text) = match self.as_text().then(|| self.spot_at_top()) {
+            Some((page, character)) if page != at.page => {
+                (Anchor { page, offset: 0.0 }, Some(character))
+            }
+            Some((_, character)) => (at, Some(character)),
+            None => (at, None),
+        };
+        let label = self.label(at.page);
+        self.store.remember(self.layout.kept(at), label, text);
+    }
+
+    /// Go to a place as the library keeps it: in the text view to the
+    /// character it names, if the document was last read as text.
+    fn go_to_kept(&mut self, place: Anchor) {
+        match self.store.as_text().filter(|_| self.as_text()) {
+            Some(character) => self.go_to_character(place.page, character),
+            None => self.go_to(self.layout.from_kept(place)),
+        }
     }
 
     /* --------------------------------------------------------- the scrollbar
@@ -7816,7 +7914,7 @@ impl Viewer {
         // Less than a pixel left is nothing left: the page would creep
         // that far and stop without a word.
         if self.scroll_by(1.0) < self.scroll_top + 1.0 {
-            let paged = self.layout.mode == Mode::Paged;
+            let paged = self.layout.mode_now() == Mode::Paged;
             self.notice = match (paged, self.layout.max_scroll() > 0.0) {
                 (false, true) => {
                     "This is the end of the document, so there is nothing further to scroll."
@@ -7982,6 +8080,11 @@ struct Annotations {
 /// row off its position is correct until somebody inserts a field.
 struct Placed {
     index: usize,
+    /// The page as text, in the text view, once it has been set.
+    leaf: Option<Rc<crate::typeset::Leaf>>,
+    /// Its size as printed, and what it is called.
+    paper: Size,
+    number: String,
     top: f64,
     left: f64,
     width: f64,
@@ -8041,6 +8144,41 @@ struct Placed {
     /// Whether it is far enough away not to be drawn. See
     /// [`Viewer::mounted`].
     unseen: bool,
+}
+
+/// What a page is given to show its words as text.
+#[derive(Clone, PartialEq)]
+struct AsText {
+    /// The page set in lines, once it has been.
+    leaf: Option<Rc<crate::typeset::Leaf>>,
+    /// Its size as printed, in points.
+    paper: Size,
+    /// What the page is called, which stands in the margin.
+    number: String,
+}
+
+impl AsText {
+    /// The pictures in it: where each is, and the part of the page it shows.
+    fn pictures(&self) -> Vec<(Rect, Rect)> {
+        let flow = self.leaf.as_ref().map(|leaf| Arc::clone(&leaf.flow));
+        (flow.iter().flat_map(|flow| &flow.pictures))
+            .filter(|picture| !picture.inline)
+            .map(|picture| (picture.place, picture.area))
+            .collect()
+    }
+
+    /// Where the number goes to stand level with the first line.
+    fn number_top(&self) -> f64 {
+        let flow = self.leaf.as_ref().map(|leaf| &leaf.flow);
+        // A page that begins with a picture has it at the picture's top.
+        let picture = flow.and_then(|flow| flow.pictures.iter().find(|picture| !picture.inline));
+        let line = flow.and_then(|flow| flow.lines.first());
+        match (line, picture) {
+            (Some(line), Some(picture)) if picture.place.top < line.top => picture.place.top,
+            (Some(line), _) => (line.top + line.height / 2.0 - 10.0).max(0.0),
+            (None, picture) => picture.map_or(0.0, |picture| picture.place.top),
+        }
+    }
 }
 
 /// The whole window.
@@ -8764,6 +8902,9 @@ pub fn Reader(
                     (page.width * held_at).round(),
                     (page.height * held_at).round(),
                 ),
+                leaf: held.leaf_on(index),
+                paper: held.layout.size_of(index),
+                number: held.label(index + 1),
                 unrounded: held
                     .layout
                     .unrounded(index)
@@ -8778,7 +8919,7 @@ pub fn Reader(
                 opened: held
                     .shown_note()
                     .filter(|(page, _)| *page == index + 1)
-                    .map(|(_, note)| (held.layout.place_on(index, note.rect), note.clone())),
+                    .map(|(_, note)| (held.place_note(index, note), note.clone())),
                 pinning: held.pinning_on(index + 1),
                 selected: held.selected_areas(index + 1),
                 marking: held.marking_areas(index + 1),
@@ -8999,6 +9140,7 @@ pub fn Reader(
     // its key, so that a turn or a trim draws over the old texture instead of
     // blanking the page. See `PageWidget::view`.
     let view = held.layout.view();
+    let as_text = held.as_text();
     let chosen = chosen.clone();
     drop(held);
 
@@ -9344,7 +9486,7 @@ pub fn Reader(
             }
             if !empty {
             div {
-                class: "viewer",
+                class: if as_text { "viewer as-text" } else { "viewer" },
                 onmounted: move |_| resize_from_window(viewer),
                 // **The middle button drops the anchor**, and the press is
                 // kept here rather than left to bubble: the root ends the
@@ -9436,9 +9578,14 @@ pub fn Reader(
                             // `page.rs`. With the theme in the key, ⌘D would
                             // blank every page until pdfium had drawn each
                             // again.
-                            key: "{placed.index}:{opened}",
+                            key: "{placed.index}:{opened}:{as_text}",
                             chosen: chosen.clone(),
                             index: placed.index,
+                            text: as_text.then(|| AsText {
+                                leaf: placed.leaf,
+                                paper: placed.paper,
+                                number: placed.number,
+                            }),
                             top: placed.top - scroll_top,
                             left: placed.left - scroll_left,
                             width: placed.width,
@@ -10421,6 +10568,8 @@ fn NoteField(
 fn Page(
     chosen: Chosen,
     index: usize,
+    /// Its words set as text, in place of the page as it is printed.
+    text: Option<AsText>,
     top: f64,
     left: f64,
     width: f64,
@@ -10524,11 +10673,22 @@ fn Page(
             .map(|rgb| crate::palette::hex(worn.line_on_page(rgb)))
             .unwrap_or_else(|| colour.clone())
     };
+    // A page in the text view, whose words are drawn by a widget of their own.
+    // The key says which of the two a page is, so it never changes under one.
+    let leaf = use_hook(|| Rc::new(RefCell::new(None)));
+    *leaf.borrow_mut() = text.as_ref().and_then(|text| text.leaf.clone());
+    let paper = text.as_ref().map(|text| text.paper);
+    let as_text = text.is_some();
     let (widget, detail, turned) = use_hook(|| {
         let shell = dioxus_core::try_consume_context::<
             std::sync::Arc<dyn blitz_traits::shell::ShellProvider>,
         >();
         let turned = std::rc::Rc::new(std::cell::Cell::new(view));
+        if let Some(paper) = paper {
+            let leaf =
+                crate::leaf::LeafWidget::new(index, leaf.clone(), paper, chosen.clone(), shell);
+            return (CustomWidgetAttr::new(leaf), None, turned);
+        }
         (
             CustomWidgetAttr::new(PageWidget::new(
                 index,
@@ -10538,9 +10698,9 @@ fn Page(
             )),
             // Over it, what is on screen at full size once the page is too
             // big to draw whole. See [`PageWidget::detail`].
-            CustomWidgetAttr::new(
+            Some(CustomWidgetAttr::new(
                 PageWidget::new(index, turned.clone(), chosen.clone(), shell).detail(),
-            ),
+            )),
             turned,
         )
     });
@@ -10659,9 +10819,30 @@ fn Page(
                     // say why, which is what `display: block` costs to avoid.
                     style: "display: block; width: {width}px; height: {height}px;",
                 }
-                object {
-                    "data": detail,
-                    style: "position: absolute; top: 0; left: 0; display: block; width: {width}px; height: {height}px; pointer-events: none;",
+                if let Some(detail) = detail {
+                    object {
+                        "data": detail,
+                        style: "position: absolute; top: 0; left: 0; display: block; width: {width}px; height: {height}px; pointer-events: none;",
+                    }
+                }
+            }
+            // Which printed page this is, beside its first line.
+            if let Some(text) = &text {
+                div {
+                    class: "page-number",
+                    style: "position: absolute; top: {text.number_top()}px; left: {-crate::layout::NUMBERS}px; width: {crate::layout::NUMBERS - 26.0}px;",
+                    "{text.number}"
+                }
+                // A click on a picture goes to it on the page.
+                for (at, (place, area)) in text.pictures().into_iter().enumerate() {
+                    div {
+                        key: "p{at}",
+                        class: "cut",
+                        role: "button",
+                        "aria-label": "Picture. Show it on the page",
+                        style: "position: absolute; top: {place.top}px; left: {place.left}px; width: {place.width}px; height: {place.height}px;",
+                        onclick: move |_| viewer.write().show_picture(index + 1, area),
+                    }
                 }
             }
             if let Some(area) = area {
@@ -10969,6 +11150,9 @@ fn Page(
                                 }
                                 viewer.write().open_note(index + 1, opening.clone());
                             },
+                            if as_text {
+                                Icon { name: "comment", stroke: crate::palette::hex(worn.accent) }
+                            }
                         }
                     }
                 }
@@ -11336,6 +11520,7 @@ mod pages;
 mod reading;
 mod search;
 mod synctex;
+pub(crate) mod text;
 mod toolbar;
 mod words;
 pub use words::place_on_page;

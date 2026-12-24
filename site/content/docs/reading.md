@@ -1,6 +1,6 @@
 +++
 title = "Reading comfortably"
-description = "Zoom, two pages side by side, hiding the controls, presenting, and having a document read aloud."
+description = "Zoom, a document as text in your own font, two pages side by side, hiding the controls, presenting, and having a document read aloud."
 weight = 10
 +++
 
@@ -17,6 +17,34 @@ A document you have read before opens at the place where you stopped.
 If a book has wide margins, turn on "Trim the margins" in Settings, under
 Reading. Every page is trimmed by the same amount, so the text doesn't jump
 around as you scroll. The file isn't changed.
+
+## Reading a document as text
+
+If the type is too small, or the lines are too long, click "Text" in the menu
+bar or press ⇧⌘R (Ctrl+Shift+R on Windows and Linux). The document becomes a
+single column of text in a font and size that you choose, in the colours of
+your theme. Click "Text" again to go back to the pages. You stay at the same
+sentence both ways, and Moonowl remembers for each document how you last read
+it. The file isn't changed.
+
+The − and + in the menu bar now change the size of the text. Click the size
+between them to set "Line spacing" and "Column width" as well, or to choose a
+font. All of these are in Settings too, under Reading. They don't change the
+zoom of the pages.
+
+The numbers in the margin are those of the printed pages, so you can still
+cite a page or go to one. Searching, highlights, comments and links work as
+they do on the page. A highlight that you make in the text is written into the
+PDF where the words are printed.
+
+Figures, tables and displayed equations are pictures of that part of the
+page. Click one to see it on the page. Moonowl also shows a picture where it is
+not sure of the text, for example where the PDF does not say which letter a
+symbol is. A scan is all pictures until you
+[recognize its text](@/docs/scanned-pages.md).
+
+Drawing, signing, filling in forms and boxing in an area need the page.
+Choosing "Draw" or "Sign…" takes you back to it.
 
 ## Two pages side by side
 
@@ -68,10 +96,9 @@ speech-dispatcher, which you may have to install:
 sudo apt install speech-dispatcher
 ```
 
-Two things can go wrong. A scan has no text to read until you
-[recognize it](@/docs/scanned-pages.md). And on pages with columns or boxes,
-the text is read in the order in which the PDF stores it, which is not always
-the order you would read it in.
+A scan has no text to read until you
+[recognize it](@/docs/scanned-pages.md). Columns are read one after the other.
+Tables, displayed equations, page numbers and running heads are left out.
 
 ## Several documents at once
 

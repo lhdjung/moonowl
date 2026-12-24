@@ -318,6 +318,20 @@ impl Palette {
         on_fill(self.negative())
     }
 
+    /// The theme as the text view wears it. One that leaves pages as they
+    /// are printed gives its text and background here, and the pictures are
+    /// recoloured to stand on that background, keeping their own colours.
+    pub fn as_text(self) -> Palette {
+        match self.recolor {
+            true => self,
+            false => Palette {
+                recolor: true,
+                keep_colour: true,
+                ..self
+            },
+        }
+    }
+
     /// What an undrawn page is: the paper, which is the theme's background
     /// where it recolours and the printer's white where it does not.
     pub fn page(&self) -> Rgb {

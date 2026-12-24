@@ -379,7 +379,8 @@ impl Viewer {
                     (true, true) => "moved current",
                 };
                 for quad in text.quads(from, to) {
-                    out.push((self.layout.place_on(page - 1, quad), class));
+                    let areas = self.layout.places_on(page - 1, quad).into_iter();
+                    out.extend(areas.map(|area| (area, class)));
                 }
             } else if let Some(bar) = crate::compare::bar(&text, from) {
                 let class = match (moved, current) {
@@ -388,7 +389,10 @@ impl Viewer {
                     (true, false) => "moved bar",
                     (true, true) => "moved bar current",
                 };
-                out.push((self.layout.place_on(page - 1, bar), class));
+                out.extend((self.bar_as_text(page, from)).map(|bar| (bar, class)));
+                if !self.as_text() {
+                    out.push((self.layout.place_on(page - 1, bar), class));
+                }
             }
         }
         out
@@ -424,7 +428,7 @@ impl Viewer {
             .copied()
             .or_else(|| crate::compare::bar(&text, from));
         let from_here = self.layout.anchor(self.scroll_top);
-        let placed = |viewer: &Self| Some(viewer.layout.place_on(page - 1, line?));
+        let placed = move |viewer: &Self| Some(viewer.layout.place_on(page - 1, line?));
         self.show_on(page, placed, 0.8, REVEAL);
         // The first change gone to is a jump, so that ⌘[ goes back to where
         // the reader was before they began going through them.

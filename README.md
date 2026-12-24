@@ -20,6 +20,7 @@ For reading:
 - Pick up where you left off, in every document
 - Search the whole document, and preview where a link leads
 - Hide the menu bar for undistracted reading
+- Read a document as text, in one column and in your own font and size
 - Use the keyboard for everything (optional), and change any shortcut
 - Have a document read aloud
 - See a LaTeX document reload as you compile it, with SyncTeX both ways

@@ -287,6 +287,9 @@ textarea { font-family: inherit; }
   .toolbar .title-name { display: none; }
   .toolbar .title-chevron { margin-left: -3px; }
 }
+@media (max-width: 640px) {
+  .toolbar:not(.empty) .chip { padding: 0 3px; }
+}
 
 .chip {
   display: flex; align-items: center; gap: 7px;
@@ -1358,6 +1361,20 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    and nothing else, and every re-key — a zoom step, a jump, a theme, a turn —
    makes a page whose texture has not arrived. See `variables` above. */
 .page { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+
+/* The document as text: one column on the theme's paper, with the number of
+   each printed page in the margin beside its first line. */
+.viewer.as-text { background: var(--paper); }
+.as-text .page { background: none; box-shadow: none; }
+.page-number {
+  height: 20px; line-height: 20px; font-size: 12.5px; text-align: right;
+  color: var(--faint); white-space: nowrap; pointer-events: none;
+}
+.cut { cursor: pointer; }
+.font-list {
+  width: 240px; height: 190px; overflow-x: hidden; overflow-y: scroll;
+  border: 1px solid var(--line); border-radius: 9px; padding: 4px;
+}
 
 /* A document being dragged over the window — the half of "or drop a PDF here"
    that makes the sentence true. Over the whole window rather than over the

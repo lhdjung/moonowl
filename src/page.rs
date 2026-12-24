@@ -301,7 +301,7 @@ impl Chosen {
 
     /// Page `index` is on screen as the document now stands, drawn whole
     /// (`detail` false) or in detail.
-    fn land(&self, index: usize, detail: bool) {
+    pub fn land(&self, index: usize, detail: bool) {
         if !self.landed.borrow_mut().insert((index, detail)) || !self.landed(index) {
             return;
         }
@@ -385,6 +385,8 @@ pub struct PageWidget {
     /// The links a plain page tints all the same, in fractions of the part
     /// of the page it shows. The link preview has them; a thumbnail does not.
     own_links: Option<Rc<RefCell<Vec<[f32; 4]>>>>,
+    /// See [`PageWidget::paint_into`].
+    own: Option<Ramped>,
     /// Whether this widget draws only what is on screen of the page, at the
     /// page's full size, over the whole page drawn at [`MAX_PIXELS`]. It does
     /// so only for a page larger than [`WHOLE_MOST`]. See
@@ -805,6 +807,7 @@ impl PageWidget {
             chosen,
             plain: false,
             own_links: None,
+            own: None,
             detail: false,
             part: None,
             shell,
@@ -818,6 +821,22 @@ impl PageWidget {
             software: None,
             pending: None,
             failed: None,
+        }
+    }
+
+    /// Paint these into the page rather than what the reader has placed on
+    /// it, which in the text view is placed on the text.
+    pub fn paint_into(&mut self, own: Ramped) {
+        self.own = Some(own);
+    }
+
+    /// The theme the page is drawn in. In the text view a theme that leaves
+    /// pages as they are printed recolours them after all. See
+    /// [`Palette::as_text`].
+    fn theme(&self) -> Palette {
+        match self.own {
+            Some(_) => self.chosen.get().as_text(),
+            None => self.chosen.get(),
         }
     }
 
@@ -938,7 +957,10 @@ impl PageWidget {
                 ..Ramped::default()
             };
         }
-        let ramped = self.chosen.ramped(self.index);
+        let ramped = match &self.own {
+            Some(own) => own.clone(),
+            None => self.chosen.ramped(self.index),
+        };
         let Some(part) = part else {
             return ramped;
         };
@@ -1100,7 +1122,7 @@ impl PageWidget {
     /// re-render here. That is what makes this path a fallback rather than a
     /// design.
     fn ensure_software(&mut self, width: u32, height: u32, part: Option<Part>) -> Option<()> {
-        let theme = self.chosen.get();
+        let theme = self.theme();
         let document = self.chosen.document();
         // Asked here as [`PageWidget::ensure`] asks it, or a page pdfium
         // refused would go back to pdfium, under its one lock, on every frame.
@@ -1282,7 +1304,7 @@ impl PageWidget {
         {
             return None;
         }
-        let theme = self.chosen.get();
+        let theme = self.theme();
         let recolorer = Rc::clone(self.recolorer.as_ref()?);
         let same_draft = self
             .drawn_from
@@ -1434,6 +1456,42 @@ fn same_links(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
             .all(|(a, b)| a.iter().zip(b).all(|(a, b)| (a - b).abs() < 1e-4))
 }
 
+/// Part of a drawn page, in fractions of it, and where it goes in the
+/// widget's box, in device pixels. The text view shows a page's figures and
+/// symbols this way, all of them out of one drawing of the page.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Cut {
+    pub from: Rect,
+    pub to: Rect,
+}
+
+/// Paint `fill`, which draws the whole page into a box `width`×`height`
+/// under the transform it is given: once in its place, or once for each of
+/// the `cuts`, with only that part of it showing.
+fn cut_out(
+    scene: &mut Scene,
+    cuts: Option<&[Cut]>,
+    (width, height): (u32, u32),
+    fill: impl Fn(&mut Scene, Affine),
+) {
+    let Some(cuts) = cuts else {
+        return fill(scene, Affine::IDENTITY);
+    };
+    let (width, height) = (f64::from(width), f64::from(height));
+    for cut in cuts {
+        let across = cut.to.width() / (cut.from.width() * width).max(0.01);
+        let down = cut.to.height() / (cut.from.height() * height).max(0.01);
+        scene.push_clip_layer(Affine::IDENTITY, &cut.to);
+        fill(
+            scene,
+            Affine::translate(cut.to.origin().to_vec2())
+                * Affine::scale_non_uniform(across, down)
+                * Affine::translate((-cut.from.x0 * width, -cut.from.y0 * height)),
+        );
+        scene.pop_layer();
+    }
+}
+
 impl Widget for PageWidget {
     /// The renderer came up. Anything held from before it did belongs to a
     /// renderer that no longer exists — `WindowRenderer::suspend` drains every
@@ -1502,6 +1560,20 @@ impl Widget for PageWidget {
         height: u32,
         _scale: f64,
     ) -> Scene {
+        self.paint_page(render_ctx, width, height, None)
+    }
+}
+
+impl PageWidget {
+    /// Draw the page for a box `width`×`height`, in device pixels, and show
+    /// all of it there, or only these `cuts` of it, each in its own place.
+    pub fn paint_page(
+        &mut self,
+        render_ctx: &mut dyn RenderContext,
+        width: u32,
+        height: u32,
+        cuts: Option<&[Cut]>,
+    ) -> Scene {
         let mut scene = Scene::new();
         if self.device.is_none() && self.software.is_none() {
             // `complete_resume` calls this for every widget in the document
@@ -1568,21 +1640,23 @@ impl Widget for PageWidget {
             else {
                 return scene;
             };
-            scene.fill(
-                Fill::NonZero,
-                Affine::IDENTITY,
-                ImageBrush {
-                    image: &page.image,
-                    sampler: ImageSampler::default(),
-                },
-                Some(placing),
-                &placing.transform_rect_bbox(Rect::new(
-                    0.0,
-                    0.0,
-                    page.width as f64,
-                    page.height as f64,
-                )),
-            );
+            cut_out(&mut scene, cuts, (width, height), |scene, moved| {
+                scene.fill(
+                    Fill::NonZero,
+                    moved,
+                    ImageBrush {
+                        image: &page.image,
+                        sampler: ImageSampler::default(),
+                    },
+                    Some(placing),
+                    &placing.transform_rect_bbox(Rect::new(
+                        0.0,
+                        0.0,
+                        page.width as f64,
+                        page.height as f64,
+                    )),
+                )
+            });
             return scene;
         }
 
@@ -1642,16 +1716,18 @@ impl Widget for PageWidget {
         if !self.plain && stats::TIMING_FROM.get().is_some() {
             stats::PAGE_SHOWN.store(true, Ordering::Relaxed);
         }
-        scene.fill(
-            Fill::NonZero,
-            placing,
-            anyrender::PaintRef::Resource(ImageBrush {
-                image: texture.id(),
-                sampler: ImageSampler::default(),
-            }),
-            None,
-            &Rect::from_origin_size((0.0, 0.0), (texture.width as f64, texture.height as f64)),
-        );
+        cut_out(&mut scene, cuts, (width, height), |scene, moved| {
+            scene.fill(
+                Fill::NonZero,
+                moved * placing,
+                anyrender::PaintRef::Resource(ImageBrush {
+                    image: texture.id(),
+                    sampler: ImageSampler::default(),
+                }),
+                None,
+                &Rect::from_origin_size((0.0, 0.0), (texture.width as f64, texture.height as f64)),
+            )
+        });
         scene
     }
 }

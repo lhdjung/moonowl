@@ -16,6 +16,7 @@ pub mod export;
 /// Documents written by hand for the tests. Not in the binary.
 #[cfg(feature = "harness")]
 pub mod fixture;
+pub mod flow;
 pub mod forms;
 /// Page labels, written through lopdf when pages change or are numbered.
 pub mod labels;

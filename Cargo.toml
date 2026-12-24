@@ -55,7 +55,6 @@ harness = [
     "dep:blitz-test-harness",
     "dep:anyrender_vello_cpu",
     "dep:keyboard-types",
-    "dep:parley",
     "blitz-dom/system-fonts",
 ]
 
@@ -82,6 +81,8 @@ blitz-dom = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf
 blitz-html = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9" }
 blitz-paint = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", default-features = false, features = ["custom-widget"] }
 anyrender = "0.13"
+# Already in the tree under Blitz; named to set the lines of the text view.
+parley = { git = "https://github.com/linebender/parley", rev = "e52cf10bf96f10b1fdccb77199f38d57dd075a19" }
 wgpu = "29"
 peniko = "0.6"
 winit = "=0.31.0-beta.3"
@@ -107,8 +108,6 @@ chrono = "0.4"
 
 # The harness's own, optional. See the `harness` feature above.
 blitz-test-harness = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", optional = true }
-# Already in the tree under Blitz; named for the font the harness pins.
-parley = { git = "https://github.com/linebender/parley", rev = "e52cf10bf96f10b1fdccb77199f38d57dd075a19", optional = true }
 anyrender_vello_cpu = { version = "0.17", optional = true }
 keyboard-types = { version = "0.7", optional = true }
 

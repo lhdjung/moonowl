@@ -116,11 +116,14 @@ src/              the app: the interface, the windows, the keyboard
                   reading line), aloud.rs (reading aloud), compare.rs, disk.rs, pages.rs (writing page edits),
                   organise.rs (the organiser's Viewer half), focus.rs
                   (the keyboard and the focus after a click), words.rs (the
-                  pages' words for a screen reader) — child
+                  pages' words for a screen reader), text.rs (the document as
+                  text) — child
                   modules, so they see the Viewer's private fields
   launch.rs       what the command line asks for
   keymap.rs       every action, its default chords, and event → chord
   page.rs         the page widget: pdfium into a texture, or into ImageData
+  typeset.rs      a page's blocks set in lines, in the reader's font
+  leaf.rs         the widget that draws them, with pictures cut from the page
   gpu.rs          the shader that recolours, selects and draws links:
                   core/src/recolor.wgsl for a page, regions.wgsl for its runs
   styles.rs       all of the CSS, as one string
@@ -154,6 +157,8 @@ core/src/         moonowl-core: documents, settings and themes
   blocks.rs       a page as headings, paragraphs, captions, notes and
                   pictures in reading order; what it is not sure of is a
                   picture of that part of the page
+  flow.rs         a page as text laid out: where each letter went, and
+                  rectangles translated between the page and the column
   store.rs        the library: where you were, what was open, what you marked
   markup.rs       highlights written into the document, and taken back out
   objects.rs      the file's own objects through lopdf, after pdfium has saved:
@@ -440,6 +445,38 @@ on the debug build (release is stripped).
 - Windows other than the first are made after the launch window reports ready,
   not during setup (on macOS an early window is "visible" and not on screen).
 
+## The document as text (`app/text.rs`, `typeset.rs`, `leaf.rs`)
+
+"Text" in the toolbar (⇧⌘R) shows the document as one column in the reader's
+font, and as its pages again. `blocks::read` takes a page apart, `typeset.rs`
+sets it with Parley, and `leaf.rs` draws the letters.
+
+- **Wrong text is never shown as if it were right.** What `blocks.rs` is not
+  sure of, down to one letter in a word, is a picture of that part of the page
+  (`Kind::Picture`, `PRINTED`). A PDF does not say whether a hyphen at a line's
+  end is the word's own; `Words::hyphen_between` goes by the other words on the
+  page.
+- **A place is still a rectangle in the page's own points.** `Layout::column`
+  holds a `Flow` for each page, and `Layout::places_on` and `unplace_on`
+  translate, by the letters printed inside the rectangle. So the selection,
+  Find, links, highlights and comments are the ones pages have, and there is
+  one way to write a mark. Use `places_on` for anything over words: a line of
+  the page may be on two lines here. `place_on` is the box around them.
+- **Only the pages near the window are set**, on a thread (`ask_leaf`), and
+  at most `LEAVES_KEPT` of them are kept, or as many as are mounted. The others have a guessed height, and
+  what is at the top of the window stays there when a page above it finds its
+  own (`text_read`). A place on a page not set yet waits for it
+  (`land_later`).
+- **The place shared with the pages is a character** (`spot_at_top`,
+  `go_to_character`). The library keeps it as `Entry.text`, and that it is
+  there says the document was last read as text.
+- The font, size, line spacing and width are settings of their own; ⌘+, ⌘−
+  and a pinch change the size there, and never the zoom.
+- `Palette::as_text` gives the text and the background of a theme that leaves
+  pages as printed.
+- What needs the page, such as the pen, goes back to it (`back_to_pages`).
+- The harness sets the text in its one font through `typeset::PINNED`.
+
 ## Markup (`markup.rs`, `plans/markup-assessment.md`)
 
 A mark is a real `/Subtype /Highlight` with `/QuadPoints`, `/C` and an
@@ -618,8 +655,10 @@ screen reader speaks at a higher priority) stops the reading too. The
 module is compiled on macOS as well, so that its tests, against a fake
 speech-dispatcher on a Unix socket, run there.
 
-The words are pdfium's order on the page, so a
-page with two columns is read in whatever order its text was written.
+The sentences are those of `blocks::Page::sentences`, so columns are read
+one after the other, and tables, equations, page numbers and running heads
+are left out. Where a page is all picture, as a scan with recognised text is,
+they are in the order the text was written.
 
 ## Screen readers (`app/words.rs`)
 
@@ -630,7 +669,8 @@ fold it down to its icon. `tests/screen_reader.rs` goes through the screens
 and fails on anything that can be pressed or typed into and has no name.
 
 - **A page is a picture to Blitz, so its words are boxes over it**: a heading
-  with the page's number and an empty box for each paragraph
+  with the page's number and an empty box for each paragraph, in the order
+  `blocks.rs` reads them, once a thread has taken the page apart
   (`Viewer::words_on`, `words::PageSays`). They are there only once a screen
   reader has asked for the tree (`Shell::on_read_out`, `Event::ReadOut`). On
   macOS any program that reads windows asks, such as one that arranges them,

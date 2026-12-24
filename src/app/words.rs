@@ -8,14 +8,23 @@ use super::*;
 /// What a screen reader reads on one page.
 #[derive(Clone)]
 pub(super) struct PageWords {
-    /// The text and the view this was made from, which say when to make it
-    /// again.
-    text: Rc<PageText>,
+    /// The page, the view and, in the text view, the lines this was made
+    /// from, which say when to make it again.
+    read: Arc<crate::blocks::Page>,
     view: crate::layout::View,
+    flow: Option<Arc<crate::flow::Flow>>,
     label: String,
-    /// Where each paragraph is, as fractions of the page's box, and its
-    /// words.
-    paragraphs: Rc<Vec<([f32; 4], String)>>,
+    paragraphs: Rc<Vec<Said>>,
+}
+
+/// A paragraph: where it is, as fractions of the page's box, and its words.
+struct Said {
+    left: f64,
+    top: f64,
+    width: f64,
+    height: f64,
+    heading: bool,
+    words: String,
 }
 
 /// The same words are the same value, so a page that only moves does not
@@ -58,33 +67,65 @@ impl Viewer {
             self.ask_text(page);
             return None;
         };
+        // In the order they are read in, which a thread works out.
+        let read = self.blocks_on(page - 1)?;
         let view = crate::layout::View {
             rotation: self.layout.rotation,
             crop: self.layout.crop,
         };
+        let flow = self.layout.flow(page - 1).cloned();
         let label = self.label(page);
         let mut held = self.words.borrow_mut();
         if let Some(words) = held.get(&page) {
-            if Rc::ptr_eq(&words.text, &text) && words.view == view && words.label == label {
+            let same_place = match (&words.flow, &flow) {
+                (Some(was), Some(now)) => Arc::ptr_eq(was, now),
+                (None, None) => words.view == view,
+                _ => false,
+            };
+            if Arc::ptr_eq(&words.read, &read) && same_place && words.label == label {
                 return Some(words.clone());
             }
         }
-        let mut paragraphs: Vec<_> = crate::select::paragraphs(&text)
-            .into_iter()
-            .filter_map(|(from, to)| {
-                let words = crate::select::quote_on_one_line(&text, from, to);
-                let (rect, _) = crate::select::extent(&text, (from, to))?;
-                let place = self.layout.shown_fractions(page - 1, rect);
-                (!words.is_empty()).then_some((place, words))
+        let whole = self.layout.box_of(page - 1)?;
+        let mut paragraphs: Vec<_> = (read.blocks.iter())
+            .filter_map(|block| {
+                let words = match block.kind {
+                    // The words in a table or an equation, as they were
+                    // written.
+                    crate::blocks::Kind::Picture => (block.runs.iter())
+                        .map(|&(from, to)| crate::select::quote_on_one_line(&text, from, to))
+                        .collect::<Vec<_>>()
+                        .join(" "),
+                    _ => block.text().replace(crate::blocks::PRINTED, " "),
+                };
+                let words = words.trim().to_string();
+                let area = self.layout.place_on(page - 1, block.area);
+                let place = Said {
+                    left: area.left / whole.width.max(1.0),
+                    top: area.top / whole.height.max(1.0),
+                    width: area.width / whole.width.max(1.0),
+                    height: area.height / whole.height.max(1.0),
+                    heading: matches!(block.kind, crate::blocks::Kind::Heading(_)),
+                    words,
+                };
+                (!place.words.is_empty()).then_some(place)
             })
             .collect();
         if paragraphs.is_empty() {
             let said = "This page has no text. It may be a scan.";
-            paragraphs.push(([0.0, 0.0, 1.0, 1.0], said.into()));
+            paragraphs.push(Said {
+                left: 0.0,
+                top: 0.0,
+                width: 1.0,
+                height: 1.0,
+                heading: false,
+                words: said.into(),
+            });
         }
         let words = PageWords {
-            text,
+            read,
             view,
+            flow,
             label,
             paragraphs: Rc::new(paragraphs),
         };
@@ -97,7 +138,7 @@ impl Viewer {
 
     /// Scroll to what a screen reader is on, unless it is in sight already.
     pub fn show_band(&mut self, page: usize, band: Rect) {
-        self.show_on(page, |_| Some(band), 1.0, REVEAL);
+        self.show_on(page, move |_| Some(band), 1.0, REVEAL);
     }
 }
 
@@ -113,13 +154,14 @@ pub(super) fn PageSays(words: PageWords) -> Element {
             "aria-label": "Page {words.label}",
             style: "top: 0; left: 0; width: 100%; height: 1px;",
         }
-        for (at, ([left, top, right, bottom], said)) in words.paragraphs.iter().enumerate() {
+        for (at, said) in words.paragraphs.iter().enumerate() {
             div {
                 key: "{at}",
                 class: "says",
-                role: "text",
-                "aria-label": "{said}",
-                style: "left: {left * 100.0}%; top: {top * 100.0}%; width: {(right - left) * 100.0}%; height: {(bottom - top) * 100.0}%;",
+                role: if said.heading { "heading" } else { "text" },
+                "aria-level": if said.heading { Some("2") } else { None },
+                "aria-label": "{said.words}",
+                style: "left: {said.left * 100.0}%; top: {said.top * 100.0}%; width: {said.width * 100.0}%; height: {said.height * 100.0}%;",
             }
         }
     }

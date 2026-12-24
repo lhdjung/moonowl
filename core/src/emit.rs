@@ -107,6 +107,9 @@ pub enum Event {
     /// opened on its thread. See `Viewer::opened`.
     DocumentOpened,
     AnnotationsRead,
+    /// Pages have been read and set for the text view.
+    /// See `Viewer::text_read`.
+    TextRead,
     /// A document is over the window, and whether it is one this reader would
     /// open.
     DragOver(bool),

@@ -52,6 +52,11 @@ pub(super) fn perform(
         Action::UiSmaller => viewer.write().scale_ui(Some(false)),
         Action::UiReset => viewer.write().scale_ui(None),
         Action::ZoomOut => viewer.write().zoom(false),
+        Action::FitWidth | Action::FitPage | Action::ActualSize | Action::Spread
+            if viewer.read().as_text() =>
+        {
+            viewer.write().only_on_pages("This");
+        }
         Action::FitWidth => viewer.write().set_fit(Fit::Width),
         Action::FitPage => viewer.write().set_fit(Fit::Page),
         Action::ActualSize => viewer.write().actual_size(),
@@ -60,6 +65,10 @@ pub(super) fn perform(
         Action::NextTheme => viewer.write().step_theme(1),
         Action::PreviousTheme => viewer.write().step_theme(-1),
         Action::Dark => viewer.write().toggle_dark(),
+        Action::AsText => {
+            let on = !viewer.read().as_text();
+            viewer.write().show_as_text(on);
+        }
         // F1 and ⌘/, and the app's own answer to both: the Keyboard page,
         // which is the list of everything this reader answers to and is drawn
         // from the keymap rather than from a list of its own. "Help" behind a

@@ -704,6 +704,7 @@ impl Viewer {
             );
             return;
         }
+        let on = self.back_to_pages_at(page, on);
         let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
         let stamp = self.document.stamp();
         self.choose
@@ -1142,7 +1143,7 @@ impl Viewer {
         let Some(index) = page.checked_sub(1) else {
             return;
         };
-        if !self.save_comment() {
+        if self.only_on_pages("Boxing an area") || !self.save_comment() {
             return;
         }
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);

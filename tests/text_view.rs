@@ -1,0 +1,268 @@
+//! The document shown as text: one column in the reader's font, with every
+//! word still being the one on the page. See `app/text.rs`.
+
+use moonowl::fixture;
+use moonowl::harness::{Options, Reader};
+use moonowl::render;
+
+fn as_text(reader: &Reader) -> bool {
+    reader.harness.query(".viewer.as-text").is_some()
+}
+
+fn switch(reader: &mut Reader) {
+    reader.click(".chip.as-text");
+    reader.settle();
+}
+
+/// The document as text, from its first page.
+fn open(path: &str) -> Reader {
+    let mut reader = Reader::open(path);
+    switch(&mut reader);
+    assert!(as_text(&reader));
+    reader
+}
+
+/// A directory and a copy of a document in it, to write to.
+fn scratch(name: &str, of: &str) -> (std::path::PathBuf, String) {
+    let dir = std::env::temp_dir().join(format!("moonowl-text-{}-{name}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a directory to write in");
+    let path = dir.join("document.pdf");
+    std::fs::copy(of, &path).expect("copied");
+    (dir, path.to_str().unwrap().to_string())
+}
+
+/// The middle of the first element `selector` finds.
+fn middle(reader: &Reader, selector: &str) -> (f32, f32) {
+    let (x, y, width, height) = reader.box_of(selector).expect(selector);
+    (x + width / 2.0, y + height / 2.0)
+}
+
+#[test]
+fn the_switch_shows_text_and_pages_at_the_same_place() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    for _ in 0..9 {
+        reader.wheel_screen();
+    }
+    reader.settle();
+    let before = reader.state();
+    assert!(before.page > 4);
+    assert!(!as_text(&reader), "the pages are the default");
+
+    switch(&mut reader);
+    assert!(as_text(&reader));
+    let shown = reader.text_all(".page-number");
+    let next = (before.page + 1).to_string();
+    assert!(
+        shown.contains(&next),
+        "page {next} is in the margin: {shown:?}"
+    );
+
+    switch(&mut reader);
+    let after = reader.state();
+    assert!(!as_text(&reader));
+    assert_eq!(after.scroll, before.scroll, "nothing was scrolled");
+
+    // And back and forth without scrolling goes nowhere at all.
+    switch(&mut reader);
+    let text = reader.state().scroll;
+    switch(&mut reader);
+    switch(&mut reader);
+    assert!((reader.state().scroll - text).abs() < 1.0);
+}
+
+#[test]
+fn a_document_opens_as_it_was_last_read() {
+    let (dir, path) = scratch("again", &fixture::long_prose_pdf());
+    let options = || Options {
+        config: dir.join("config"),
+        ..Default::default()
+    };
+    let at = {
+        let mut reader = Reader::open_with(&path, options());
+        switch(&mut reader);
+        for _ in 0..12 {
+            reader.wheel_screen();
+            reader.settle();
+        }
+        reader.flush();
+        reader.state()
+    };
+    assert!(at.page > 3);
+    let mut again = Reader::open_with(&path, options());
+    again.settle();
+    assert!(as_text(&again), "as text, as it was left");
+    assert_eq!(again.state().page, at.page);
+    // Another document is not.
+    let other = Reader::open_with(&fixture::prose_pdf(), options());
+    assert!(!as_text(&other));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn the_size_of_the_text_and_the_zoom_are_two_settings() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    let zoom = reader.state().zoom;
+    switch(&mut reader);
+    assert_eq!(reader.state().zoom, "18 px");
+    reader.press_chord("mod+=");
+    assert_eq!(reader.state().zoom, "19 px");
+    reader.pinch(0.3);
+    assert_ne!(reader.state().zoom, "19 px", "a pinch does too");
+    switch(&mut reader);
+    assert_eq!(reader.state().zoom, zoom);
+    reader.press_chord("mod+=");
+    assert_ne!(reader.state().zoom, zoom);
+    let sized = {
+        switch(&mut reader);
+        reader.state().zoom
+    };
+    assert!(sized.ends_with("px") && sized != "18 px");
+}
+
+#[test]
+fn a_wider_column_has_fewer_lines_and_keeps_the_place() {
+    let mut reader = open(&fixture::long_prose_pdf());
+    for _ in 0..6 {
+        reader.wheel_screen();
+        reader.settle();
+    }
+    let page = reader.state().page;
+    let was = reader.box_of(".page").expect("a page");
+    reader.click(".chip.fit");
+    let steps = reader.harness.query_all(".menu.text-view .step-down").len();
+    assert_eq!(steps, 3, "size, spacing and width");
+    for _ in 0..8 {
+        reader.click_nth(".menu.text-view .step-down", 2);
+    }
+    reader.settle();
+    let now = reader.box_of(".page").expect("a page");
+    assert!(now.2 < was.2, "{now:?} is narrower than {was:?}");
+    assert_eq!(reader.state().page, page);
+}
+
+#[test]
+fn find_paints_the_words_where_they_are_now() {
+    let mut reader = open(&fixture::prose_pdf());
+    reader.press_chord("mod+f");
+    reader.type_text("needle");
+    reader.settle();
+    let state = reader.state();
+    assert!(state.hits > 0, "{state:?}");
+    // The word is six letters of 18 pixels, wherever the page has it.
+    let (_, _, width, height) = reader.box_of(".hit").expect("a hit");
+    assert!((40.0..90.0).contains(&width), "{width}");
+    assert!((18.0..30.0).contains(&height), "{height}");
+}
+
+/// A highlight made in the text view is one in the file, over the same words
+/// on the page.
+#[test]
+fn a_highlight_made_as_text_is_written_where_the_words_are_printed() {
+    let (dir, path) = scratch("mark", &fixture::long_prose_pdf());
+    let mut reader = open(&path);
+    let (left, top, _, _) = reader.box_of(".page").expect("a page");
+    let from = (left + 2.0, top + 60.0);
+    reader.sweep(from, (left + 200.0, top + 60.0));
+    assert!(!reader.harness.query_all(".selected").is_empty());
+    reader.press_chord("mod+c");
+    let words = reader.copied().last().cloned().expect("copied");
+    assert!(words.trim().len() > 10, "{words}");
+    reader.click(".markup-swatch");
+    reader.settle();
+    assert!(as_text(&reader), "the reload keeps the text");
+
+    let document = render::open(&path).expect("opens");
+    let marks = document.markup();
+    assert_eq!(marks.len(), 1, "{}", reader.state().notice);
+    let text = document.text_of(0);
+    assert_eq!(
+        moonowl::markup::quote_under(&text, &marks[0].quads),
+        words.trim()
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_link_leads_to_its_page_and_back() {
+    // Its pages are a line or two long.
+    let mut reader = Reader::open_with(
+        &fixture::links_pdf(),
+        Options {
+            height: 200,
+            ..Default::default()
+        },
+    );
+    switch(&mut reader);
+    let links = reader.harness.query_all(".link").len();
+    assert!(links >= 2, "{links}");
+    let before = reader.state();
+    // The first leads to the web.
+    reader.click_nth(".link", 1);
+    reader.settle();
+    assert!(as_text(&reader));
+    assert_ne!(reader.state().label, before.label);
+    reader.press_chord("mod+[");
+    reader.settle();
+    assert_eq!(reader.state().label, before.label);
+}
+
+/// A page nobody can read words off is shown as it is printed, and a click
+/// on a picture goes to it on the page.
+#[test]
+fn a_page_with_no_text_is_a_picture_of_itself() {
+    let mut reader = open(&fixture::scanned_pdf());
+    assert!(reader.harness.query(".cut").is_some());
+    let (x, y) = middle(&reader, ".cut");
+    reader.click_at(x, y);
+    reader.settle();
+    assert!(!as_text(&reader));
+}
+
+#[test]
+fn what_only_pages_have_goes_back_to_them() {
+    let mut reader = open(&fixture::prose_pdf());
+    reader.press_chord("mod+r");
+    assert!(reader.state().notice.contains("is for pages"));
+    assert!(as_text(&reader));
+    reader.click(".chip.title");
+    reader.click("[data-item=draw]");
+    reader.settle();
+    assert!(!as_text(&reader), "the pen is for pages");
+}
+
+/// The words of two columns, one after the other and not line by line.
+#[test]
+fn columns_are_read_one_after_the_other() {
+    let mut reader = open(&fixture::columns_pdf());
+    reader.settle();
+    let document = render::open(&fixture::columns_pdf()).expect("opens");
+    let page = moonowl::blocks::read(document.as_ref(), 0).expect("read");
+    let begins: Vec<usize> = page.sentences().iter().map(|one| one.begins()).collect();
+    let text = document.text_of(0);
+    let lefts: Vec<bool> = begins
+        .iter()
+        .map(|&at| text.glyph(at).left < 300.0)
+        .collect();
+    let changes = lefts.windows(2).filter(|pair| pair[0] != pair[1]).count();
+    assert!(changes <= 1, "{lefts:?}");
+}
+
+/// Only the pages near the reader are kept as text.
+#[test]
+fn a_long_document_keeps_few_pages_as_text() {
+    let mut reader = open(&fixture::long_prose_pdf());
+    for _ in 0..40 {
+        reader.wheel_screen();
+        reader.settle();
+    }
+    let mounted = reader.state().mounted;
+    assert!(mounted.len() < 12, "{mounted:?}");
+    assert!(reader.state().page > 10);
+    // And a jump far ahead lands on its page.
+    reader.press("p");
+    reader.type_text("390");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(reader.state().page, 390);
+}

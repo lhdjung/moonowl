@@ -132,6 +132,13 @@ pub fn defaults() -> Settings {
     // A band under the line being read, moved with ↓ and ↑. **Off by
     // default**, and never switched on by a shortcut alone.
     s.insert("reading_line".into(), json!(false));
+    // How the text view sets a document: the font, which is the system's own
+    // if none is named, the size of the text and the width of the column in
+    // pixels, and the height of a line in sizes of the text.
+    s.insert("text_font".into(), json!(""));
+    s.insert("text_size".into(), json!(18.0));
+    s.insert("text_spacing".into(), json!(1.5));
+    s.insert("text_width".into(), json!(680.0));
     // How fast the page scrolls by itself, in pixels a second, once the
     // View menu has started it.
     s.insert("scroll_by_itself_speed".into(), json!(30.0));

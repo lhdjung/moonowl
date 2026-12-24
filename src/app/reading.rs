@@ -32,7 +32,7 @@ impl Viewer {
     /// under the first line in the window. Asked once a frame, since the
     /// first line in the window is looked for line by line.
     pub fn reading_place(&self) -> Option<(usize, usize)> {
-        if !self.reading_line_on() {
+        if !self.reading_line_on() || self.as_text() {
             return None;
         }
         self.reading.or_else(|| self.first_line_in_view(false))
@@ -50,6 +50,9 @@ impl Viewer {
     /// instead. Answers whether there was a line to go to, so that a page
     /// with no text on it still scrolls.
     pub fn step_reading_line(&mut self, forwards: bool) -> bool {
+        if self.as_text() {
+            return false;
+        }
         let next = match self.reading {
             Some((page, from)) if !self.in_view(page, from) => self.first_line_in_view(true),
             here => (here.or_else(|| self.first_line_in_view(true)))
@@ -59,7 +62,7 @@ impl Viewer {
             return false;
         };
         self.reading = Some((page, from));
-        let band = |viewer: &Self| viewer.band_at(page, from);
+        let band = move |viewer: &Self| viewer.band_at(page, from);
         self.show_on(page, band, READING_REACH, REVEAL);
         true
     }
