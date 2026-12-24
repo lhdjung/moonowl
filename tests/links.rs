@@ -1115,3 +1115,28 @@ fn a_window_put_away_lets_go_of_the_preview() {
     reader.deliver(seen(true));
     assert!(reader.harness.query(".glance").is_some(), "shown again");
 }
+
+/// A link much taller than the words in it, such as a figure with a line of
+/// text, is clicked anywhere on it.
+#[test]
+fn a_linked_figure_with_words_in_it_keeps_its_size() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("figure.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let link = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![40.into(), 300.into(), 560.into(), 780.into()],
+        "A" => dictionary! {
+            "S" => "URI", "URI" => lopdf::Object::string_literal("https://example.com"),
+        },
+    });
+    (document.get_dictionary_mut(page).unwrap()).set("Annots", vec![link.into()]);
+    document.save(&path).unwrap();
+    let read = moonowl::render::open(&path).unwrap();
+    assert!(!read.text_of(0).chars.is_empty());
+    let rect = read.links_of(0)[0].rect;
+    assert!((rect.height - 480.0).abs() < 1.0, "{rect:?}");
+}

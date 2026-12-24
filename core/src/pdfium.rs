@@ -795,31 +795,43 @@ impl PageSource for Document {
         // centred inside it is exactly as tall as their glyphs, and half a
         // point more for the edges the type is smoothed into; its width is
         // the file's. A link over no text, such as a figure, keeps its own.
+        // So does one taller than its words by more than a line, such as a
+        // figure with a caption, or a button: all of it is to be clicked.
         // The glyphs are measured by their ink, since the boxes pdfium gives
         // the selection are as tall as the font says it is, and Latin
         // Modern says 1.4 em, taller than the lines it is set in.
-        let glyphs: Vec<Rect> = match page.text() {
+        // How tall the font says it is comes with each, as the line's height.
+        let glyphs: Vec<(Rect, f64)> = match page.text() {
             Ok(text) if !links.is_empty() => text
                 .chars()
                 .iter()
-                .filter_map(|character| character.tight_bounds().ok())
-                .map(|rect| space.down(&rect))
-                .filter(|glyph| glyph.width > 0.0 && glyph.height > 0.0)
+                .filter_map(|character| {
+                    let glyph = space.down(&character.tight_bounds().ok()?);
+                    let line = space.down(&character.loose_bounds().ok()?).height;
+                    Some((glyph, line))
+                })
+                .filter(|(glyph, _)| glyph.width > 0.0 && glyph.height > 0.0)
                 .collect(),
             _ => Vec::new(),
         };
         for link in &mut links {
             let r = link.rect;
             let mut span: Option<(f64, f64)> = None;
-            for glyph in &glyphs {
+            let mut tallest = 0.0_f64;
+            for (glyph, line) in &glyphs {
                 let x = glyph.left + glyph.width / 2.0;
                 let y = glyph.top + glyph.height / 2.0;
                 if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
                     let (top, bottom) = (glyph.top - 0.5, glyph.top + glyph.height + 0.5);
                     span = Some(span.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
+                    tallest = tallest.max(*line);
                 }
             }
-            if let Some((top, bottom)) = span {
+            if let Some((mut top, mut bottom)) = span {
+                if r.height - (bottom - top) > tallest {
+                    top = top.min(r.top);
+                    bottom = bottom.max(r.top + r.height);
+                }
                 link.rect.top = top;
                 link.rect.height = bottom - top;
             }
