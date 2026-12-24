@@ -2036,7 +2036,38 @@ pub(crate) fn saved_by_pdfium(
     let bytes = document
         .save_to_bytes()
         .map_err(|e| format!("the document could not be saved: {e}"))?;
+    reads_back(document.bindings(), &bytes, document.pages().len() as usize)?;
     Ok(Saved { bytes, signed })
+}
+
+/// Said when what pdfium saved does not read back as the document.
+const NOT_WHOLE: &str = "The changed document did not read back as it should, \
+     so nothing was written and the file is as it was.";
+
+/// Check the bytes pdfium saved before they replace the reader's document:
+/// they must open, with the table of objects as it was written and not
+/// rebuilt from what could be found, and have as many `pages` as the
+/// document that was saved. pdfium reports a save as done even where it
+/// wrote something it cannot read, and the copy for undo goes when the
+/// window closes. Opening reads the table alone, so this takes no time that
+/// can be noticed, even in a large book.
+///
+/// The caller holds pdfium's lock.
+pub(crate) fn reads_back(
+    bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
+    bytes: &[u8],
+    pages: usize,
+) -> Result<(), String> {
+    let whole = unsafe {
+        let saved = bindings.FPDF_LoadMemDocument64(bytes, None);
+        !saved.is_null() && {
+            let whole = bindings.is_true(bindings.FPDF_DocumentHasValidCrossReferenceTable(saved))
+                && bindings.FPDF_GetPageCount(saved) as usize == pages;
+            bindings.FPDF_CloseDocument(saved);
+            whole
+        }
+    };
+    whole.then_some(()).ok_or_else(|| NOT_WHOLE.into())
 }
 
 /// Whether the document carries a signature with something in it. A blank
@@ -3512,6 +3543,35 @@ mod kept {
             .take(paper.to_str().expect("a path"))
             .expect("copied");
         assert_eq!(before.bytes(), 1234);
+    }
+}
+
+#[cfg(test)]
+mod read_back {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+
+    /// What pdfium saved is written only if it opens again with every page
+    /// and an intact table of objects. pdfium opens a file that was cut
+    /// short by rebuilding the table, so opening alone says too little.
+    #[test]
+    fn a_save_that_is_cut_short_or_lacks_a_page_is_refused() {
+        let path = crate::fixture::prose_pdf();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut pages = 0;
+        let saved = super::saved_by_pdfium(&path, bytes, |document| {
+            pages = document.pages().len() as usize;
+            Ok(())
+        })
+        .expect("a sound save is accepted")
+        .bytes;
+        let _library = crate::pdfium::library();
+        let bindings = crate::pdfium::pdfium().unwrap().bindings();
+        let check = |bytes: &[u8], pages| super::reads_back(bindings, bytes, pages);
+        assert_eq!(check(&saved, pages), Ok(()));
+        assert!(check(&saved, pages + 1).is_err(), "a page is missing");
+        assert!(check(&saved[..saved.len() - 200], pages).is_err(), "cut");
+        assert!(check(&saved[..saved.len() / 2], pages).is_err(), "half");
+        assert!(check(&[], pages).is_err(), "nothing");
     }
 }
 

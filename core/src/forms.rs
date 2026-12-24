@@ -36,7 +36,11 @@ pub fn fill(path: &str, page: usize, spot: Spot, fill: Fill) -> Result<(), Strin
         }
         let signed = crate::markup::signed(bindings, document);
         let filled = fill_in(bindings, document, page, spot, &fill)
-            .and_then(|()| crate::arrange::save_raw(bindings, document, 0));
+            .and_then(|()| crate::arrange::save_raw(bindings, document, 0))
+            .and_then(|bytes| {
+                let pages = unsafe { bindings.FPDF_GetPageCount(document) } as usize;
+                crate::markup::reads_back(bindings, &bytes, pages).map(|()| bytes)
+            });
         unsafe { bindings.FPDF_CloseDocument(document) };
         Ok(crate::markup::Saved {
             bytes: filled?,

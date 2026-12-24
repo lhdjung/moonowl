@@ -479,7 +479,10 @@ lands), and off every page after `INK_STAYS`.
   signed bytes stay as they were. A signed document that cannot be written
   that way is not written at all, and neither is a certified one whose
   `/DocMDP` does not allow the change: highlights and drawn signatures
-  need `/P 3`, and no certification allows anything else (`objects::Update`). Removal is `FPDFPage_RemoveAnnot`. The file is released before it
+  need `/P 3`, and no certification allows anything else (`objects::Update`).
+  What pdfium saved is opened again before it replaces the document
+  (`markup::reads_back`): its table of objects must be intact and its pages
+  as many as they were, or nothing is written. Removal is `FPDFPage_RemoveAnnot`. The file is released before it
   is written, nothing is left beside the document, and the write reloads the
   document through the same path a recompile uses — so there is no
   pending-markup layer. That round trip is ~0.5s on a paper, so the page
