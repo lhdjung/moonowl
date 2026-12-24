@@ -959,10 +959,10 @@ pub(super) fn Toolbar(
                                             let on = !style.justified;
                                             move |_| viewer.write().set_text_setting("text_justified", json!(on))
                                         },
-                                        span { class: "menu-row-label", "Justified text" }
+                                        span { class: "menu-row-label", "Justify text" }
                                     }
                                     crate::prefs::Toggle {
-                                        label: "Justified text",
+                                        label: "Justify text",
                                         on: style.justified,
                                         onchange: move |on: bool| viewer.write().set_text_setting("text_justified", json!(on)),
                                     }

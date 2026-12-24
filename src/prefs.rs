@@ -915,7 +915,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
             }
         }
         SwitchField {
-            label: "Justified text",
+            label: "Justify text",
             note: "The lines of a reflowed document all end at the same edge. If turned off, the space between words is always the same instead.",
             on: text_justified,
             onchange: move |on: bool| viewer.write().set_text_setting("text_justified", serde_json::json!(on)),
