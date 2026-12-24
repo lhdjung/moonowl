@@ -172,7 +172,7 @@ impl Seldom {
                 Action::Help,
                 Action::RotateLeft,
                 Action::RotateRight,
-                Action::AsText,
+                Action::Reflow,
             ]
             .map(|action| held.chord_for(action)),
         }
@@ -899,15 +899,15 @@ pub(super) fn Toolbar(
                 // The one switch between the pages and the document as text.
                 button {
                     class: if as_text.is_some() { "chip as-text on" } else { "chip as-text" },
-                    "aria-label": "Text",
+                    "aria-label": "Reflow",
                     "aria-pressed": "{as_text.is_some()}",
-                    title: if as_text.is_some() { "Show the pages again — {key_as_text}" } else { "Show the document as text — {key_as_text}" },
+                    title: if as_text.is_some() { "Show the pages again — {key_as_text}" } else { "Reflow the document into one column — {key_as_text}" },
                     onclick: {
                         let on = as_text.is_none();
                         move |_| viewer.write().show_as_text(on)
                     },
                     Icon { name: "text", stroke: if as_text.is_some() { bar_ink_on.clone() } else { bar_ink.clone() } }
-                    span { class: "chip-label", "Text" }
+                    span { class: "chip-label", "Reflow" }
                 }
                 }
                 if !empty {
@@ -934,7 +934,7 @@ pub(super) fn Toolbar(
                             "{zoom}"
                         }
                         if let (Some(style), Some(Menu::View)) = (&as_text, menu) {
-                            div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Text",
+                            div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Reflow",
                                 onmousedown: move |event| event.stop_propagation(),
                                 for (label, key, value, (min, max), step, unit) in [
                                     ("Text size", "text_size", style.size, super::text::TEXT_SIZES, 1.0, "px"),

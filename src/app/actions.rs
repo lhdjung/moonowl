@@ -65,7 +65,7 @@ pub(super) fn perform(
         Action::NextTheme => viewer.write().step_theme(1),
         Action::PreviousTheme => viewer.write().step_theme(-1),
         Action::Dark => viewer.write().toggle_dark(),
-        Action::AsText => {
+        Action::Reflow => {
             let on = !viewer.read().as_text();
             viewer.write().show_as_text(on);
         }

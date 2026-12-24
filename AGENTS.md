@@ -445,9 +445,9 @@ on the debug build (release is stripped).
 - Windows other than the first are made after the launch window reports ready,
   not during setup (on macOS an early window is "visible" and not on screen).
 
-## The document as text (`app/text.rs`, `typeset.rs`, `leaf.rs`)
+## Reflow, the text view (`app/text.rs`, `typeset.rs`, `leaf.rs`)
 
-"Text" in the toolbar (⇧⌘R) shows the document as one column in the reader's
+"Reflow" in the toolbar (⇧⌘R) shows the document as one column in the reader's
 font, and as its pages again. `blocks::read` takes a page apart, `typeset.rs`
 sets it with Parley, and `leaf.rs` draws the letters.
 

@@ -317,8 +317,8 @@ mac = ["⌘D"]
 other = ["Ctrl+D"]
 
 [[group.action]]
-action = "as-text"
-label = "Show the document as text, or as its pages again"
+action = "reflow"
+label = "Reflow the document, or show its pages again"
 mac = ["⇧⌘R"]
 other = ["Ctrl+Shift+R"]
 

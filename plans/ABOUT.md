@@ -62,7 +62,7 @@ in Chrome. When you are not doing anything, it uses no processor time at all.
 
 ### Reading
 
-- Read the document as text, in one column and in your own font and size.
+- Reflow the document into one column, in your own font and size.
 - Fit the page to the width or to the window, zoom, trim white margins, and
   show two pages side by side, with or without a cover page.
 - Hide the toolbar for reading with nothing else on screen, or go full

@@ -140,7 +140,7 @@
 # rotate-right = ["mod+r"]
 # rotate-left = ["mod+l"]
 # dark = ["mod+d"]
-# as-text = ["mod+shift+r"]
+# reflow = ["mod+shift+r"]
 # next-theme = ["mod+y"]  # Mac
 # next-theme = ["mod+alt+y"]  # Windows and Linux
 # previous-theme = ["mod+shift+y"]  # Mac

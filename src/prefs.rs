@@ -774,7 +774,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
     let text_fields = [
         (
             "Text size",
-            "The size of the words when the document is shown as text. The zoom of the pages stays as it is.",
+            "The size of the words when the document is reflowed. The zoom of the pages stays as it is.",
             "text_size",
             number("text_size"),
             TEXT_SIZES,
@@ -910,7 +910,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
         }
         Field {
             label: "Font",
-            note: "The font of the document as text, out of those on this computer.",
+            note: "The font of a reflowed document, out of those on this computer.",
             FontList {
                 viewer,
                 chosen: text_font,

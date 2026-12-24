@@ -1,5 +1,5 @@
 //! The text view: the document as one column of text in the reader's font,
-//! in place of its pages.
+//! in place of its pages. The interface calls it "Reflow".
 //!
 //! The pages near the window are taken apart on a thread (`crate::blocks`)
 //! and set there too (`crate::typeset`). The [`Layout`] holds where the
@@ -183,7 +183,7 @@ impl Viewer {
     /// Whether the text view is on, which has none of `what`. Says so.
     pub(super) fn only_on_pages(&mut self, what: &str) -> bool {
         if self.as_text() {
-            self.notice = format!("{what} is for pages, and this is the document as text.");
+            self.notice = format!("{what} is for pages, and this document is reflowed.");
         }
         self.as_text()
     }

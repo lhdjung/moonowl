@@ -1,6 +1,6 @@
 +++
 title = "Reading comfortably"
-description = "Zoom, a document as text in your own font, two pages side by side, hiding the controls, presenting, and having a document read aloud."
+description = "Zoom, reflowing a document in your own font, two pages side by side, hiding the controls, presenting, and having a document read aloud."
 weight = 10
 +++
 
@@ -18,12 +18,12 @@ If a book has wide margins, turn on "Trim the margins" in Settings, under
 Reading. Every page is trimmed by the same amount, so the text doesn't jump
 around as you scroll. The file isn't changed.
 
-## Reading a document as text
+## Reflowing a document
 
-If the type is too small, or the lines are too long, click "Text" in the menu
+If the type is too small, or the lines are too long, click "Reflow" in the menu
 bar or press ⇧⌘R (Ctrl+Shift+R on Windows and Linux). The document becomes a
 single column of text in a font and size that you choose, in the colours of
-your theme. Click "Text" again to go back to the pages. You stay at the same
+your theme. Click "Reflow" again to go back to the pages. You stay at the same
 sentence both ways, and Moonowl remembers for each document how you last read
 it. The file isn't changed.
 
