@@ -862,12 +862,7 @@ impl Viewer {
             move |path| crate::markup::add_drawing(path, &drawings, &author),
             move |viewer, written| match written {
                 // Nothing said: the drawing on the page is the answer.
-                Ok(()) => {
-                    let event = Event::InkDrawn(viewer.inked_until);
-                    viewer.inked_by = crate::emit::now() + INK_STAYS;
-                    crate::emit::after(INK_STAYS, viewer.post.clone(), event.clone());
-                    (viewer.chosen).tell_landing(Some((viewer.post.clone(), event)));
-                }
+                Ok(()) => viewer.ink_until_drawn(),
                 // A new draft on disk, read in before this answer: the
                 // strokes are places on the pages of the one that has gone,
                 // so they go too.
@@ -890,12 +885,24 @@ impl Viewer {
         true
     }
 
+    /// The strokes written are shown over their pages until each page has
+    /// been drawn with them, and for [`INK_STAYS`] at most.
+    fn ink_until_drawn(&mut self) {
+        let event = Event::InkDrawn(self.inked_until);
+        self.inked_by = crate::emit::now() + INK_STAYS;
+        crate::emit::after(INK_STAYS, self.post.clone(), event.clone());
+        (self.chosen).tell_landing(Some((self.post.clone(), event)));
+    }
+
     /// The strokes of a drawing that was not written taken off the pages,
-    /// and no more news of pages landing asked for once none are left.
+    /// and no more news of pages landing asked for once none are left. Those
+    /// of a drawing written before it are waited for again, since the news
+    /// they waited for carries a token this drawing replaced.
     fn inked_off(&mut self, drawings: &[crate::markup::Drawn]) {
         self.inked.retain(|drawn| !drawings.contains(drawn));
-        if self.inked.is_empty() {
-            self.chosen.tell_landing(None);
+        match self.inked.is_empty() {
+            true => self.chosen.tell_landing(None),
+            false => self.ink_until_drawn(),
         }
     }
 

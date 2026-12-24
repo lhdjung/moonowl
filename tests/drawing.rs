@@ -610,3 +610,33 @@ fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
         assert!(!blue_near(0.4, 0.6), "nothing at 0.4, 0.6 at {turn}");
     }
 }
+
+/// A second drawing that is refused does not leave the strokes of the first
+/// over the page, which has them in it by then.
+#[test]
+fn a_refused_second_drawing_lets_the_first_go() {
+    let path = readable("second-refused");
+    let mut reader = open(&path);
+    let draw = |reader: &mut Reader, top: f32| {
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='draw']");
+        reader.sweep_page(1, (0.2, top), (0.6, top + 0.1));
+    };
+    draw(&mut reader, 0.3);
+    reader.click(".draw-done");
+    draw(&mut reader, 0.6);
+    let aside = format!("{path}.aside");
+    std::fs::rename(&path, &aside).expect("moved away");
+    reader.click(".draw-done");
+    std::fs::rename(&aside, &path).expect("moved back");
+    assert!(reader.harness.query(".draw-bar").is_some(), "refused");
+    assert_eq!(reader.harness.query_all(".ink polyline").len(), 2);
+
+    reader.screenshot();
+    reader.later(5.0);
+    assert_eq!(
+        reader.harness.query_all(".ink polyline").len(),
+        1,
+        "only the drawing not yet written is shown over the page"
+    );
+}
