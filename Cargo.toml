@@ -225,7 +225,7 @@ resources = [
     "pdfium/lib/*.so",
     "pdfium/bin/*.dll",
     # The notices. pdfium is BSD-3-Clause and the libraries compiled into it
-    # (FreeType, libjpeg-turbo, libpng, OpenJPEG, LittleCMS, ICU, abseil) each
+    # (FreeType, HarfBuzz, libjpeg-turbo and more; see THIRD-PARTY.md) each
     # want their text reproduced with a binary distribution, so the folder
     # `pdfium-binaries` ships them in travels with the library — beside the
     # app's own licence and THIRD-PARTY.md. The About pane opens the folder.
