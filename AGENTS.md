@@ -476,7 +476,9 @@ sets it with Parley, and `leaf.rs` draws the letters.
   pages as printed.
 - **A font is asked whether it can be drawn** (`typeset::drawable`), since
   the renderer panics over one without a `head` table, and a panic over a
-  setting comes back at every launch.
+  setting comes back at every launch. A family whose files do not say which
+  of them is italic is told by the angle of the letters
+  (`Typesetter::family`).
 - What needs the page, such as the pen, goes back to it (`back_to_pages`).
 - The harness sets the text in its one font through `typeset::PINNED`.
 

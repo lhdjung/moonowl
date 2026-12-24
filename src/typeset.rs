@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use blitz_dom::FontContext;
-use parley::fontique::FamilyInfo;
+use parley::fontique::{FamilyInfo, FontInfo, FontInfoOverride};
 use parley::setting::Tag;
 use parley::style::{
     FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight, GenericFamily,
@@ -129,6 +129,13 @@ fn draws(family: &FamilyInfo) -> bool {
     })
 }
 
+/// Whether a font says it is upright although its letters lean.
+fn leans(font: &FontInfo, data: &[u8]) -> bool {
+    font.style() == FontStyle::Normal
+        && (FontRef::from_index(data, font.index()).and_then(|font| font.post()))
+            .is_ok_and(|post| post.italic_angle().to_f64() != 0.0)
+}
+
 /// The space above a block, in sizes of the text.
 fn above(kind: Kind, after: Option<Kind>) -> f64 {
     match (kind, after) {
@@ -162,13 +169,43 @@ fn goes_on(block: &Block) -> bool {
 impl Typesetter {
     /// The family to set text in for the one the reader chose, or nothing for
     /// the system's own if it is not installed or cannot be drawn.
+    ///
+    /// Some fonts, such as GaramondNo8, do not say which of their files is the
+    /// italic one, and plain text would be set in whichever comes first. The
+    /// angle of the letters tells them apart, so such a family is registered
+    /// again with that said, under a name [`families`] leaves out.
     fn family(&mut self, name: &str) -> Option<String> {
         if let Some(known) = self.families.get(name) {
             return known.clone();
         }
         let collection = &mut self.fonts.collection;
         let family = collection.family_by_name(name).filter(draws);
-        let used = family.map(|_| name.to_string());
+        let used = family.map(|family| {
+            let held: Vec<_> = (family.fonts().iter())
+                .filter_map(|font| Some((font, font.load(None)?)))
+                .collect();
+            // Of a file with several fonts in it, all would be registered.
+            let alone = held
+                .iter()
+                .all(|(_, data)| !data.data().starts_with(b"ttcf"));
+            if !alone || !held.iter().any(|(font, data)| leans(font, data.data())) {
+                return name.to_string();
+            }
+            let told = format!(".{name}");
+            for (font, data) in &held {
+                let style = match leans(font, data.data()) {
+                    true => FontStyle::Italic,
+                    false => font.style(),
+                };
+                let said = FontInfoOverride {
+                    family_name: Some(&told),
+                    style: Some(style),
+                    ..Default::default()
+                };
+                collection.register_fonts(data.clone(), Some(said));
+            }
+            told
+        });
         self.families.insert(name.to_string(), used.clone());
         used
     }
@@ -420,7 +457,7 @@ fn around(a: Rect, b: Rect) -> Rect {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
+    use parley::fontique::{Blob, Collection, CollectionOptions, SourceCache};
 
     const FONT: &[u8] = include_bytes!("../tests/fonts/DejaVuSans.ttf");
 
@@ -466,5 +503,25 @@ mod tests {
         assert!(!drawable(&bitmap, 0));
         assert_eq!(typesetter(vec![bitmap]).family("Twins"), None);
         assert_eq!(typesetter(Vec::new()).family("Twins"), None);
+    }
+
+    /// Both files say they are upright, and the leaning one comes first.
+    #[test]
+    fn a_font_that_leans_is_italic_whatever_it_says() {
+        let mut leaning = FONT.to_vec();
+        let at = entry(&leaning, b"post") + 8;
+        let post = u32::from_be_bytes(leaning[at..at + 4].try_into().unwrap()) as usize;
+        leaning[post + 4..post + 8].copy_from_slice(&(-16i32 << 16).to_be_bytes());
+
+        let mut told = typesetter(vec![leaning, FONT.to_vec()]);
+        let name = told.family("Twins").expect("a family");
+        assert_eq!(name, ".Twins");
+        let family = told.fonts.collection.family_by_name(&name).unwrap();
+        let styles: Vec<_> = family.fonts().iter().map(|font| font.style()).collect();
+        assert_eq!(styles.len(), 2);
+        assert!(styles.contains(&FontStyle::Italic) && styles.contains(&FontStyle::Normal));
+        // One that is right about itself is used as it is.
+        let mut right = typesetter(vec![FONT.to_vec()]);
+        assert_eq!(right.family("Twins").as_deref(), Some("Twins"));
     }
 }
