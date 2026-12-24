@@ -1895,8 +1895,9 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
         chars: Vec::with_capacity(chars.len()),
         boxes: Vec::with_capacity(chars.len()),
     };
+    let mut high = None;
     for character in chars.iter() {
-        let Some(value) = character.unicode_char() else {
+        let Some(value) = whole(character.unicode_value(), &mut high) else {
             continue;
         };
         let glyph = character
@@ -1912,6 +1913,23 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
         out.boxes.push(glyph.into());
     }
     out
+}
+
+/// The character pdfium names by `value`. One past the first 65,536, such as
+/// the "𝑛" of a formula, comes in two halves, and the first is kept in `high`
+/// until the second is here.
+pub(crate) fn whole(value: u32, high: &mut Option<u16>) -> Option<char> {
+    let half = value as u16;
+    match (value, high.take()) {
+        (0xd800..=0xdbff, _) => {
+            *high = Some(half);
+            None
+        }
+        (0xdc00..=0xdfff, Some(first)) => char::decode_utf16([first, half])
+            .next()
+            .and_then(Result::ok),
+        _ => char::from_u32(value),
+    }
 }
 
 /// The numbers printed on the pages, when the file does not say what they are.
@@ -2304,6 +2322,17 @@ pub fn field_named(name: Option<&str>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    /// A character that comes in two halves is one, and half of one is none.
+    #[test]
+    fn two_halves_are_one_character() {
+        let mut high = None;
+        let read: Vec<char> = [0x41, 0xd835, 0xdc5b, 0xd835, 0x42, 0xdc5b, 0x43]
+            .into_iter()
+            .filter_map(|value| super::whole(value, &mut high))
+            .collect();
+        assert_eq!(read, ['A', '\u{1d45b}', 'B', 'C']);
+    }
+
     use super::{agreed_first_number, readable_date};
 
     /// **A heading that only groups others leads to the first of them that

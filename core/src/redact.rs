@@ -436,9 +436,10 @@ fn characters(page: &pdfium_render::prelude::PdfPage) -> Vec<Character> {
         width: 0.0,
         height: 0.0,
     };
+    let mut high = None;
     (text.chars().iter())
         .filter_map(|character| {
-            let value = character.unicode_char()?;
+            let value = crate::pdfium::whole(character.unicode_value(), &mut high)?;
             let at = (character.loose_bounds()).map_or(none, |rect| space.down(&rect));
             let ink = (character.tight_bounds().ok()).map(|rect| space.down(&rect));
             let origin = (character.origin().ok())
