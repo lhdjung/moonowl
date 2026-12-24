@@ -660,14 +660,29 @@ fn Note(text: String) -> Element {
 /// tool, `moonowl`. An AppImage runs from a folder that goes when it quits,
 /// so its own file is named instead.
 fn own_program() -> String {
-    let program = std::env::var_os("APPIMAGE")
-        .map(std::path::PathBuf::from)
-        .or_else(|| std::env::current_exe().ok())
+    let named = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+    // The folder may be reached through a link, and the program's path is not.
+    let mounted = named("APPDIR").map(|dir| dir.canonicalize().unwrap_or(dir));
+    let exe = std::env::current_exe().ok();
+    let program = program_file(named("APPIMAGE"), mounted, exe)
         .map_or("Moonowl".to_string(), |path| path.display().to_string());
     match program.contains(' ') {
         true => format!("\"{program}\""),
         false => program,
     }
+}
+
+/// `appimage` if the program `exe` runs from `mounted`, the folder that
+/// AppImage is unpacked in, and `exe` itself otherwise: a program started
+/// from another one's AppImage, such as an editor's, is given its variables.
+fn program_file(
+    appimage: Option<std::path::PathBuf>,
+    mounted: Option<std::path::PathBuf>,
+    exe: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let inside =
+        (mounted.as_ref().zip(exe.as_ref())).is_some_and(|(dir, exe)| exe.starts_with(dir));
+    appimage.filter(|_| inside).or(exe)
 }
 
 #[component]
@@ -2427,5 +2442,33 @@ fn OpenPath(viewer: Signal<Viewer>, label: String, path: String) -> Element {
             },
             "{label}"
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An AppImage names its own file, and a program started from another
+    /// one's AppImage is not taken for that one.
+    #[test]
+    fn only_the_apps_own_appimage_is_named() {
+        let path = |path: &str| Some(std::path::PathBuf::from(path));
+        let named = |exe| {
+            program_file(
+                path("/apps/One.AppImage"),
+                path("/tmp/.mount_One"),
+                path(exe),
+            )
+        };
+        assert_eq!(
+            named("/tmp/.mount_One/usr/bin/Moonowl"),
+            path("/apps/One.AppImage")
+        );
+        assert_eq!(named("/usr/bin/Moonowl"), path("/usr/bin/Moonowl"));
+        assert_eq!(
+            program_file(None, None, path("/usr/bin/Moonowl")),
+            path("/usr/bin/Moonowl")
+        );
     }
 }
