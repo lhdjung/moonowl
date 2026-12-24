@@ -405,15 +405,18 @@ fn closing_writes_the_words_being_typed_first() {
             false => reader.press_chord("mod+w"),
             true => reader.close_asked(true),
         }
-        assert!(reader.asks().is_empty(), "{quit}: {:?}", reader.asks());
         reader.settle();
+        // A Quit goes by itself once the words are in, and a close is
+        // asked for again.
+        let gone: &[Ask] = if quit { &[Ask::QuitAnswered] } else { &[] };
+        assert_eq!(reader.asks(), gone);
     }
     let read = fields(&path);
     assert_eq!(read[0].1, "Ada!");
     assert_eq!(read[1].1, "Later");
     reader.press_chord("mod+w");
     reader.settle();
-    assert_eq!(reader.asks(), [Ask::Close]);
+    assert_eq!(reader.asks().last(), Some(&Ask::Close));
 }
 
 /// A field opened and left as it was does not keep the window while the

@@ -162,16 +162,18 @@ impl Viewer {
     /// disk already. [`Viewer::adopt`] keeps what it can of the same things.
     pub(super) fn may_put_down(&mut self, going: Going) -> bool {
         self.quits_after = None;
-        if self.keeps_typed_words() {
-            return false;
-        }
-        if self.writing.is_some() && !self.reloading {
-            self.notice = Self::WRITING.into();
-            // Nobody should have to quit twice because a highlight was
-            // still being written. See `landed`.
+        let typed = self.keeps_typed_words();
+        if typed || (self.writing.is_some() && !self.reloading) {
+            if !typed {
+                self.notice = Self::WRITING.into();
+            }
+            // Nobody should have to quit twice because a highlight, or the
+            // words just typed, were still being written. See `landed`.
             if let Going::Leave(quit @ (Ask::Quit | Ask::QuitAnswered)) = going {
-                self.notice = "Moonowl quits once the last change is written.".into();
-                self.quits_after = Some(quit);
+                if self.writing.is_some() {
+                    self.notice = "Moonowl quits once the last change is written.".into();
+                    self.quits_after = Some(quit);
+                }
             }
             return false;
         }

@@ -3570,8 +3570,11 @@ fn closing_writes_the_comment_being_typed_first() {
             false => reader.press_chord("mod+w"),
             true => reader.close_asked(true),
         }
-        assert!(reader.asks().is_empty(), "{quit}: {:?}", reader.asks());
         reader.settle();
+        // A Quit goes by itself once the comment is in, and a close is
+        // asked for again.
+        let gone: &[Ask] = if quit { &[Ask::QuitAnswered] } else { &[] };
+        assert_eq!(reader.asks(), gone);
         let notes: Vec<_> = (render::open(&path).expect("reopens").markup())
             .into_iter()
             .map(|mark| mark.note)
@@ -3580,7 +3583,7 @@ fn closing_writes_the_comment_being_typed_first() {
     }
     reader.press_chord("mod+w");
     reader.settle();
-    assert_eq!(reader.asks(), [Ask::Close]);
+    assert_eq!(reader.asks().last(), Some(&Ask::Close));
 }
 
 /// The subtypes of the annotations on the first page, as the file has them.
