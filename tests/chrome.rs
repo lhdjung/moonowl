@@ -164,11 +164,11 @@ fn a_menu_comes_down_under_the_button_that_opened_it() {
     reader.click(".chip.fit");
     let menu = reader.harness.layout_rect(".menu.view");
     let chip = reader.harness.layout_rect(".chip.fit");
+    // By its right edge, since at 1100 there is no room for it to the right.
+    let (ends, chip_ends) = (menu.x + menu.width, chip.x + chip.width);
     assert!(
-        (menu.x - chip.x).abs() <= 1.0,
-        "the View menu is under its own button: {} against {}",
-        menu.x,
-        chip.x,
+        (ends - chip_ends).abs() <= 1.0,
+        "the View menu is under its own button: {ends} against {chip_ends}",
     );
     assert!(menu.y > chip.y, "and below it");
 

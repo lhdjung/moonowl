@@ -372,6 +372,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    bar, which would otherwise run off it. */
 .menu.document, .menu.open, .menu.view { left: 0; }
 .menu.theme, .menu.settings { right: 0; }
+/* The buttons right of the zoom are only symbols here, which leaves less room
+   beside it than its menu is wide. */
+@media (max-width: 1200px) { .menu.view { left: auto; right: 0; } }
 /* Every menu here is taller than a short window — the theme list, the
    settings — and rows past the window's bottom cannot be reached. The height
    is set on the element, from the window's. */

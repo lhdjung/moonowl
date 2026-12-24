@@ -267,6 +267,32 @@ fn a_long_document_keeps_few_pages_as_text() {
     assert_eq!(reader.state().page, 390);
 }
 
+/// The menu behind the zoom is inside the window, however narrow that is.
+#[test]
+fn the_menu_behind_the_zoom_is_all_in_the_window() {
+    for width in [520, 760, 1100, 1210, 1500] {
+        let mut reader = Reader::open_with(
+            &fixture::prose_pdf(),
+            Options {
+                width,
+                ..Default::default()
+            },
+        );
+        for text in [false, true] {
+            if text {
+                switch(&mut reader);
+            }
+            reader.click(".chip.fit");
+            let (left, _, wide, _) = reader.box_of(".menu.view").expect("the menu");
+            assert!(
+                left >= 0.0 && left + wide <= width as f32,
+                "text {text}: {left} and {wide} in {width}"
+            );
+            reader.press("Escape");
+        }
+    }
+}
+
 /// "Choose a font…" opens Settings where the fonts are, ready to search them.
 #[test]
 fn choosing_a_font_opens_the_list_of_fonts_and_searches_it() {
