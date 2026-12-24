@@ -4911,11 +4911,23 @@ impl Viewer {
 
     /// The pointer came onto a link. If the link leads into the document,
     /// the card showing where it leads goes up after [`Viewer::glance_after`], unless
-    /// the pointer leaves first.
-    pub fn rest_on_link(&mut self, page: usize, at: usize, area: Rect, target: &Target) {
+    /// the pointer leaves first. `client` is where the pointer is.
+    pub fn rest_on_link(
+        &mut self,
+        page: usize,
+        at: usize,
+        area: Rect,
+        target: &Target,
+        client: (f64, f64),
+    ) {
         let &Target::Place { page: to, spot } = target else {
             return;
         };
+        // A link under the card is out of sight, and the pointer is on the
+        // card.
+        if self.on_glance(client) {
+            return;
+        }
         // The pen passes over links without asking where they lead.
         if self.drawing.is_some() {
             return;
@@ -4958,13 +4970,17 @@ impl Viewer {
 
     /// The reference with no link behind it under the pointer, if previews
     /// are on and the page's text has been read: its page, the reference,
-    /// and its area in CSS pixels from the top left of the page's box. Asked
+    /// and its area in CSS pixels from the top left of the page's box. None
+    /// under the card, where it is out of sight. Asked
     /// on every move of the pointer, so it never reads a page itself.
     pub fn reference_under(
         &self,
         client: (f64, f64),
     ) -> Option<(usize, crate::refs::Reference, Rect)> {
-        if !self.store.flag("show_link_previews") || self.drawing.is_some() {
+        if !self.store.flag("show_link_previews")
+            || self.drawing.is_some()
+            || self.on_glance(client)
+        {
             return None;
         }
         let x = client.0 - self.panel_width() + self.scroll_left();
@@ -5149,18 +5165,25 @@ impl Viewer {
 
     /// Whether the pointer at `client` has come onto the card or left it:
     /// `Some(true)` or `Some(false)` when that changes, `None` otherwise.
-    /// The card lets presses through to the page under it, so it hears no
-    /// pointer of its own, and its rectangle is what tells.
     pub fn glance_hold_changes(&self, client: (f64, f64)) -> Option<bool> {
         let held = self.glance.as_ref().filter(|glance| glance.shown)?.held;
-        let card = self.glance_card()?;
+        let on = self.on_glance(client);
+        (on != held).then_some(on)
+    }
+
+    /// Whether `client` is on the card. The card lets presses through to the
+    /// page under it, so it hears no pointer of its own, and its rectangle
+    /// is what tells.
+    fn on_glance(&self, client: (f64, f64)) -> bool {
+        let Some(card) = self.glance_card() else {
+            return false;
+        };
         let x = client.0 - self.panel_width();
         let y = client.1 - self.chrome();
-        let on = x >= card.left
+        x >= card.left
             && x <= card.left + card.width
             && y >= card.top
-            && y <= card.top + card.height + GLANCE_STRIP;
-        (on != held).then_some(on)
+            && y <= card.top + card.height + GLANCE_STRIP
     }
 
     /// The pointer came onto the card, which keeps it up.
@@ -11011,7 +11034,10 @@ fn Page(
                     // [`Viewer::rest_on_link`].
                     onmouseenter: {
                         let (area, target) = (*area, target.clone());
-                        move |_| viewer.write().rest_on_link(index + 1, at, area, &target)
+                        move |event: MouseEvent| {
+                            let on = event.client_coordinates();
+                            viewer.write().rest_on_link(index + 1, at, area, &target, (on.x, on.y));
+                        }
                     },
                     onmouseleave: move |_| viewer.write().leave_link(index + 1, at),
                     onclick: {

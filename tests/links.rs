@@ -1172,3 +1172,39 @@ fn a_link_on_a_dash_is_as_tall_as_the_file_says() {
     assert!((link.rect.height - 12.0).abs() < 0.1, "{link:?}");
     assert!(link.tint.height < 4.0, "{link:?}");
 }
+
+/// The card is over the lines under the link, and a link hidden there does
+/// not take the card's place when the pointer crosses it on the card.
+#[test]
+fn a_link_under_the_card_does_not_replace_it() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("under.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::links_pdf()).unwrap();
+    let pages = document.get_pages();
+    let under = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![72.into(), 540.into(), 200.into(), 560.into()],
+        "Dest" => vec![pages[&4].into(), "Fit".into()],
+    });
+    let page = document.get_dictionary_mut(pages[&1]).unwrap();
+    let annots = page.get_mut(b"Annots").unwrap().as_array_mut().unwrap();
+    annots.push(under.into());
+    document.save(&path).unwrap();
+
+    let mut reader = Reader::open(&path);
+    let (x, y) = link_middle(&reader, "Page 5 of this document");
+    let (under_x, under_y) = link_middle(&reader, "Page 4 of this document");
+    reader.point_to(x, y);
+    reader.later(0.5);
+    let card = reader.harness.query(".glance").expect("the card is up");
+    let rect = reader.harness.layout_rect_of(card);
+    assert!(
+        rect.y < under_y && under_y < rect.y + rect.height,
+        "the other link is under the card: {under_y} against {rect:?}"
+    );
+    reader.point_to(under_x, under_y);
+    reader.later(1.0);
+    assert_eq!(reader.attribute_all(".glance", "data-shows"), ["5"]);
+}
