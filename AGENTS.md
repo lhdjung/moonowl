@@ -548,6 +548,11 @@ appearance and turns off the rest of a radio group. Each change is a
 document gets an incremental update. `Standing::fills` is `into_file`, and
 also true where a certification allows form filling but not annotations.
 The fields are read with a page's links and notes (`PageSource::fields_of`).
+A drop-down list or a list box opens its choices under it (`FormList`), as a
+`Filling` with the places picked in it. One choice is written at once, and
+several when the list closes. A choice is written by its place and its label
+(`Fill::Choose`), and refused if the list has another label there. A list
+that takes other words offers "Something else…", which makes it a text field.
 A field is named by its place in the page's `/Annots`, its rectangle and
 its field's name (`render::Spot`), and the write finds it by the rectangle
 and the name when the place has moved, as it does when a highlight before

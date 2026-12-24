@@ -726,6 +726,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .form-spot { z-index: 3; cursor: pointer; border-radius: 2px; }
 .form-spot.text { cursor: text; }
 .form-spot:hover { background: var(--accent-soft); }
+/* A list's choices, under its field. Its height is set on the element. */
+.menu.form-list { box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; }
+.menu.form-list .menu-item { width: 100%; }
 .form-field {
   z-index: 4; box-sizing: border-box; margin: 0; padding: 0 3px;
   border: 2px solid var(--accent); border-radius: 2px;

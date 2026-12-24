@@ -8033,8 +8033,9 @@ struct Placed {
     commenting: Option<String>,
     /// The form fields on this page. See [`Viewer::field_areas`].
     fields: Vec<(Rect, crate::render::Field)>,
-    /// The text field being typed in on this page, and its words.
-    filling: Option<(Rect, String)>,
+    /// The text field being typed in on this page, and its words, or the
+    /// list being chosen from, and whether it is a list.
+    filling: Option<(Rect, String, bool)>,
     /// What a screen reader reads on this page. See [`Viewer::words_on`].
     words: Option<words::PageWords>,
     /// Whether it is far enough away not to be drawn. See
@@ -8801,6 +8802,7 @@ pub fn Reader(
                         (
                             held.layout.place_on(index, filling.rect),
                             filling.draft.clone(),
+                            filling.list().is_some(),
                         )
                     }),
             })
@@ -10148,6 +10150,89 @@ const POPOVER_ROOM: f64 = 600.0;
 /// is written under the line instead.
 const NOTE_FLOATS: f64 = 260.0;
 
+/// The choices of a list in a form, under the field on the page, or over it
+/// where there is more room above. `top` is how far down the window the page
+/// begins. `draft` is the choices made, which is what this renders again for.
+#[component]
+fn FormList(viewer: Signal<Viewer>, area: Rect, top: f64, draft: String) -> Element {
+    // Not `read`, or it would render again on every frame of a scroll.
+    let held = viewer.peek();
+    let Some(filling) = held.filling.clone() else {
+        return rsx! {};
+    };
+    let Some(field) = filling.list().cloned() else {
+        return rsx! {};
+    };
+    let typed = matches!(
+        field.kind,
+        crate::render::FieldKind::List { typed: true, .. }
+    );
+    let above = top + area.top;
+    let below = held.layout.viewport.height - above - area.height;
+    let accent = crate::palette::hex(held.palette().accent);
+    drop(held);
+    // The menu's padding and border, and a row for each choice.
+    let rows = field.choices.len() + usize::from(typed);
+    let whole = rows as f64 * menus::MENU_ROW + 14.0;
+    let over = below < whole.min(FORM_LIST_TALL) && above > below;
+    let room = if over { above } else { below } - 12.0;
+    let tall = whole
+        .min(FORM_LIST_TALL)
+        .min(room.max(menus::MENU_ROW * 2.0));
+    let at = match over {
+        true => area.top - tall - 4.0,
+        false => area.top + area.height + 4.0,
+    };
+    let focus = move |event: MountedEvent| {
+        let task = event.data().set_focus(true);
+        spawn(async move {
+            let _ = task.await;
+        });
+    };
+    rsx! {
+        div {
+            class: "menu form-list",
+            role: "menu",
+            "aria-label": "Choices",
+            "data-keyboard": "form",
+            style: "top: {at}px; left: {area.left}px; min-width: {area.width.max(160.0)}px; height: {tall}px;",
+            onmounted: focus,
+            onmousedown: move |event| event.stop_propagation(),
+            onwheel: move |event| if tall < whole { menus::keep_wheel(viewer, &event) },
+            // The arrows, and Enter on a line, are the shell's to answer. See
+            // [`keys_on_controls`].
+            onkeydown: move |event: KeyboardEvent| {
+                if matches!(event.key(), Key::Escape | Key::Tab | Key::Enter) {
+                    event.stop_propagation();
+                    viewer.write().save_field();
+                }
+            },
+            for (at, choice) in field.choices.iter().enumerate() {
+                button {
+                    key: "{at}",
+                    class: if filling.picked.contains(&at) { "menu-item on" } else { "menu-item" },
+                    "data-choice": "{at}",
+                    onclick: move |_| viewer.write().pick(at),
+                    Tick { on: filling.picked.contains(&at), stroke: accent.clone() }
+                    span { class: "menu-label", "{choice.label}" }
+                }
+            }
+            if typed {
+                button {
+                    class: "menu-item",
+                    "data-choice": "typed",
+                    onclick: move |_| viewer.write().type_instead(),
+                    span { class: "menu-tick" }
+                    span { class: "menu-label", "Something else…" }
+                }
+            }
+        }
+    }
+}
+
+/// The tallest a form's list opens, about nine lines. A longer one scrolls.
+const FORM_LIST_TALL: f64 = 329.0;
+
 /// The text field of a form being typed in, over the field on the page.
 /// One line or several, as the field is; the words are a little smaller
 /// than the field is tall, so that they fit as pdfium will draw them.
@@ -10390,7 +10475,7 @@ fn Page(
     /// The form fields on this page, and the text field being typed in.
     /// See [`Viewer::press_field`].
     fields: Vec<(Rect, crate::render::Field)>,
-    filling: Option<(Rect, String)>,
+    filling: Option<(Rect, String, bool)>,
     /// What a screen reader reads on this page. See [`Viewer::words_on`].
     words: Option<words::PageWords>,
     /// Whether the page is mounted for its words alone, and not drawn.
@@ -10984,10 +11069,24 @@ fn Page(
                         crate::render::FieldKind::Radio(on) => {
                             ("form-spot", "radio", "Radio button", Some(on))
                         }
+                        crate::render::FieldKind::List { .. } => {
+                            ("form-spot", "button", "List", None)
+                        }
                     };
+                    // A press on the field whose list is open does not reach
+                    // the root, which would close the list before the click
+                    // does.
+                    let spot = field.spot;
                     rsx! {
                         div {
                             key: "f{at}",
+                            onmousedown: move |event| {
+                                let held = viewer.read();
+                                let open = held.filling.as_ref().and_then(|f| f.list());
+                                if open.is_some_and(|field| field.spot == spot) {
+                                    event.stop_propagation();
+                                }
+                            },
                             class: "{class}",
                             role: "{role}",
                             "aria-label": "{said}",
@@ -11006,8 +11105,12 @@ fn Page(
                     }
                 }
             }
-            if let Some((area, draft)) = filling {
-                FormField { viewer, area, draft }
+            if let Some((area, draft, list)) = filling {
+                if list {
+                    FormList { viewer, area, top, draft }
+                } else {
+                    FormField { viewer, area, draft }
+                }
             }
             if let Some(words) = words {
                 words::PageSays { words }

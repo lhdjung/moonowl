@@ -1,5 +1,5 @@
-//! Filling in a form: a value typed into a text field, or a box or a radio
-//! button clicked, written into the document.
+//! Filling in a form: a value typed into a text field, a box or a radio
+//! button clicked, or lines chosen in a list, written into the document.
 //!
 //! The change goes through pdfium's form-fill environment, as if the reader
 //! had typed or clicked in a program built on pdfium. pdfium then writes
@@ -20,6 +20,10 @@ pub enum Fill {
     Text(String),
     /// The check box or radio button clicked.
     Click,
+    /// These lines of the list chosen and no others, each by its place and
+    /// its label. A list that has another label at that place, as a newer
+    /// draft of the document may, is left as it is.
+    Choose(Vec<(usize, String)>),
 }
 
 /// Fill in the field at `spot` on `page` (one-based), and write the
@@ -114,6 +118,39 @@ unsafe fn fill_page(
                 }
                 focused
             }
+            Fill::Choose(chosen) => {
+                let count = bindings.FPDFAnnot_GetOptionCount(form, annotation).max(0);
+                let label = |at: i32| {
+                    said(|buffer, length| {
+                        bindings.FPDFAnnot_GetOptionLabel(form, annotation, at, buffer, length)
+                    })
+                };
+                let wanted = |at: i32| chosen.iter().any(|(place, _)| *place == at as usize);
+                let same = (chosen.iter())
+                    .all(|(at, name)| *at < count as usize && label(*at as i32) == *name);
+                if !same {
+                    bindings.FPDFPage_CloseAnnot(annotation);
+                    return Err(OTHER_LIST);
+                }
+                let focused = bindings.is_true(bindings.FORM_SetFocusedAnnot(form, annotation));
+                for at in (0..count).filter(|_| focused) {
+                    let on = bindings.is_true(bindings.FORM_IsIndexSelected(form, sheet, at));
+                    // A drop-down list keeps its last choice until another is
+                    // made, so taking that choice out first does nothing.
+                    if on != wanted(at) {
+                        bindings.FORM_SetIndexSelected(form, sheet, at, wanted(at).into());
+                    }
+                }
+                bindings.FORM_ForceToKillFocus(form);
+                let made = (0..count).filter(|&at| wanted(at)).all(|at| {
+                    bindings.is_true(bindings.FPDFAnnot_IsOptionSelected(form, annotation, at))
+                });
+                if focused && !made {
+                    bindings.FPDFPage_CloseAnnot(annotation);
+                    return Err(NOT_CHOSEN);
+                }
+                focused
+            }
             Fill::Click => {
                 let mut rect = FS_RECTF {
                     left: 0.0,
@@ -154,6 +191,20 @@ unsafe fn fill_page(
 
 const GONE: &str = "That field is no longer there.";
 const UNMOVED: &str = "That box did not change.";
+const OTHER_LIST: &str = "That list has changed. Choose from it again.";
+const NOT_CHOSEN: &str = "That choice could not be made in this list.";
+
+/// A string pdfium writes into a buffer, by `ask`, which answers its length
+/// in bytes with the zero at its end.
+fn said(ask: impl Fn(*mut u16, std::os::raw::c_ulong) -> std::os::raw::c_ulong) -> String {
+    let length = ask(std::ptr::null_mut(), 0);
+    let mut wide = vec![0u16; (length as usize).div_ceil(2)];
+    if length > 0 {
+        ask(wide.as_mut_ptr(), length);
+    }
+    let said = String::from_utf16_lossy(&wide);
+    said.trim_end_matches('\0').to_string()
+}
 
 /// pdfium's `FPDF_ANNOT_WIDGET`, the subtype of a form field's annotation.
 const WIDGET: i32 = 20;
@@ -181,14 +232,10 @@ unsafe fn annotation_at(
 ) -> FPDF_ANNOTATION {
     unsafe {
         let field = |annotation: FPDF_ANNOTATION| {
-            let length =
-                bindings.FPDFAnnot_GetFormFieldName(form, annotation, std::ptr::null_mut(), 0);
-            let mut name = vec![0u16; (length as usize).div_ceil(2)];
-            if length > 0 {
-                bindings.FPDFAnnot_GetFormFieldName(form, annotation, name.as_mut_ptr(), length);
-            }
-            let name = String::from_utf16_lossy(&name);
-            crate::pdfium::field_named(Some(name.trim_end_matches('\0')))
+            let name = said(|buffer, length| {
+                bindings.FPDFAnnot_GetFormFieldName(form, annotation, buffer, length)
+            });
+            crate::pdfium::field_named(Some(&name))
         };
         let bounds = |annotation: FPDF_ANNOTATION| {
             let mut rect = FS_RECTF {
@@ -227,5 +274,100 @@ unsafe fn annotation_at(
             bindings.FPDFPage_CloseAnnot(annotation);
         }
         std::ptr::null_mut()
+    }
+}
+
+#[cfg(test)]
+mod lists {
+    use super::{fill, Fill};
+    use crate::render::{Field, FieldKind};
+
+    fn lists_in(name: &str) -> String {
+        let dir = std::env::temp_dir().join(format!("moonowl-lists-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("lists.pdf");
+        std::fs::copy(crate::fixture::form_lists_pdf(), &path).unwrap();
+        path.to_string_lossy().into_owned()
+    }
+
+    fn read(path: &str) -> Vec<Field> {
+        crate::render::open(path).unwrap().fields_of(0)
+    }
+
+    fn choose(path: &str, at: usize, labels: &[&str]) -> Result<(), String> {
+        let field = &read(path)[at];
+        let chosen = (field.choices.iter().enumerate())
+            .filter(|(_, choice)| labels.contains(&choice.label.as_str()))
+            .map(|(at, choice)| (at, choice.label.clone()))
+            .collect();
+        fill(path, 1, field.spot, Fill::Choose(chosen))
+    }
+
+    #[test]
+    fn lists_are_read_with_what_is_chosen() {
+        let list = |several, typed| FieldKind::List { several, typed };
+        let read: Vec<_> = (read(&lists_in("read")).into_iter())
+            .map(|field| (field.kind, field.value, field.choices.len()))
+            .collect();
+        assert_eq!(
+            read,
+            [
+                (list(false, false), "Germany".to_string(), 3),
+                (list(false, true), String::new(), 2),
+                (list(false, false), "Green".to_string(), 3),
+                (list(true, false), "English".to_string(), 3),
+            ],
+            "the read-only list is left out"
+        );
+    }
+
+    #[test]
+    fn what_is_chosen_in_a_list_is_written() {
+        let path = lists_in("chosen");
+        for (at, labels) in [
+            (0, &["Poland"][..]),
+            (0, &["France"]),
+            (1, &["Prof."]),
+            (2, &["Red"]),
+            (2, &["Blue"]),
+            (3, &["German", "Polish"]),
+            (3, &["English", "Polish"]),
+            (3, &[]),
+        ] {
+            choose(&path, at, labels).unwrap_or_else(|e| panic!("{labels:?}: {e}"));
+            assert_eq!(read(&path)[at].value, labels.join(", "));
+        }
+        // The value of its own is what the file holds, not the label.
+        let file = lopdf::Document::load(&path).unwrap();
+        let held = file.objects.values().any(|object| {
+            object.as_dict().is_ok_and(|field| {
+                field.get(b"T").and_then(|t| t.as_str()).ok() == Some(b"Country")
+                    && field.get(b"V").and_then(|v| v.as_str()).ok() == Some(b"fr")
+            })
+        });
+        assert!(held);
+    }
+
+    #[test]
+    fn words_not_in_the_list_go_into_one_that_takes_them() {
+        let path = lists_in("typed");
+        let spot = read(&path)[1].spot;
+        fill(&path, 1, spot, Fill::Text("Dame".into())).unwrap();
+        let bytes = std::fs::read(&path).unwrap();
+        assert!(String::from_utf8_lossy(&bytes).contains("(Dame)"));
+    }
+
+    /// A choice made in one draft is not made in another whose list has
+    /// other lines in it.
+    #[test]
+    fn a_list_with_other_lines_is_left_as_it_is() {
+        let path = lists_in("other");
+        let spot = read(&path)[0].spot;
+        let before = std::fs::read(&path).unwrap();
+        for (at, label) in [(2, "Peru"), (9, "Poland")] {
+            let refused = fill(&path, 1, spot, Fill::Choose(vec![(at, label.into())]));
+            assert_eq!(refused, Err(super::OTHER_LIST.into()));
+        }
+        assert_eq!(std::fs::read(&path).unwrap(), before);
     }
 }

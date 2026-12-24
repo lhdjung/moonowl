@@ -292,8 +292,26 @@ pub struct Field {
     pub rect: Rect,
     pub spot: Spot,
     pub kind: FieldKind,
-    /// What a text field holds.
+    /// What a text field holds, or the choices made in a list, as
+    /// [`chosen`] writes them.
     pub value: String,
+    /// What a list offers, in its order. Empty for any other field.
+    pub choices: Vec<Choice>,
+}
+
+/// One line of a list in a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    /// Whether it is chosen in the document.
+    pub on: bool,
+}
+
+/// The labels of the choices at `picked`, as one line of words.
+pub fn chosen(choices: &[Choice], picked: &[usize]) -> String {
+    let labels = picked.iter().filter_map(|&at| choices.get(at));
+    let labels: Vec<&str> = labels.map(|choice| choice.label.as_str()).collect();
+    labels.join(", ")
 }
 
 /// Which annotation of its page a field is: its place in the order the page
@@ -317,6 +335,12 @@ pub enum FieldKind {
     Check(bool),
     /// A radio button, and whether it is the one chosen in its group.
     Radio(bool),
+    /// A drop-down list or a list box: whether several choices can be made
+    /// in it, and whether words that are not in the list can be typed.
+    List {
+        several: bool,
+        typed: bool,
+    },
 }
 
 /// A page's text, and where every character of it is.

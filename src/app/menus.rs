@@ -559,7 +559,7 @@ pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
 
 /// A menu row's height and a rule's, as `.menu-item` and `.menu-rule` come
 /// out, for keeping the right-click menu inside the window.
-const MENU_ROW: f64 = 35.0;
+pub(super) const MENU_ROW: f64 = 35.0;
 const MENU_RULE: f64 = 11.0;
 /// As wide as the right-click menu is allowed to come out, which is what it
 /// is kept clear of the window's right edge by.

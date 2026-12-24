@@ -928,7 +928,7 @@ impl PageSource for Document {
     }
 
     fn fields_of(&self, index: usize) -> Vec<crate::render::Field> {
-        use crate::render::{Field, FieldKind};
+        use crate::render::{Choice, Field, FieldKind};
         use pdfium_render::prelude::{PdfFormField, PdfFormFieldCommon, PdfPageAnnotationCommon};
         let _library = library();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -949,6 +949,19 @@ impl PageSource for Document {
             let Some(field) = annotation.as_form_field() else {
                 continue;
             };
+            let choices: Vec<Choice> = match field {
+                PdfFormField::ComboBox(combo) => Some(combo.options()),
+                PdfFormField::ListBox(list) => Some(list.options()),
+                _ => None,
+            }
+            .into_iter()
+            .flat_map(|options| options.iter())
+            .map(|option| Choice {
+                label: option.label().cloned().unwrap_or_default(),
+                on: option.is_set(),
+            })
+            .collect();
+            let picked: Vec<usize> = (0..choices.len()).filter(|&at| choices[at].on).collect();
             let (kind, value) = match field {
                 PdfFormField::Text(text) if !text.is_read_only() && !text.is_password() => (
                     FieldKind::Text {
@@ -974,6 +987,26 @@ impl PageSource for Document {
                     );
                     (FieldKind::Radio(on), String::new())
                 }
+                PdfFormField::ComboBox(combo) if !combo.is_read_only() => {
+                    let typed = combo.has_editable_text_box();
+                    // With nothing to choose, it is a field to type in.
+                    let kind = match (choices.is_empty(), typed) {
+                        (true, false) => continue,
+                        (true, true) => FieldKind::Text { multiline: false },
+                        (false, typed) => FieldKind::List {
+                            several: false,
+                            typed,
+                        },
+                    };
+                    (kind, crate::render::chosen(&choices, &picked))
+                }
+                PdfFormField::ListBox(list) if !list.is_read_only() && !choices.is_empty() => (
+                    FieldKind::List {
+                        several: list.is_multiselect(),
+                        typed: false,
+                    },
+                    crate::render::chosen(&choices, &picked),
+                ),
                 _ => continue,
             };
             let Ok(bounds) = annotation.bounds() else {
@@ -999,6 +1032,7 @@ impl PageSource for Document {
                 },
                 kind,
                 value,
+                choices,
             });
         }
         fields

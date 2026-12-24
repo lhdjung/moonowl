@@ -1014,3 +1014,125 @@ fn words_a_signature_refuses_stay_in_the_field() {
         .value
         .is_empty());
 }
+
+/// A copy of the form with lists in it.
+fn lists_in(name: &str) -> String {
+    let path = form_in(name);
+    std::fs::copy(fixture::form_lists_pdf(), &path).expect("the form with lists");
+    path
+}
+
+/// The middle of the four lists, as fractions of page 1.
+const COUNTRY: (f32, f32) = (186.0 / 612.0, 130.0 / 792.0);
+const TITLE: (f32, f32) = (186.0 / 612.0, 180.0 / 792.0);
+const LANGUAGES: (f32, f32) = (186.0 / 612.0, 357.0 / 792.0);
+
+fn values(path: &str) -> Vec<String> {
+    fields(path).into_iter().map(|(_, value)| value).collect()
+}
+
+#[test]
+fn a_choice_clicked_in_a_drop_down_list_is_written_and_taken_back() {
+    let path = lists_in("list-clicked");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, COUNTRY);
+    assert_eq!(reader.harness.query_all(".form-list .menu-item").len(), 3);
+    assert_eq!(reader.harness.query_all(".form-list .on").len(), 1);
+    reader.click("[data-choice='2']");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    assert_eq!(values(&path)[0], "Poland");
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(values(&path)[0], "Germany");
+}
+
+/// The keyboard alone chooses: the arrows move through the list, Enter
+/// takes a line, and Escape closes the list with nothing written.
+#[test]
+fn a_list_is_used_from_the_keyboard() {
+    let path = lists_in("list-keys");
+    let mut reader = Reader::open(&path);
+    let before = std::fs::read(&path).unwrap();
+    reader.click_on_page(1, COUNTRY);
+    reader.press("ArrowDown");
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    reader.click_on_page(1, COUNTRY);
+    reader.press("ArrowDown");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(values(&path)[0], "France");
+}
+
+/// A second click on the field closes its list, as with a menu, and so does
+/// a click anywhere else.
+#[test]
+fn a_list_closes_on_a_second_click_and_on_one_elsewhere() {
+    let path = lists_in("list-closed");
+    let mut reader = Reader::open(&path);
+    for elsewhere in [COUNTRY, (0.9, 0.9)] {
+        reader.click_on_page(1, COUNTRY);
+        assert!(reader.harness.query(".form-list").is_some());
+        reader.click_on_page(1, elsewhere);
+        assert!(
+            reader.harness.query(".form-list").is_none(),
+            "{elsewhere:?}"
+        );
+    }
+}
+
+/// A list that takes several choices stays open for the next, and they are
+/// written together when it closes, which closing the window does too.
+#[test]
+fn several_choices_are_written_when_the_list_closes() {
+    use moonowl::app::Ask;
+    let path = lists_in("list-several");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, LANGUAGES);
+    reader.click("[data-choice='2']");
+    reader.click("[data-choice='1']");
+    reader.click("[data-choice='0']");
+    assert_eq!(reader.harness.query_all(".form-list .on").len(), 2);
+    assert_eq!(values(&path)[3], "English", "not written yet");
+    reader.close_asked(true);
+    reader.settle();
+    assert_eq!(values(&path)[3], "German, Polish");
+    assert_eq!(reader.asks(), [Ask::QuitAnswered]);
+}
+
+/// A list that takes other words offers a field for them.
+#[test]
+fn something_else_can_be_typed_where_the_list_takes_it() {
+    let path = lists_in("list-typed");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, COUNTRY);
+    assert!(reader.harness.query("[data-choice='typed']").is_none());
+    reader.press("Escape");
+    reader.click_on_page(1, TITLE);
+    reader.click("[data-choice='typed']");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    reader.type_text("Dame");
+    reader.press("Enter");
+    reader.settle();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("(Dame)"));
+}
+
+/// A list near the bottom of the window opens above its field, inside the
+/// window.
+#[test]
+fn a_list_low_in_the_window_opens_above_its_field() {
+    let options = moonowl::harness::Options {
+        height: 780,
+        ..Default::default()
+    };
+    let mut reader = Reader::open_with(&lists_in("list-low"), options);
+    let field = reader.point_on(1, LANGUAGES).1;
+    reader.click_on_page(1, LANGUAGES);
+    let list = reader.harness.layout_rect(".form-list");
+    assert!(list.y + list.height < field, "{list:?} over {field}");
+}

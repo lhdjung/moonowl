@@ -2095,6 +2095,73 @@ pub fn form_pdf() -> String {
     })
 }
 
+/// One page with a form of lists on it: a drop-down list "Country" on
+/// "Germany", whose choices have a value of their own beside their label;
+/// one that takes words of the reader's own, "Title", with nothing chosen;
+/// a list box "Colour" for one choice, on "Green"; a list box "Languages"
+/// for several, with "English" chosen; and a read-only drop-down list.
+pub fn form_lists_pdf() -> String {
+    written("moonowl-fixture-form-lists.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let fields: Vec<String> = [
+            (
+                "Country",
+                "72 650 300 674",
+                "/Ff 131072 /V (de) /Opt [[(fr) (France)] [(de) (Germany)] [(pl) (Poland)]]",
+            ),
+            ("Title", "72 600 300 624", "/Ff 393216 /Opt [(Dr.) (Prof.)]"),
+            (
+                "Colour",
+                "72 500 300 570",
+                "/V (Green) /Opt [(Red) (Green) (Blue)]",
+            ),
+            (
+                "Languages",
+                "72 400 300 470",
+                "/Ff 2097152 /V (English) /Opt [(English) (German) (Polish)]",
+            ),
+            (
+                "Fixed",
+                "72 340 300 364",
+                "/Ff 131073 /V (A) /Opt [(A) (B)]",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, rect, more)| {
+            let id = pdf.add(format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Ch /T ({name}) /Rect [{rect}] /F 4 \
+                 /DA (/Helv 12 Tf 0 g) /P {page} 0 R {more} >>"
+            ));
+            format!("{id} 0 R")
+        })
+        .collect();
+        let fields = fields.join(" ");
+        pdf.put(
+            page,
+            format!(
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                 /Resources << /Font << /F1 {font} 0 R >> >> /Annots [{fields}] >>"
+            ),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(
+            catalog,
+            format!(
+                "<< /Type /Catalog /Pages {tree} 0 R /AcroForm << /Fields [{fields}] \
+                 /DR << /Font << /Helv {font} 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>"
+            ),
+        );
+        pdf.bytes()
+    })
+}
+
 /// [`form_pdf`] with Adobe's usage rights: a `/Perms /UR3` signature, which
 /// lets Adobe Reader fill in the form. The signature is in no field.
 pub fn usage_rights_pdf() -> String {

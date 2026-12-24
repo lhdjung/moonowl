@@ -38,28 +38,22 @@ not anyone has asked for it. In the order they are worth doing.
    Presenting is already a mode of the window; the second window on the
    second display is the work, and the shell already makes windows.
    Medium.
-2. **Drop-down lists and list boxes in forms.** Government and university
-   forms use them often, and a form that cannot be finished is a form
-   printed and filled in by hand. pdfium's form-fill environment, which
-   text fields and check boxes already go through, chooses an option
-   with `FORM_SetIndexSelected`. A form's own scripts stay out: pdfium
-   is built without a JavaScript engine. Small to medium.
-3. **A trimmed copy**, under Export: the margins `crop.rs` already
+2. **A trimmed copy**, under Export: the margins `crop.rs` already
    measures, written into a new file as each page's `/CropBox`, so a
    paper reads on an e-reader or a phone. A copy rather than a change to
    the document, since every other program would show the document
    trimmed. Small.
-4. **Lines and arrows**, for pointing at a figure or a row (Preview,
+3. **Lines and arrows**, for pointing at a figure or a row (Preview,
    Okular). The pen and the area box are built, so this is a third tool
    in the same bar, written as `/Line` with arrow ends, which every
    reader shows. Medium, for the handles to move the ends afterwards.
-5. **`moonowl split --ranges`**, with a page in several parts (a cover in
+4. **`moonowl split --ranges`**, with a page in several parts (a cover in
    every part), from `pdfmt-assessment.md`. Small. The rest of that
    assessment's list, an `<area> <action>` grammar for every command and
    shell completions, is not worth its cost: the commands are few, the
    readers who script them are mostly agents, which read `SKILL.md`, and
    a renamed command breaks the scripts already written.
-6. **Opening a list of findings in the reader.** `moonowl annotations add`
+5. **Opening a list of findings in the reader.** `moonowl annotations add`
    writes them into a copy as highlights. The reader could also take the
    JSON file itself and list the findings in the sidebar, each marked as
    checked or not, without a copy. Worth it only if checking from a copy
