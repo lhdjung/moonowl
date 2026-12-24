@@ -64,8 +64,8 @@ not anyone has asked for it. In the order they are worth doing.
 The document as text (`src/app/text.rs`) was built on 24 December 2026. Left
 for later, each worth doing only if somebody misses it:
 
-- **A paragraph that runs over a page is in two parts**, one on each side of
-  the number in the margin. Joining them means setting a page with the end
+- **A paragraph that runs over a page is in two parts**, one on each
+  sheet. Joining them means setting a page with the end
   of the one before it, so that a page could no longer be set alone.
 - **A selection follows the order the PDF was written in**, as it does on the
   page. Where that is not the order the text is read in, a drag from one

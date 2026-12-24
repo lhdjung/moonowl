@@ -1371,10 +1371,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    makes a page whose texture has not arrived. See `variables` above. */
 .page { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
 
-/* The document as text: one column on the theme's paper, with the number of
-   each printed page in the margin beside its first line. */
-.viewer.as-text { background: var(--paper); }
-.as-text .page { background: none; box-shadow: none; }
+/* The document as text: a sheet for each page, with the page's number in the
+   margin beside its first line. The box is the text alone, so the first shadow
+   is the margin around it, `layout::SHEET` wide, and the other two are those
+   of a page. */
+.as-text .page {
+  box-shadow: 0 0 0 64px var(--page),
+    0 1px 3px 64px rgba(0,0,0,0.16), 0 8px 24px 64px rgba(0,0,0,0.10);
+}
 .page-number {
   height: 20px; line-height: 20px; font-size: 12.5px; text-align: right;
   color: var(--faint); white-space: nowrap; pointer-events: none;

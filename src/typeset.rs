@@ -158,14 +158,6 @@ fn size_of(kind: Kind) -> f64 {
     }
 }
 
-/// Whether the page goes on in the middle of the last page's sentence.
-fn goes_on(block: &Block) -> bool {
-    block.kind == Kind::Text
-        && (block.letters.iter())
-            .find(|letter| letter.c.is_alphanumeric())
-            .is_some_and(|letter| letter.c.is_lowercase())
-}
-
 impl Typesetter {
     /// The family to set text in for the one the reader chose, or nothing for
     /// the system's own if it is not installed or cannot be drawn.
@@ -219,7 +211,8 @@ impl Typesetter {
         let mut top = 0.0;
         let mut after = None;
         for block in &page.blocks {
-            if after.is_some() || !goes_on(block) {
+            // The first one stands at the margin of its sheet.
+            if after.is_some() {
                 top += above(block.kind, after) * style.size;
             }
             after = Some(block.kind);

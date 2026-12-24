@@ -472,8 +472,11 @@ sets it with Parley, and `leaf.rs` draws the letters.
   there says the document was last read as text.
 - The font, size, line spacing, width and justification are settings of their own; ⌘+, ⌘−
   and a pinch change the size there, and never the zoom.
-- `Palette::as_text` gives the text and the background of a theme that leaves
-  pages as printed.
+- **Each page is a sheet on the surround**, as tall as its text, with the
+  space between pages that Settings gives. The box of a page in `Layout` is
+  its text alone, and the sheet around it is a shadow in `styles.rs` as wide
+  as `layout::SHEET`. A theme that leaves pages as printed has black text on
+  white there, and its pictures as they are (`Palette::as_text`).
 - **A font is asked whether it can be drawn** (`typeset::drawable`), since
   the renderer panics over one without a `head` table, and a panic over a
   setting comes back at every launch. A family whose files do not say which

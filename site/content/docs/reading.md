@@ -23,7 +23,8 @@ around as you scroll. The file isn't changed.
 If the type is too small, or the lines are too long, click "Reflow" in the menu
 bar or press ⇧⌘R (Ctrl+Shift+R on Windows and Linux). The document becomes a
 single column of text in a font and size that you choose, in the colours of
-your theme. Click "Reflow" again to go back to the pages. You stay at the same
+your theme. Each page is still a sheet of its own, only as long as its text
+needs. Click "Reflow" again to go back to the pages. You stay at the same
 sentence both ways, and Moonowl remembers for each document how you last read
 it. The file isn't changed.
 

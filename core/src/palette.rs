@@ -318,15 +318,14 @@ impl Palette {
         on_fill(self.negative())
     }
 
-    /// The theme as the text view wears it. One that leaves pages as they
-    /// are printed gives its text and background here, and the pictures are
-    /// recoloured to stand on that background, keeping their own colours.
+    /// The theme as the text view shows it. One that leaves pages as they are
+    /// printed has black text on white there, and the pictures as they are.
     pub fn as_text(self) -> Palette {
         match self.recolor {
             true => self,
             false => Palette {
-                recolor: true,
-                keep_colour: true,
+                text: BLACK,
+                background: WHITE,
                 ..self
             },
         }

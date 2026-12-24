@@ -10842,7 +10842,7 @@ fn Page(
             if let Some(text) = &text {
                 div {
                     class: "page-number",
-                    style: "position: absolute; top: {text.number_top()}px; left: {-crate::layout::NUMBERS}px; width: {crate::layout::NUMBERS - 26.0}px;",
+                    style: "position: absolute; top: {text.number_top()}px; left: {-crate::layout::SHEET}px; width: {crate::layout::SHEET - 26.0}px;",
                     "{text.number}"
                 }
                 // A click on a picture goes to it on the page.

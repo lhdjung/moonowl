@@ -830,9 +830,8 @@ impl PageWidget {
         self.own = Some(own);
     }
 
-    /// The theme the page is drawn in. In the text view a theme that leaves
-    /// pages as they are printed recolours them after all. See
-    /// [`Palette::as_text`].
+    /// The theme the page is drawn in. See [`Palette::as_text`] for the text
+    /// view's.
     fn theme(&self) -> Palette {
         match self.own {
             Some(_) => self.chosen.get().as_text(),

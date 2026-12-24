@@ -125,8 +125,11 @@ impl View {
 pub const PAD_X: f64 = 20.0;
 pub const PAD_Y: f64 = 20.0;
 
-/// The room beside the text view's column, for the number of each page.
-pub const NUMBERS: f64 = 56.0;
+/// The margin around the text of a page in the text view, on all four sides of
+/// its sheet. The number of the page stands in the left one. A page's box is
+/// its text alone, and `.as-text .page` in the app's `styles.rs` draws the
+/// sheet around it, by this number.
+pub const SHEET: f64 = 64.0;
 
 /// How much beyond the viewport is kept in the document, as a fraction of a
 /// screen either way. Blitz paints every widget in the document every frame,
@@ -366,11 +369,11 @@ impl Layout {
     }
 
     /// How wide the text view's column is: as wide as the reader chose, or
-    /// what a narrower window has room for beside the page numbers.
+    /// what a narrower window has room for between the margins.
     pub fn text_width(&self) -> f64 {
         let wanted = self.column.as_ref().map_or(0.0, |column| column.width);
         wanted
-            .min(self.viewport.width - NUMBERS * 2.0)
+            .min(self.viewport.width - SHEET * 2.0)
             .max(120.0)
             .round()
     }
@@ -569,9 +572,10 @@ impl Layout {
             let width = self.text_width();
             let left = ((self.viewport.width - width) / 2.0).round();
             let guess = column.guess();
-            // One page follows the other as a paragraph does, and so there
-            // is no space between them but what the text itself has.
-            let mut top = PAD_Y;
+            // Each page is a sheet as tall as its text, with the space
+            // between two of them that pages have.
+            let mut above = PAD_Y + SHEET;
+            let mut top = above;
             self.boxes = (0..self.sizes.len())
                 .map(|index| {
                     let height = column.height(index, guess);
@@ -581,13 +585,14 @@ impl Layout {
                         width,
                         height,
                         scale: 1.0,
-                        above: if index == 0 { PAD_Y } else { 0.0 },
+                        above,
                     };
-                    top += height;
+                    above = self.gap + SHEET;
+                    top += height + SHEET + above;
                     Some(page)
                 })
                 .collect();
-            self.content_height = top + PAD_Y;
+            self.content_height = top - above + PAD_Y;
             return;
         }
 
@@ -828,7 +833,7 @@ impl Layout {
         let probe = match self.column {
             // A page as text may be a few lines, so the first in the window
             // counts, unless only its last line is left.
-            Some(_) => scroll_top + PAD_Y * 2.0,
+            Some(_) => scroll_top + self.gap + SHEET * 2.0 + PAD_Y,
             None => scroll_top + self.viewport.height * 0.35,
         };
         self.row_of(self.last_box_starting_above(probe))[0] + 1
@@ -887,9 +892,13 @@ impl Layout {
         let offset = if (scroll_top - (page.top - page.above)).abs() < 0.5 {
             0.0
         } else {
-            match (scroll_top - page.top) / page.height.max(1.0) {
+            // The margins of a sheet of text can be taller than its text.
+            let height = page.height.max(1.0);
+            let under = if self.column.is_some() { SHEET } else { 0.0 };
+            let (first, last) = (-page.above.max(height), height + under);
+            match (scroll_top - page.top).clamp(first, last) / height {
                 0.0 => f64::EPSILON,
-                raw => raw.clamp(-1.0, 1.0),
+                offset => offset,
             }
         };
         Anchor {
@@ -1282,7 +1291,12 @@ mod tests {
         let page = layout.box_of(3).unwrap();
         assert_eq!((page.left, page.width, page.height), (150.0, 600.0, 200.0));
         // The others are taken to be as tall as the one that has been set.
-        assert_eq!(layout.box_of(9).unwrap().top, PAD_Y + 9.0 * 200.0);
+        let sheet = 200.0 + 2.0 * SHEET + layout.gap;
+        assert_eq!(layout.box_of(9).unwrap().top, PAD_Y + SHEET + 9.0 * sheet);
+        // A place in the margin under the text is that place, also when the
+        // pages before it have found their sizes.
+        let under = layout.box_of(3).unwrap().top + 230.0;
+        assert_eq!(layout.scroll_target(layout.anchor(under)), under);
         // The second line of text is printed on the first line of the page,
         // and what is printed there is on the first of its lines.
         let kept = layout.kept(Anchor {

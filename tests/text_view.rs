@@ -162,8 +162,8 @@ fn a_highlight_made_as_text_is_written_where_the_words_are_printed() {
     let (dir, path) = scratch("mark", &fixture::long_prose_pdf());
     let mut reader = open(&path);
     let (left, top, _, _) = reader.box_of(".page").expect("a page");
-    let from = (left + 2.0, top + 60.0);
-    reader.sweep(from, (left + 200.0, top + 60.0));
+    let from = (left + 2.0, top + 46.0);
+    reader.sweep(from, (left + 200.0, top + 46.0));
     assert!(!reader.harness.query_all(".selected").is_empty());
     reader.press_chord("mod+c");
     let words = reader.copied().last().cloned().expect("copied");
@@ -189,7 +189,7 @@ fn a_link_leads_to_its_page_and_back() {
     let mut reader = Reader::open_with(
         &fixture::links_pdf(),
         Options {
-            height: 200,
+            height: 400,
             ..Default::default()
         },
     );
@@ -339,12 +339,13 @@ fn the_reading_line_goes_through_the_lines_of_the_text() {
         reader.press("ArrowDown");
     }
     switch(&mut reader);
-    let (left, top, _, _) = reader.box_of(".page").expect("a page");
+    let (left, top, _, height) = reader.box_of(".page").expect("a page");
     // The lines are 27 pixels apart, and the strip is left of their letters.
+    let lines = height as u32 / 27;
     let under = |reader: &mut Reader| -> Vec<usize> {
         let shot = reader.screenshot();
         let paper = shot.at(left as u32 - 12, top as u32 + 10);
-        (0..12)
+        (0..lines)
             .filter(|line| shot.at(left as u32 - 2, top as u32 + 10 + 27 * line) != paper)
             .map(|line| line as usize)
             .collect()
@@ -442,4 +443,37 @@ fn text_is_justified_unless_it_is_switched_off() {
     reader.press("Escape");
     let loose = ends(&mut reader);
     assert!(loose.iter().any(|&short| short > 10), "{loose:?}");
+}
+
+/// Each page is a sheet on the surround, white under a theme that leaves
+/// pages as they are printed and in the theme's colour under any other.
+#[test]
+fn every_page_of_text_is_a_sheet_of_its_own() {
+    for (theme, sheet, surround) in [
+        ("professional", [0xff, 0xff, 0xff], [0x52, 0x56, 0x59]),
+        ("nord", [0x2e, 0x34, 0x40], [0, 0, 0]),
+    ] {
+        let mut reader = Reader::open_with(
+            &fixture::prose_pdf(),
+            Options {
+                settings: vec![("theme".into(), theme.into())],
+                ..Default::default()
+            },
+        );
+        switch(&mut reader);
+        let (left, top, width, height) = reader.box_of(".page").expect("a page");
+        let shot = reader.screenshot();
+        let at = |x: f32, y: f32| shot.at(x as u32, y as u32)[..3].to_vec();
+        let margin = moonowl::layout::SHEET as f32;
+        assert_eq!(at(left + width + 20.0, top + 5.0), sheet, "{theme}: margin");
+        assert_eq!(at(left + 50.0, top + height + 40.0), sheet, "{theme}: foot");
+        let beside = at(left + width + margin + 60.0, top + 5.0);
+        assert_ne!(beside, sheet, "{theme}: the surround shows at the side");
+        if surround != [0, 0, 0] {
+            assert_eq!(beside, surround, "{theme}");
+        }
+        // Eight pixels under the first sheet is between it and the next.
+        let between = at(left + 50.0, top + height + margin + 8.0);
+        assert_ne!(between, sheet, "{theme}: and between two sheets");
+    }
 }
