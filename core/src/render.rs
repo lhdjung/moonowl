@@ -235,7 +235,10 @@ pub struct Attached {
 /// pixels and a fraction would be two.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
+    /// Where it is clicked: what the file says, and all of its words.
     pub rect: Rect,
+    /// What a theme tints: the same, but only as tall as its words.
+    pub tint: Rect,
     pub target: Target,
 }
 

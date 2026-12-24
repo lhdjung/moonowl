@@ -46,10 +46,9 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
 
     // The first link's area, from the file: 128 × 20 points, 72 from the left,
     // 72 from the top of a page 792 points tall — its bottom on the baseline
-    // of 18pt type, as Word draws one. The width is the file's; the height is
-    // the type's own, so the tint takes in the descenders below that line
-    // (Helvetica's are 0.21 em) and covers every letter whole, and reaches
-    // no higher than the letters do, so it never colours the line above.
+    // of 18pt type, as Word draws one. The width is the file's; the height
+    // takes in the descenders below that line (Helvetica's are 0.21 em). The
+    // tint is only as tall as the letters, so it never colours the line above.
     let (left, top, width, height) = areas[0];
     let page = reader.harness.query(".page").expect("a page is mounted");
     let page_rect = reader.harness.layout_rect_of(page);
@@ -64,8 +63,13 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
         "the link reaches down to its descenders: {bottom}"
     );
     assert!(
-        height / scale <= 1.2 * 18.0,
-        "the link is no taller than its type: {height}"
+        (top - page_rect.y) / scale <= 72.5,
+        "the link is clicked from the top the file gives it: {top}"
+    );
+    let tint = reader.document.links_of(0)[0].tint;
+    assert!(
+        tint.height <= 1.2 * 18.0 && tint.top + tint.height >= 92.0 + 0.21 * 18.0 - 0.5,
+        "the tint is as tall as its type: {tint:?}"
     );
     // And it starts where the page's own left margin does, which is the same
     // 72 points the text is set at.
@@ -1139,4 +1143,32 @@ fn a_linked_figure_with_words_in_it_keeps_its_size() {
     assert!(!read.text_of(0).chars.is_empty());
     let rect = read.links_of(0)[0].rect;
     assert!((rect.height - 480.0).abs() < 1.0, "{rect:?}");
+}
+
+/// A link on a dash is clicked anywhere in the rectangle the file gives it,
+/// and tinted only where the dash is.
+#[test]
+fn a_link_on_a_dash_is_as_tall_as_the_file_says() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dash.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::links_pdf()).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let drawn = b"BT /F1 10 Tf 72 700 Td (-) Tj ET".to_vec();
+    let drawn = document.add_object(lopdf::Stream::new(dictionary! {}, drawn));
+    let link = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![71.into(), 697.into(), 77.into(), 709.into()],
+        "A" => dictionary! {
+            "S" => "URI", "URI" => lopdf::Object::string_literal("https://example.com"),
+        },
+    });
+    let page = document.get_dictionary_mut(page).unwrap();
+    page.set("Contents", drawn);
+    page.set("Annots", vec![link.into()]);
+    document.save(&path).unwrap();
+    let link = moonowl::render::open(&path).unwrap().links_of(0).remove(0);
+    assert!((link.rect.height - 12.0).abs() < 0.1, "{link:?}");
+    assert!(link.tint.height < 4.0, "{link:?}");
 }

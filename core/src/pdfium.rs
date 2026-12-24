@@ -784,19 +784,25 @@ impl PageSource for Document {
                     }
                 }
             };
-            links.push(Link { rect: area, target });
+            links.push(Link {
+                rect: area,
+                tint: area,
+                target,
+            });
         }
-        // **A link covers its words, top to bottom, and nothing above or
-        // below them.** Word draws a `/Rect` from the ascender to the
+        // **A link is tinted over its words, top to bottom, and nothing above
+        // or below them.** Word draws a `/Rect` from the ascender to the
         // baseline, so a tint inside it would leave every p, g and j its
         // printed blue below the line. LaTeX draws one as tall as the line
         // and a point more, which reaches the descenders of the line above,
         // and the tint would colour them. So a link that has characters
-        // centred inside it is exactly as tall as their glyphs, and half a
+        // centred inside it is tinted exactly as tall as their glyphs, and half a
         // point more for the edges the type is smoothed into; its width is
-        // the file's. A link over no text, such as a figure, keeps its own.
-        // So does one taller than its words by more than a line, such as a
-        // figure with a caption, or a button: all of it is to be clicked.
+        // the file's. A link over no text, such as a figure, is tinted whole.
+        // So is one taller than its words by more than a line, such as a
+        // figure with a caption, or a button.
+        // It is clicked anywhere in the file's rectangle and on its words,
+        // since the ink of a dash alone is too low to hit.
         // The glyphs are measured by their ink, since the boxes pdfium gives
         // the selection are as tall as the font says it is, and Latin
         // Modern says 1.4 em, taller than the lines it is set in.
@@ -827,13 +833,14 @@ impl PageSource for Document {
                     tallest = tallest.max(*line);
                 }
             }
-            if let Some((mut top, mut bottom)) = span {
-                if r.height - (bottom - top) > tallest {
-                    top = top.min(r.top);
-                    bottom = bottom.max(r.top + r.height);
+            if let Some((top, bottom)) = span {
+                link.rect.top = top.min(r.top);
+                link.rect.height = bottom.max(r.top + r.height) - link.rect.top;
+                link.tint = link.rect;
+                if r.height - (bottom - top) <= tallest {
+                    link.tint.top = top;
+                    link.tint.height = bottom - top;
                 }
-                link.rect.top = top;
-                link.rect.height = bottom - top;
             }
         }
         links

@@ -4899,6 +4899,14 @@ impl Viewer {
             .collect()
     }
 
+    /// What a theme tints of each of those links, in the same pixels.
+    fn link_tints(&self, page: usize) -> Vec<Rect> {
+        let index = page - 1;
+        (self.links_on(index).iter())
+            .map(|link| self.layout.place_on(index, link.tint))
+            .collect()
+    }
+
     /* ------------------------------------------------------ link previews */
 
     /// The pointer came onto a link. If the link leads into the document,
@@ -5319,7 +5327,7 @@ impl Viewer {
                 .links_on(index)
                 .iter()
                 .map(|link| {
-                    let [left, top, right, bottom] = self.layout.shown_fractions(index, link.rect);
+                    let [left, top, right, bottom] = self.layout.shown_fractions(index, link.tint);
                     let in_band = |down: f32| (down - begins as f32) / band as f32;
                     [left, in_band(top), right, in_band(bottom)]
                 })
@@ -7963,6 +7971,8 @@ struct Placed {
     /// [`Viewer::kept_areas`].
     kept: Vec<(Rect, String)>,
     links: Vec<(Rect, Target)>,
+    /// What a theme tints of each link. See [`Link::tint`].
+    tints: Vec<Rect>,
     /// The notes somebody else left on this page. See [`crate::render::Note`].
     notes: Vec<(Rect, crate::render::Note)>,
     /// The lines of the comments with no card beside the page, the shade they
@@ -8738,6 +8748,7 @@ pub fn Reader(
                 changes: held.change_areas(index + 1),
                 kept: held.kept_areas(index + 1),
                 links: held.link_areas(index + 1),
+                tints: held.link_tints(index + 1),
                 notes: held.note_areas(index + 1),
                 underlined: Vec::new(),
                 opened: held
@@ -8937,11 +8948,7 @@ pub fn Reader(
                 (
                     placed.index,
                     crate::page::Ramped {
-                        links: placed
-                            .links
-                            .iter()
-                            .map(|(rect, _)| fractions(rect))
-                            .collect(),
+                        links: placed.tints.iter().map(fractions).collect(),
                         selection: placed.selected.iter().map(fractions).collect(),
                         marking: placed
                             .marking
