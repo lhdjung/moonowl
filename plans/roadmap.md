@@ -59,6 +59,114 @@ not anyone has asked for it. In the order they are worth doing.
    checked or not, without a copy. Worth it only if checking from a copy
    proves clumsy. Medium.
 
+## Vision: a text view
+
+Asked on 24 December 2026: should Moonowl have something like Firefox's
+reading view, with the document's text in the reader's own font and size and
+in the theme's colours? Yes, after 0.1.0 is released, and only if the first
+stage below works on real papers. It would not hold up the release: it is
+large, and nothing in 0.1.0 depends on it.
+
+### Why
+
+Moonowl is for long reading, and it already lets the reader choose the
+colours of the page. The type is what they cannot choose. A paper in two
+columns of nine-point type has to be zoomed and moved about in a narrow
+window or beside an editor, and zooming is a poor answer for somebody who
+needs large letters. Themes and a text view belong together: both let the
+reader decide how the same document looks.
+
+### What it is like
+
+- One switch turns the document into a single column of text and back, and
+  the reader stays at the same sentence both ways. Each document remembers
+  which of the two it was in. The page as printed stays the default.
+- It scrolls continuously, as the pages do. The printed page numbers stand
+  in the margin, so that a page can still be cited and "go to page" works.
+- The reader chooses the font from those installed, its size, the space
+  between lines and the width of the column. These are settings of their
+  own. None of them changes the zoom, and the zoom changes none of them.
+- The theme's text, background, accent, link and selection colours are used
+  as they are, so every theme works, also the reader's own. Themes get no
+  new keys: a font is a matter of eyesight, not of colour. A theme that
+  leaves the page as printed (Moonowl Light, Professional) gives its text
+  and background colours here.
+- Figures, tables and displayed equations are pictures cut from the page,
+  recoloured as the page is, and as wide as the column allows. A click on
+  one goes to it on the page.
+- Find, highlights, comments, links, the contents and reading aloud work
+  as on the page. A highlight made here is written into the PDF at the
+  place where the words are printed.
+
+### The rule that decides everything
+
+**The text view never shows wrong text as if it were right.** A PDF does
+not say what a paragraph is or in what order to read, so Moonowl has to
+work it out, and will sometimes fail. Whatever it is not sure of, it shows
+as a picture of that part of the page, and where a whole page is unclear, it
+shows the page. A missed paragraph then costs the reader their font, and
+not a sentence of the paper.
+
+This is also why it differs from turning a PDF into Word or EPUB, which
+stays under "Not planned". A converted file stands alone, with its
+mistakes in it. The text view is another way to look at a document that is
+still there, one key away.
+
+### What is there already
+
+`select::paragraphs` was tried on the first four pages of two papers from
+arXiv, one in two columns (1512.03385) and one in a single column
+(1706.03762):
+
+- *Body text comes out well.* The paragraphs are whole and in the right
+  order in both, across the two columns as well, and headings and captions
+  are mostly blocks of their own.
+- *Drawn figures fall apart* into dozens of blocks, one for each label, and
+  a vertical axis title into one for each letter. They have to be found and
+  shown as pictures.
+- *Equations are the hard part.* A displayed equation is joined to the
+  paragraph after it, and a fraction inside a line breaks the paragraph and
+  leaves half of the fraction behind.
+- *Page furniture is in the text*: page numbers, footnotes, and the stamp
+  arXiv prints up the margin.
+- Paragraphs that run over a column, a page or a figure are in two parts.
+
+`markup::columns` finds the columns, and splitting at chapters
+(`arrange.rs`) already recognises running heads and page numbers. Blitz lays
+out the text, and `recolor.rs` colours the pictures. pdfium gives each
+character's size and weight, for telling headings, and the structure tree
+of a tagged document, which names its paragraphs and headings outright.
+
+### Stages
+
+1. **Blocks, with nothing new on screen.** A module in the core turns a
+   page into headings, paragraphs, notes and pictures in reading order,
+   each character keeping its place on the page. It is measured on about
+   thirty real documents (papers in one and two columns, a book, a report,
+   a tagged file, a thesis), by reading the result against the page. This
+   stage is worth having alone: reading aloud and screen readers now follow
+   the order the file was written in, and read out page numbers and axis
+   labels. The CLI could give the blocks too.
+   *Stop here if body text is often wrong or mostly shown as pictures.*
+2. **A view to read in.** The switch, the four settings, the pictures and
+   the shared place in the document. Before the rest is built, the layout
+   is measured on a book: Blitz has never been tried on a long text, so
+   only the part around the window is laid out, as only the pages near it
+   are mounted now.
+   *Stop here if scrolling is not as smooth as it is on pages.*
+3. **The rest of the reader.** Selecting, highlights, find, links and
+   reading aloud, each through the characters' places on the page, so that
+   there is one way to write a mark and not two.
+
+Large: stage 1 is medium, and stages 2 and 3 are most of the work.
+
+### Left out
+
+Scans, until their text has been recognised. Forms, drawing, signing,
+redaction and arranging pages, which are about the page and go back to it.
+Editing the text. Fonts shipped with the app, since each adds to the
+binary and every system has good ones. Turning equations into text.
+
 ## Assessed: extracting statistics for meta-science
 
 Asked in December 2026 whether the CLI could help extract summary
@@ -104,6 +212,7 @@ reader opens, on the reader's own machine.
   LibreOffice when it is installed.
 - **PDF into Word or EPUB.** The results are poor in every program,
   because a PDF does not record its paragraphs or its reading order.
+  The text view above has the same difficulty, and falls back on the page.
 - **Reading EPUB.** Blitz could lay out its chapters, but nearly every
   feature is built on pdfium's fixed pages and would not carry over, and
   free programs already read EPUB well. See `epub-assessment.md`.
