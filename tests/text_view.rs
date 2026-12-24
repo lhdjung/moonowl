@@ -370,3 +370,46 @@ fn the_reading_line_goes_through_the_lines_of_the_text() {
     reader.press("Escape");
     assert!(under(&mut reader).is_empty(), "the menu switches it off");
 }
+
+/// A list of fonts scrolled far down shows what a search finds, and does not
+/// take the clicks on the search field above it.
+#[test]
+fn a_scrolled_list_of_fonts_can_be_searched() {
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            system_font: true,
+            ..Default::default()
+        },
+    );
+    switch(&mut reader);
+    reader.click(".chip.fit");
+    reader.click(".choose-font");
+    let names = reader.text_all(".font-list .menu-item");
+    // The harness's own fonts are too few to scroll.
+    if names.len() < 30 {
+        return;
+    }
+    let worn = reader.text_all(".font-list .on");
+    let search = middle(&reader, ".font-search");
+    reader.wheel_over(".font-list", 900.0);
+    // Away from the field and back.
+    let (left, top, _, _) = reader.box_of(".window-body").expect("Settings");
+    reader.click_at(left + 220.0, top + 100.0);
+    reader.click_at(search.0, search.1);
+    assert_eq!(
+        reader.text_all(".font-list .on"),
+        worn,
+        "no font was chosen"
+    );
+    let last = names.last().unwrap().clone();
+    reader.type_text(&last);
+    let (_, list, _, tall) = reader.box_of(".scroll-clip").expect("the list");
+    let (_, row, _, _) = reader.box_of(".font-list .menu-item").expect("a match");
+    assert!(reader.text_all(".font-list .menu-item").contains(&last));
+    assert!((list..list + tall).contains(&row), "the match is in sight");
+    // And a little scrolling moves nothing far.
+    reader.wheel_over(".scroll-clip", 5.0);
+    let (_, now, _, _) = reader.box_of(".scroll-clip").expect("the list");
+    assert!((now - list).abs() <= 6.0, "{list} went to {now}");
+}

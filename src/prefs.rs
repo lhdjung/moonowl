@@ -716,21 +716,26 @@ fn FontList(viewer: Signal<Viewer>, chosen: String, onchange: EventHandler<Strin
                     onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
                 }
             }
-            div { class: "font-list",
-                if rows.is_empty() {
-                    p { class: "font-none", "No font has this name." }
-                }
-                for (name, label) in rows {
-                    button {
-                        key: "{name}",
-                        class: if name == chosen { "menu-item on" } else { "menu-item" },
-                        "aria-pressed": "{name == chosen}",
-                        "data-reveal": (name == chosen).then_some("true"),
-                        onclick: {
-                            let name = name.to_string();
-                            move |_| onchange.call(name.clone())
-                        },
-                        span { class: "menu-label", "{label}" }
+            // See `.scroll-clip` in `styles.rs`.
+            div { class: "scroll-clip",
+                div { class: "font-list",
+                    // Each search is shown from its first match.
+                    "data-scroll-top": "{query}",
+                    if rows.is_empty() {
+                        p { class: "font-none", "No font has this name." }
+                    }
+                    for (name, label) in rows {
+                        button {
+                            key: "{name}",
+                            class: if name == chosen { "menu-item on" } else { "menu-item" },
+                            "aria-pressed": "{name == chosen}",
+                            "data-reveal": (name == chosen).then_some("true"),
+                            onclick: {
+                                let name = name.to_string();
+                                move |_| onchange.call(name.clone())
+                            },
+                            span { class: "menu-label", "{label}" }
+                        }
                     }
                 }
             }
