@@ -1,2 +1,3 @@
 scripts/pdfium.sha256 text eol=lf
 site/data/keys.toml text eol=lf
+site/data/cli-usage.txt text eol=lf
