@@ -524,16 +524,16 @@ fn blocks_of(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
     let mut texts = Vec::new();
     let mut listed = Vec::new();
     for page in pages {
-        let (_, blocks) = blocks::read(document.as_ref(), page - 1)
+        let page_read = blocks::read(document.as_ref(), page - 1)
             .ok_or_else(|| Failure::from(format!("Page {page} could not be read.")))?;
         let mut here = Vec::new();
-        for block in blocks {
+        for block in page_read.blocks {
             let sides = |area: &render::Rect| {
                 [area.left, area.top, area.width, area.height]
                     .map(|side| (side * 10.0).round() / 10.0)
             };
             let area = sides(&block.area);
-            let printed: Vec<_> = block.printed.iter().map(sides).collect();
+            let printed: Vec<_> = block.printed.iter().map(|part| sides(&part.area)).collect();
             let said = block.text();
             texts.push(match block.kind {
                 blocks::Kind::Picture => format!(

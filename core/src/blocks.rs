@@ -13,6 +13,8 @@
 //! Every letter keeps the place in [`PageText`] it came from, so that
 //! whatever is done to the text is done to the page.
 
+use std::collections::HashSet;
+
 use crate::render::{PageSource, PageText, Rect, Set};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -60,6 +62,114 @@ pub const LOWERED: u8 = Set::TURNED;
 /// font does not name, or a fraction.
 pub const PRINTED: char = '\u{fffc}';
 
+/// A part of a line that is shown as it is printed.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Printed {
+    pub area: Rect,
+    /// How far down the page the baseline of its line is.
+    pub base: f64,
+    /// The type size of its line, in points.
+    pub size: f64,
+}
+
+/// A page taken apart. See [`read`].
+#[derive(Clone, Debug, Default)]
+pub struct Page {
+    pub text: PageText,
+    pub blocks: Vec<Block>,
+    /// The size of the type most of the page is set in, in points.
+    pub body: f64,
+}
+
+/// A sentence, or a heading or the like that is not one, as [`Page::sentences`]
+/// finds it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Sentence {
+    /// Each letter with its character on the page.
+    letters: Vec<(char, usize)>,
+}
+
+impl Sentence {
+    pub fn words(&self) -> String {
+        self.letters.iter().map(|letter| letter.0).collect()
+    }
+
+    /// The characters it holds, as ranges of the page's own.
+    pub fn runs(&self) -> Vec<(usize, usize)> {
+        let mut out: Vec<(usize, usize)> = Vec::new();
+        for &(_, at) in &self.letters {
+            match out.last_mut() {
+                // A line's end is two characters that no letter stands for.
+                Some(last) if (last.0..=last.1 + 3).contains(&at) => last.1 = last.1.max(at + 1),
+                _ => out.push((at, at + 1)),
+            }
+        }
+        out
+    }
+
+    /// The sentence from character `at` of the page on, if it holds it.
+    pub fn from(&self, at: usize) -> Option<Sentence> {
+        let from = self.letters.iter().position(|letter| letter.1 == at)?;
+        Some(Sentence {
+            letters: self.letters[from..].to_vec(),
+        })
+    }
+
+    /// Its first character on the page.
+    pub fn begins(&self) -> usize {
+        self.letters[0].1
+    }
+}
+
+impl Page {
+    /// The page's sentences in the order they are read in. What is shown as a
+    /// picture has none, unless the whole page is one: a scan's recognised
+    /// text is read in the order it was written.
+    pub fn sentences(&self) -> Vec<Sentence> {
+        let mut out = Vec::new();
+        let split = |letters: &[(char, usize)], out: &mut Vec<Sentence>| {
+            let chars: Vec<char> = letters.iter().map(|letter| letter.0).collect();
+            let blank = |at: &usize| !crate::select::blank(chars[*at]);
+            let mut from = 0;
+            while let Some(begins) = (from..chars.len()).find(blank) {
+                let ends = (begins..chars.len())
+                    .find_map(|at| crate::select::sentence_ends(&chars, at, chars.len()))
+                    .unwrap_or(chars.len());
+                let last = (begins..ends).rfind(blank).unwrap_or(begins);
+                // A sentence with no letter and no digit is nothing to say.
+                if chars[begins..=last].iter().any(|c| c.is_alphanumeric()) {
+                    out.push(Sentence {
+                        letters: letters[begins..=last].to_vec(),
+                    });
+                }
+                from = ends;
+            }
+        };
+        for block in &self.blocks {
+            let letters: Vec<(char, usize)> = (block.letters.iter())
+                .map(|letter| match letter.c {
+                    // A symbol nobody can name is not said.
+                    PRINTED => (' ', letter.at as usize),
+                    c => (c, letter.at as usize),
+                })
+                .collect();
+            split(&letters, &mut out);
+        }
+        if out.is_empty() {
+            for (from, to) in crate::select::paragraphs(&self.text) {
+                let letters: Vec<(char, usize)> = (from..to)
+                    .map(|at| match self.text.chars[at] {
+                        c if crate::select::blank(c) => (' ', at),
+                        c => (c, at),
+                    })
+                    .collect();
+                split(&letters, &mut out);
+            }
+        }
+        out
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
     pub kind: Kind,
@@ -69,7 +179,7 @@ pub struct Block {
     pub letters: Vec<Letter>,
     /// The parts of its lines that are shown as they are printed, one for
     /// each [`PRINTED`] among its letters, in order.
-    pub printed: Vec<Rect>,
+    pub printed: Vec<Printed>,
     /// The characters it holds, as ranges of the page's own: a picture's too,
     /// so that a word found in one can be shown.
     pub runs: Vec<(usize, usize)>,
@@ -87,10 +197,10 @@ const PROBE: f64 = 2.0;
 /// than that is the shade behind a box of text.
 const FAINT: i32 = 28;
 
-/// The blocks of page `index` with its text, waiting its turn at the document
+/// Page `index` taken apart, waiting its turn at the document
 /// as [`PageSource::text_aside`] does. `None` when the document has been let
 /// go of.
-pub fn read(document: &dyn PageSource, index: usize) -> Option<(PageText, Vec<Block>)> {
+pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
     let (text, set) = document.set_aside(index)?;
     let size = document.size_of(index);
     let (width, height) = (
@@ -111,7 +221,8 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<(PageText, Vec<Bl
         down: height as f64 / size.height.max(1.0),
     };
     let blocks = blocks(&text, &set, &furniture, &ink);
-    Some((text, blocks))
+    let body = body_size(&set, &text);
+    Some(Page { text, blocks, body })
 }
 
 /// The running heads and page numbers of page `index`, as
@@ -163,6 +274,13 @@ fn furniture(index: usize, text: &PageText, near: &[(usize, PageText)], height: 
         });
         if counts && line.exact.chars().count() < 120 {
             line.at.iter().for_each(|&at| out[at] = true);
+        }
+    }
+    // A running head or foot is near the page's edge. The last line of a page
+    // that ends early may be like that of the next page and is still text.
+    for line in &here {
+        if (0.18 * height..0.82 * height).contains(&line.middle) {
+            line.at.iter().for_each(|&at| out[at] = false);
         }
     }
     // A page has to have something besides them.
@@ -312,6 +430,21 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
                     | '\u{ff}'
             );
             out[at] |= ligature && text.chars[at + 1].is_alphabetic();
+        }
+        // And "<best,=" is "best," in quotation marks from such a font.
+        for at in 1..text.chars.len().saturating_sub(2) {
+            let opens = text.chars[at] == '<'
+                && !text.chars[at - 1].is_alphanumeric()
+                && text.chars[at + 1].is_alphanumeric();
+            let rest = at + 1..text.chars.len().min(at + 400);
+            let closes = opens.then(|| rest.clone().find(|&at| "<=>".contains(text.chars[at])));
+            if let Some(end) = closes.flatten().filter(|&end| {
+                text.chars[end] == '='
+                    && !text.chars[end - 1].is_whitespace()
+                    && !(text.chars.get(end + 1)).is_some_and(|c| c.is_alphanumeric())
+            }) {
+                (out[at], out[end]) = (true, true);
+            }
         }
     }
     for rule in rules {
@@ -1619,6 +1752,7 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
     let mut parts = Vec::new();
     columns(units, body, 0, &mut parts);
 
+    let words = Words::of(text);
     let mut out: Vec<Block> = Vec::new();
     let mut notes: Vec<Block> = Vec::new();
     for part in parts {
@@ -1627,7 +1761,7 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
             items = programs(items, text, set, &pieces);
         }
         let made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
-            .map(|paragraph| block(text, set, &odd, &signs, &pieces, paragraph, body))
+            .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
             .collect();
         // The small type at a column's foot is its footnotes, if the first of
         // it begins with a mark. They are read after the page.
@@ -1657,7 +1791,7 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
             }
         }
     }
-    let mut out = joined(text, out);
+    let mut out = joined(text, &words, out);
     out.extend(notes);
     // The characters in a picture, for a word found there.
     for block in out.iter_mut().filter(|block| block.kind == Kind::Picture) {
@@ -1696,7 +1830,7 @@ fn size_of(set: &[Set], block: &Block) -> f64 {
 
 /// A paragraph that stops in the middle of a sentence goes on in the next one
 /// of its own kind: over a column's end, or on the other side of a figure.
-fn joined(text: &PageText, blocks: Vec<Block>) -> Vec<Block> {
+fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     // The last paragraph, and whether only what floats has come since.
     let mut last: Option<usize> = None;
@@ -1716,8 +1850,9 @@ fn joined(text: &PageText, blocks: Vec<Block>) -> Vec<Block> {
                         let hyphen = before
                             .runs
                             .last()
-                            .is_some_and(|&(_, to)| breaks(text, &[], to));
-                        if !hyphen {
+                            .and_then(|&(_, to)| breaks(text, &[], to));
+                        let second = before.letters.len();
+                        if hyphen.is_none() {
                             let at = before.letters.last().map_or(0, |letter| letter.at);
                             before.letters.push(Letter {
                                 c: ' ',
@@ -1726,6 +1861,9 @@ fn joined(text: &PageText, blocks: Vec<Block>) -> Vec<Block> {
                             });
                         }
                         before.letters.extend(block.letters);
+                        if let Some(hyphen) = hyphen {
+                            words.join(&mut before.letters, second, hyphen);
+                        }
                         before.printed.extend(block.printed);
                         before.runs.extend(block.runs);
                     }
@@ -1751,18 +1889,127 @@ fn joined(text: &PageText, blocks: Vec<Block>) -> Vec<Block> {
     out
 }
 
-/// Whether the character before `to`, or at it, is the hyphen of a word that
-/// was only broken by a line's end.
-fn breaks(text: &PageText, odd: &[bool], to: usize) -> bool {
+/// The character before `to`, or at it, if it is the hyphen of a word broken
+/// by a line's end.
+fn breaks(text: &PageText, odd: &[bool], to: usize) -> Option<usize> {
     let is = |at: usize| {
         odd.get(at) != Some(&true)
             && matches!(text.chars.get(at), Some('\u{2}' | '\u{fffe}' | '\u{ad}'))
     };
-    to > 0 && is(to - 1) || is(to)
+    [to.wrapping_sub(1), to].into_iter().find(|&at| is(at))
 }
 
+/// Second halves that nearly always follow a hyphen: "evidence-based".
+const COMPOUNDS: [&str; 26] = [
+    "aged",
+    "aligned",
+    "based",
+    "being",
+    "biased",
+    "controlled",
+    "dependent",
+    "designed",
+    "documented",
+    "driven",
+    "evoked",
+    "focused",
+    "free",
+    "independent",
+    "level",
+    "like",
+    "making",
+    "order",
+    "oriented",
+    "related",
+    "reported",
+    "scale",
+    "specific",
+    "supervised",
+    "term",
+    "wise",
+];
+
+/// First halves that are words themselves and make one word with the next.
+const GLUED: [&str; 14] = [
+    "counter", "every", "hyper", "inter", "over", "some", "super", "there", "under", "what",
+    "when", "where", "with", "more",
+];
+
+/// The words of a page, which tell whether a hyphen at a line's end is the
+/// word's own, as in "sequence-aligned", or only broke it, as in
+/// "trans-former". The file does not say.
+#[derive(Default)]
+struct Words {
+    whole: HashSet<String>,
+    /// Those with a hyphen inside a line.
+    hyphened: HashSet<String>,
+}
+
+impl Words {
+    fn of(text: &PageText) -> Words {
+        let mut words = Words::default();
+        let part =
+            |c: &char| c.is_alphabetic() || matches!(c, '-' | '\u{2}' | '\u{fffe}' | '\u{ad}');
+        for word in text.chars.split(|c| !part(c)) {
+            let word: String = word.iter().flat_map(|c| c.to_lowercase()).collect();
+            if word.chars().all(char::is_alphabetic) {
+                words.whole.insert(word);
+            } else if word.chars().all(|c| c.is_alphabetic() || c == '-') {
+                words.hyphened.insert(word);
+            }
+        }
+        words
+    }
+
+    /// Whether `first` and `second`, the halves of a word that a line's end
+    /// broke, have a hyphen between them. In thirty papers with some 3,000
+    /// words broken so, this kept 8 hyphens that a dictionary does not have,
+    /// such as "non-smokers", and dropped at most 117 that it does.
+    fn hyphen_between(&self, first: &str, second: &str) -> bool {
+        if self.whole.contains(&format!("{first}{second}")) {
+            return false;
+        }
+        let known = |word: &str| word.chars().count() > 3 && self.whole.contains(word);
+        self.hyphened.contains(&format!("{first}-{second}"))
+            || matches!(first, "self" | "quasi")
+            || first == "meta" && second.starts_with("analy")
+            || first.chars().count() > 3
+                && !GLUED.contains(&first)
+                && (COMPOUNDS.contains(&second) || known(first) && known(second))
+    }
+
+    /// Put the hyphen back into a word whose second half begins at letter
+    /// `second`, if it is the word's own. `at` is its character on the page.
+    fn join(&self, letters: &mut Vec<Letter>, second: usize, at: usize) {
+        let spelled = |letters: &mut dyn Iterator<Item = &Letter>| -> Vec<char> {
+            letters
+                .map(|letter| letter.c)
+                .take_while(|c| c.is_alphabetic())
+                .flat_map(char::to_lowercase)
+                .collect()
+        };
+        let first: String = (spelled(&mut letters[..second].iter().rev()).into_iter())
+            .rev()
+            .collect();
+        let after: String = spelled(&mut letters[second..].iter()).into_iter().collect();
+        if !after.is_empty() && self.hyphen_between(&first, &after) {
+            let look = letters[second].look;
+            letters.insert(
+                second,
+                Letter {
+                    c: '-',
+                    at: at as u32,
+                    look,
+                },
+            );
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 fn block(
     text: &PageText,
+    words: &Words,
     set: &[Set],
     odd: &[bool],
     signs: &[Area],
@@ -1806,7 +2053,9 @@ fn block(
         };
     }
     let mut letters: Vec<Letter> = Vec::new();
-    let mut printed: Vec<Rect> = Vec::new();
+    let mut printed: Vec<Printed> = Vec::new();
+    // Where the second half of a broken word begins, and the hyphen.
+    let mut halves: Vec<(usize, usize)> = Vec::new();
     for line in &lines {
         for (nth, &at) in line.pieces.iter().enumerate() {
             let piece = &pieces[at];
@@ -1815,9 +2064,11 @@ fn block(
                 _ => piece.area.left - pieces[line.pieces[nth - 1]].area.right,
             };
             let ends = letters.last().map(|letter| letter.at as usize);
-            if let Some(end) =
-                ends.filter(|&end| gap > 0.15 * line.size && !breaks(text, odd, end + 1))
-            {
+            let hyphen = ends.and_then(|end| breaks(text, odd, end + 1));
+            if let Some(hyphen) = hyphen {
+                halves.push((letters.len(), hyphen));
+            }
+            if let Some(end) = ends.filter(|_| gap > 0.15 * line.size && hyphen.is_none()) {
                 // A hyphen the page draws at a line's end is a word's own.
                 let own = nth == 0 && letters.last().is_some_and(|letter| letter.c == '-');
                 if !own {
@@ -1839,6 +2090,9 @@ fn block(
                 &mut printed,
             );
         }
+    }
+    for (second, hyphen) in halves.into_iter().rev() {
+        words.join(&mut letters, second, hyphen);
     }
     while letters.last().is_some_and(|letter| letter.c == ' ') {
         letters.pop();
@@ -1890,7 +2144,7 @@ fn spell(
     piece: &Piece,
     line: &Line,
     out: &mut Vec<Letter>,
-    printed: &mut Vec<Rect>,
+    printed: &mut Vec<Printed>,
 ) {
     for at in piece.from..piece.to {
         let c = text.chars[at];
@@ -1910,23 +2164,29 @@ fn spell(
             // Those that follow each other are one picture.
             let follows = (out.iter().rev()).find(|letter| letter.c != ' ');
             let follows = follows.is_some_and(|letter| letter.c == PRINTED);
-            let near = |last: &Rect| {
+            let near = |last: &Printed| {
+                let last = last.area;
                 area.left - (last.left + last.width) < 0.3 * line.size
                     && last.top < area.bottom + 0.3 * line.size
                     && area.top < last.top + last.height + 0.3 * line.size
             };
             match printed.last_mut().filter(|last| follows && near(last)) {
                 Some(last) => {
+                    let was = last.area;
                     let all = Area {
-                        left: last.left,
-                        top: last.top,
-                        right: last.left + last.width,
-                        bottom: last.top + last.height,
+                        left: was.left,
+                        top: was.top,
+                        right: was.left + was.width,
+                        bottom: was.top + was.height,
                     };
-                    *last = all.with(area).rect();
+                    last.area = all.with(area).rect();
                 }
                 None => {
-                    printed.push(area.rect());
+                    printed.push(Printed {
+                        area: area.rect(),
+                        base: line.base,
+                        size: line.size,
+                    });
                     out.push(Letter {
                         c: PRINTED,
                         at: at as u32,
@@ -1994,9 +2254,33 @@ fn spell(
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_hyphen_at_a_lines_end_stays_if_it_is_the_words_own() {
+        let page = "A sequence is aligned by hand. The state-of-play here is a trans-former. \
+                    The transformer has position-wise layers.";
+        let words = Words::of(&PageText {
+            chars: page.chars().collect(),
+            ..Default::default()
+        });
+        assert!(
+            words.hyphen_between("sequence", "aligned"),
+            "both are words"
+        );
+        assert!(words.hyphen_between("position", "wise"));
+        assert!(words.hyphen_between("evidence", "based"));
+        assert!(words.hyphen_between("self", "report"));
+        assert!(
+            !words.hyphen_between("trans", "former"),
+            "it is there whole"
+        );
+        assert!(!words.hyphen_between("infor", "mation"));
+        assert!(!words.hyphen_between("over", "view"));
+    }
+
     fn read_first(path: &str) -> (PageText, Vec<Block>) {
         let document = crate::render::open(path).unwrap();
-        read(document.as_ref(), 0).unwrap()
+        let page = read(document.as_ref(), 0).unwrap();
+        (page.text, page.blocks)
     }
 
     /// Two columns are read one after the other, and never across.

@@ -427,34 +427,7 @@ pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
         return (caret, caret);
     }
     let chars = &text.chars;
-    let closing = |c: char| {
-        matches!(
-            c,
-            ')' | ']' | '"' | '\'' | '\u{201d}' | '\u{2019}' | '\u{bb}'
-        )
-    };
-    // Where the sentence that a terminator at `at` belongs to stops: past the
-    // closers — or `None` when it does not end one.
-    let ends = |at: usize| -> Option<usize> {
-        if !matches!(chars[at], '.' | '!' | '?' | '\u{2026}') {
-            return None;
-        }
-        let mut end = at + 1;
-        while end < to && closing(chars[end]) {
-            end += 1;
-        }
-        if end == to {
-            return Some(end);
-        }
-        if !blank(chars[end]) {
-            return None;
-        }
-        let next = (end..to).map(|i| chars[i]).find(|&c| !blank(c));
-        match next {
-            Some(c) if c.is_lowercase() || c.is_ascii_digit() => None,
-            _ => Some(end),
-        }
-    };
+    let ends = |at: usize| sentence_ends(chars, at, to);
     let at = caret.clamp(from, to - 1);
     let start = (from..at)
         .rev()
@@ -463,6 +436,36 @@ pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
     let start = (start..to).find(|&i| !blank(chars[i])).unwrap_or(start);
     let end = (at..to).find_map(ends).unwrap_or(to);
     (start, end.max(start))
+}
+
+/// Where the sentence that a full stop or the like at `at` belongs to stops,
+/// which is past the closing quotes and brackets after it. `None` when it does
+/// not end one. `to` is where the paragraph ends.
+pub(crate) fn sentence_ends(chars: &[char], at: usize, to: usize) -> Option<usize> {
+    let closing = |c: char| {
+        matches!(
+            c,
+            ')' | ']' | '"' | '\'' | '\u{201d}' | '\u{2019}' | '\u{bb}'
+        )
+    };
+    if !matches!(chars[at], '.' | '!' | '?' | '\u{2026}') {
+        return None;
+    }
+    let mut end = at + 1;
+    while end < to && closing(chars[end]) {
+        end += 1;
+    }
+    if end == to {
+        return Some(end);
+    }
+    if !blank(chars[end]) {
+        return None;
+    }
+    let next = (end..to).map(|i| chars[i]).find(|&c| !blank(c));
+    match next {
+        Some(c) if c.is_lowercase() || c.is_ascii_digit() => None,
+        _ => Some(end),
+    }
 }
 
 /// Whether a character is blank to a sentence: a space, or one of
