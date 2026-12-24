@@ -255,6 +255,7 @@ impl Viewer {
             size: (self.store.number("text_size")).clamp(TEXT_SIZES.0, TEXT_SIZES.1),
             spacing: (self.store.number("text_spacing")).clamp(TEXT_SPACINGS.0, TEXT_SPACINGS.1),
             width: self.layout.text_width(),
+            justified: self.store.flag("text_justified"),
         }
     }
 
@@ -635,7 +636,7 @@ impl Viewer {
         self.generation += 1;
     }
 
-    /// Change one of the four settings of the text view.
+    /// Change one of the settings of the text view.
     pub fn set_text_setting(&mut self, key: &str, value: serde_json::Value) {
         self.store.set(vec![(key.to_string(), value)]);
         self.set_text_anew();

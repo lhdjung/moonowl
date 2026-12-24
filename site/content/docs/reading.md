@@ -32,6 +32,9 @@ between them to set "Line spacing" and "Column width" as well, or to search
 the fonts on your computer for one you like. All of these are in Settings too,
 under Reading. They don't change the zoom of the pages.
 
+The lines all end at the same edge, as in most books. If you prefer the same
+space between all words, turn off "Justified text" in the same menu.
+
 The numbers in the margin are those of the printed pages, so you can still
 cite a page or go to one. Searching, highlights, comments and links work as
 they do on the page. A highlight that you make in the text is written into the

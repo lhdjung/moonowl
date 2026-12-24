@@ -953,6 +953,20 @@ pub(super) fn Toolbar(
                                         }
                                     }
                                 }
+                                div { class: "menu-row",
+                                    label { class: "menu-row-text",
+                                        onclick: {
+                                            let on = !style.justified;
+                                            move |_| viewer.write().set_text_setting("text_justified", json!(on))
+                                        },
+                                        span { class: "menu-row-label", "Justified text" }
+                                    }
+                                    crate::prefs::Toggle {
+                                        label: "Justified text",
+                                        on: style.justified,
+                                        onchange: move |on: bool| viewer.write().set_text_setting("text_justified", json!(on)),
+                                    }
+                                }
                                 div { class: "menu-rule" }
                                 button {
                                     class: "menu-item choose-font",

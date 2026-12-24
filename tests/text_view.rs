@@ -413,3 +413,33 @@ fn a_scrolled_list_of_fonts_can_be_searched() {
     let (_, now, _, _) = reader.box_of(".scroll-clip").expect("the list");
     assert!((now - list).abs() <= 6.0, "{list} went to {now}");
 }
+
+/// Lines are as wide as the column unless the reader says otherwise, but a
+/// paragraph's last line is not.
+#[test]
+fn text_is_justified_unless_it_is_switched_off() {
+    let mut reader = open(&fixture::long_prose_pdf());
+    // How far each of the first lines is from the right edge of the column.
+    let ends = |reader: &mut Reader| -> Vec<u32> {
+        let (left, top, width, _) = reader.box_of(".page").expect("a page");
+        let (left, top, right) = (left as u32, top as u32, (left + width) as u32);
+        let shot = reader.screenshot();
+        let paper = shot.at(left + 1, top);
+        (0..3)
+            .map(|line| {
+                let rows = top + 27 * line..top + 27 * (line + 1);
+                let last = (left..right)
+                    .rev()
+                    .find(|&x| rows.clone().any(|y| shot.at(x, y) != paper));
+                right - last.expect("a line of text")
+            })
+            .collect()
+    };
+    let justified = ends(&mut reader);
+    assert!(justified.iter().all(|&short| short < 5), "{justified:?}");
+    reader.click(".chip.fit");
+    reader.click(".menu.text-view .switch");
+    reader.press("Escape");
+    let loose = ends(&mut reader);
+    assert!(loose.iter().any(|&short| short > 10), "{loose:?}");
+}

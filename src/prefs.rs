@@ -773,6 +773,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
     let author = held.store.text("author");
     let editor = held.store.text("synctex_editor");
     let text_font = held.store.text("text_font");
+    let text_justified = held.store.flag("text_justified");
     // The document as text. See [`Viewer::show_as_text`].
     use crate::app::text::{TEXT_SIZES, TEXT_SPACINGS, TEXT_WIDTHS};
     let number = |key| held.store.number(key);
@@ -912,6 +913,12 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
                     onchange: move |value: f64| viewer.write().set_text_setting(key, serde_json::json!(value)),
                 }
             }
+        }
+        SwitchField {
+            label: "Justified text",
+            note: "The lines of a reflowed document all end at the same edge. If turned off, the space between words is always the same instead.",
+            on: text_justified,
+            onchange: move |on: bool| viewer.write().set_text_setting("text_justified", serde_json::json!(on)),
         }
         Field {
             label: "Font",

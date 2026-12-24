@@ -139,6 +139,9 @@ pub fn defaults() -> Settings {
     s.insert("text_size".into(), json!(18.0));
     s.insert("text_spacing".into(), json!(1.5));
     s.insert("text_width".into(), json!(680.0));
+    // Whether its lines are all as wide as the column, as most documents
+    // are printed.
+    s.insert("text_justified".into(), json!(true));
     // How fast the page scrolls by itself, in pixels a second, once the
     // View menu has started it.
     s.insert("scroll_by_itself_speed".into(), json!(30.0));

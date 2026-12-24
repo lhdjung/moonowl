@@ -470,7 +470,7 @@ sets it with Parley, and `leaf.rs` draws the letters.
 - **The place shared with the pages is a character** (`spot_at_top`,
   `go_to_character`). The library keeps it as `Entry.text`, and that it is
   there says the document was last read as text.
-- The font, size, line spacing and width are settings of their own; ⌘+, ⌘−
+- The font, size, line spacing, width and justification are settings of their own; ⌘+, ⌘−
   and a pinch change the size there, and never the zoom.
 - `Palette::as_text` gives the text and the background of a theme that leaves
   pages as printed.

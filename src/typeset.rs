@@ -12,8 +12,8 @@ use parley::style::{
     FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight, GenericFamily,
 };
 use parley::{
-    FontData, InlineBox, InlineBoxKind, LayoutContext, LineHeight, PositionedLayoutItem,
-    StyleProperty, VerticalAlign,
+    Alignment, AlignmentOptions, FontData, InlineBox, InlineBoxKind, LayoutContext, LineHeight,
+    PositionedLayoutItem, StyleProperty, VerticalAlign,
 };
 
 use crate::blocks::{Block, Kind, Page, LOWERED, PRINTED, RAISED};
@@ -31,6 +31,8 @@ pub struct Style {
     pub spacing: f64,
     /// The width of the column, in CSS pixels.
     pub width: f64,
+    /// Whether every line but a paragraph's last is as wide as the column.
+    pub justified: bool,
 }
 
 /// Glyphs of one font and size on one line.
@@ -262,6 +264,10 @@ impl Typesetter {
         }
         let mut layout: parley::Layout<()> = builder.build(&text);
         layout.break_all_lines(Some(style.width as f32));
+        // A heading is short, and its words would be far apart.
+        if style.justified && !matches!(block.kind, Kind::Heading(_)) {
+            layout.align(Alignment::Justify, AlignmentOptions::default());
+        }
 
         for line in layout.lines() {
             let metrics = line.metrics();
