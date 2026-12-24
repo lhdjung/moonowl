@@ -1119,54 +1119,57 @@ pub(super) fn Toolbar(
                             // appearance puts the menu away: a theme is
                             // something you try on, so the tick moves and
                             // the list stays.
-                            div { class: "theme-list",
-                                {
-                                    let ink_on = ink_on.clone();
-                                    let row = move |(index, ThemeRow { name, ink, paper, printed, .. }): (usize, ThemeRow)| {
-                                        let worn = index == theme_index;
-                                        rsx! {
-                                            button {
-                                                key: "{index}:{name}",
-                                                class: if worn { "menu-item on" } else { "menu-item" },
-                                                // The list opens scrolled to the theme in use.
-                                                "data-reveal": worn.then_some("current"),
-                                                onclick: move |_| viewer.write().set_theme(index),
-                                                Tick { on: worn, stroke: ink_on.clone() }
-                                                // A letter in the theme's own
-                                                // colours, read through
-                                                // `palette`: a swatch that
-                                                // hands a raw string to CSS
-                                                // shows a colour the renderer
-                                                // cannot read.
-                                                span {
-                                                    class: "swatch",
-                                                    "aria-hidden": "true",
-                                                    style: "background: {paper}; color: {ink};",
-                                                    "A"
-                                                }
-                                                span { class: "menu-label", "{name}" }
-                                                // A theme that does not recolour
-                                                // changes only the interface, which
-                                                // the swatch alone does not say.
-                                                if printed {
-                                                    span { class: "menu-aside", "As printed" }
+                            // See `.scroll-clip` in `styles.rs`.
+                            div { class: "scroll-clip",
+                                div { class: "theme-list",
+                                    {
+                                        let ink_on = ink_on.clone();
+                                        let row = move |(index, ThemeRow { name, ink, paper, printed, .. }): (usize, ThemeRow)| {
+                                            let worn = index == theme_index;
+                                            rsx! {
+                                                button {
+                                                    key: "{index}:{name}",
+                                                    class: if worn { "menu-item on" } else { "menu-item" },
+                                                    // The list opens scrolled to the theme in use.
+                                                    "data-reveal": worn.then_some("current"),
+                                                    onclick: move |_| viewer.write().set_theme(index),
+                                                    Tick { on: worn, stroke: ink_on.clone() }
+                                                    // A letter in the theme's own
+                                                    // colours, read through
+                                                    // `palette`: a swatch that
+                                                    // hands a raw string to CSS
+                                                    // shows a colour the renderer
+                                                    // cannot read.
+                                                    span {
+                                                        class: "swatch",
+                                                        "aria-hidden": "true",
+                                                        style: "background: {paper}; color: {ink};",
+                                                        "A"
+                                                    }
+                                                    span { class: "menu-label", "{name}" }
+                                                    // A theme that does not recolour
+                                                    // changes only the interface, which
+                                                    // the swatch alone does not say.
+                                                    if printed {
+                                                        span { class: "menu-aside", "As printed" }
+                                                    }
                                                 }
                                             }
+                                        };
+                                        let (yours, shipped): (Vec<_>, Vec<_>) =
+                                            theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.yours);
+                                        let (light, dark): (Vec<_>, Vec<_>) =
+                                            shipped.into_iter().partition(|(_, theme)| theme.light);
+                                        rsx! {
+                                            if !yours.is_empty() {
+                                                div { class: "menu-section", "Your themes" }
+                                                {yours.into_iter().map(row.clone())}
+                                            }
+                                            div { class: "menu-section", "Light" }
+                                            {light.into_iter().map(row.clone())}
+                                            div { class: "menu-section", "Dark" }
+                                            {dark.into_iter().map(row)}
                                         }
-                                    };
-                                    let (yours, shipped): (Vec<_>, Vec<_>) =
-                                        theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.yours);
-                                    let (light, dark): (Vec<_>, Vec<_>) =
-                                        shipped.into_iter().partition(|(_, theme)| theme.light);
-                                    rsx! {
-                                        if !yours.is_empty() {
-                                            div { class: "menu-section", "Your themes" }
-                                            {yours.into_iter().map(row.clone())}
-                                        }
-                                        div { class: "menu-section", "Light" }
-                                        {light.into_iter().map(row.clone())}
-                                        div { class: "menu-section", "Dark" }
-                                        {dark.into_iter().map(row)}
                                     }
                                 }
                             }

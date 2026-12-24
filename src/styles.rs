@@ -385,8 +385,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    first; everything else keeps its own. */
 .menu.theme { display: flex; flex-direction: column; overflow: hidden; }
 .menu.theme > * { flex: none; }
-.menu.theme > .theme-list {
+.menu.theme > .scroll-clip { flex: 0 1 auto; min-height: 0; }
+.menu.theme .theme-list {
   flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+/* **A list that scrolls is in a box of its own if anything stands above it.**
+   Blitz gives a scrolled list the clicks as far above its top as it has been
+   scrolled, so a click on what is there would land on a row out of sight. It
+   does not look into this box for a click that is outside of it. */
+.scroll-clip { display: flex; flex-direction: column; }
 /* Wide enough for "Show page number while scrolling" and its note beside a
    switch, which is the widest row any menu here has. */
 .menu.settings { min-width: 330px; }
