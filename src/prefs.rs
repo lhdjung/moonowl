@@ -796,7 +796,8 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
             "text_width",
             number("text_width"),
             TEXT_WIDTHS,
-            20.0,
+            // The least, the default and the most are all whole steps apart.
+            40.0,
             "px",
         ),
     ];

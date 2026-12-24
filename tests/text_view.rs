@@ -132,7 +132,7 @@ fn a_wider_column_has_fewer_lines_and_keeps_the_place() {
     reader.click(".chip.fit");
     let steps = reader.harness.query_all(".menu.text-view .step-down").len();
     assert_eq!(steps, 3, "size, spacing and width");
-    for _ in 0..8 {
+    for _ in 0..4 {
         reader.click_nth(".menu.text-view .step-down", 2);
     }
     reader.settle();

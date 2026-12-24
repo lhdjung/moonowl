@@ -939,7 +939,7 @@ pub(super) fn Toolbar(
                                 for (label, key, value, (min, max), step, unit) in [
                                     ("Text size", "text_size", style.size, super::text::TEXT_SIZES, 1.0, "px"),
                                     ("Line spacing", "text_spacing", style.spacing, super::text::TEXT_SPACINGS, 0.1, "×"),
-                                    ("Column width", "text_width", viewer.peek().store.number("text_width"), super::text::TEXT_WIDTHS, 20.0, "px"),
+                                    ("Column width", "text_width", viewer.peek().store.number("text_width"), super::text::TEXT_WIDTHS, 40.0, "px"),
                                 ] {
                                     div { key: "{key}", class: "menu-row",
                                         label { class: "menu-row-text",
