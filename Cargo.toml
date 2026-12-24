@@ -83,6 +83,8 @@ blitz-paint = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46
 anyrender = "0.13"
 # Already in the tree under Blitz; named to set the lines of the text view.
 parley = { git = "https://github.com/linebender/parley", rev = "e52cf10bf96f10b1fdccb77199f38d57dd075a19" }
+# Already in the tree under Parley; named to read what a font says of itself.
+skrifa = "0.44"
 wgpu = "29"
 peniko = "0.6"
 winit = "=0.31.0-beta.3"

@@ -4,9 +4,11 @@
 //! where each letter is, and the glyphs to draw.
 
 use std::borrow::Cow;
+use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use blitz_dom::FontContext;
+use parley::fontique::FamilyInfo;
 use parley::setting::Tag;
 use parley::style::{
     FontFamily, FontFamilyName, FontStyle, FontVariation, FontVariations, FontWeight, GenericFamily,
@@ -15,6 +17,7 @@ use parley::{
     Alignment, AlignmentOptions, FontData, InlineBox, InlineBoxKind, LayoutContext, LineHeight,
     PositionedLayoutItem, StyleProperty, VerticalAlign,
 };
+use skrifa::raw::{FontRef, TableProvider};
 
 use crate::blocks::{Block, Kind, Page, LOWERED, PRINTED, RAISED};
 use crate::flow::{Flow, Line, Picture, Placed};
@@ -76,6 +79,8 @@ impl PartialEq for Leaf {
 pub struct Typesetter {
     fonts: FontContext,
     context: LayoutContext<()>,
+    /// The family each family chosen is set in. See [`Typesetter::family`].
+    families: HashMap<String, Option<String>>,
 }
 
 /// The typesetter every window shares.
@@ -85,6 +90,7 @@ pub fn shared() -> &'static Mutex<Typesetter> {
         Mutex::new(Typesetter {
             fonts: PINNED.get().map_or_else(FontContext::new, |fonts| fonts()),
             context: LayoutContext::new(),
+            families: HashMap::new(),
         })
     })
 }
@@ -93,17 +99,34 @@ pub fn shared() -> &'static Mutex<Typesetter> {
 /// sets so that a line ends at the same word everywhere.
 pub static PINNED: OnceLock<fn() -> FontContext> = OnceLock::new();
 
-/// The font families installed, in the order of their names. Those whose name
-/// begins with a dot are the system's own and not meant to be chosen.
+/// The font families installed that can be drawn, in the order of their
+/// names. Those whose name begins with a dot are the system's own and not
+/// meant to be chosen.
 pub fn families() -> Vec<String> {
     let mut held = shared().lock().unwrap_or_else(|e| e.into_inner());
-    let mut names: Vec<String> = (held.fonts.collection.family_names())
+    let collection = &mut held.fonts.collection;
+    let mut names: Vec<String> = (collection.family_names())
         .filter(|name| !name.starts_with(['.', '@']))
         .map(str::to_string)
         .collect();
+    names.retain(|name| (collection.family_by_name(name)).is_some_and(|family| draws(&family)));
     names.sort_by_key(|name| name.to_lowercase());
     names.dedup();
     names
+}
+
+/// Whether the renderer can draw a font. It panics over one without a `head`
+/// table, which macOS has for pictures of letters alone ("GB18030 Bitmap").
+fn drawable(data: &[u8], index: u32) -> bool {
+    FontRef::from_index(data, index).is_ok_and(|font| font.head().is_ok())
+}
+
+/// The same for a family, by the font it is usually set in.
+fn draws(family: &FamilyInfo) -> bool {
+    let font = family.default_font();
+    font.is_some_and(|font| {
+        (font.load(None)).is_some_and(|data| drawable(data.data(), font.index()))
+    })
 }
 
 /// The space above a block, in sizes of the text.
@@ -137,6 +160,19 @@ fn goes_on(block: &Block) -> bool {
 }
 
 impl Typesetter {
+    /// The family to set text in for the one the reader chose, or nothing for
+    /// the system's own if it is not installed or cannot be drawn.
+    fn family(&mut self, name: &str) -> Option<String> {
+        if let Some(known) = self.families.get(name) {
+            return known.clone();
+        }
+        let collection = &mut self.fonts.collection;
+        let family = collection.family_by_name(name).filter(draws);
+        let used = family.map(|_| name.to_string());
+        self.families.insert(name.to_string(), used.clone());
+        used
+    }
+
     pub fn set(&mut self, page: &Page, style: &Style) -> Leaf {
         let mut flow = Flow::default();
         let mut glyphs = Vec::new();
@@ -201,8 +237,9 @@ impl Typesetter {
                 letters.resize(text.len(), nth as u32);
             }
         }
-        let family: Vec<FontFamilyName> = (!style.font.is_empty())
-            .then_some(FontFamilyName::Named(Cow::Borrowed(style.font.as_str())))
+        let chosen = self.family(&style.font);
+        let family: Vec<FontFamilyName> = (chosen.as_deref())
+            .map(|name| FontFamilyName::Named(Cow::Borrowed(name)))
             .into_iter()
             .chain([
                 FontFamilyName::Generic(GenericFamily::SystemUi),
@@ -339,7 +376,11 @@ impl Typesetter {
                             });
                             across += cluster.advance();
                         }
-                        if !set.glyphs.is_empty() {
+                        // Another font may stand in for letters the chosen one
+                        // has not got, and that one has to be drawable as well.
+                        if !set.glyphs.is_empty()
+                            && drawable(held.font.data.data(), held.font.index)
+                        {
                             glyphs.push(set);
                         }
                     }
@@ -373,5 +414,57 @@ fn around(a: Rect, b: Rect) -> Rect {
         top,
         width: (a.left + a.width).max(b.left + b.width) - left,
         height: (a.top + a.height).max(b.top + b.height) - top,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parley::fontique::{Blob, Collection, CollectionOptions, FontInfoOverride, SourceCache};
+
+    const FONT: &[u8] = include_bytes!("../tests/fonts/DejaVuSans.ttf");
+
+    /// Where the font's table of this name has its entry in the directory.
+    fn entry(data: &[u8], table: &[u8; 4]) -> usize {
+        let count = usize::from(u16::from_be_bytes([data[4], data[5]]));
+        (0..count)
+            .map(|nth| 12 + 16 * nth)
+            .find(|&at| &data[at..at + 4] == table)
+            .expect("the table")
+    }
+
+    fn typesetter(fonts: Vec<Vec<u8>>) -> Typesetter {
+        let mut collection = Collection::new(CollectionOptions {
+            shared: false,
+            system_fonts: false,
+        });
+        for font in fonts {
+            let said = FontInfoOverride {
+                family_name: Some("Twins"),
+                ..Default::default()
+            };
+            collection.register_fonts(Blob::new(Arc::new(font) as _), Some(said));
+        }
+        Typesetter {
+            fonts: FontContext {
+                collection,
+                source_cache: SourceCache::new_shared(),
+            },
+            context: LayoutContext::new(),
+            families: HashMap::new(),
+        }
+    }
+
+    /// The renderer panics over a font without a `head` table, as macOS's
+    /// "GB18030 Bitmap" is one, and the app would not open again.
+    #[test]
+    fn a_font_that_cannot_be_drawn_is_not_used() {
+        assert!(drawable(FONT, 0));
+        let mut bitmap = FONT.to_vec();
+        let at = entry(&bitmap, b"head");
+        bitmap[at..at + 4].copy_from_slice(b"bhed");
+        assert!(!drawable(&bitmap, 0));
+        assert_eq!(typesetter(vec![bitmap]).family("Twins"), None);
+        assert_eq!(typesetter(Vec::new()).family("Twins"), None);
     }
 }

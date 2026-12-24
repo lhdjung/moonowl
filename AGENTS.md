@@ -474,6 +474,9 @@ sets it with Parley, and `leaf.rs` draws the letters.
   and a pinch change the size there, and never the zoom.
 - `Palette::as_text` gives the text and the background of a theme that leaves
   pages as printed.
+- **A font is asked whether it can be drawn** (`typeset::drawable`), since
+  the renderer panics over one without a `head` table, and a panic over a
+  setting comes back at every launch.
 - What needs the page, such as the pen, goes back to it (`back_to_pages`).
 - The harness sets the text in its one font through `typeset::PINNED`.
 

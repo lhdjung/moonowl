@@ -2876,6 +2876,7 @@ dependencies = [
  "raw-window-handle",
  "rfd",
  "serde_json",
+ "skrifa",
  "toml 0.8.23",
  "webbrowser",
  "wgpu",
