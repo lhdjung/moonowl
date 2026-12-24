@@ -1117,7 +1117,9 @@ on PRs; `nightly.yml` runs them on a push to main, beside a build into a
 `nightly-next` draft, and swaps that in for the rolling `nightly` release once
 every bundle is there and the checks have passed;
 `release.yml` is the only thing that names a version and is
-`workflow_dispatch` only.
+`workflow_dispatch` only. `weekly.yml` fails, and GitHub sends the owner a
+mail, when the pinned pdfium is more than 60 days behind the newest or
+`cargo audit` finds a vulnerability in `Cargo.lock`.
 
 **Everything downloaded is pinned.** Actions by commit SHA (the version in a
 comment beside it), `cargo-packager` and `cargo-about` by version, and pdfium by tag *and*
