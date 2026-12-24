@@ -4095,3 +4095,27 @@ fn a_document_that_does_not_open_leaves_the_comment_being_typed() {
     });
     assert_eq!(reader.field(".note-card-field"), "Worth a sec");
 }
+
+/// A Quit that waits for a write still goes when another document finishes
+/// opening in the meantime.
+#[test]
+fn quitting_during_a_write_goes_though_another_document_opens() {
+    use moonowl::app::Ask;
+    let path = readable("quit-opening");
+    let other = path.replace(".pdf", "-other.pdf");
+    std::fs::copy(&path, &other).expect("a second document");
+    let mut reader = open(&path);
+    reader.while_writing(|reader| {
+        reader.hand_over(&other);
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-swatch");
+        reader.close_asked(true);
+        assert_eq!(
+            reader.state().notice,
+            "Moonowl quits once the last change is written."
+        );
+    });
+    let asks = reader.asks();
+    assert_eq!(asks.last(), Some(&Ask::QuitAnswered), "{asks:?}");
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
+}

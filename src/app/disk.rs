@@ -161,7 +161,11 @@ impl Viewer {
     /// A reload does not ask, since the draft on screen has gone from the
     /// disk already. [`Viewer::adopt`] keeps what it can of the same things.
     pub(super) fn may_put_down(&mut self, going: Going) -> bool {
-        self.quits_after = None;
+        // Another document that has opened is no change of mind about a Quit
+        // the reader was promised.
+        if !matches!(going, Going::Opened) {
+            self.quits_after = None;
+        }
         let typed = self.keeps_typed_words();
         if typed || (self.writing.is_some() && !self.reloading) {
             if !typed {
@@ -171,7 +175,7 @@ impl Viewer {
             // words just typed, were still being written. See `landed`.
             if let Going::Leave(quit @ (Ask::Quit | Ask::QuitAnswered)) = going {
                 if self.writing.is_some() {
-                    self.notice = "Moonowl quits once the last change is written.".into();
+                    self.notice = Self::QUITS.into();
                     self.quits_after = Some(quit);
                 }
             }
@@ -553,12 +557,21 @@ impl Viewer {
         }
         // The reader quit while this was being written. If it was refused, the
         // window stays, and says why.
-        if let Some(quit) = self.quits_after.take().filter(|_| wrote) {
+        match wrote {
+            true => self.quits_now(),
+            false => self.quits_after = None,
+        }
+        restarted
+    }
+
+    /// The Quit that waited for a write goes, if there is one and nothing
+    /// else keeps the document.
+    fn quits_now(&mut self) {
+        if let Some(quit) = self.quits_after.take() {
             if self.may_put_down(Going::Leave(quit.clone())) {
                 self.frame.ask(quit);
             }
         }
-        restarted
     }
 
     /// The second half of a reopen, for a document [`Viewer::offload`]'s
@@ -1040,8 +1053,11 @@ impl Viewer {
             self.opening = Some(landing);
             match self.writing.is_some() {
                 true => {
-                    self.notice =
-                        "The other document opens once the last change is written.".into();
+                    self.notice = match self.quits_after {
+                        Some(_) => Self::QUITS,
+                        None => "The other document opens once the last change is written.",
+                    }
+                    .into();
                 }
                 // Nothing will land to go on with it: the document is busy,
                 // and the notice says with what.
@@ -1085,6 +1101,9 @@ impl Viewer {
         });
         self.take_forward();
         self.swapped(path);
+        // A reload the Quit waited for was forgotten with the document put
+        // down, so it never lands.
+        self.quits_now();
     }
 
     /// A document being opened is let go of, and this one stays, because
@@ -1347,6 +1366,8 @@ impl Viewer {
     /// Said when a change is being written into the document.
     pub(super) const WRITING: &str =
         "Still writing the last change into the document. Try again in a moment.";
+    /// Said when the reader quits during such a write.
+    const QUITS: &str = "Moonowl quits once the last change is written.";
     /// Said when the document is being reloaded.
     pub(super) const RELOADING: &str = "The document is being reloaded. Try again in a moment.";
 
