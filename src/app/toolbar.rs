@@ -964,7 +964,7 @@ pub(super) fn Toolbar(
                                     class: "menu-item scroll-by-itself",
                                     onclick: move |_| viewer.write().scroll_by_itself(),
                                     span { class: "menu-tick" }
-                                    span { class: "menu-label", "Scroll by itself" }
+                                    span { class: "menu-label", "Auto-scroll" }
                                 }
                             }
                         } else if menu == Some(Menu::View) {
@@ -1061,7 +1061,7 @@ pub(super) fn Toolbar(
                                     class: "menu-item scroll-by-itself",
                                     onclick: move |_| viewer.write().scroll_by_itself(),
                                     span { class: "menu-tick" }
-                                    span { class: "menu-label", "Scroll by itself" }
+                                    span { class: "menu-label", "Auto-scroll" }
                                 }
                             }
                         }

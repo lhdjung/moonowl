@@ -77,9 +77,9 @@ The reading line is a band under the line you are on. Turn it on in the menu
 behind the zoom button, then use ↓ and ↑ to move it line by line. The page
 moves along when it needs to.
 
-"Scroll by itself", in the same menu, moves the page slowly without you doing
+"Auto-scroll", in the same menu, moves the page slowly without you doing
 anything. Press a key, click or scroll to stop it. If it is too fast or too
-slow for you, change "Speed of scrolling by itself" in Settings.
+slow for you, change "Auto-scroll speed" in Settings.
 
 ## Having it read aloud
 
