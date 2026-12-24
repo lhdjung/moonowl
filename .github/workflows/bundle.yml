@@ -27,7 +27,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # A new tag wants new sums in scripts/pdfium.sha256.
-  PDFIUM_TAG: "chromium%2F8021"
+  PDFIUM_TAG: "chromium%2F8230"
 
 jobs:
   package:
