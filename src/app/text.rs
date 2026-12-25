@@ -779,7 +779,7 @@ impl Viewer {
 
     /// Change one of the settings of the text view.
     pub fn set_text_setting(&mut self, key: &str, value: serde_json::Value) {
-        self.store.set(vec![(key.to_string(), value)]);
+        self.store.set_text_setting(key, value);
         self.set_text_anew();
     }
 

@@ -151,8 +151,7 @@ pub(super) async fn listen(
             // A theme worn in this window or another: the settings are one
             // table, and this puts what it says on the pages.
             Event::ThemeWorn => viewer.write().theme_worn(),
-            // A setting changed in another window that this one only has to
-            // draw again to show.
+            // A setting changed in another window that this one shows too.
             Event::SettingsChanged => {
                 let restarted = viewer.write().settings_changed();
                 rescan(viewer, restarted);

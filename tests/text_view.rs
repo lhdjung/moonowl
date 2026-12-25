@@ -377,6 +377,39 @@ fn a_selection_out_of_sight_costs_nothing_to_scroll_past() {
     assert_eq!(reader.copied().len(), 1);
 }
 
+/// **The size of the text is that of every window**, on the pages set already
+/// as on those set later.
+#[test]
+fn a_size_chosen_in_one_window_is_worn_in_the_other() {
+    let (dir, path) = scratch("windows", &fixture::prose_pdf());
+    let open = || {
+        let mut reader = Reader::open_with(
+            &path,
+            Options {
+                config: dir.join("config"),
+                ..Default::default()
+            },
+        );
+        reader.settle();
+        if !as_text(&reader) {
+            switch(&mut reader);
+        }
+        reader
+    };
+    let (mut one, mut other) = (open(), open());
+    let height = |reader: &Reader| reader.box_of(".page").expect("a page").3;
+    let before = height(&other);
+    assert_eq!(height(&one), before);
+    one.click(".chip.fit");
+    // The first stepper is the zoom, and the next one the size.
+    one.click_nth(".menu.text-view .step-up", 1);
+    one.settle();
+    assert!(height(&one) > before);
+    other.settle();
+    assert_eq!(height(&other), height(&one));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The words of two columns, one after the other and not line by line.
 #[test]
 fn columns_are_read_one_after_the_other() {

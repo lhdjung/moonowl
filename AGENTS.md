@@ -233,7 +233,8 @@ after the file is fixed writes them too (`settings::REFUSED`). Marks, signatures
 written off the main thread too.
 
 **Every window shares one settings table** (`store::shared`); a theme worn
-in one is sent to the rest as `Event::ThemeWorn`, a Reload of `keys.toml` as `Event::KeysReloaded`, and a write the disk refuses is
+in one is sent to the rest as `Event::ThemeWorn`, a setting of reflowed text as
+`Event::SettingsChanged`, a Reload of `keys.toml` as `Event::KeysReloaded`, and a write the disk refuses is
 said once as `Event::DiskRefused`.
 
 **Settings are written a group at a time.** A write changes only the keys it

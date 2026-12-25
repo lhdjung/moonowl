@@ -719,6 +719,13 @@ impl Store {
         tell(&self.dir, crate::emit::Event::SettingsChanged);
     }
 
+    /// One of the settings of reflowed text, written and said to every
+    /// window, each of which sets its pages anew.
+    pub fn set_text_setting(&mut self, key: &str, value: serde_json::Value) {
+        self.set(vec![(key.into(), value)]);
+        tell(&self.dir, crate::emit::Event::SettingsChanged);
+    }
+
     /// How pages are numbered, written and said to every window: each draws
     /// its numbers from it only when it next renders.
     pub fn set_page_numbering(&mut self, value: &str) {

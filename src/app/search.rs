@@ -374,10 +374,12 @@ impl Viewer {
         self.find(&query)
     }
 
-    /// A setting changed, here or in another window: draw again, and take up
-    /// the find bar's switches, looking again if they moved.
+    /// A setting changed, here or in another window: draw again, set reflowed
+    /// text anew if it is one of that, and take up the find bar's switches,
+    /// looking again if they moved.
     pub fn settings_changed(&mut self) -> Option<u64> {
         self.generation += 1;
+        self.set_text_anew();
         let options = Find {
             match_case: self.store.flag("search_match_case"),
             whole_words: self.store.flag("search_whole_words"),
