@@ -2130,6 +2130,23 @@ impl Line {
     pub(crate) fn is_heading(&self, tall: f32, height: f64) -> bool {
         !self.page_number && self.tall >= tall && self.middle < 0.5 * height
     }
+
+    /// Whether two lines of numbers alone can be the page numbers of two
+    /// pages. A page number may have a second number beside it, which is the
+    /// same on both: "3/12" and "4/12", or "2-7" and "2-8". Where more of
+    /// them differ, as in "987–991." and "79–94.", they end two references.
+    fn counts_with(&self, other: &Line) -> bool {
+        let numbers = |line: &Line| -> Vec<String> {
+            (line.exact.split(|c: char| !c.is_ascii_digit()))
+                .filter(|run| !run.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let (here, there) = (numbers(self), numbers(other));
+        here.len().max(there.len()) <= 1
+            || here.len() == there.len()
+                && here.iter().zip(&there).filter(|(a, b)| a != b).count() <= 1
+    }
 }
 
 /// Which characters of a page's text are a running head or a page number:
@@ -2174,7 +2191,10 @@ pub(crate) fn furniture_of(
         let repeated = || {
             let short = line.words.chars().count() <= HEAD_AT_MOST;
             near().any(|other| {
-                other.words == line.words && (short || other.exact == line.exact) && level(other)
+                other.words == line.words
+                    && (short || other.exact == line.exact)
+                    && level(other)
+                    && (!line.page_number || line.counts_with(other))
             })
         };
         // A number alone, such as the last line of a reference "45–67.",
@@ -2182,7 +2202,7 @@ pub(crate) fn furniture_of(
         let numbered = || {
             line.page_number
                 && line.exact.chars().any(char::is_alphanumeric)
-                && near().any(|other| other.page_number && level(other))
+                && near().any(|other| other.page_number && level(other) && line.counts_with(other))
         };
         if in_margin && (numbered() || repeated()) {
             for &at in &line.at {
@@ -2449,6 +2469,16 @@ mod tests {
         let before = page_of(&[("Body.", 300.0)]);
         let page = page_of(&[("Body.", 300.0), ("45-67.", 760.0)]);
         assert!(furniture(&page, &[&before], 792.0).iter().all(|skip| !skip));
+        // Nor where the page before ends in a reference as well, however alike
+        // the two are.
+        for last in ["987-991.", "14(1), 79-94."] {
+            let before = page_of(&[("Body.", 300.0), (last, 760.0)]);
+            let skip = furniture(&page, &[&before], 792.0);
+            assert!(skip.iter().all(|skip| !skip), "{last}");
+        }
+        // A page number may say how many pages there are.
+        let (before, page) = (page_of(&[("3/12", 760.0)]), page_of(&[("4/12", 760.0)]));
+        assert!(furniture(&page, &[&before], 792.0).iter().all(|&skip| skip));
     }
 
     #[test]
