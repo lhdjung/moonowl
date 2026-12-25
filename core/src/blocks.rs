@@ -1925,7 +1925,7 @@ pub fn blocks(
         if !typewritten {
             items = programs(items, text, set, &pieces);
         }
-        let made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
+        let mut made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
             .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
             .collect();
         let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
@@ -1938,6 +1938,25 @@ pub fn blocks(
                 references
             })
             .collect();
+        // Small type right under a table or a figure is the note to it, and
+        // stays there.
+        for at in 1..made.len() {
+            let (over, block) = (&made[at - 1], &made[at]);
+            let under = match over.kind {
+                Kind::Picture => over.area.height > 60.0,
+                kind => matches!(kind, Kind::Caption | Kind::Note),
+            };
+            let gap = block.area.top - over.area.top - over.area.height;
+            let beside = block.area.left > over.area.left + over.area.width
+                || over.area.left > block.area.left + block.area.width;
+            let near = gap < 1.5 * body && !beside && block.letters.len() < 700;
+            // Not the rest of a sentence that an equation stands in.
+            let begins = (block.letters.first())
+                .is_some_and(|first| first.look & RAISED != 0 || !first.c.is_lowercase());
+            if under && near && begins && small(block) && !listed[at] {
+                made[at].kind = Kind::Note;
+            }
+        }
         // The small type at a column's foot is its footnotes, if the first of
         // it begins with a mark. They are read after the page.
         let small = |(at, block): &(usize, &Block)| small(block) && !listed[*at];
@@ -2681,6 +2700,25 @@ mod tests {
             kinds("The results"),
             [text, heading, Kind::Note, Kind::Note]
         );
+    }
+
+    /// Small type right under a figure is its note and is read with it, and
+    /// not the small type further down.
+    #[test]
+    fn a_note_under_a_figure_stays_with_it() {
+        let words = "The words of the paper are set in type of ten points";
+        let read = read_page(
+            &[
+                ("Values are means of all the groups.", 8.0, 8.0, 217.0),
+                (words, 10.0, 10.0, 260.0),
+                (words, 10.0, 10.0, 272.0),
+                (words, 10.0, 10.0, 284.0),
+                ("A remark that is set in small type.", 8.0, 8.0, 320.0),
+            ],
+            100..200,
+        );
+        let kinds: Vec<Kind> = read.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture, Kind::Note, Kind::Text, Kind::Text]);
     }
 
     /// TeX hangs a root from its baseline, and gives some tall brackets the
