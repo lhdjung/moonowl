@@ -840,6 +840,22 @@ fn a_match_on_a_page_not_set_yet_is_put_on_screen() {
     assert!((100.0..height as f32).contains(&last), "{last}");
 }
 
+#[test]
+fn the_end_of_the_text_is_its_end() {
+    let mut reader = uneven();
+    reader.press("End");
+    reader.settle();
+    let end = reader.state().scroll;
+    reader.wheel(20_000.0);
+    reader.settle();
+    assert!((reader.state().scroll - end).abs() < 1.0, "{end}");
+
+    // A scroll away from it is not undone.
+    reader.wheel(-600.0);
+    reader.settle();
+    assert!((reader.state().scroll - (end - 600.0)).abs() < 1.0);
+}
+
 /// The pages after it are taken to be too short to bring it to the top of the
 /// window, until they have been set.
 #[test]

@@ -90,6 +90,9 @@ pub(super) enum Landing {
     Band(Finds, f64, f64),
     /// The match Find is at.
     Match,
+    /// The end of the document, which moves until every page near it has
+    /// been set.
+    End,
 }
 
 /// The pages being read, shared with the thread that reads them.
@@ -622,11 +625,17 @@ impl Viewer {
         let Some(waiting) = self.text.landing.take() else {
             return;
         };
+        let stayed = (waiting.arrived - self.scroll_top).abs() < 0.5;
+        if matches!(waiting.landing, Landing::End) {
+            if stayed {
+                self.to_end_of_text();
+            }
+            return;
+        }
         if self.unset(waiting.page) {
             self.text.landing = Some(waiting);
             return;
         }
-        let stayed = (waiting.arrived - self.scroll_top).abs() < 0.5;
         let Waiting { page, landing, .. } = waiting;
         if page != on && !stayed {
             return;
@@ -639,8 +648,23 @@ impl Viewer {
             }
             Landing::Band(band, reach, lead) => self.show_on(page, band, reach, lead),
             Landing::Match => self.place_match(true),
+            Landing::End => {}
         }
         self.relaid_at = self.scroll_top;
+    }
+
+    /// Go to the end of the text, and again as the pages there are set.
+    pub(super) fn to_end_of_text(&mut self) {
+        self.scroll_to(self.layout.max_scroll());
+        self.relaid_at = self.scroll_top;
+        let page = self.pages().max(1);
+        if self.mounted().iter().any(|index| self.unset(index + 1)) {
+            self.text.landing = Some(Waiting {
+                page,
+                landing: Landing::End,
+                arrived: self.scroll_top,
+            });
+        }
     }
 
     /// Whether page `page` is shown as text and has not been set, so that no
