@@ -1379,8 +1379,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .text-sheet { position: absolute; pointer-events: none; }
 .as-text .page { background: none; box-shadow: none; }
 .page-number {
-  height: 20px; line-height: 20px; font-size: 12.5px; text-align: right;
-  color: var(--faint); white-space: nowrap; pointer-events: none;
+  text-align: right; color: var(--faint); white-space: nowrap; pointer-events: none;
 }
 .cut { cursor: pointer; }
 .fonts { display: flex; flex-direction: column; gap: 6px; width: 240px; }

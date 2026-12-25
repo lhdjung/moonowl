@@ -52,9 +52,8 @@ pub(super) fn perform(
         Action::UiSmaller => viewer.write().scale_ui(Some(false)),
         Action::UiReset => viewer.write().scale_ui(None),
         Action::ZoomOut => viewer.write().zoom(false),
-        Action::FitWidth | Action::FitPage | Action::ActualSize | Action::Spread
-            if viewer.read().as_text() =>
-        {
+        Action::ActualSize if viewer.read().as_text() => viewer.write().set_text_zoom(1.0),
+        Action::FitWidth | Action::FitPage | Action::Spread if viewer.read().as_text() => {
             viewer.write().only_on_pages("This");
         }
         Action::FitWidth => viewer.write().set_fit(Fit::Width),

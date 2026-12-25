@@ -139,6 +139,8 @@ pub fn defaults() -> Settings {
     s.insert("text_size".into(), json!(18.0));
     s.insert("text_spacing".into(), json!(1.5));
     s.insert("text_width".into(), json!(680.0));
+    // How large it is shown, which leaves every line as it is.
+    s.insert("text_zoom".into(), json!(1.0));
     // Whether its lines are all as wide as the column, as most documents
     // are printed.
     s.insert("text_justified".into(), json!(true));

@@ -100,24 +100,72 @@ fn a_document_opens_as_it_was_last_read() {
 }
 
 #[test]
-fn the_size_of_the_text_and_the_zoom_are_two_settings() {
+fn the_text_and_the_pages_have_a_zoom_each() {
     let mut reader = Reader::open(&fixture::long_prose_pdf());
     let zoom = reader.state().zoom;
     switch(&mut reader);
-    assert_eq!(reader.state().zoom, "18 px");
+    assert_eq!(reader.state().zoom, "100%");
     reader.press_chord("mod+=");
-    assert_eq!(reader.state().zoom, "19 px");
+    assert_eq!(reader.state().zoom, "110%");
     reader.pinch(0.3);
-    assert_ne!(reader.state().zoom, "19 px", "a pinch does too");
+    reader.pinch_ended();
+    assert_eq!(reader.state().zoom, "143%", "a pinch does too");
     switch(&mut reader);
     assert_eq!(reader.state().zoom, zoom);
     reader.press_chord("mod+=");
     assert_ne!(reader.state().zoom, zoom);
-    let sized = {
-        switch(&mut reader);
-        reader.state().zoom
-    };
-    assert!(sized.ends_with("px") && sized != "18 px");
+    switch(&mut reader);
+    assert_eq!(reader.state().zoom, "143%");
+}
+
+/// Zooming makes the sheet larger with everything on it, and moves no word
+/// to another line. A sheet wider than the window can be moved sideways.
+#[test]
+fn zooming_the_text_leaves_its_lines_as_they_are() {
+    let mut reader = open(&fixture::long_prose_pdf());
+    reader.press_chord("mod+f");
+    reader.type_text("while");
+    reader.settle();
+    let was = reader.box_of(".page").expect("a page");
+    let hit = reader.box_of(".hit").expect("a hit");
+    // 110%, 125%, 150%, 175% and 200%.
+    for _ in 0..5 {
+        reader.press_chord("mod+=");
+    }
+    reader.settle();
+    assert_eq!(reader.state().zoom, "200%");
+    let now = reader.box_of(".page").expect("a page");
+    assert_eq!((now.2, now.3), (2.0 * was.2, 2.0 * was.3), "{was:?}");
+    // The word is where it was on the sheet, and twice as large.
+    let larger = reader.box_of(".hit").expect("a hit");
+    let near = |a: f32, b: f32| (a - b).abs() < 2.5;
+    assert!(near(larger.2, 2.0 * hit.2), "{hit:?} {larger:?}");
+    assert!(near(larger.0 - now.0, 2.0 * (hit.0 - was.0)), "{larger:?}");
+    assert!(near(larger.1 - now.1, 2.0 * (hit.1 - was.1)), "{larger:?}");
+
+    let (_, _, window, _) = reader.box_of(".root").expect("the window");
+    let sheet = reader.box_of(".text-sheet").expect("a sheet");
+    assert!(sheet.2 > window, "wider than the window");
+    reader.wheel_across(5000.0);
+    let moved = reader.box_of(".text-sheet").expect("a sheet");
+    assert_eq!(moved.0 + moved.2, window, "its right edge");
+}
+
+/// The size of the text is what sets the lines anew, and the zoom stays.
+#[test]
+fn a_new_text_size_moves_words_from_line_to_line() {
+    let mut reader = open(&fixture::long_prose_pdf());
+    reader.press_chord("mod+=");
+    let was = reader.box_of(".page").expect("a page");
+    reader.click(".chip.fit");
+    for _ in 0..6 {
+        reader.click_nth(".menu.text-view .step-up", 1);
+    }
+    reader.settle();
+    assert_eq!(reader.state().zoom, "110%");
+    let now = reader.box_of(".page").expect("a page");
+    assert_eq!(now.2, was.2, "the column is as wide");
+    assert!(now.3 > 1.4 * was.3, "larger words need more lines: {now:?}");
 }
 
 #[test]
@@ -131,9 +179,9 @@ fn a_wider_column_has_fewer_lines_and_keeps_the_place() {
     let was = reader.box_of(".page").expect("a page");
     reader.click(".chip.fit");
     let steps = reader.harness.query_all(".menu.text-view .step-down").len();
-    assert_eq!(steps, 3, "size, spacing and width");
+    assert_eq!(steps, 4, "zoom, size, spacing and width");
     for _ in 0..4 {
-        reader.click_nth(".menu.text-view .step-down", 2);
+        reader.click_nth(".menu.text-view .step-down", 3);
     }
     reader.settle();
     let now = reader.box_of(".page").expect("a page");

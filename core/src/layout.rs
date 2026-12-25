@@ -126,7 +126,7 @@ pub const PAD_X: f64 = 20.0;
 pub const PAD_Y: f64 = 20.0;
 
 /// The margin around the text of a page in the text view, on all four sides of
-/// its sheet. The number of the page stands in the left one. A page's box is
+/// its sheet, at a zoom of 1. See [`Layout::sheet`]. The number of the page stands in the left one. A page's box is
 /// its text alone, and `.as-text .page` in the app's `styles.rs` draws the
 /// sheet around it, by this number.
 pub const SHEET: f64 = 64.0;
@@ -203,43 +203,50 @@ fn between(anchor: Anchor, from: Option<Crop>, to: Option<Crop>) -> Anchor {
 /// The text view: one column of text, as wide as the reader chose, in place
 /// of the pages. The spread, the paged mode, the turn and the trimmed margins
 /// are left as they are and count for nothing while there is one.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Debug)]
 pub struct Column {
+    /// How wide it is at a zoom of 1.
     pub width: f64,
-    /// The pages that have been set, near the window.
+    /// How large the text is shown. The lines are the same at every zoom.
+    pub zoom: f64,
+    /// The pages that have been set, near the window, at this zoom.
     pub pages: HashMap<usize, Arc<Flow>>,
-    /// How tall each page is, for every page set since the column last
-    /// changed, or 0.
+    /// How tall each page is at a zoom of 1, for every page set since the
+    /// column last changed, or 0.
     heights: Vec<f32>,
 }
 
 impl Column {
-    pub fn new(width: f64, pages: usize) -> Column {
+    pub fn new(width: f64, zoom: f64, pages: usize) -> Column {
         Column {
             width,
+            zoom,
             pages: HashMap::new(),
             heights: vec![0.0; pages],
         }
     }
 
-    /// Page `index` has been set. Answers whether its height is news.
-    pub fn set(&mut self, index: usize, flow: Arc<Flow>) -> bool {
+    /// Page `index` has been set, and is this tall at a zoom of 1. Answers
+    /// whether that is news. `flow` is the page at the zoom in force.
+    pub fn set(&mut self, index: usize, tall: f64, flow: Arc<Flow>) -> bool {
         let Some(height) = self.heights.get_mut(index) else {
             return false;
         };
-        let news = *height != flow.height as f32;
-        *height = flow.height as f32;
+        let news = *height != tall as f32;
+        *height = tall as f32;
         self.pages.insert(index, flow);
         news
     }
 
     /// How tall page `index` is, or probably is: as tall as the pages that
-    /// have been set are on average, or as a page of prose is.
+    /// have been set are on average, or as a page of prose is. The same as
+    /// [`Flow::scaled`] makes it.
     fn height(&self, index: usize, guess: f64) -> f64 {
-        match self.heights[index] {
+        let height = match self.heights[index] {
             0.0 => guess,
             known => f64::from(known),
-        }
+        };
+        (height * self.zoom).round()
     }
 
     fn guess(&self) -> f64 {
@@ -308,6 +315,9 @@ impl Layout {
     /// The zoom a page is drawn at, as the stepper says it: the interface's
     /// scale taken back out. See [`Layout::ui`].
     pub fn zoom_of(&self, index: usize) -> Option<f64> {
+        if let Some(column) = &self.column {
+            return Some(column.zoom);
+        }
         self.box_of(index)
             .map(|page| page.scale * self.ui / PDF_TO_CSS_UNITS)
     }
@@ -368,7 +378,13 @@ impl Layout {
         self.crop.filter(|_| self.column.is_none())
     }
 
-    /// How wide the text view's column is: as wide as the reader chose, or
+    /// The margin around the text of a page in the text view, as large as it
+    /// is shown. Pages have none.
+    pub fn sheet(&self) -> f64 {
+        (self.column.as_ref()).map_or(0.0, |column| (SHEET * column.zoom).round())
+    }
+
+    /// How wide the text view's column is at a zoom of 1: as wide as the reader chose, or
     /// what a narrower window has room for between the margins.
     pub fn text_width(&self) -> f64 {
         let wanted = self.column.as_ref().map_or(0.0, |column| column.width);
@@ -402,7 +418,7 @@ impl Layout {
         self.current = self.current.clamp(1, self.sizes.len().max(1));
         if let Some(column) = &mut self.column {
             if column.heights.len() != self.sizes.len() {
-                *column = Column::new(column.width, self.sizes.len());
+                *column = Column::new(column.width, column.zoom, self.sizes.len());
             }
         }
         self.relayout();
@@ -568,13 +584,14 @@ impl Layout {
             return;
         }
         if let Some(column) = &self.column {
-            self.content_width = self.viewport.width;
-            let width = self.text_width();
-            let left = ((self.viewport.width - width) / 2.0).round();
+            let width = (self.text_width() * column.zoom).round();
+            let sheet = self.sheet();
+            self.content_width = self.viewport.width.max(width + 2.0 * sheet);
+            let left = ((self.content_width - width) / 2.0).round();
             let guess = column.guess();
             // Each page is a sheet as tall as its text, with the space
             // between two of them that pages have.
-            let mut above = PAD_Y + SHEET;
+            let mut above = PAD_Y + sheet;
             let mut top = above;
             self.boxes = (0..self.sizes.len())
                 .map(|index| {
@@ -587,8 +604,8 @@ impl Layout {
                         scale: 1.0,
                         above,
                     };
-                    above = self.gap + SHEET;
-                    top += height + SHEET + above;
+                    above = self.gap + sheet;
+                    top += height + sheet + above;
                     Some(page)
                 })
                 .collect();
@@ -832,8 +849,12 @@ impl Layout {
         }
         let probe = match self.column {
             // A page as text may be a few lines, so the first in the window
-            // counts, unless only its last line is left.
-            Some(_) => scroll_top + self.gap + SHEET * 2.0 + PAD_Y,
+            // counts, unless only its last line is left. The margins of a
+            // sheet zoomed far in are taller than the window.
+            Some(_) => {
+                let margins = self.gap + self.sheet() * 2.0 + PAD_Y;
+                scroll_top + margins.min(self.viewport.height * 0.5)
+            }
             None => scroll_top + self.viewport.height * 0.35,
         };
         self.row_of(self.last_box_starting_above(probe))[0] + 1
@@ -894,8 +915,7 @@ impl Layout {
         } else {
             // The margins of a sheet of text can be taller than its text.
             let height = page.height.max(1.0);
-            let under = if self.column.is_some() { SHEET } else { 0.0 };
-            let (first, last) = (-page.above.max(height), height + under);
+            let (first, last) = (-page.above.max(height), height + self.sheet());
             match (scroll_top - page.top).clamp(first, last) / height {
                 0.0 => f64::EPSILON,
                 offset => offset,
@@ -1283,9 +1303,9 @@ mod tests {
             height: 0.8,
         });
         layout.relayout();
-        layout.column = Some(Column::new(600.0, 10));
+        layout.column = Some(Column::new(600.0, 1.0, 10));
         let small = crate::flow::tests::small();
-        assert!((layout.column.as_mut().unwrap()).set(3, Arc::new(small)));
+        assert!((layout.column.as_mut().unwrap()).set(3, 200.0, Arc::new(small)));
         layout.relayout();
         assert!(layout.boxes().iter().all(|page| page.is_some()));
         let page = layout.box_of(3).unwrap();
@@ -1314,6 +1334,19 @@ mod tests {
         };
         assert!(layout.places_on(2, rect).is_empty());
         assert_eq!(layout.places_on(3, rect).len(), 4);
+
+        // Zoomed, everything on a sheet is as much larger, and a sheet wider
+        // than the window can be moved across under it.
+        let small = crate::flow::tests::small().scaled(2.0);
+        let column = layout.column.as_mut().unwrap();
+        column.zoom = 2.0;
+        assert!(!column.set(3, 200.0, Arc::new(small)));
+        layout.relayout();
+        let page = layout.box_of(3).unwrap();
+        assert_eq!((page.width, page.height), (1200.0, 400.0));
+        assert_eq!(page.left, 2.0 * SHEET);
+        assert_eq!(layout.max_scroll_x(), 1200.0 + 4.0 * SHEET - 900.0);
+        assert_eq!(layout.shown_down(4, 298.0 / 792.0), 0.5);
 
         layout.column = None;
         assert_eq!(layout.spread_now(), Spread::Two);

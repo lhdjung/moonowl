@@ -28,10 +28,14 @@ needs. Click "Reflow" again to go back to the pages. You stay at the same
 sentence both ways, and Moonowl remembers for each document how you last read
 it. The file isn't changed.
 
-The − and + in the menu bar now change the size of the text. Click the size
-between them to set "Line spacing" and "Column width" as well, or to search
-the fonts on your computer for one you like. All of these are in Settings too,
-under Reading. They don't change the zoom of the pages.
+The − and + in the menu bar make the sheets larger or smaller, and every line
+keeps its words. A sheet that is wider than the window can be moved sideways,
+as a page can. This zoom doesn't change the zoom of the pages.
+
+Click the percentage between them to change how the text is set: "Text size",
+"Line spacing", "Column width" and the font, which can be any on your
+computer. The words then move from line to line to fit. These four are in
+Settings too, under Reading.
 
 The lines all end at the same edge, as in most books. If you prefer the same
 space between all words, turn off "Justify text" in the same menu.

@@ -5,6 +5,7 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use blitz_dom::FontContext;
@@ -65,6 +66,35 @@ pub struct Leaf {
     pub glyphs: Vec<Glyphs>,
     /// What it was set in, to tell one that is out of date.
     pub style: Style,
+}
+
+impl Leaf {
+    /// The same lines, `zoom` times as large.
+    pub fn scaled(self: &Rc<Leaf>, zoom: f64) -> Rc<Leaf> {
+        if zoom == 1.0 {
+            return Rc::clone(self);
+        }
+        let narrow = zoom as f32;
+        let larger = |set: &Glyphs| Glyphs {
+            font: set.font.clone(),
+            coords: set.coords.clone(),
+            size: set.size * narrow,
+            baseline: set.baseline * narrow,
+            glyphs: (set.glyphs.iter())
+                .map(|glyph| Glyph {
+                    x: glyph.x * narrow,
+                    y: glyph.y * narrow,
+                    ..*glyph
+                })
+                .collect(),
+            ..*set
+        };
+        Rc::new(Leaf {
+            flow: Arc::new(self.flow.scaled(zoom)),
+            glyphs: self.glyphs.iter().map(larger).collect(),
+            style: self.style.clone(),
+        })
+    }
 }
 
 /// The same page set again is another leaf, even if it came out the same.

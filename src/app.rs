@@ -3903,13 +3903,54 @@ impl Viewer {
             .unwrap_or(self.layout.zoom * 100.0)
     }
 
-    /// A fixed zoom, typed rather than stepped. See [`Viewer::zoom`].
-    pub fn set_zoom(&mut self, zoom: f64) {
-        // A zoom asked for outright ends any gesture that was running, or the
-        // pages would hold a stale texture until its timer came round.
+    /// A zoom asked for outright ends any gesture that was running, or the
+    /// pages would hold a stale texture until its timer came round.
+    fn end_zoom(&mut self) {
         self.zoom_token += 1;
         self.zoom_from = None;
         self.chosen.hold(false);
+    }
+
+    /// The zoom in force: the text view's own, a fixed one, or where a fit
+    /// has got to, so that the first step from there does not jump.
+    fn zoom_now(&self) -> f64 {
+        if self.layout.fit == Fit::Actual && !self.as_text() {
+            return self.layout.zoom;
+        }
+        self.layout.zoom_of(self.page() - 1).unwrap_or(1.0)
+    }
+
+    /// Zoom to `next` around a point in the window. Answers what to write to
+    /// the settings: the text view's zoom is not that of the pages.
+    ///
+    /// **A zoom is for the moment when the reader fits the page.** Only the
+    /// zoom is written, and the fit chosen in Settings comes back with the
+    /// next window. Whether the fit is a spread's is written too, since the
+    /// reader has now chosen a zoom of their own.
+    fn zoom_around(
+        &mut self,
+        next: f64,
+        at: Option<(f64, f64)>,
+    ) -> Vec<(String, serde_json::Value)> {
+        self.say_zoom(next);
+        if self.as_text() {
+            self.zoom_text(next, at);
+            return vec![("text_zoom".into(), json!(next))];
+        }
+        self.keeping_point(at, |layout| {
+            layout.fit = Fit::Actual;
+            layout.zoom = next;
+        });
+        self.fit_before_pair = None;
+        vec![
+            ("zoom".into(), json!(next)),
+            ("spread_fitted".into(), json!(false)),
+        ]
+    }
+
+    /// A fixed zoom, typed rather than stepped. See [`Viewer::zoom`].
+    pub fn set_zoom(&mut self, zoom: f64) {
+        self.end_zoom();
         let zoom = zoom.clamp(0.25, 6.0);
         self.keeping_place(|layout| {
             layout.fit = Fit::Actual;
@@ -3938,14 +3979,7 @@ impl Viewer {
         if self.empty() {
             return;
         }
-        if self.as_text() {
-            return self.pinch_text(factor);
-        }
-        let current = if self.layout.fit == Fit::Actual {
-            self.layout.zoom
-        } else {
-            self.layout.zoom_of(self.page() - 1).unwrap_or(1.0)
-        };
+        let current = self.zoom_now();
         let next = (current * factor).clamp(0.25, 6.0);
         if (next - current).abs() < 0.0005 {
             return;
@@ -3961,16 +3995,8 @@ impl Viewer {
             self.chosen.hold(true);
         }
         self.zoom_token += 1;
-        self.keeping_point(self.pointer.get(), |layout| {
-            layout.fit = Fit::Actual;
-            layout.zoom = next;
-        });
-        self.say_zoom(next);
-        self.fit_before_pair = None;
-        self.store.set_soon(vec![
-            ("zoom".into(), json!(next)),
-            ("spread_fitted".into(), json!(false)),
-        ]);
+        let written = self.zoom_around(next, self.pointer.get());
+        self.store.set_soon(written);
     }
 
     /// Which gesture is running, for the timer that ends it.
@@ -3991,10 +4017,7 @@ impl Viewer {
     /// gesture is under way: 1.0 when there is none. Every page's key is
     /// multiplied by it, so the key does not move while the gesture does.
     pub fn zoom_held_at(&self) -> f64 {
-        match (self.zoom_from, self.layout.fit) {
-            (Some(from), Fit::Actual) if self.layout.zoom > 0.0 => from / self.layout.zoom,
-            _ => 1.0,
-        }
+        self.zoom_from.map_or(1.0, |from| from / self.zoom_now())
     }
 
     /// The fingers stopped. Draw the pages again, at the size they are now.
@@ -7179,10 +7202,8 @@ impl Viewer {
     }
 
     pub fn set_fit(&mut self, fit: Fit) {
-        // See `set_zoom`: choosing a fit mode ends a gesture too.
-        self.zoom_token += 1;
-        self.zoom_from = None;
-        self.chosen.hold(false);
+        // Choosing a fit mode ends a gesture too.
+        self.end_zoom();
         self.keeping_place(|layout| layout.fit = fit);
         self.notice = match fit {
             Fit::Width => "Fit width".into(),
@@ -7215,16 +7236,7 @@ impl Viewer {
         if self.empty() {
             return;
         }
-        if self.as_text() {
-            return self.step_text(closer);
-        }
-        let current = if self.layout.fit == Fit::Actual {
-            self.layout.zoom
-        } else {
-            // Leaving a fit mode starts from where the fit had got to, so the
-            // first press changes the size by one step rather than jumping.
-            self.layout.zoom_of(self.page() - 1).unwrap_or(1.0)
-        };
+        let current = self.zoom_now();
         let next = if closer {
             ZOOMS.iter().copied().find(|&step| step > current + 0.001)
         } else {
@@ -7242,20 +7254,8 @@ impl Viewer {
             self.panel_width() + self.layout.viewport.width / 2.0,
             self.chrome() + self.layout.viewport.height / 2.0,
         );
-        self.keeping_point(Some(middle), |layout| {
-            layout.fit = Fit::Actual;
-            layout.zoom = next;
-        });
-        self.say_zoom(next);
-        // **A zoom is for the moment when the reader fits the page.** Only
-        // the zoom is written, and the fit chosen in Settings comes back
-        // with the next window. Whether the fit is a spread's is written
-        // too, since the reader has now chosen a zoom of their own.
-        self.fit_before_pair = None;
-        self.store.set(vec![
-            ("zoom".into(), json!(next)),
-            ("spread_fitted".into(), json!(false)),
-        ]);
+        let written = self.zoom_around(next, Some(middle));
+        self.store.set(written);
     }
 
     /// Take the margins off, or put them back.
@@ -8167,6 +8167,7 @@ struct AsText {
     paper: Size,
     /// What the page is called, which stands in the margin.
     number: String,
+    zoom: f64,
 }
 
 impl AsText {
@@ -8187,7 +8188,7 @@ impl AsText {
         let line = flow.and_then(|flow| flow.lines.first());
         match (line, picture) {
             (Some(line), Some(picture)) if picture.place.top < line.top => picture.place.top,
-            (Some(line), _) => (line.top + line.height / 2.0 - 10.0).max(0.0),
+            (Some(line), _) => (line.top + line.height / 2.0 - 10.0 * self.zoom).max(0.0),
             (None, picture) => picture.map_or(0.0, |picture| picture.place.top),
         }
     }
@@ -9153,6 +9154,8 @@ pub fn Reader(
     // blanking the page. See `PageWidget::view`.
     let view = held.layout.view();
     let as_text = held.as_text();
+    let sheet = held.layout.sheet();
+    let text_zoom = (held.layout.column.as_ref()).map_or(1.0, |column| column.zoom);
     let chosen = chosen.clone();
     drop(held);
 
@@ -9588,7 +9591,7 @@ pub fn Reader(
                             div {
                                 key: "s{placed.index}",
                                 class: "text-sheet",
-                                style: "top: {placed.top - scroll_top - SHEET}px; left: {placed.left - scroll_left - SHEET}px; width: {placed.width + 2.0 * SHEET}px; height: {placed.height + 2.0 * SHEET}px;",
+                                style: "top: {placed.top - scroll_top - sheet}px; left: {placed.left - scroll_left - sheet}px; width: {placed.width + 2.0 * sheet}px; height: {placed.height + 2.0 * sheet}px;",
                             }
                         }
                     }
@@ -9608,6 +9611,7 @@ pub fn Reader(
                                 leaf: placed.leaf,
                                 paper: placed.paper,
                                 number: placed.number,
+                                zoom: text_zoom,
                             }),
                             top: placed.top - scroll_top,
                             left: placed.left - scroll_left,
@@ -10853,7 +10857,7 @@ fn Page(
             if let Some(text) = &text {
                 div {
                     class: "page-number",
-                    style: "position: absolute; top: {text.number_top()}px; left: {-SHEET}px; width: {SHEET - 26.0}px;",
+                    style: "position: absolute; top: {text.number_top()}px; left: {-SHEET * text.zoom}px; width: {(SHEET - 26.0) * text.zoom}px; height: {20.0 * text.zoom}px; line-height: {20.0 * text.zoom}px; font-size: {12.5 * text.zoom}px;",
                     "{text.number}"
                 }
                 // A click on a picture goes to it on the page.

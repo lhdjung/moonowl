@@ -59,6 +59,39 @@ pub struct Flow {
 }
 
 impl Flow {
+    /// The same lines, `zoom` times as large.
+    pub fn scaled(&self, zoom: f64) -> Flow {
+        let narrow = zoom as f32;
+        Flow {
+            height: (self.height * zoom).round(),
+            letters: (self.letters.iter())
+                .map(|letter| Placed {
+                    left: letter.left * narrow,
+                    width: letter.width * narrow,
+                    ..*letter
+                })
+                .collect(),
+            lines: (self.lines.iter())
+                .map(|line| Line {
+                    top: line.top * zoom,
+                    height: line.height * zoom,
+                    ..line.clone()
+                })
+                .collect(),
+            pictures: (self.pictures.iter())
+                .map(|picture| Picture {
+                    place: Rect {
+                        left: picture.place.left * zoom,
+                        top: picture.place.top * zoom,
+                        width: picture.place.width * zoom,
+                        height: picture.place.height * zoom,
+                    },
+                    ..*picture
+                })
+                .collect(),
+        }
+    }
+
     /// Where the letters and the pictures inside `rect`, a rectangle in the
     /// page's points, are in the column: one rectangle for each stretch of a
     /// line, from the top. None, if the text view does not show what is

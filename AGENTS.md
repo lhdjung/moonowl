@@ -470,8 +470,13 @@ sets it with Parley, and `leaf.rs` draws the letters.
 - **The place shared with the pages is a character** (`spot_at_top`,
   `go_to_character`). The library keeps it as `Entry.text`, and that it is
   there says the document was last read as text.
-- The font, size, line spacing, width and justification are settings of their own; ⌘+, ⌘−
-  and a pinch change the size there, and never the zoom.
+- The font, size, line spacing, width and justification are settings of their own,
+  and changing one sets the lines anew. **Zooming never does**: ⌘+, ⌘− and a
+  pinch change `text_zoom`, which is not the zoom of the pages. The page is
+  set once, at a zoom of 1 (`Kept::set`), and `Leaf::scaled` makes the leaf
+  and its `Flow` as large as they are shown, so everything that asks a `Flow`
+  for a place gets one on the screen. A sheet wider than the window scrolls
+  sideways.
 - **Each page is a sheet on the surround**, as tall as its text, with the
   space between pages that Settings gives. The box of a page in `Layout` is
   its text alone, and the sheet is an element of its own under it (`.text-sheet`),

@@ -234,7 +234,7 @@ impl Bar {
             numbering_by_position,
             fit: held.layout.fit,
             zoom: match held.layout.fit {
-                _ if held.as_text() => format!("{:.0} px", held.text_style().size),
+                _ if held.as_text() => format!("{:.0}%", held.zoom_percent()),
                 Fit::Width => "Fit width".to_string(),
                 Fit::Page => "Fit page".to_string(),
                 Fit::Actual => format!("{:.0}%", held.layout.zoom * 100.0),
@@ -922,7 +922,7 @@ pub(super) fn Toolbar(
                 div { class: "zoom-group",
                     button {
                         class: "chip zoom-out",
-                        "aria-label": if as_text.is_some() { "Smaller text" } else { "Zoom out" },
+                        "aria-label": "Zoom out",
                         onclick: move |_| viewer.write().zoom(false),
                         Icon { name: "minus", stroke: bar_ink.clone() }
                     }
@@ -936,6 +936,25 @@ pub(super) fn Toolbar(
                         if let (Some(style), Some(Menu::View)) = (&as_text, menu) {
                             div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Reflow",
                                 onmousedown: move |event| event.stop_propagation(),
+                                // The sheet as it is, larger or smaller.
+                                // Below it is what sets the lines anew.
+                                div { class: "menu-row",
+                                    label { class: "menu-row-text",
+                                        span { class: "menu-row-label", "Zoom to" }
+                                    }
+                                    crate::prefs::Stepper {
+                                        label: "Zoom to",
+                                        value: shown_percent,
+                                        min: 25.0,
+                                        max: 600.0,
+                                        step: 25.0,
+                                        unit: "%".to_string(),
+                                        live: false,
+                                        arrive: true,
+                                        onchange: move |value: f64| viewer.write().set_text_zoom(value / 100.0),
+                                    }
+                                }
+                                div { class: "menu-rule" }
                                 for (label, key, value, (min, max), step, unit) in [
                                     ("Text size", "text_size", style.size, super::text::TEXT_SIZES, 1.0, "px"),
                                     ("Line spacing", "text_spacing", style.spacing, super::text::TEXT_SPACINGS, 0.1, "×"),
@@ -1062,7 +1081,7 @@ pub(super) fn Toolbar(
                     }
                     button {
                         class: "chip zoom-in",
-                        "aria-label": if as_text.is_some() { "Larger text" } else { "Zoom in" },
+                        "aria-label": "Zoom in",
                         onclick: move |_| viewer.write().zoom(true),
                         Icon { name: "plus", stroke: bar_ink.clone() }
                     }

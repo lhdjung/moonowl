@@ -780,7 +780,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
     let text_fields = [
         (
             "Text size",
-            "The size of the words when the document is reflowed. The zoom of the pages stays as it is.",
+            "The size of the words when the document is reflowed. A new size moves words from line to line, which zooming does not.",
             "text_size",
             number("text_size"),
             TEXT_SIZES,

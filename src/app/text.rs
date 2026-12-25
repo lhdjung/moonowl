@@ -30,6 +30,8 @@ pub const TEXT_WIDTHS: (f64, f64) = (320.0, 1400.0);
 /// A page as text.
 struct Kept {
     page: Arc<crate::blocks::Page>,
+    /// The page as it was set, and at the zoom in force.
+    set: Rc<Leaf>,
     leaf: Rc<Leaf>,
     /// The draft of the document it was read from. See [`Viewer::edition`].
     edition: u64,
@@ -45,8 +47,6 @@ pub(super) struct TextView {
     /// Where the reader was before the switch. Switching again without having
     /// scrolled goes back there, and not only to the same sentence.
     left: Option<Left>,
-    /// How far a pinch has got towards the next size of the text.
-    pinch: f64,
 }
 
 /// A place in the pages or in the text that the switch led away from.
@@ -164,8 +164,11 @@ impl Viewer {
     /// Lay the document out as text or as pages, without going anywhere.
     pub(super) fn begin_text(&mut self, on: bool) {
         self.forget_leaves();
-        self.layout.column =
-            on.then(|| TextColumn::new(self.stored_text_width(), self.layout.pages()));
+        self.layout.column = on.then(|| {
+            let zoom = self.store.number("text_zoom");
+            let zoom = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
+            TextColumn::new(self.stored_text_width(), zoom, self.layout.pages())
+        });
         self.layout.relayout();
     }
 
@@ -448,14 +451,18 @@ impl Viewer {
     }
 
     fn keep_leaf(&mut self, index: usize, page: Arc<crate::blocks::Page>, leaf: Leaf) -> bool {
+        let set = Rc::new(leaf);
         // Without a column the page was read for a screen reader.
+        let zoom = (self.layout.column.as_ref()).map_or(1.0, |column| column.zoom);
+        let leaf = set.scaled(zoom);
         let news = (self.layout.column.as_mut())
-            .is_some_and(|column| column.set(index, Arc::clone(&leaf.flow)));
+            .is_some_and(|column| column.set(index, set.flow.height, Arc::clone(&leaf.flow)));
         self.text.kept.insert(
             index,
             Kept {
                 page,
-                leaf: Rc::new(leaf),
+                set,
+                leaf,
                 edition: self.edition,
             },
         );
@@ -610,7 +617,7 @@ impl Viewer {
         let Some(column) = &self.layout.column else {
             return;
         };
-        let width = self.stored_text_width();
+        let (width, zoom) = (self.stored_text_width(), column.zoom);
         let style = self.text_style();
         let set = (self.text.kept.values()).all(|kept| kept.leaf.style == style);
         if set && column.width == width {
@@ -618,7 +625,7 @@ impl Viewer {
         }
         let (page, at) = self.spot_at_top();
         let at_top = self.layout.anchor(self.scroll_top).offset == 0.0;
-        self.layout.column = Some(TextColumn::new(width, self.layout.pages()));
+        self.layout.column = Some(TextColumn::new(width, zoom, self.layout.pages()));
         let style = self.text_style();
         let kept = std::mem::take(&mut self.text.kept);
         {
@@ -642,32 +649,28 @@ impl Viewer {
         self.set_text_anew();
     }
 
-    /// The text a step larger or smaller, which is what the zoom's keys do
-    /// in the text view. The zoom of the pages is a setting of its own.
-    pub(super) fn step_text(&mut self, larger: bool) {
-        let size = self.text_style().size;
-        let step = if size >= 24.0 { 2.0 } else { 1.0 };
-        self.size_text(size + if larger { step } else { -step });
-    }
-
-    fn size_text(&mut self, size: f64) {
-        let size = size.round().clamp(TEXT_SIZES.0, TEXT_SIZES.1);
-        self.set_text_setting("text_size", json!(size));
-        self.notice = format!("Text size {size:.0}");
-    }
-
-    /// The same by a pinch, which is many small changes.
-    pub(super) fn pinch_text(&mut self, factor: f64) {
-        let size = self.text_style().size;
-        let pinch = if self.text.pinch > 0.0 {
-            self.text.pinch
-        } else {
-            1.0
-        } * factor;
-        self.text.pinch = pinch;
-        if (size * pinch).round() != size {
-            self.text.pinch = 0.0;
-            self.size_text(size * pinch);
+    /// Show the text at another zoom, around a point in the window or by the
+    /// line at its top. Every line keeps its words.
+    pub(super) fn zoom_text(&mut self, zoom: f64, at: Option<(f64, f64)>) {
+        for kept in self.text.kept.values_mut() {
+            kept.leaf = kept.set.scaled(zoom);
         }
+        let pages = (self.text.kept.iter())
+            .map(|(&index, kept)| (index, Arc::clone(&kept.leaf.flow)))
+            .collect();
+        self.keeping_point(at, |layout| {
+            if let Some(column) = &mut layout.column {
+                column.zoom = zoom;
+                column.pages = pages;
+            }
+        });
+    }
+
+    /// The zoom of the text typed or reset, rather than stepped.
+    pub fn set_text_zoom(&mut self, zoom: f64) {
+        self.end_zoom();
+        let zoom = zoom.clamp(ZOOMS[0], ZOOMS[ZOOMS.len() - 1]);
+        self.zoom_text(zoom, None);
+        self.store.set(vec![("text_zoom".into(), json!(zoom))]);
     }
 }
