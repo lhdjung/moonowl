@@ -1918,6 +1918,8 @@ pub fn blocks(
     words.beside = near.iter().map(|(_, text)| Words::of(text)).collect();
     let mut out: Vec<Block> = Vec::new();
     let mut notes: Vec<Block> = Vec::new();
+    // Whether what is read now is in the list of references.
+    let mut references = false;
     for part in parts {
         let mut items = unruled_tables(lines_of(&part, &pieces), &pieces);
         if !typewritten {
@@ -1927,9 +1929,19 @@ pub fn blocks(
             .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
             .collect();
         let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
+        // References are often in small type and numbered as footnotes are.
+        let listed: Vec<bool> = (made.iter())
+            .map(|block| {
+                if matches!(block.kind, Kind::Heading(_)) {
+                    references = names_the_references(&block.text());
+                }
+                references
+            })
+            .collect();
         // The small type at a column's foot is its footnotes, if the first of
         // it begins with a mark. They are read after the page.
-        let foot = made.len() - made.iter().rev().take_while(|block| small(block)).count();
+        let small = |(at, block): &(usize, &Block)| small(block) && !listed[*at];
+        let foot = made.len() - made.iter().enumerate().rev().take_while(small).count();
         let marked = made[foot..].iter().position(|block| {
             block.area.top > 0.45 * page.bottom
                 && block.letters.first().is_some_and(|first| {
@@ -1996,6 +2008,31 @@ pub fn blocks(
         block.area = shown.rect();
     }
     out
+}
+
+/// Whether a heading is the one over the list of references.
+fn names_the_references(said: &str) -> bool {
+    let bare = said
+        .trim_matches(|c: char| !c.is_alphabetic())
+        .to_lowercase();
+    matches!(
+        bare.as_str(),
+        "references"
+            | "reference list"
+            | "references and notes"
+            | "bibliography"
+            | "literature"
+            | "literature cited"
+            | "works cited"
+            | "literatur"
+            | "literaturverzeichnis"
+            | "bibliographie"
+            | "références"
+            | "referencias"
+            | "referências"
+            | "bibliografía"
+            | "bibliografia"
+    )
 }
 
 /// The size most of a block's letters are set in, from its first forty.
@@ -2617,6 +2654,33 @@ mod tests {
         assert_eq!(made.len(), 1, "{made:?}");
         assert_eq!(made[0].kind, Kind::Text);
         assert_eq!(made[0].text(), lines.join(" "));
+    }
+
+    /// Small numbered type at the foot of a page is its footnotes, unless it
+    /// is under the heading of the references.
+    #[test]
+    fn a_list_of_references_is_not_footnotes() {
+        let kinds = |heading: &str| -> Vec<Kind> {
+            let words = "The words of the paper are set in type of ten points";
+            let read = read_page(
+                &[
+                    (words, 10.0, 10.0, 100.0),
+                    (words, 10.0, 10.0, 112.0),
+                    (words, 10.0, 10.0, 124.0),
+                    (heading, 14.0, 14.0, 500.0),
+                    ("1. Somebody A. What they wrote. 2001.", 8.0, 8.0, 520.0),
+                    ("2. Somebody B. What they wrote. 2002.", 8.0, 8.0, 530.0),
+                ],
+                0..0,
+            );
+            read.iter().map(|block| block.kind).collect()
+        };
+        let (text, heading) = (Kind::Text, Kind::Heading(1));
+        assert_eq!(kinds("6. References"), [text, heading, text, text]);
+        assert_eq!(
+            kinds("The results"),
+            [text, heading, Kind::Note, Kind::Note]
+        );
     }
 
     /// TeX hangs a root from its baseline, and gives some tall brackets the
