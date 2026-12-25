@@ -305,6 +305,78 @@ fn what_is_put_on_a_page_is_shown_in_the_text() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// **A page that a selection is on is read once**, and not on every frame,
+/// after the reader has scrolled so far that it is not kept any more.
+#[test]
+fn a_selection_out_of_sight_costs_nothing_to_scroll_past() {
+    use moonowl::render::{Bitmap, PageSource, PageText, Pixels, Set};
+    use std::sync::{Arc, Mutex};
+
+    /// A document that writes down each page taken apart.
+    struct Counting(Arc<dyn PageSource>, Mutex<Vec<usize>>);
+    impl PageSource for Counting {
+        fn pages(&self) -> usize {
+            self.0.pages()
+        }
+        fn size_of(&self, index: usize) -> moonowl::layout::Size {
+            self.0.size_of(index)
+        }
+        fn render(
+            &self,
+            index: usize,
+            width: u32,
+            height: u32,
+            view: moonowl::layout::View,
+            take: &mut dyn FnMut(Bitmap),
+        ) -> Result<(), String> {
+            self.0.render(index, width, height, view, take)
+        }
+        fn grey_aside(
+            &self,
+            index: usize,
+            width: u32,
+            height: u32,
+            crop: Option<moonowl::layout::Crop>,
+        ) -> Result<Pixels, String> {
+            self.0.grey_aside(index, width, height, crop)
+        }
+        fn text_of(&self, index: usize) -> PageText {
+            self.0.text_of(index)
+        }
+        fn set_aside(&self, index: usize) -> Option<(PageText, Vec<Set>)> {
+            self.1.lock().unwrap().push(index);
+            self.0.set_aside(index)
+        }
+        fn opened_in(&self) -> f64 {
+            0.0
+        }
+    }
+
+    let document = render::open(&fixture::long_prose_pdf()).expect("opens");
+    let document = Arc::new(Counting(document, Mutex::default()));
+    let mut reader = Reader::over(document.clone(), Options::default());
+    reader.settle();
+    switch(&mut reader);
+    reader.double_click_on(1, (0.2, 0.5));
+    reader.settle();
+    for _ in 0..40 {
+        reader.wheel_screen();
+        reader.settle();
+    }
+    let first = || {
+        let read = document.1.lock().unwrap();
+        read.iter().filter(|&&index| index == 0).count()
+    };
+    let before = first();
+    for _ in 0..10 {
+        reader.wheel(10.0);
+    }
+    assert!(first() <= before + 1, "read {} times", first() - before);
+    // It is still selected, and its words are still there to copy.
+    reader.press_chord("mod+c");
+    assert_eq!(reader.copied().len(), 1);
+}
+
 /// The words of two columns, one after the other and not line by line.
 #[test]
 fn columns_are_read_one_after_the_other() {

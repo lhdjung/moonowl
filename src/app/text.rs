@@ -20,6 +20,10 @@ const LEAVES_KEPT: usize = 16;
 /// page it passes, and only the newest are worth reading.
 const LEAVES_QUEUED: usize = 8;
 
+/// How many pages the words of are kept in order for a selection, once they
+/// are not kept as text any more. A page is some 70KB.
+const ORDERS_KEPT: usize = 64;
+
 /// Where the first line shown stands below the top of the window.
 const HEADROOM: f64 = 24.0;
 
@@ -43,6 +47,9 @@ struct Kept {
 #[derive(Default)]
 pub(super) struct TextView {
     kept: HashMap<usize, Kept>,
+    /// The pages read for a selection only, the newest last, with the draft
+    /// each was read from. See [`Viewer::in_order`].
+    orders: RefCell<Vec<(usize, u64, Rc<InOrder>)>>,
     reads: Arc<Mutex<Reads>>,
     /// Where to go once the page with this number, one-based, has been set.
     landing: Option<(usize, Landing)>,
@@ -225,6 +232,7 @@ impl Viewer {
     /// Every page as text, forgotten: another document, or pages.
     pub(super) fn forget_leaves(&mut self) {
         self.text.kept.clear();
+        self.text.orders.borrow_mut().clear();
         self.text.landing = None;
         let mut held = self.text.reads.lock().unwrap_or_else(|e| e.into_inner());
         *held = Reads {
@@ -275,16 +283,31 @@ impl Viewer {
 
     /// The words of page `page` in the order the text view shows them.
     ///
-    /// ponytail: a page not kept is read on this thread, some 30ms each, which
-    /// only a selection over many pages asks for.
+    /// A selection is asked for its words on every frame that its popover is
+    /// up, also when its pages are not kept any more, so they are read once.
+    ///
+    /// ponytail: they are read on this thread, some 30ms each, so a selection
+    /// over hundreds of pages takes seconds to copy. Read them on a thread if
+    /// anybody makes one.
     fn in_order(&self, page: usize) -> Rc<InOrder> {
         let index = page.saturating_sub(1);
-        match self.text.kept.get(&index) {
-            Some(kept) => Rc::clone(&kept.order),
-            None => (self.page_apart(index))
-                .map(|apart| Rc::new(apart.in_order()))
-                .unwrap_or_default(),
+        if let Some(kept) = self.text.kept.get(&index) {
+            return Rc::clone(&kept.order);
         }
+        let mut orders = self.text.orders.borrow_mut();
+        orders.retain(|&(_, edition, _)| edition == self.edition);
+        if let Some((.., order)) = orders.iter().find(|&&(known, ..)| known == index) {
+            return Rc::clone(order);
+        }
+        let Some(apart) = self.page_apart(index) else {
+            return Rc::default();
+        };
+        let order = Rc::new(apart.in_order());
+        if orders.len() == ORDERS_KEPT {
+            orders.remove(0);
+        }
+        orders.push((index, self.edition, Rc::clone(&order)));
+        order
     }
 
     /// The words of page `page` as the selection counts them: in the file's
