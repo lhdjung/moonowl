@@ -299,7 +299,7 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         .filter(|&page| page != index && page < document.pages())
         .map(|page| Some((page, document.text_aside(page)?)))
         .collect::<Option<Vec<_>>>()?;
-    let furniture = furniture(index, &text, &near, size.height);
+    let furniture = furniture(index, &text, &near, (size.width, size.height));
     let ink = Ink {
         grey: &grey,
         width: width as usize,
@@ -312,13 +312,46 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
     Some(Page { text, blocks, body })
 }
 
+/// A page's text with no place for the letters set sideways in its margin,
+/// as a publisher's stamp of who downloaded it is. Each of them would count
+/// as a line, or as a part of the line beside it, and the running head and
+/// the page number would not be found among them.
+fn without_stamp(text: &PageText, width: f64) -> PageText {
+    let mut out = text.clone();
+    let drawn: Vec<usize> = (0..text.chars.len())
+        .filter(|&at| text.boxes[at].height > 0.0 && !text.chars[at].is_whitespace())
+        .collect();
+    // Each letter is over or under the one before it, and touches it.
+    let stacked = |a: &usize, b: &usize| {
+        let (a, b) = (text.glyph(*a), text.glyph(*b));
+        let shared = (a.left + a.width).min(b.left + b.width) - a.left.max(b.left);
+        let apart = (b.top - a.top - a.height).max(a.top - b.top - b.height);
+        shared > 0.5 * a.width.min(b.width)
+            && (a.top - b.top).abs() > 0.2 * a.height
+            && apart < 0.6 * a.width.max(b.width)
+    };
+    for run in drawn.chunk_by(stacked).filter(|run| run.len() >= 12) {
+        let cell = text.glyph(run[0]);
+        if cell.left + cell.width < 0.1 * width || cell.left > 0.9 * width {
+            run.iter().for_each(|&at| out.boxes[at] = Cell::default());
+        }
+    }
+    out
+}
+
 /// The running heads and page numbers of page `index`, as
 /// [`crate::arrange::furniture_of`] finds them, and a line at the head or the
 /// foot of the page that counts along with one at the same height on the
 /// pages `near` it: a section's title beside the page number is not the same
 /// from page to page.
-fn furniture(index: usize, text: &PageText, near: &[(usize, PageText)], height: f64) -> Vec<bool> {
+fn furniture(
+    index: usize,
+    text: &PageText,
+    near: &[(usize, PageText)],
+    (width, height): (f64, f64),
+) -> Vec<bool> {
     use crate::arrange::{furniture_of, lines};
+    let lines = |text: &PageText| lines(&without_stamp(text, width));
     let here = lines(text);
     let around: Vec<_> = near
         .iter()
@@ -2501,6 +2534,30 @@ mod tests {
         assert!(made[0].text().ends_with("as a num-"), "{made:?}");
         let made = read_line("They draw what they are going to need as a number");
         assert!(made[0].text().ends_with("as a number"), "{made:?}");
+    }
+
+    /// A stamp set sideways in the margin does not hide the running foot
+    /// beside it, and a column of figures in the text is no stamp.
+    #[test]
+    fn a_stamp_in_the_margin_is_no_part_of_the_lines() {
+        let mut text = PageText::default();
+        for (left, top) in (0..20)
+            .map(|nth| (580.0, 700.0 - 5.0 * nth as f64))
+            .chain((0..20).map(|nth| (300.0, 100.0 + 12.0 * nth as f64)))
+            .chain((0..20).map(|nth| (60.0 + 5.0 * nth as f64, 650.0)))
+        {
+            let cell = Rect {
+                left,
+                top,
+                width: 5.0,
+                height: 5.0,
+            };
+            text.chars.push('x');
+            text.boxes.push(cell.into());
+        }
+        let left = without_stamp(&text, 600.0);
+        assert!(left.boxes[..20].iter().all(|cell| cell.height == 0.0));
+        assert_eq!(left.boxes[20..], text.boxes[20..]);
     }
 
     /// Characters a font does not name are never shown as letters.
