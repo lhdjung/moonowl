@@ -307,7 +307,7 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         across: width as f64 / size.width.max(1.0),
         down: height as f64 / size.height.max(1.0),
     };
-    let blocks = blocks(&text, &set, &furniture, &ink);
+    let blocks = blocks(&text, &set, &furniture, &ink, &near);
     let body = body_size(&set, &text);
     Some(Page { text, blocks, body })
 }
@@ -1762,8 +1762,15 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
 }
 
 /// The blocks of a page. `furniture` says which characters are its running
-/// head and its page number, which are left out.
-pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Vec<Block> {
+/// head and its page number, which are left out. The pages `near` it are only
+/// asked how they spell a word.
+pub fn blocks(
+    text: &PageText,
+    set: &[Set],
+    furniture: &[bool],
+    ink: &Ink,
+    near: &[(usize, PageText)],
+) -> Vec<Block> {
     let set = &stood_up(text, set);
     // TeX's fonts of signs have tall brackets where others have a tab or the
     // end of a line, and those would pass for spaces.
@@ -1907,7 +1914,8 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
     let mut parts = Vec::new();
     columns(units, body, 0, &mut parts);
 
-    let words = Words::of(text);
+    let mut words = Words::of(text);
+    words.beside = near.iter().map(|(_, text)| Words::of(text)).collect();
     let mut out: Vec<Block> = Vec::new();
     let mut notes: Vec<Block> = Vec::new();
     for part in parts {
@@ -2071,12 +2079,13 @@ fn breaks(text: &PageText, odd: &[bool], to: usize) -> Option<usize> {
 }
 
 /// Second halves that nearly always follow a hyphen: "evidence-based".
-const COMPOUNDS: [&str; 26] = [
+const COMPOUNDS: [&str; 27] = [
     "aged",
     "aligned",
     "based",
     "being",
     "biased",
+    "blind",
     "controlled",
     "dependent",
     "designed",
@@ -2114,6 +2123,8 @@ struct Words {
     whole: HashSet<String>,
     /// Those with a hyphen inside a line.
     hyphened: HashSet<String>,
+    /// Those of the pages beside it.
+    beside: Vec<Words>,
 }
 
 impl Words {
@@ -2137,12 +2148,17 @@ impl Words {
     /// words broken so, this kept 8 hyphens that a dictionary does not have,
     /// such as "non-smokers", and dropped at most 117 that it does.
     fn hyphen_between(&self, first: &str, second: &str) -> bool {
-        if self.whole.contains(&format!("{first}{second}")) {
-            return false;
+        // The page itself is asked first, and then the pages beside it.
+        let (one, two) = (format!("{first}{second}"), format!("{first}-{second}"));
+        for words in std::iter::once(self).chain(&self.beside) {
+            match (words.whole.contains(&one), words.hyphened.contains(&two)) {
+                (true, _) => return false,
+                (_, true) => return true,
+                _ => {}
+            }
         }
         let known = |word: &str| word.chars().count() > 3 && self.whole.contains(word);
-        self.hyphened.contains(&format!("{first}-{second}"))
-            || matches!(first, "self" | "quasi")
+        matches!(first, "self" | "quasi")
             || first == "meta" && second.starts_with("analy")
             || first.chars().count() > 3
                 && !GLUED.contains(&first)
@@ -2446,6 +2462,21 @@ mod tests {
         );
         assert!(!words.hyphen_between("infor", "mation"));
         assert!(!words.hyphen_between("over", "view"));
+        // The pages beside it are asked about a word that it does not have.
+        assert!(!words.hyphen_between("cross", "over"));
+        let beside = "A cross-over trial. A trans-former is an infor-mation.";
+        let words = Words {
+            beside: vec![Words::of(&PageText {
+                chars: beside.chars().collect(),
+                ..Default::default()
+            })],
+            ..words
+        };
+        assert!(words.hyphen_between("cross", "over"));
+        assert!(
+            !words.hyphen_between("trans", "former"),
+            "the page's own spelling comes first"
+        );
     }
 
     fn read_first(path: &str) -> (PageText, Vec<Block>) {
@@ -2570,7 +2601,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        blocks(&text, &set, &[], &ink)
+        blocks(&text, &set, &[], &ink, &[])
     }
 
     /// A font that says its letters are four times as tall as they are does
@@ -2614,7 +2645,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        let read = blocks(&text, &set, &[], &ink);
+        let read = blocks(&text, &set, &[], &ink, &[]);
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].kind, Kind::Picture);
         let area = read[0].area;
