@@ -1880,6 +1880,22 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
     }
     let mut out = joined(text, &words, out);
     out.extend(notes);
+    // A word that the page's end broke keeps its hyphen, since its other half
+    // is somewhere else.
+    for block in &mut out {
+        let (Some(&last), Some(&(_, to))) = (block.letters.last(), block.runs.last()) else {
+            continue;
+        };
+        let broken = |&at: &usize| matches!(text.chars.get(at), Some('\u{2}' | '\u{fffe}'));
+        if let Some(at) = [to - 1, to]
+            .iter()
+            .find(|at| broken(at))
+            .filter(|_| last.c.is_alphabetic())
+        {
+            let (c, at) = ('-', *at as u32);
+            block.letters.push(Letter { c, at, ..last });
+        }
+    }
     // The characters in a picture, for a word found there.
     for block in out.iter_mut().filter(|block| block.kind == Kind::Picture) {
         let area = Area {
@@ -2441,33 +2457,32 @@ mod tests {
         assert!(blocks.iter().all(|block| block.kind == Kind::Picture));
     }
 
-    /// Characters a font does not name are never shown as letters.
-    #[test]
-    fn what_has_no_name_is_shown_as_it_is_printed() {
-        let line = |said: &str| -> (PageText, Vec<Set>) {
-            let mut text = PageText::default();
+    /// A line of text on an otherwise empty page, taken apart.
+    fn read_line(said: &str) -> Vec<Block> {
+        read_lines(&[(said, 10.0)])
+    }
+
+    /// Lines of ten-point type, each with how tall its font says it is.
+    fn read_lines(lines: &[(&str, f64)]) -> Vec<Block> {
+        let (mut text, mut set) = (PageText::default(), Vec::new());
+        for (nth, &(said, tall)) in lines.iter().enumerate() {
+            let base = 108.0 + 12.0 * nth as f64;
             for (at, c) in said.chars().enumerate() {
-                text.chars.push(c);
                 let cell = Rect {
                     left: 72.0 + 5.0 * at as f64,
-                    top: 100.0,
+                    top: base + 0.2 * tall - tall,
                     width: if c == ' ' { 0.0 } else { 5.0 },
-                    height: 10.0,
+                    height: tall,
                 };
+                text.chars.push(c);
                 text.boxes.push(cell.into());
-            }
-            let set = vec![
-                Set {
+                set.push(Set {
                     size: 10.0,
-                    base: 108.0,
-                    flags: 0
-                };
-                text.chars.len()
-            ];
-            (text, set)
-        };
-        let (text, set) =
-            line("A line of text where one sign \u{fffd} is not known to anybody at all");
+                    base: base as f32,
+                    flags: 0,
+                });
+            }
+        }
         let grey = vec![255u8; 600 * 800];
         let ink = Ink {
             grey: &grey,
@@ -2476,14 +2491,29 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        let made = blocks(&text, &set, &[], &ink);
+        blocks(&text, &set, &[], &ink)
+    }
+
+    /// A page that ends in the middle of a word ends with its hyphen.
+    #[test]
+    fn a_word_broken_by_the_pages_end_keeps_its_hyphen() {
+        let made = read_line("They draw what they are going to need as a num\u{2}");
+        assert!(made[0].text().ends_with("as a num-"), "{made:?}");
+        let made = read_line("They draw what they are going to need as a number");
+        assert!(made[0].text().ends_with("as a number"), "{made:?}");
+    }
+
+    /// Characters a font does not name are never shown as letters.
+    #[test]
+    fn what_has_no_name_is_shown_as_it_is_printed() {
+        let made =
+            read_line("A line of text where one sign \u{fffd} is not known to anybody at all");
         assert_eq!(made.len(), 1);
         assert_eq!(made[0].text().matches(PRINTED).count(), 1);
         assert_eq!(made[0].printed.len(), 1);
         assert!(!made[0].text().contains('\u{fffd}'));
         // And when most of them are unknown, the whole line is a picture.
-        let (text, set) = line("\u{fffd}\u{fffd}\u{fffd}\u{fffd} a \u{fffd}\u{fffd}\u{fffd}\u{fffd} b \u{fffd}\u{fffd}\u{fffd}");
-        let made = blocks(&text, &set, &[], &ink);
+        let made = read_line("\u{fffd}\u{fffd}\u{fffd}\u{fffd} a \u{fffd}\u{fffd}\u{fffd}\u{fffd} b \u{fffd}\u{fffd}\u{fffd}");
         assert!(
             made.iter().all(|block| block.kind == Kind::Picture),
             "{made:?}"
