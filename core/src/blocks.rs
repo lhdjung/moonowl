@@ -557,6 +557,12 @@ fn right_to_left(c: char) -> bool {
     matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}')
 }
 
+/// Chinese and Japanese, which have no spaces between words. Korean has.
+fn unspaced(c: char) -> bool {
+    matches!(c, '\u{2e80}'..='\u{312f}' | '\u{31a0}'..='\u{9fff}' | '\u{f900}'..='\u{faff}'
+        | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}')
+}
+
 fn mathematical(c: char) -> bool {
     matches!(c, '=' | '+' | '<' | '>' | '\u{b1}' | '\u{d7}' | '\u{2200}'..='\u{22ff}'
         | '\u{2190}'..='\u{21ff}' | '\u{27c0}'..='\u{27ef}' | '\u{2980}'..='\u{2aff}'
@@ -2392,9 +2398,13 @@ fn block(
                 halves.push((letters.len(), hyphen));
             }
             if let Some(end) = ends.filter(|_| gap > 0.15 * line.size && hyphen.is_none()) {
-                // A hyphen the page draws at a line's end is a word's own.
-                let own = nth == 0 && letters.last().is_some_and(|letter| letter.c == '-');
-                if !own {
+                // A hyphen the page draws at a line's end is a word's own, and
+                // a line of Chinese goes on in the next one with no space.
+                let goes_on = nth == 0
+                    && letters.last().is_some_and(|letter| {
+                        letter.c == '-' || unspaced(letter.c) && unspaced(text.chars[piece.from])
+                    });
+                if !goes_on {
                     letters.push(Letter {
                         c: ' ',
                         at: end as u32,
@@ -3023,6 +3033,21 @@ mod tests {
         ] {
             assert!(!caption(said), "{said}");
         }
+    }
+
+    #[test]
+    fn lines_of_chinese_are_put_together_without_a_space() {
+        let line =
+            "\u{4eba}\u{4eba}\u{751f}\u{800c}\u{81ea}\u{7531}\u{5728}\u{5c0a}\u{4e25}\u{548c}"
+                .repeat(3);
+        let made = read_lines(&[
+            (&line, 10.0),
+            (&line, 10.0),
+            ("and a line in English to end it", 10.0),
+        ]);
+        let shown = made.iter().map(Block::text).collect::<Vec<_>>().join("|");
+        assert!(shown.starts_with(&line.repeat(2)), "{shown}");
+        assert!(!shown.contains("\u{548c}and"), "{shown}");
     }
 
     /// The rule everything here serves: a character on the page is in a
