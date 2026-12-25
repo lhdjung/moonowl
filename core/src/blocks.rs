@@ -463,6 +463,14 @@ struct Area {
 }
 
 impl Area {
+    fn of(rect: Rect) -> Area {
+        Area {
+            left: rect.left,
+            top: rect.top,
+            right: rect.left + rect.width,
+            bottom: rect.top + rect.height,
+        }
+    }
     fn width(&self) -> f64 {
         self.right - self.left
     }
@@ -544,6 +552,11 @@ fn unknown(c: char) -> bool {
         || matches!(c, '\u{2500}'..='\u{257f}' | '\u{d80}'..='\u{dff}')
 }
 
+/// Hebrew, Arabic and the other scripts written from right to left.
+fn right_to_left(c: char) -> bool {
+    matches!(c, '\u{590}'..='\u{8ff}' | '\u{fb1d}'..='\u{fdff}' | '\u{fe70}'..='\u{fefe}')
+}
+
 fn mathematical(c: char) -> bool {
     matches!(c, '=' | '+' | '<' | '>' | '\u{b1}' | '\u{d7}' | '\u{2200}'..='\u{22ff}'
         | '\u{2190}'..='\u{21ff}' | '\u{27c0}'..='\u{27ef}' | '\u{2980}'..='\u{2aff}'
@@ -551,8 +564,9 @@ fn mathematical(c: char) -> bool {
 }
 
 /// **The characters that are not shown as letters**: those the font does not
-/// name, and those over and under a fraction's bar or a root's, which text
-/// alone cannot say. A rule close under its type is an underline, and one
+/// name, those of a script written from right to left, since lines are put
+/// together from left to right here, and those over and under a fraction's bar
+/// or a root's, which text alone cannot say. A rule close under its type is an underline, and one
 /// between two whole lines is neither.
 ///
 /// With them comes how each character is set, those of a fraction inside a
@@ -560,7 +574,7 @@ fn mathematical(c: char) -> bool {
 fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
     let mut level = set.to_vec();
     let mut out: Vec<bool> = (text.chars.iter().zip(set))
-        .map(|(&c, how)| how.is(Set::UNSURE) || unknown(c))
+        .map(|(&c, how)| how.is(Set::UNSURE) || unknown(c) || right_to_left(c))
         .collect();
     let drawn = |at: usize| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace();
     let edges = |at: usize| {
@@ -1826,6 +1840,23 @@ pub fn blocks(
     let (rules, rest): (Vec<Patch>, Vec<Patch>) =
         (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area));
     let rules: Vec<Area> = rules.into_iter().map(|patch| patch.area).collect();
+    // A page written from right to left is shown as it is printed, and its
+    // words stay in the order the file has them in.
+    let letters = || text.chars.iter().filter(|c| c.is_alphabetic());
+    if letters().filter(|&&c| right_to_left(c)).count() * 4 > letters().count() {
+        let drawn = (0..text.chars.len()).filter(|&at| text.boxes[at].width > 0.0);
+        let all = (drawn.map(|at| Area::of(text.glyph(at))))
+            .chain(rest.iter().map(|patch| patch.area))
+            .chain(rules.iter().copied())
+            .reduce(Area::with);
+        return vec![Block {
+            kind: Kind::Picture,
+            area: with_room(all.unwrap_or(page), page),
+            letters: Vec::new(),
+            printed: Vec::new(),
+            runs: vec![(0, text.chars.len())],
+        }];
+    }
     let (mut odd, level) = odd(text, set, &rules);
     // The letters with their accents on, so that everything after this sees
     // the words.
@@ -2043,28 +2074,27 @@ pub fn blocks(
     }
     // The characters in a picture, for a word found there.
     for block in out.iter_mut().filter(|block| block.kind == Kind::Picture) {
-        let area = Area {
-            left: block.area.left,
-            top: block.area.top,
-            right: block.area.left + block.area.width,
-            bottom: block.area.top + block.area.height,
-        };
+        let area = Area::of(block.area);
         if block.runs.is_empty() {
             block.runs = (pieces.iter())
                 .filter(|piece| piece.area.inside(&area) > 0.35)
                 .map(|piece| (piece.from, piece.to))
                 .collect();
         }
-        // A little room, held on the page.
-        let shown = Area {
-            left: (area.left - 3.0).max(page.left),
-            top: (area.top - 3.0).max(page.top),
-            right: (area.right + 3.0).min(page.right),
-            bottom: (area.bottom + 3.0).min(page.bottom),
-        };
-        block.area = shown.rect();
+        block.area = with_room(area, page);
     }
     out
+}
+
+/// A picture's area with a little room around it, held on the page.
+fn with_room(area: Area, page: Area) -> Rect {
+    let shown = Area {
+        left: (area.left - 3.0).max(page.left),
+        top: (area.top - 3.0).max(page.top),
+        right: (area.right + 3.0).min(page.right),
+        bottom: (area.bottom + 3.0).min(page.bottom),
+    };
+    shown.rect()
 }
 
 /// Whether a heading is the one over the list of references.
@@ -2905,6 +2935,45 @@ mod tests {
             made.iter().all(|block| block.kind == Kind::Picture),
             "{made:?}"
         );
+    }
+
+    /// Lines are put together from left to right, so what is written the
+    /// other way is shown as it is printed, and read in the file's order.
+    #[test]
+    fn what_is_written_from_right_to_left_is_a_picture() {
+        let said = "\u{64a}\u{648}\u{644}\u{62f} \u{62c}\u{645}\u{64a}\u{639} \u{627}\u{644}\u{646}\u{627}\u{633} \u{623}\u{62d}\u{631}\u{627}\u{631}\u{627}.";
+        let made = read_lines(&[(said, 10.0), (said, 10.0)]);
+        assert_eq!(made.len(), 1, "{made:?}");
+        assert_eq!(made[0].kind, Kind::Picture);
+        assert_eq!(made[0].runs, [(0, 2 * said.chars().count())]);
+        let page = Page {
+            text: PageText {
+                chars: said.chars().collect(),
+                boxes: (0..said.chars().count())
+                    .map(|at| Cell {
+                        left: 5.0 * at as f32,
+                        top: 100.0,
+                        width: 5.0,
+                        height: 10.0,
+                    })
+                    .collect(),
+                ..Default::default()
+            },
+            blocks: made,
+            body: 10.0,
+        };
+        let sentences = page.sentences();
+        assert_eq!(sentences.len(), 1);
+        assert_eq!(sentences[0].words(), said);
+
+        // A word of it in a line of English is a small picture there.
+        let made = read_line(&format!(
+            "The word {} stands in a line of English that is much longer",
+            &said[..8]
+        ));
+        let shown = made[0].text();
+        assert_eq!(shown.matches(PRINTED).count(), 1, "{shown}");
+        assert!(!shown.contains(right_to_left), "{shown}");
     }
 
     /// The rule everything here serves: a character on the page is in a

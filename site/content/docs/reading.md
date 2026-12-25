@@ -49,7 +49,8 @@ see them, without the running heads.
 Figures, tables and displayed equations are pictures of that part of the
 page. Click one to see it on the page. Moonowl also shows a picture where it is
 not sure of the text, for example where the PDF does not say which letter a
-symbol is. A scan is all pictures until you
+symbol is, and for pages in Arabic, Hebrew and other scripts that are written
+from right to left. A scan is all pictures until you
 [recognize its text](@/docs/scanned-pages.md).
 
 Drawing, signing, filling in forms and boxing in an area need the page.

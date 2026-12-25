@@ -456,7 +456,9 @@ sets it with Parley, and `leaf.rs` draws the letters.
 
 - **Wrong text is never shown as if it were right.** What `blocks.rs` is not
   sure of, down to one letter in a word, is a picture of that part of the page
-  (`Kind::Picture`, `PRINTED`). A PDF does not say whether a hyphen at a line's
+  (`Kind::Picture`, `PRINTED`). Lines are put together from left to right, so
+  a page written from right to left is one picture, whose words keep the
+  file's order. A PDF does not say whether a hyphen at a line's
   end is the word's own; `Words::hyphen_between` goes by the other words on the
   page.
 - **A place is still a rectangle in the page's own points.** `Layout::column`
