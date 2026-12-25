@@ -574,6 +574,16 @@ const OVERLAP: f64 = 60.0;
 /// it is a history rather than a log.
 const HISTORY_LIMIT: usize = 50;
 
+/// A place Back or Forward goes to. It is kept as both views show it, so that
+/// a look at the other one leaves it where it was.
+#[derive(Clone, Copy)]
+struct Been {
+    /// On the pages, as a fraction of the page as it is trimmed and turned.
+    on_pages: Anchor,
+    /// In the text view, if that is where the reader was.
+    in_text: Option<Anchor>,
+}
+
 /// The sizes the interface steps through. See [`Viewer::scale_ui`].
 const UI_SCALES: [f64; 9] = [0.8, 0.9, 1.0, 1.1, 1.2, 1.3, 1.5, 1.75, 2.0];
 
@@ -2597,8 +2607,8 @@ pub struct Viewer {
     /// page, stepping through matches. Jumping *across* it does: a
     /// cross-reference, a chapter, a typed page number. Those three are what
     /// go through [`Viewer::jump_to`].
-    past: Vec<Anchor>,
-    future: Vec<Anchor>,
+    past: Vec<Been>,
+    future: Vec<Been>,
     /// Whether the resting pointer is hidden. While it is, the root wears
     /// `data-pointer="away"`, whose `cursor: none` Blitz hands to the window
     /// as an invisible cursor. Hiding it in the window directly is undone
@@ -4714,7 +4724,7 @@ impl Viewer {
         if to.page == from.page && (to.offset - from.offset).abs() < 0.01 {
             return false;
         }
-        self.past.push(from);
+        self.past.push(self.been(from));
         if self.past.len() > HISTORY_LIMIT {
             self.past.remove(0);
         }
@@ -4728,6 +4738,36 @@ impl Viewer {
         true
     }
 
+    /// A place in the view that is on, for the way back to it.
+    fn been(&self, at: Anchor) -> Been {
+        match self.as_text() {
+            true => Been {
+                on_pages: self.layout.page_from_kept(self.layout.kept(at)),
+                in_text: Some(at),
+            },
+            false => Been {
+                on_pages: at,
+                in_text: None,
+            },
+        }
+    }
+
+    fn return_to(&mut self, been: Been) {
+        let on_pages = been.on_pages;
+        match been.in_text.filter(|_| self.as_text()) {
+            Some(at) => self.go_to(at),
+            None if !self.as_text() => self.go_to(on_pages),
+            // From the pages, and the text view is on now.
+            None => {
+                let printed = self.layout.page_kept(on_pages);
+                match self.unset(printed.page) && printed.offset != 0.0 {
+                    true => self.land_later(printed.page, text::Landing::Down(printed.offset)),
+                    false => self.go_to(self.layout.from_kept(printed)),
+                }
+            }
+        }
+    }
+
     /// Back to where the last jump started, or forward again.
     ///
     /// `false` when there is nowhere to go, so that the caller can say so:
@@ -4739,8 +4779,9 @@ impl Viewer {
         let Some(place) = self.past.pop() else {
             return false;
         };
-        self.future.push(self.layout.anchor(self.scroll_top));
-        self.go_to(place);
+        self.future
+            .push(self.been(self.layout.anchor(self.scroll_top)));
+        self.return_to(place);
         true
     }
 
@@ -4750,7 +4791,7 @@ impl Viewer {
     /// the way back to the sentence that sent them.
     pub fn back_offer(&self) -> Option<String> {
         let place = self.past.last().filter(|_| self.back_offered)?;
-        Some(format!("Back to page {}", self.label(place.page)))
+        Some(format!("Back to page {}", self.label(place.on_pages.page)))
     }
 
     pub fn dismiss_back(&mut self) {
@@ -4761,8 +4802,9 @@ impl Viewer {
         let Some(place) = self.future.pop() else {
             return false;
         };
-        self.past.push(self.layout.anchor(self.scroll_top));
-        self.go_to(place);
+        self.past
+            .push(self.been(self.layout.anchor(self.scroll_top)));
+        self.return_to(place);
         true
     }
 
@@ -7175,7 +7217,7 @@ impl Viewer {
         // The places Back and Forward go to are fractions of the page as it
         // is trimmed now, so they move with the reader's own place.
         for place in self.past.iter_mut().chain(&mut self.future) {
-            *place = self.layout.recropped(*place, crop);
+            place.on_pages = self.layout.page_recropped(place.on_pages, crop);
         }
         self.layout.crop = crop;
         self.layout.relayout();
@@ -7476,11 +7518,11 @@ impl Viewer {
         // which keeps them unless the page is turned on its side, where
         // only the page is kept.
         for place in self.past.iter_mut().chain(&mut self.future) {
-            *place = self.layout.kept(*place);
+            place.on_pages = self.layout.kept(place.on_pages);
         }
         self.keeping_place(|layout| layout.turn(quarter_turns));
         for place in self.past.iter_mut().chain(&mut self.future) {
-            *place = self.layout.from_kept(*place);
+            place.on_pages = self.layout.from_kept(place.on_pages);
         }
         self.notice = match self.layout.rotation {
             0 => "The pages are upright.".into(),

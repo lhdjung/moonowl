@@ -747,3 +747,56 @@ fn a_selection_stays_over_the_switch() {
         assert_eq!(copied(&mut reader).as_ref(), Some(&word));
     }
 }
+
+/// Go to page `page` as a reader does who types its number, which is a jump.
+fn jump(reader: &mut Reader, page: &str) {
+    reader.press("p");
+    reader.type_text(page);
+    reader.press("Enter");
+    reader.settle();
+}
+
+/// **A look at the text or the pages between a jump and the way back from it
+/// changes nothing about the way back.**
+#[test]
+fn back_goes_to_the_same_place_after_the_view_was_switched() {
+    for from_text in [false, true] {
+        let mut reader = Reader::open(&fixture::long_prose_pdf());
+        if from_text {
+            switch(&mut reader);
+        }
+        jump(&mut reader, "12");
+        reader.wheel(330.0);
+        reader.settle();
+        let was = reader.state();
+        let place = |reader: &Reader| reader.box_of("[data-page='12']").map(|page| page.1);
+        let stood = place(&reader).expect("page 12");
+        jump(&mut reader, "190");
+        switch(&mut reader);
+        switch(&mut reader);
+        reader.press_chord("mod+[");
+        reader.settle();
+        assert_eq!(reader.state().page, was.page, "from text: {from_text}");
+        let stands = place(&reader).expect("page 12");
+        assert!((stands - stood).abs() < 2.0, "{stands} and not {stood}");
+    }
+}
+
+/// And in the other view it goes to about the same line, not to the top of
+/// the page.
+#[test]
+fn back_goes_to_a_place_left_in_the_other_view() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    jump(&mut reader, "12");
+    reader.wheel(700.0);
+    reader.settle();
+    jump(&mut reader, "190");
+    switch(&mut reader);
+    reader.press_chord("mod+[");
+    reader.settle();
+    let top = reader.box_of("[data-page='12']").expect("page 12").1;
+    assert!(
+        top < -100.0,
+        "the page's first lines are over the window: {top}"
+    );
+}

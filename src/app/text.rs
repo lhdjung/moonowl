@@ -145,14 +145,7 @@ impl Viewer {
         self.carry_selection(on);
         let after = self.scroll_top;
         let pages = on.then(|| self.layout.anchor(after));
-        // The places Back and Forward go to are fractions of what is shown.
-        for place in self.past.iter_mut().chain(&mut self.future) {
-            *place = self.layout.kept(*place);
-        }
         self.begin_text(on);
-        for place in self.past.iter_mut().chain(&mut self.future) {
-            *place = self.layout.from_kept(*place);
-        }
         self.markup_at = None;
         self.mark_open = None;
         let left = (self.text.left.take()).filter(|left| (left.arrived - after).abs() < 0.5);

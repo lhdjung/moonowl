@@ -1105,8 +1105,14 @@ impl Layout {
     pub fn recropped(&self, anchor: Anchor, crop: Option<Crop>) -> Anchor {
         match self.column {
             Some(_) => anchor,
-            None => between(anchor, self.crop, crop),
+            None => self.page_recropped(anchor, crop),
         }
+    }
+
+    /// The same for a place on a page as it is printed, also while the text
+    /// view is on.
+    pub fn page_recropped(&self, anchor: Anchor, crop: Option<Crop>) -> Anchor {
+        between(anchor, self.crop, crop)
     }
 
     /// A place on the page as this layout shows it, said of the whole page
@@ -1131,6 +1137,12 @@ impl Layout {
                 ..anchor
             };
         }
+        self.page_kept(anchor)
+    }
+
+    /// The same for a place on a page as it is printed, also while the text
+    /// view is on.
+    pub fn page_kept(&self, anchor: Anchor) -> Anchor {
         let whole = between(anchor, self.crop, None);
         Anchor {
             offset: upright(whole.offset, self.rotation),
@@ -1144,6 +1156,11 @@ impl Layout {
             let offset = self.flowed(anchor.page.saturating_sub(1), anchor.offset);
             return Anchor { offset, ..anchor };
         }
+        self.page_from_kept(anchor)
+    }
+
+    /// [`Layout::page_kept`] backwards.
+    pub fn page_from_kept(&self, anchor: Anchor) -> Anchor {
         let turned = Anchor {
             offset: upright(anchor.offset, self.rotation),
             ..anchor

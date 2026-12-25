@@ -837,12 +837,16 @@ impl Viewer {
         match paged.moved() {
             None if matches!(paged, Paged::Same) && !self.reloading => {}
             Some(moved) => {
-                let follow = |places: &mut Vec<Anchor>| {
+                let follow = |places: &mut Vec<Been>| {
                     places.retain_mut(|place| {
-                        moved
-                            .page(place.page)
-                            .map(|page| place.page = page)
-                            .is_some()
+                        let Some(page) = moved.page(place.on_pages.page) else {
+                            return false;
+                        };
+                        place.on_pages.page = page;
+                        if let Some(at) = &mut place.in_text {
+                            at.page = page;
+                        }
+                        true
                     })
                 };
                 follow(&mut self.past);
