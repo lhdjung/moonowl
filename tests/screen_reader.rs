@@ -139,7 +139,9 @@ fn a_page_says_its_words_once_a_screen_reader_asks() {
     let mut last = 0.0;
     for said in words.iter().skip(1).take_while(|said| *said != "Page 2") {
         let node = find(&reader, said).unwrap();
-        assert_eq!(node.role(), Role::Label);
+        let heading = said.as_str() == "Page 1 of the fixture.";
+        let role = if heading { Role::Heading } else { Role::Label };
+        assert_eq!(node.role(), role);
         let at = node.bounds().unwrap();
         assert!(at.x0 >= left as f64 && at.x1 <= (left + width) as f64 + 1.0);
         assert!(

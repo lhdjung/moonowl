@@ -2084,7 +2084,7 @@ pub(crate) struct Line {
     pub(crate) middle: f64,
     /// Whether it holds only a page number: "12", "xii", "– 12 –" or
     /// "Page 12".
-    page_number: bool,
+    pub(crate) page_number: bool,
     /// Its characters from left to right, without spaces and digits, so
     /// that a running head with a page number in it reads the same on
     /// every page.
@@ -2093,6 +2093,43 @@ pub(crate) struct Line {
     pub(crate) exact: String,
     /// Where its characters are in the page's text.
     pub(crate) at: Vec<usize>,
+    /// How tall its letters are, or 0 if it has none.
+    tall: f32,
+}
+
+/// How tall a line's letters have to be for it to be a heading, which is
+/// never a running head, although "Problem 1" at the top of one page and
+/// "Problem 2" at the top of the next are alike: clearly taller than the
+/// text in the middle of the page and of the pages `around` it, each
+/// `height` points tall. The tallest type that a sixth of the letters there
+/// are in counts, since a page of small type may have a head of the size the
+/// text has on the page before.
+pub(crate) fn heading_height(lines: &[Line], around: &[&[Line]], height: f64) -> f32 {
+    let text = |lines: &[Line]| -> f32 {
+        let mut tall: Vec<f32> = (lines.iter())
+            .filter(|line| (0.18 * height..0.82 * height).contains(&line.middle))
+            .flat_map(|line| std::iter::repeat_n(line.tall, line.words.len()))
+            .filter(|&tall| tall > 0.0)
+            .collect();
+        tall.sort_by(|one, other| other.total_cmp(one));
+        tall.get(tall.len() / 6).copied().unwrap_or_default()
+    };
+    let most = around
+        .iter()
+        .map(|lines| text(lines))
+        .fold(text(lines), f32::max);
+    match most > 0.0 {
+        true => 1.15 * most,
+        false => f32::MAX,
+    }
+}
+
+impl Line {
+    /// Whether it is words in type of [`heading_height`] or taller. No
+    /// heading stands at the foot of a page, `height` points tall.
+    pub(crate) fn is_heading(&self, tall: f32, height: f64) -> bool {
+        !self.page_number && self.tall >= tall && self.middle < 0.5 * height
+    }
 }
 
 /// Which characters of a page's text are a running head or a page number:
@@ -2192,6 +2229,11 @@ pub(crate) fn lines(text: &PageText) -> Vec<Line> {
                 .map(|(character, _, _)| character.to_ascii_lowercase())
                 .filter(|character| character.is_alphanumeric())
                 .collect();
+            let mut tall: Vec<f32> = (line.iter())
+                .filter(|(character, ..)| character.is_alphabetic())
+                .map(|(_, cell, _)| cell.height)
+                .collect();
+            tall.sort_by(f32::total_cmp);
             let number = (kept.strip_prefix("page"))
                 .or_else(|| kept.strip_prefix('p'))
                 .filter(|rest| !rest.is_empty())
@@ -2209,6 +2251,7 @@ pub(crate) fn lines(text: &PageText) -> Vec<Line> {
                     .filter(|character| !character.is_whitespace())
                     .collect(),
                 at: line.iter().map(|&(_, _, at)| at).collect(),
+                tall: tall.get(tall.len() / 2).copied().unwrap_or_default(),
             }
         })
         .collect()

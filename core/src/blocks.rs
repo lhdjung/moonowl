@@ -350,7 +350,7 @@ fn furniture(
     near: &[(usize, PageText)],
     (width, height): (f64, f64),
 ) -> Vec<bool> {
-    use crate::arrange::{furniture_of, lines};
+    use crate::arrange::{furniture_of, heading_height, lines};
     let lines = |text: &PageText| lines(&without_stamp(text, width));
     let here = lines(text);
     let around: Vec<_> = near
@@ -358,6 +358,7 @@ fn furniture(
         .map(|(page, text)| (*page, lines(text)))
         .collect();
     let others: Vec<_> = around.iter().map(|(_, lines)| lines.as_slice()).collect();
+    let heading = heading_height(&here, &others, height);
     let mut out = furniture_of(&here, text.chars.len(), &others, height);
     // "Table 1" at the head of a page is not its running head, though the next
     // page has "Table 2" there.
@@ -369,16 +370,24 @@ fn furniture(
             line.at.iter().for_each(|&at| out[at] = false);
         }
     }
+    // The number a line begins with and the one it ends with. "2.1" is a
+    // section's.
     let numbers = |said: &str| -> [Option<i64>; 2] {
-        let first = said.split(|c: char| !c.is_ascii_digit()).next();
-        let last = said.rsplit(|c: char| !c.is_ascii_digit()).next();
+        let whole = |c: char| !c.is_ascii_digit() && c != '.';
+        let first = said.split(whole).next();
+        let last = said.rsplit(whole).next();
         [first, last].map(|number| number?.parse().ok())
     };
     let ends = |count: usize| [0, 1, count.wrapping_sub(2), count.wrapping_sub(1)];
+    let numbered = (here.iter()).any(|line| line.page_number && line.at.iter().any(|&at| out[at]));
     for nth in ends(here.len()) {
         let Some(line) = here.get(nth) else { continue };
+        // A page has its number in one place.
+        if numbered && !line.page_number {
+            continue;
+        }
         let said = numbers(&line.exact);
-        let counts = around.iter().any(|(page, lines)| {
+        let counting = around.iter().filter(|(page, lines)| {
             let step = *page as i64 - index as i64;
             ends(lines.len())
                 .iter()
@@ -392,15 +401,40 @@ fn furniture(
                             .any(|n| there.iter().flatten().any(|m| m - n == step))
                 })
         });
-        if counts && line.exact.chars().count() < 120 {
+        // One line further in than the first and the last may be a footnote
+        // or an item whose number goes up from a page to the next too.
+        let outer = line.page_number || nth == 0 || nth + 1 == here.len();
+        let enough = if outer { 1 } else { around.len().clamp(1, 2) };
+        if counting.count() >= enough && line.exact.chars().count() < 120 {
             line.at.iter().for_each(|&at| out[at] = true);
         }
     }
     // A running head or foot is near the page's edge. The last line of a page
     // that ends early may be like that of the next page and is still text.
+    // So is a heading, though the next page has one like it.
     for line in &here {
-        if (0.18 * height..0.82 * height).contains(&line.middle) {
+        let middle = (0.18 * height..0.82 * height).contains(&line.middle);
+        if middle || line.is_heading(heading, height) {
             line.at.iter().for_each(|&at| out[at] = false);
+        }
+    }
+    // What is as close to the text as its lines are to each other is a line
+    // of it, unless it is a number alone. From the middle of the page
+    // outwards, since a running head may be of two lines.
+    let half = (here.iter())
+        .take_while(|line| line.middle < 0.5 * height)
+        .count();
+    let mut steps: Vec<f64> = (here.windows(2))
+        .map(|two| two[1].middle - two[0].middle)
+        .collect();
+    steps.sort_by(f64::total_cmp);
+    let step = steps.get(steps.len() / 2).copied().unwrap_or_default();
+    let above = (1..half).rev().map(|nth| (nth, nth - 1));
+    for (inner, outer) in above.chain((half.max(1)..here.len()).map(|nth| (nth - 1, nth))) {
+        let (inner, outer) = (&here[inner], &here[outer]);
+        let close = (inner.middle - outer.middle).abs() < 1.25 * step;
+        if close && !outer.page_number && !inner.at.iter().any(|&at| out[at]) {
+            outer.at.iter().for_each(|&at| out[at] = false);
         }
     }
     // A page has to have something besides them.
@@ -2791,6 +2825,69 @@ mod tests {
         let left = without_stamp(&text, 600.0);
         assert!(left.boxes[..20].iter().all(|cell| cell.height == 0.0));
         assert_eq!(left.boxes[20..], text.boxes[20..]);
+    }
+
+    /// The lines of page 2 that are taken for its running heads and page
+    /// numbers, of three pages. Each line is given with its size and how far
+    /// down the page it is. `{}` in it is the number of its page, and `{title}`
+    /// is another word on each page.
+    fn left_out(lines: &[(&str, f64, f64)]) -> Vec<String> {
+        let page = |number: usize| {
+            let mut text = PageText::default();
+            for &(said, size, top) in lines {
+                let said = said
+                    .replace("{}", &number.to_string())
+                    .replace("{title}", ["Methods", "Results", "Discussion"][number - 1]);
+                for (at, c) in said.chars().chain(['\n']).enumerate() {
+                    let cell = Rect {
+                        left: 72.0 + 0.5 * size * at as f64,
+                        top,
+                        width: if c.is_whitespace() { 0.0 } else { 0.5 * size },
+                        height: size,
+                    };
+                    text.chars.push(c);
+                    text.boxes.push(cell.into());
+                }
+            }
+            text
+        };
+        let text = page(2);
+        let near = [(0, page(1)), (2, page(3))];
+        let out = furniture(1, &text, &near, (612.0, 792.0));
+        (text.chars.iter().zip(&out))
+            .map(|(&c, &out)| if out || c == '\n' { c } else { ' ' })
+            .collect::<String>()
+            .lines()
+            .map(|line| line.trim().to_string())
+            .filter(|line| !line.is_empty())
+            .collect()
+    }
+
+    /// **A heading that is like the one on the next page is still a
+    /// heading**, and so is any line of the text, whatever it counts.
+    #[test]
+    fn only_running_heads_and_page_numbers_are_left_out() {
+        let text = |more: &[(&'static str, f64, f64)]| {
+            let body =
+                (0..40).map(|nth| ("Some words of the text.", 10.0, 150.0 + 14.0 * nth as f64));
+            let mut lines: Vec<_> = body.collect();
+            lines.extend(more);
+            // The last of them is at the foot of every page.
+            left_out(&lines)
+        };
+        let foot = ("{}", 10.0, 750.0);
+        // The same title twice, or the number of an exercise or a section.
+        for title in ["Our main result", "Problem {}", "{} A section"] {
+            assert_eq!(text(&[(title, 17.0, 60.0), foot]), ["2"], "{title}");
+        }
+        // The head of the page, with its number beside a title or not.
+        assert_eq!(text(&[("A paper", 10.0, 40.0), foot]), ["A paper", "2"]);
+        assert_eq!(text(&[("{} {title}", 10.0, 40.0)]), ["2 Results"]);
+        // A footnote and a section's number in type as small as the text.
+        assert_eq!(text(&[("{} See the {title}.", 8.0, 720.0), foot]), ["2"]);
+        assert_eq!(text(&[("{}.1 {title}", 10.0, 60.0)]), [""; 0]);
+        // The last line of the text.
+        assert_eq!(text(&[("item {}", 10.0, 150.0 + 14.0 * 40.0), foot]), ["2"]);
     }
 
     /// Characters a font does not name are never shown as letters.

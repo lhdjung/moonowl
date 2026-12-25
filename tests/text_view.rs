@@ -382,7 +382,7 @@ fn the_reading_line_goes_through_the_lines_of_the_text() {
             ..Default::default()
         },
     );
-    // Past the heading, which the text view has not got, to "Line 1".
+    // Past the heading to "Line 1".
     for _ in 0..2 {
         reader.press("ArrowDown");
     }
@@ -417,6 +417,7 @@ fn the_reading_line_goes_through_the_lines_of_the_text() {
     reader.click(".chip.fit");
     reader.click(".menu.text-view .reading-line");
     reader.press("Escape");
+    reader.press("Home");
     assert!(under(&mut reader).is_empty(), "the menu switches it off");
 }
 
@@ -468,13 +469,14 @@ fn a_scrolled_list_of_fonts_can_be_searched() {
 #[test]
 fn text_is_justified_unless_it_is_switched_off() {
     let mut reader = open(&fixture::long_prose_pdf());
-    // How far each of the first lines is from the right edge of the column.
+    // How far each of the first lines under the heading is from the right
+    // edge of the column.
     let ends = |reader: &mut Reader| -> Vec<u32> {
         let (left, top, width, _) = reader.box_of(".page").expect("a page");
         let (left, top, right) = (left as u32, top as u32, (left + width) as u32);
         let shot = reader.screenshot();
         let paper = shot.at(left + 1, top);
-        (0..3)
+        (2..5)
             .map(|line| {
                 let rows = top + 27 * line..top + 27 * (line + 1);
                 let last = (left..right)
