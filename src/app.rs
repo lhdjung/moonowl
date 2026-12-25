@@ -49,7 +49,7 @@ use serde_json::json;
 
 use crate::emit::Event;
 use crate::keymap::{Action, Keymap, Press};
-use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread};
+use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread, SHEET};
 use crate::page::{Chosen, PageWidget};
 use crate::palette::Palette;
 use crate::render::{Heading, Link, PageSource, PageText, Pin, Rect, Target};
@@ -9581,6 +9581,17 @@ pub fn Reader(
                     // reading the screen would check; a scroll offset is a
                     // number with no pixels of its own.
                     "data-scroll": "{scroll_top}",
+                    // The sheets the text view's pages lie on. A page there
+                    // is its text alone.
+                    if as_text {
+                        for placed in &boxes {
+                            div {
+                                key: "s{placed.index}",
+                                class: "text-sheet",
+                                style: "top: {placed.top - scroll_top - SHEET}px; left: {placed.left - scroll_left - SHEET}px; width: {placed.width + 2.0 * SHEET}px; height: {placed.height + 2.0 * SHEET}px;",
+                            }
+                        }
+                    }
                     for placed in boxes {
                         Page {
                             // The page, its view and which document it is of.
@@ -10842,7 +10853,7 @@ fn Page(
             if let Some(text) = &text {
                 div {
                     class: "page-number",
-                    style: "position: absolute; top: {text.number_top()}px; left: {-crate::layout::SHEET}px; width: {crate::layout::SHEET - 26.0}px;",
+                    style: "position: absolute; top: {text.number_top()}px; left: {-SHEET}px; width: {SHEET - 26.0}px;",
                     "{text.number}"
                 }
                 // A click on a picture goes to it on the page.

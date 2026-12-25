@@ -477,3 +477,21 @@ fn every_page_of_text_is_a_sheet_of_its_own() {
         assert_ne!(between, sheet, "{theme}: and between two sheets");
     }
 }
+
+/// The sheet stays until its own foot has left the window, and not only until
+/// its last line has.
+#[test]
+fn a_sheet_is_there_until_its_foot_has_gone() {
+    let mut reader = open(&fixture::prose_pdf());
+    let (left, top, _, height) = reader.box_of(".page").expect("a page");
+    let sheet = [0xff; 4];
+    let above = reader.screenshot().at(left as u32 + 5, top as u32 - 30);
+    assert_eq!(above, sheet, "the margin above the text");
+    // Until 40 pixels of the margin under the first page's text are left.
+    let bar = moonowl::app::CHROME as f32;
+    reader.wheel(f64::from(top + height - bar + 24.0));
+    let shot = reader.screenshot();
+    let foot = |down: f32| shot.at(left as u32 + 5, (bar + down) as u32);
+    assert_eq!(foot(15.0), sheet, "the margin under the text");
+    assert_ne!(foot(48.0), sheet, "the space between two sheets");
+}

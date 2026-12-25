@@ -1369,16 +1369,15 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* `--page`, not white. A page whose texture has not arrived draws as this
    and nothing else, and every re-key — a zoom step, a jump, a theme, a turn —
    makes a page whose texture has not arrived. See `variables` above. */
-.page { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+.page, .text-sheet { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
 
 /* The document as text: a sheet for each page, with the page's number in the
-   margin beside its first line. The box is the text alone, so the first shadow
-   is the margin around it, `layout::SHEET` wide, and the other two are those
-   of a page. */
-.as-text .page {
-  box-shadow: 0 0 0 64px var(--page),
-    0 1px 3px 64px rgba(0,0,0,0.16), 0 8px 24px 64px rgba(0,0,0,0.10);
-}
+   margin beside its first line. The page's box is the text alone, and the
+   sheet is a box of its own under it, `layout::SHEET` larger on every side.
+   As a shadow of the page it would go when the text has left the window,
+   since Blitz does not paint a box that is out of sight. */
+.text-sheet { position: absolute; pointer-events: none; }
+.as-text .page { background: none; box-shadow: none; }
 .page-number {
   height: 20px; line-height: 20px; font-size: 12.5px; text-align: right;
   color: var(--faint); white-space: nowrap; pointer-events: none;
