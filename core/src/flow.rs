@@ -150,9 +150,8 @@ impl Flow {
         out
     }
 
-    /// The place on the printed page, in points, of a point in the column:
-    /// the same side of the nearest letter, or the same place in a picture.
-    pub fn unplace(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+    /// The line of letters nearest to `y`, or the picture if one is nearer.
+    fn nearest(&self, y: f64) -> Option<Result<&Line, &Picture>> {
         let away = |top: f64, height: f64| (top - y).max(y - top - height).max(0.0);
         let line = (self.lines.iter())
             .filter(|line| !line.letters.is_empty())
@@ -164,10 +163,25 @@ impl Flow {
             .min_by(|a, b| a.0.total_cmp(&b.0));
         if let Some((far, picture)) = picture {
             if line.as_ref().is_none_or(|(near, _)| far < *near) {
-                return Some(picture.point(x, y));
+                return Some(Err(picture));
             }
         }
-        let (_, line) = line?;
+        line.map(|(_, line)| Ok(line))
+    }
+
+    /// The characters of the line at `y`, or none if a picture is there.
+    pub fn line_at(&self, y: f64) -> Option<impl Iterator<Item = u32> + '_> {
+        let line = self.nearest(y)?.ok()?;
+        Some((self.letters[line.letters.clone()].iter()).map(|letter| letter.at))
+    }
+
+    /// The place on the printed page, in points, of a point in the column:
+    /// the same side of the nearest letter, or the same place in a picture.
+    pub fn unplace(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let line = match self.nearest(y)? {
+            Ok(line) => line,
+            Err(picture) => return Some(picture.point(x, y)),
+        };
         let aside = |letter: &Placed| {
             let (left, right) = (
                 f64::from(letter.left),

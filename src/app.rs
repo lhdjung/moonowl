@@ -6313,8 +6313,7 @@ impl Viewer {
         // Whole units, from the one the sweep began on: past its start the
         // selection runs back from the unit's end, otherwise on from its start.
         let (unit, from, to) = self.sweep_seed;
-        let text = self.text_on(index + 1);
-        let (before, after) = crate::select::unit_around(&text, head.index, unit);
+        let (before, after) = self.unit_at(index + 1, (on_x, on_y), unit);
         let (anchor, head) = if head < from {
             (
                 to,
@@ -6521,13 +6520,10 @@ impl Viewer {
     /// so a reader who goes on dragging extends from the word rather than from
     /// wherever inside it they happened to press.
     fn sweep_unit(&mut self, page: usize, on: (f64, f64), unit: Unit) {
-        let Some(index) = page.checked_sub(1) else {
+        if page == 0 {
             return;
-        };
-        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
-        let text = self.text_on(index + 1);
-        let (from, to) =
-            crate::select::unit_around(&text, crate::select::caret_at(&text, x, y), unit);
+        }
+        let (from, to) = self.unit_at(page, on, unit);
         let (anchor, head) = (Spot { page, index: from }, Spot { page, index: to });
         self.sweep_seed = (unit, anchor, head);
         self.selection = Some(Selection { anchor, head });
@@ -6535,12 +6531,9 @@ impl Viewer {
 
     /// Where a caret goes for a point in a page's box.
     fn spot_on(&self, index: usize, on_x: f64, on_y: f64) -> Spot {
-        let (x, y) = self.layout.unplace_on(index, on_x, on_y);
-        let text = self.text_on(index + 1);
-        Spot {
-            page: index + 1,
-            index: crate::select::caret_at(&text, x, y),
-        }
+        let page = index + 1;
+        let (index, _) = self.unit_at(page, (on_x, on_y), Unit::Char);
+        Spot { page, index }
     }
 
     /// Everything on the page the reader is on, which is ⌘A.
@@ -6549,7 +6542,7 @@ impl Viewer {
     /// document means a file.
     pub fn select_page(&mut self) -> bool {
         let page = self.page();
-        let text = self.text_on(page);
+        let text = self.swept_text(page);
         if text.is_empty() {
             self.notice = "There is no text on this page to select. \"Recognise text\" in the Document menu finds the words in a scan.".into();
             return false;
@@ -6650,26 +6643,25 @@ impl Viewer {
         if self.layout.box_of(index).is_none() {
             return Vec::new();
         }
-        // Its runs, since it may go on in the next column.
-        let aloud = (self.aloud.iter().filter(|aloud| aloud.page == page))
-            .flat_map(|aloud| &aloud.runs)
-            .map(|&(from, to)| Selection {
-                anchor: Spot { page, index: from },
-                head: Spot { page, index: to },
-            });
-        let mut areas = Vec::new();
-        for sweep in self.selection.into_iter().chain(aloud) {
-            if !sweep.pages().contains(&page) {
-                continue;
-            }
-            let text = self.text_on(page);
-            let Some((from, to)) = sweep.range_on(page, text.chars.len()) else {
-                continue;
-            };
-            let quads = text.quads(from, to).into_iter();
-            areas.extend(quads.flat_map(|quad| self.layout.places_on(index, quad)));
+        // A page of text that has not been set shows nothing yet.
+        if self.unset(page) {
+            return Vec::new();
         }
-        areas
+        let mut quads = Vec::new();
+        if let Some(sweep) = (self.selection).filter(|sweep| sweep.pages().contains(&page)) {
+            let text = self.swept_text(page);
+            if let Some((from, to)) = sweep.range_on(page, text.chars.len()) {
+                quads = text.quads(from, to);
+            }
+        }
+        // Its runs, since it may go on in the next column.
+        for aloud in self.aloud.iter().filter(|aloud| aloud.page == page) {
+            let text = self.text_on(page);
+            quads.extend((aloud.runs.iter()).flat_map(|&(from, to)| text.quads(from, to)));
+        }
+        (quads.into_iter())
+            .flat_map(|quad| self.layout.places_on(index, quad))
+            .collect()
     }
 
     /// The selection, when it is short enough to look up: three words at
@@ -6704,7 +6696,7 @@ impl Viewer {
         };
         let mut out = String::new();
         for page in sweep.pages() {
-            let text = self.text_on(page);
+            let text = self.swept_text(page);
             let Some((from, to)) = sweep.range_on(page, text.chars.len()) else {
                 continue;
             };
@@ -6747,7 +6739,7 @@ impl Viewer {
         // has no words on.
         let mut worded = sweep.pages().filter(|&page| {
             sweep
-                .range_on(page, self.text_on(page).chars.len())
+                .range_on(page, self.swept_text(page).chars.len())
                 .is_some_and(|(from, to)| from < to)
         });
         let first = worded.next()?;

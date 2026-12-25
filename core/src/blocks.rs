@@ -14,8 +14,10 @@
 //! whatever is done to the text is done to the page.
 
 use std::collections::HashSet;
+use std::rc::Rc;
 
-use crate::render::{PageSource, PageText, Rect, Set};
+use crate::render::{Cell, PageSource, PageText, Rect, Set};
+use crate::select::blank;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
@@ -167,6 +169,91 @@ impl Page {
             }
         }
         out
+    }
+}
+
+/// A page's characters in the order its blocks are read in, which is not
+/// always the order the file has them in, and without its running head and
+/// page number. It is a [`PageText`] like any other, so what selects and
+/// quotes words on a page does it here too.
+#[derive(Debug, Default)]
+pub struct InOrder {
+    pub text: Rc<PageText>,
+    /// The place of each character in the page's own [`PageText`]. A line end
+    /// put in between two blocks has that of the character before it.
+    pub at: Vec<u32>,
+    /// Where each block of words is.
+    paragraphs: Vec<(usize, usize)>,
+}
+
+impl InOrder {
+    /// The paragraph a caret is in, as the text view shows it.
+    pub fn paragraph(&self, caret: usize) -> Option<(usize, usize)> {
+        (self.paragraphs.iter().copied()).find(|&(from, to)| (from..=to).contains(&caret))
+    }
+
+    /// From the first to the last of the characters that are at `at` on the
+    /// page, as a range of these.
+    pub fn around(&self, at: impl Iterator<Item = u32>) -> Option<(usize, usize)> {
+        let wanted: HashSet<u32> = at.collect();
+        let is = |here: &usize| wanted.contains(&self.at[*here]) && !blank(self.text.chars[*here]);
+        let from = (0..self.at.len()).find(is)?;
+        let last = (0..self.at.len()).rfind(is)?;
+        Some((from, last + 1))
+    }
+}
+
+impl Page {
+    pub fn in_order(&self) -> InOrder {
+        let mut text = PageText::default();
+        let (mut places, mut paragraphs) = (Vec::new(), Vec::new());
+        let mut put = |c: char, cell: Cell, at: usize| {
+            text.chars.push(c);
+            text.boxes.push(cell);
+            places.push(at as u32);
+            places.len()
+        };
+        let mut count = 0;
+        let mut before: Option<usize> = None;
+        for block in &self.blocks {
+            let mut begins = None;
+            for &(from, to) in &block.runs {
+                if let Some(end) = before {
+                    let between = end..from.max(end);
+                    if from >= end && between.clone().all(|at| blank(self.text.chars[at])) {
+                        for at in between {
+                            count = put(self.text.chars[at], self.text.boxes[at], at);
+                        }
+                    } else {
+                        // The hyphen of a word that goes on somewhere else.
+                        if let Some(at) = breaks(&self.text, &[], end).filter(|&at| at == end) {
+                            put(self.text.chars[at], self.text.boxes[at], at);
+                        }
+                        let (last, next) = (self.text.glyph(end - 1), self.text.glyph(from));
+                        let middle = next.top + next.height / 2.0;
+                        let level = begins.is_some()
+                            && (last.top..=last.top + last.height).contains(&middle)
+                            && next.left >= last.left;
+                        for c in if level { " " } else { "\r\n" }.chars() {
+                            count = put(c, Cell::default(), end - 1);
+                        }
+                    }
+                }
+                begins = begins.or(Some(count));
+                for at in from..to {
+                    count = put(self.text.chars[at], self.text.boxes[at], at);
+                }
+                before = Some(to);
+            }
+            if let Some(begins) = begins.filter(|_| block.kind != Kind::Picture) {
+                paragraphs.push((begins, count));
+            }
+        }
+        InOrder {
+            text: Rc::new(text),
+            at: places,
+            paragraphs,
+        }
     }
 }
 
@@ -2299,6 +2386,35 @@ mod tests {
         assert!(blocks[1]
             .text()
             .starts_with("Lorem ipsum dolor sit amet, consectetur elit Lorem"));
+    }
+
+    /// The file of this page has its two columns line by line in turn. In
+    /// order, the left one is whole before the right one begins, no word is
+    /// lost, and a paragraph is one although its lines are apart in the file.
+    #[test]
+    fn the_words_are_put_in_the_order_they_are_read_in() {
+        let document = crate::render::open(&crate::fixture::columns_pdf()).unwrap();
+        let page = read(document.as_ref(), 0).unwrap();
+        let order = page.in_order();
+        let drawn = |text: &PageText| -> Vec<usize> {
+            (0..text.chars.len())
+                .filter(|&at| text.boxes[at].width > 0.0 && !blank(text.chars[at]))
+                .collect()
+        };
+        let here = drawn(&order.text);
+        assert_eq!(here.len(), drawn(&page.text).len());
+        for &at in &here {
+            assert_eq!(order.text.chars[at], page.text.chars[order.at[at] as usize]);
+        }
+        let rights: Vec<bool> = (here.iter())
+            .map(|&at| order.text.glyph(at))
+            .filter(|cell| cell.top > 80.0)
+            .map(|cell| cell.left > 300.0)
+            .collect();
+        assert!(rights.is_sorted(), "left before right");
+        let (from, to) = order.paragraph(here[here.len() / 4]).unwrap();
+        let said = crate::select::quote_on_one_line(&order.text, from, to);
+        assert_eq!(said, page.blocks[1].text());
     }
 
     /// A letter keeps its place in the page's text.

@@ -462,6 +462,13 @@ sets it with Parley, and `leaf.rs` draws the letters.
   Find, links, highlights and comments are the ones pages have, and there is
   one way to write a mark. Use `places_on` for anything over words: a line of
   the page may be on two lines here. `place_on` is the box around them.
+- **A selection counts the words in the order they are shown**
+  (`blocks::InOrder`), which is often not the file's. A `Spot`'s index is a
+  place in `Viewer::swept_text`, never in `text_on`, so go through
+  `swept_text`, `swept_range` and `character_at` for anything to do with the
+  selection. The third click takes the line shown and the fourth the
+  paragraph. A switch to the pages or back keeps the selection only if its
+  words follow each other there too (`carry_selection`).
 - **Only the pages near the window are set**, on a thread (`ask_leaf`), and
   at most `LEAVES_KEPT` of them are kept, or as many as are mounted. The others have a guessed height, and
   what is at the top of the window stays there when a page above it finds its

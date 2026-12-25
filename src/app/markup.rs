@@ -1603,7 +1603,7 @@ impl Viewer {
             let runs: Vec<(usize, Vec<Rect>)> = sweep
                 .pages()
                 .filter_map(|page| {
-                    let text = self.text_on(page);
+                    let text = self.swept_text(page);
                     let (from, to) = sweep.range_on(page, text.chars.len())?;
                     let quads = text.quads(from, to);
                     (!quads.is_empty()).then_some((page, quads))

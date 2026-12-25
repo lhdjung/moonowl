@@ -37,7 +37,7 @@ impl Viewer {
             }
             (None, Some(sweep)) => {
                 let (from, _) = sweep.span();
-                (from.page, From::Character(from.index))
+                (from.page, From::Character(self.character_at(from)))
             }
             (None, None) => (self.page(), From::Sentence(0)),
         };

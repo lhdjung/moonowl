@@ -65,13 +65,15 @@ The document as text (`src/app/text.rs`) was built on 24 December 2026. Left
 for later, each worth doing only if somebody misses it:
 
 - **A paragraph that runs over a page is in two parts**, one on each
-  sheet. Joining them means setting a page with the end
-  of the one before it, so that a page could no longer be set alone.
-- **A selection follows the order the PDF was written in**, as it does on the
-  page. Where that is not the order the text is read in, a drag from one
-  paragraph into the next takes in what lies between them in the file.
+  sheet, with the first page's notes between them. In 11 of 15 papers that
+  is so at a third of the page breaks or more. Joining them means setting a
+  page with the end of the one before it, so that a page could no longer be
+  set alone. A sheet would then hold words of the next page, and every place
+  that asks for a page's highlights, links, matches or selection would have
+  to ask for those too.
 - **Tagged documents** name their paragraphs and headings in the structure
-  tree, which `blocks.rs` does not read.
+  tree, which `blocks.rs` does not read. Of 14 papers looked at in December
+  2026, 3 were tagged.
 - **Letters kept on the graphics card.** Every letter in the window is drawn
   afresh in each frame, which takes 6 milliseconds at the size of a 14-inch
   MacBook's window, against 1.5 for pages. Measured on a book of 1,312 pages,

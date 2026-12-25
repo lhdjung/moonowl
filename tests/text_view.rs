@@ -543,3 +543,74 @@ fn a_sheet_is_there_until_its_foot_has_gone() {
     assert_eq!(foot(15.0), sheet, "the margin under the text");
     assert_ne!(foot(48.0), sheet, "the space between two sheets");
 }
+
+/// The top of each line with something selected on it, and how much is.
+fn selected_lines(reader: &Reader) -> Vec<(i32, f32)> {
+    let mut out: std::collections::BTreeMap<i32, f32> = Default::default();
+    for node in reader.harness.query_all(".selected") {
+        let area = reader.harness.layout_rect_of(node);
+        *out.entry(area.y.round() as i32).or_default() += area.width;
+    }
+    out.into_iter().collect()
+}
+
+/// Two columns that the file has line by line in turn: what is selected in
+/// the text is what is between the two ends there, and none of the other
+/// column. A third click takes the line shown and a fourth the paragraph.
+#[test]
+fn a_selection_takes_the_words_between_its_ends_as_text() {
+    let (dir, path) = scratch("order", &fixture::columns_pdf());
+    let mut reader = open(&path);
+    let (left, top, width, _) = reader.box_of(".page").expect("a page");
+    // The lines of the first paragraph are under the title.
+    let line = |nth: f32| top + 80.0 + 27.0 * nth;
+    reader.sweep((left + 3.0, line(0.0)), (left + width / 2.0, line(3.0)));
+    assert_eq!(selected_lines(&reader).len(), 4);
+    reader.press_chord("mod+c");
+    let words = reader.copied().last().cloned().expect("copied");
+    assert!(words.contains("elit\nLorem ipsum"), "{words}");
+    reader.click(".markup-swatch");
+    reader.settle();
+    let marks = render::open(&path).expect("opens").markup();
+    let mine = marks.last().expect("a mark");
+    assert!(mine.quads.len() >= 3, "{:?}", mine.quads);
+    assert!(mine.quads.iter().all(|quad| quad.left + quad.width < 300.0));
+
+    // Clicks somewhere else, away from the mark.
+    let at = (left + 90.0, line(8.0));
+    for _ in 0..3 {
+        reader.click_at(at.0, at.1);
+    }
+    let areas = selected_lines(&reader);
+    assert_eq!(areas.len(), 1, "the line as it is shown: {areas:?}");
+    let wide = areas[0].1;
+    assert!(wide > 0.97 * width, "{wide} of {width}");
+    reader.click_at(at.0, at.1);
+    reader.press_chord("mod+c");
+    let words = reader.copied().last().cloned().unwrap();
+    assert_eq!(words.matches("Lorem").count(), 40, "the left column");
+
+    // On the page those words do not follow each other, so the selection
+    // does not come along, rather than come along with others in it.
+    reader.press("Escape");
+    switch(&mut reader);
+    assert!(reader.harness.query(".selected").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// Words selected in one view are selected in the other.
+#[test]
+fn a_selection_stays_over_the_switch() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    reader.double_click_on(1, (0.2, 0.245));
+    let copied = |reader: &mut Reader| {
+        reader.press_chord("mod+c");
+        reader.copied().last().cloned()
+    };
+    let word = copied(&mut reader).expect("a word");
+    for _ in 0..2 {
+        switch(&mut reader);
+        assert!(reader.harness.query(".selected").is_some());
+        assert_eq!(copied(&mut reader).as_ref(), Some(&word));
+    }
+}

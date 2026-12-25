@@ -27,7 +27,9 @@ use crate::render::{PageText, Rect};
 pub struct Spot {
     /// One-based, as every page number in this crate is.
     pub page: usize,
-    /// Into the page's own characters — which is also into its boxes.
+    /// Into the page's own characters — which is also into its boxes. In the
+    /// text view it is into [`crate::blocks::InOrder`]'s, so that what is
+    /// between two spots is what the reader sees between them.
     pub index: usize,
 }
 
@@ -422,7 +424,11 @@ pub fn paragraphs(text: &PageText) -> Vec<(usize, usize)> {
 /// ponytail: "Dr. Smith" still ends a sentence at "Dr."; a list of
 /// abbreviations is the upgrade, if anyone clicks four times on one.
 pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
-    let (from, to) = paragraph_around(text, caret);
+    sentence_in(text, caret, paragraph_around(text, caret))
+}
+
+/// The same inside the paragraph from `from` to `to`.
+pub fn sentence_in(text: &PageText, caret: usize, (from, to): (usize, usize)) -> (usize, usize) {
     if from >= to {
         return (caret, caret);
     }
@@ -470,7 +476,7 @@ pub(crate) fn sentence_ends(chars: &[char], at: usize, to: usize) -> Option<usiz
 
 /// Whether a character is blank to a sentence: a space, or one of
 /// [`boxless_char`].
-pub(crate) fn blank(c: char) -> bool {
+pub fn blank(c: char) -> bool {
     c.is_whitespace() || boxless_char(c)
 }
 

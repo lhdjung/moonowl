@@ -43,7 +43,8 @@ space between all words, turn off "Justify text" in the same menu.
 The numbers in the margin are those of the printed pages, so you can still
 cite a page or go to one. Searching, highlights, comments and links work as
 they do on the page. A highlight that you make in the text is written into the
-PDF where the words are printed.
+PDF where the words are printed. Selecting takes the words in the order you
+see them, without the running heads.
 
 Figures, tables and displayed equations are pictures of that part of the
 page. Click one to see it on the page. Moonowl also shows a picture where it is

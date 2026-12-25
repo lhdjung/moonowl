@@ -7,6 +7,7 @@
 //! selection, Find, the highlights and the links are the ones pages have.
 
 use super::*;
+use crate::blocks::InOrder;
 use crate::flow::Picture;
 use crate::layout::Column as TextColumn;
 use crate::typeset::{Leaf, Style};
@@ -30,6 +31,7 @@ pub const TEXT_WIDTHS: (f64, f64) = (320.0, 1400.0);
 /// A page as text.
 struct Kept {
     page: Arc<crate::blocks::Page>,
+    order: Rc<InOrder>,
     /// The page as it was set, and at the zoom in force.
     set: Rc<Leaf>,
     leaf: Rc<Leaf>,
@@ -133,6 +135,7 @@ impl Viewer {
         }
         self.close_menu();
         let spot = self.spot_at_top();
+        self.carry_selection(on);
         let after = self.scroll_top;
         let pages = on.then(|| self.layout.anchor(after));
         // The places Back and Forward go to are fractions of what is shown.
@@ -268,6 +271,113 @@ impl Viewer {
         (known.filter(|kept| kept.edition == self.edition))
             .map(|kept| Arc::clone(&kept.page))
             .or_else(|| crate::blocks::read(self.document.as_ref(), index).map(Arc::new))
+    }
+
+    /// The words of page `page` in the order the text view shows them.
+    ///
+    /// ponytail: a page not kept is read on this thread, some 30ms each, which
+    /// only a selection over many pages asks for.
+    fn in_order(&self, page: usize) -> Rc<InOrder> {
+        let index = page.saturating_sub(1);
+        match self.text.kept.get(&index) {
+            Some(kept) => Rc::clone(&kept.order),
+            None => (self.page_apart(index))
+                .map(|apart| Rc::new(apart.in_order()))
+                .unwrap_or_default(),
+        }
+    }
+
+    /// The words of page `page` as the selection counts them: in the file's
+    /// order on the pages, and in the order they are shown in as text.
+    pub(super) fn swept_text(&self, page: usize) -> Rc<PageText> {
+        match self.as_text() {
+            true => Rc::clone(&self.in_order(page).text),
+            false => self.text_on(page),
+        }
+    }
+
+    /// A range of the page's characters as the selection counts them, from
+    /// the first to the last of them that is shown.
+    pub(super) fn swept_range(
+        &self,
+        page: usize,
+        from: usize,
+        to: usize,
+    ) -> Option<(usize, usize)> {
+        match self.as_text() {
+            true => self.in_order(page).around((from..to).map(|at| at as u32)),
+            false => Some((from, to)),
+        }
+    }
+
+    /// The character of the page that a place in the selection is at.
+    pub(super) fn character_at(&self, spot: Spot) -> usize {
+        if !self.as_text() {
+            return spot.index;
+        }
+        let order = self.in_order(spot.page);
+        let last = || order.at.last().map_or(0, |&at| at as usize + 1);
+        (order.at.get(spot.index)).map_or_else(last, |&at| at as usize)
+    }
+
+    /// The word, line, sentence or paragraph at a point of a page's box.
+    pub(super) fn unit_at(&self, page: usize, on: (f64, f64), unit: Unit) -> (usize, usize) {
+        let index = page.saturating_sub(1);
+        let (x, y) = self.layout.unplace_on(index, on.0, on.1);
+        let text = self.swept_text(page);
+        let caret = crate::select::caret_at(&text, x, y);
+        // The lines and the paragraphs are not the printed ones here.
+        let shown = self.layout.flow(index).and_then(|flow| {
+            let order = self.in_order(page);
+            match unit {
+                Unit::Line => order.around(flow.line_at(on.1)?),
+                Unit::Paragraph => order.paragraph(caret),
+                Unit::Sentence => {
+                    let paragraph = order.paragraph(caret)?;
+                    Some(crate::select::sentence_in(&text, caret, paragraph))
+                }
+                Unit::Char | Unit::Word => None,
+            }
+        });
+        shown.unwrap_or_else(|| crate::select::unit_around(&text, caret, unit))
+    }
+
+    /// Keep the selection over a switch to text, or with `on` false to pages,
+    /// if the same words follow each other there too.
+    fn carry_selection(&mut self, on: bool) {
+        let Some((from, to)) = self.selection.take().map(|sweep| sweep.span()) else {
+            return;
+        };
+        if from.page != to.page {
+            return;
+        }
+        let page = from.page;
+        let (order, text) = (self.in_order(page), self.text_on(page));
+        let shown = |text: &PageText, from: usize, to: usize| -> Vec<char> {
+            let chars = text.chars.get(from..to).unwrap_or_default();
+            (chars.iter().copied())
+                .filter(|&c| !crate::select::blank(c))
+                .collect()
+        };
+        let there = match on {
+            true => order.around((from.index..to.index).map(|at| at as u32)),
+            false => {
+                let at = order.at.get(from.index..to.index).unwrap_or_default();
+                let first = at.iter().min().map(|&at| at as usize);
+                first.zip(at.iter().max().map(|&at| at as usize + 1))
+            }
+        };
+        let Some((first, end)) = there else { return };
+        let (before, after) = match on {
+            true => (&text, &order.text),
+            false => (&order.text, &text),
+        };
+        if shown(before, from.index, to.index) == shown(after, first, end) {
+            self.selection = Some(Selection {
+                anchor: Spot { page, index: first },
+                head: Spot { page, index: end },
+            });
+        }
     }
 
     /// Page `index` as text, as it was last set. Asks for it, and for the
@@ -460,6 +570,7 @@ impl Viewer {
         self.text.kept.insert(
             index,
             Kept {
+                order: Rc::new(page.in_order()),
                 page,
                 set,
                 leaf,
