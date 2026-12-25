@@ -1861,7 +1861,7 @@ pub fn blocks(
     // A page written from right to left is shown as it is printed, and its
     // words stay in the order the file has them in.
     let letters = || text.chars.iter().filter(|c| c.is_alphabetic());
-    if letters().filter(|&&c| right_to_left(c)).count() * 4 > letters().count() {
+    if letters().filter(|&&c| right_to_left(c)).count() * 2 > letters().count() {
         let drawn = (0..text.chars.len()).filter(|&at| text.boxes[at].width > 0.0);
         let all = (drawn.map(|at| Area::of(text.glyph(at))))
             .chain(rest.iter().map(|patch| patch.area))
