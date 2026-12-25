@@ -1110,8 +1110,9 @@ fn patches(ink: &Ink, text: &PageText, body: f64) -> Vec<Patch> {
     out
 }
 
-/// Whether a line begins as the words under a figure do: "Figure 3" or
-/// "Table 2.", in the languages the papers are mostly in.
+/// Whether a line begins as the words under a figure do: "Figure 3", "Fig.
+/// S1" or "TABLE II.", in the languages the papers are mostly in. "Table 3
+/// shows that" is a sentence, not a caption.
 fn names_a_figure(text: &PageText, from: usize, to: usize) -> bool {
     const NAMES: [&str; 16] = [
         "figure",
@@ -1131,28 +1132,39 @@ fn names_a_figure(text: &PageText, from: usize, to: usize) -> bool {
         "exhibit",
         "extendeddatafig",
     ];
-    let said: String = (text.chars[from..to.min(from + 40)].iter())
-        .filter(|c| !c.is_whitespace())
-        .flat_map(|c| match c {
+    // The number may touch the name: "Fig.3".
+    let numbered = |word: &[char]| {
+        let bare: Vec<char> = (word.iter().copied())
+            .filter(|c| c.is_alphanumeric())
+            .collect();
+        word.iter().any(char::is_ascii_digit)
+            || !bare.is_empty() && bare.iter().all(|c| "IVXivx".contains(*c))
+            || matches!(bare[..], ['A'..='Z'])
+    };
+    let words: Vec<&[char]> = (text.chars[from..to].split(|c| c.is_whitespace()))
+        .filter(|word| !word.is_empty())
+        .take(5)
+        .collect();
+    let Some(at) = words.iter().position(|word| numbered(word)) else {
+        return false;
+    };
+    let sentence = words.get(at + 1).is_some_and(|next| {
+        next[0].is_lowercase() && words[at].last().is_some_and(|c| c.is_alphanumeric())
+    });
+    let named: String = (words[..=at].iter().copied().flatten())
+        .flat_map(|&c| match c {
             '\u{fb01}' => vec!['f', 'i'],
             c => c.to_lowercase().collect(),
         })
         .collect();
-    NAMES.iter().any(|name| {
-        said.strip_prefix(name).is_some_and(|rest| {
-            let rest = rest.trim_start_matches('.');
-            // "Table 3 shows that" is a sentence, not a caption.
-            let sentence = (text.chars[from..to].split(|c| c.is_whitespace()))
-                .filter(|word| !word.is_empty())
-                .skip_while(|word| !word.iter().any(char::is_ascii_digit))
-                .collect::<Vec<_>>();
-            let sentence = matches!(sentence.as_slice(), [number, next, ..]
-                if number.last().is_some_and(|c| c.is_alphanumeric()) && next[0].is_lowercase());
-            !sentence && rest.starts_with(|c: char| c.is_ascii_digit())
-                || (rest.starts_with(['i', 'v', 'x', 'a', 's'])
-                    && rest[1..].starts_with(|c: char| !c.is_alphabetic()))
+    let number = words[at].iter().collect::<String>().to_lowercase();
+    !sentence
+        && NAMES.iter().any(|name| {
+            named.strip_prefix(name).is_some_and(|rest| {
+                let rest = rest.trim_start_matches('.');
+                rest == number || rest.starts_with(|c: char| c.is_ascii_digit())
+            })
         })
-    })
 }
 
 /// The parts of the page that are shown as pictures of it.
@@ -2974,6 +2986,43 @@ mod tests {
         let shown = made[0].text();
         assert_eq!(shown.matches(PRINTED).count(), 1, "{shown}");
         assert!(!shown.contains(right_to_left), "{shown}");
+    }
+
+    #[test]
+    fn a_caption_is_told_from_a_sentence_about_a_figure() {
+        let caption = |said: &str| {
+            let text = PageText {
+                chars: said.chars().collect(),
+                ..Default::default()
+            };
+            names_a_figure(&text, 0, text.chars.len())
+        };
+        for said in [
+            "Figure 3. The results of it",
+            "Fig.3 The results",
+            "Fig. S1: The results",
+            "Table 2 Means of the groups",
+            "Table A1. Means",
+            "TABLE II",
+            "Table IV. Means of the groups",
+            "\u{fb01}gure 4 The results",
+            "Extended Data Fig. 5 | The results",
+            "Abbildung 2: Die Werte",
+        ] {
+            assert!(caption(said), "{said}");
+        }
+        for said in [
+            "Figure 1 shows the results",
+            "Figures 1 and 2 show the results",
+            "Tables 2 and 3 report the means",
+            "Fig. S1 shows the results",
+            "Table II shows the means",
+            "Box plots of 3 groups are given",
+            "Table of contents iv",
+            "Charting a course in 2001",
+        ] {
+            assert!(!caption(said), "{said}");
+        }
     }
 
     /// The rule everything here serves: a character on the page is in a
