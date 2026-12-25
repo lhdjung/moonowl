@@ -2134,8 +2134,8 @@ impl Line {
 
 /// Which characters of a page's text are a running head or a page number:
 /// lines in the top or bottom [`MARGIN_BAND`] of the page, `height` points
-/// tall, and the first and last line of a full page, that one of the pages `around` it
-/// repeats at the same height, or that hold only a page number where one of them has a page number at the
+/// tall, that one of the pages `around` it repeats at the same height, or
+/// that hold only a page number where one of them has a page number at the
 /// same height. A line longer than [`HEAD_AT_MOST`] characters has to be
 /// repeated with its digits too: the first lines of the captions "Figure
 /// 1. …" and "Figure 2. …" at the foot of two pages are not running heads.
@@ -2143,24 +2143,30 @@ impl Line {
 pub(crate) fn furniture(text: &PageText, around: &[&PageText], height: f64) -> Vec<bool> {
     let around: Vec<Vec<Line>> = around.iter().map(|text| lines(text)).collect();
     let around: Vec<&[Line]> = around.iter().map(Vec::as_slice).collect();
-    furniture_of(&lines(text), text.chars.len(), &around, height)
+    furniture_of(&lines(text), text.chars.len(), &around, height, false)
 }
 
 /// [`furniture`], of a page with `count` characters whose lines are
 /// `lines`, among pages whose lines are `around`: each page's lines are
 /// worked out once, though five pages ask for them.
+///
+/// With `ends`, the first and the last line of a full page may be furniture
+/// wherever they are, since a small page set on a large sheet has them
+/// further in. Without the page's own look they cannot be told from its
+/// text, such as a total that is another one on each page, so a comparison
+/// does not ask for them.
 pub(crate) fn furniture_of(
     lines: &[Line],
     count: usize,
     around: &[&[Line]],
     height: f64,
+    ends: bool,
 ) -> Vec<bool> {
     let near = || around.iter().flat_map(|lines| lines.iter());
     let mut out = vec![false; count];
     for (nth, line) in lines.iter().enumerate() {
-        // A small page set on a large sheet has its first and last lines
-        // further in. On a page with little on it they are its text.
-        let ends = lines.len() >= 8 && (nth == 0 || nth + 1 == lines.len());
+        // On a page with little on it the first and the last are its text.
+        let ends = ends && lines.len() >= 8 && (nth == 0 || nth + 1 == lines.len());
         let in_margin = line.middle < height * MARGIN_BAND
             || line.middle > height * (1.0 - MARGIN_BAND)
             || ends;

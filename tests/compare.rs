@@ -29,6 +29,35 @@ fn the_changes_are_the_words_added_and_removed() {
     );
 }
 
+/// The last line of a page that ends early is compared, though the pages
+/// beside it have the same words at the same height with other numbers.
+#[test]
+fn a_changed_total_at_the_end_of_a_page_is_a_change() {
+    let statement = |second: &'static str| {
+        let mut lines = Vec::new();
+        for (page, total) in [(1, "Total 1,234.00"), (2, second), (3, "Total 9,012.00")] {
+            lines.extend((0..9).map(|nth| (page, 600 - 30 * nth, "One line of it.")));
+            lines.push((page, 240, total));
+        }
+        lines
+    };
+    let (earlier, later) = fixture::texts_pdfs(
+        "totals",
+        &statement("Total 5,678.00"),
+        &statement("Total 5,679.00"),
+    );
+    let changes = moonowl::compare::compare(
+        &*moonowl::render::open(&later).unwrap(),
+        &*moonowl::render::open(&earlier).unwrap(),
+    )
+    .unwrap();
+    let said: Vec<(usize, &str, &str)> = changes
+        .iter()
+        .map(|change| (change.page(), change.there.as_str(), change.here.as_str()))
+        .collect();
+    assert_eq!(said, [(2, "678.", "679.")]);
+}
+
 /// A space left out after punctuation is a change, and so is punctuation
 /// taken out between two words. A change that runs into the next is one
 /// change.

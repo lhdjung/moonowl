@@ -401,7 +401,7 @@ fn furniture(
         .collect();
     let others: Vec<_> = around.iter().map(|(_, lines)| lines.as_slice()).collect();
     let heading = heading_height(&here, &others, height);
-    let mut out = furniture_of(&here, text.chars.len(), &others, height);
+    let mut out = furniture_of(&here, text.chars.len(), &others, height, true);
     // "Table 1" at the head of a page is not its running head, though the next
     // page has "Table 2" there.
     for line in &here {
