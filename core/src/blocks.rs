@@ -1461,16 +1461,27 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
     if units.is_empty() {
         return;
     }
-    units.sort_by(|a, b| a.area.top.total_cmp(&b.area.top));
-    // The bands of the page between which nothing stands, from the top.
+    // The bands of the page between which nothing stands, from the top. A
+    // figure across the page may reach a hair into the lines over and under
+    // it, and one band of them all would have no place for a gutter.
+    let reach = |unit: &Unit| match unit.piece {
+        Some(_) => unit.area,
+        None => Area {
+            top: unit.area.top + 0.25 * body,
+            bottom: unit.area.bottom - 0.25 * body,
+            ..unit.area
+        },
+    };
+    units.sort_by(|a, b| reach(a).top.total_cmp(&reach(b).top));
     let mut bands: Vec<(Area, Vec<Unit>)> = Vec::new();
     for unit in units.iter() {
+        let here = reach(unit);
         match bands.last_mut() {
-            Some((area, held)) if unit.area.top < area.bottom => {
-                *area = area.with(unit.area);
+            Some((area, held)) if here.top < area.bottom => {
+                *area = area.with(here);
                 held.push(*unit);
             }
-            _ => bands.push((unit.area, vec![*unit])),
+            _ => bands.push((here, vec![*unit])),
         }
     }
     let whole = units
@@ -2714,6 +2725,36 @@ mod tests {
         assert!(blocks[1]
             .text()
             .starts_with("Lorem ipsum dolor sit amet, consectetur elit Lorem"));
+    }
+
+    /// A figure across the page that reaches a little into the first line
+    /// under it leaves the two columns there apart.
+    #[test]
+    fn columns_under_a_figure_that_touches_them_are_two() {
+        let unit = |left: f64, right: f64, top: f64, bottom: f64, piece| Unit {
+            area: Area {
+                left,
+                top,
+                right,
+                bottom,
+            },
+            letters: 40,
+            piece,
+        };
+        let mut units = vec![unit(60.0, 540.0, 100.0, 400.8, None)];
+        for nth in 0..6 {
+            // The lines of the right column stand between those of the left.
+            let (top, at) = (400.0 + 12.0 * nth as f64, 2 * nth);
+            units.push(unit(60.0, 290.0, top, top + 9.6, Some(at)));
+            units.push(unit(310.0, 540.0, top + 5.0, top + 14.6, Some(at + 1)));
+        }
+        let mut parts = Vec::new();
+        columns(units, 10.0, 0, &mut parts);
+        let parts: Vec<Vec<_>> = (parts.iter())
+            .map(|part| part.iter().map(|unit| unit.piece).collect())
+            .collect();
+        let column = |first: usize| (0..6).map(|nth| Some(2 * nth + first)).collect();
+        assert_eq!(parts, [vec![None], column(0), column(1)]);
     }
 
     /// The file of this page has its two columns line by line in turn. In
