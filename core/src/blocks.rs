@@ -13,7 +13,7 @@
 //! Every letter keeps the place in [`PageText`] it came from, so that
 //! whatever is done to the text is done to the page.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use crate::render::{Cell, PageSource, PageText, Rect, Set};
@@ -811,6 +811,18 @@ fn stood_up(text: &PageText, set: &[Set]) -> Vec<Set> {
 }
 
 fn pieces(text: &PageText, set: &[Set], furniture: &[bool], odd: &[bool]) -> Vec<Piece> {
+    // Some fonts say a size that has nothing to do with the type. Others say
+    // that of their letters' height, and theirs is a size that letters of
+    // other fonts on the page have as well.
+    let fits = |at: usize| {
+        let (size, tall) = (set[at].size, text.boxes[at].height);
+        size > tall * 0.4 && size < tall * 2.5
+    };
+    let quarters = |at: usize| (set[at].size * 4.0).round() as i64;
+    let mut sizes: HashMap<i64, usize> = HashMap::new();
+    for at in (0..text.chars.len()).filter(|&at| fits(at)) {
+        *sizes.entry(quarters(at)).or_default() += 1;
+    }
     let mut out: Vec<Piece> = Vec::new();
     // Whether the piece being made is still being made.
     let mut open = false;
@@ -823,10 +835,11 @@ fn pieces(text: &PageText, set: &[Set], furniture: &[bool], odd: &[bool]) -> Vec
             open = false;
             continue;
         }
-        // Some fonts say a size that has nothing to do with the type.
         let tall = cell.height as f64;
         let size = match how.size as f64 {
-            size if size > tall * 0.4 && size < tall * 2.5 => size,
+            size if fits(at) => size,
+            // Formulas are left out: their parts would pass for lines.
+            size if !how.is(Set::MATH) && sizes.get(&quarters(at)) > Some(&20) => size,
             _ => tall * 0.85,
         };
         let turned = how.is(Set::TURNED);
@@ -2525,6 +2538,21 @@ mod tests {
             down: 1.0,
         };
         blocks(&text, &set, &[], &ink)
+    }
+
+    /// A font that says its letters are four times as tall as they are does
+    /// not lift its line over the ones before it, nor make it a heading.
+    #[test]
+    fn a_line_in_a_font_that_says_it_is_tall_stays_in_its_place() {
+        let lines = [
+            "one line of the paragraph that is as wide as those",
+            "two lines of the paragraph that is as wide as this",
+            "and three lines of the paragraph that is as wide a",
+        ];
+        let made = read_lines(&[(lines[0], 10.0), (lines[1], 10.0), (lines[2], 40.0)]);
+        assert_eq!(made.len(), 1, "{made:?}");
+        assert_eq!(made[0].kind, Kind::Text);
+        assert_eq!(made[0].text(), lines.join(" "));
     }
 
     /// A page that ends in the middle of a word ends with its hyphen.
