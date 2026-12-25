@@ -1418,12 +1418,13 @@ fn merge(areas: &mut Vec<Area>, across: f64, down: f64) {
             top: areas[at].top - down,
             bottom: areas[at].bottom + down,
         };
-        match (at + 1..areas.len()).find(|&other| areas[other].meets(&reach)) {
+        // One before it as well: that one was out of reach until this one
+        // grew. No two of those before it reach each other.
+        match (0..areas.len()).find(|&other| other != at && areas[other].meets(&reach)) {
             Some(other) => {
                 areas[at] = areas[at].with(areas[other]);
-                areas.swap_remove(other);
-                // It may reach one it had been held against already.
-                at = 0;
+                areas.remove(other);
+                at -= (other < at) as usize;
             }
             None => at += 1,
         }
@@ -3130,6 +3131,37 @@ mod tests {
         let shown = made.iter().map(Block::text).collect::<Vec<_>>().join("|");
         assert!(shown.starts_with(&line.repeat(2)), "{shown}");
         assert!(!shown.contains("\u{548c}and"), "{shown}");
+    }
+
+    /// Areas in reach of each other are one, also when one of them has only
+    /// come into reach by growing.
+    #[test]
+    fn areas_in_reach_of_each_other_are_one() {
+        let area = |left: f64, top: f64| Area {
+            left,
+            top,
+            right: left + 1.0,
+            bottom: top + 1.0,
+        };
+        // The first is out of reach of the other two, but not of the area
+        // around both.
+        let mut areas = vec![area(0.0, 0.0), area(2.0, 3.0), area(4.0, 1.0)];
+        merge(&mut areas, 1.5, 1.5);
+        assert_eq!(areas.len(), 1, "{areas:?}");
+
+        // Charts of four bars each, bar by bar and not chart by chart.
+        let mut areas: Vec<Area> = (0..4)
+            .flat_map(|bar| (0..500).map(move |chart| (bar, chart)))
+            .map(|(bar, chart)| {
+                let (across, down) = (chart % 25, chart / 25);
+                area(20.0 * across as f64 + 2.0 * bar as f64, 20.0 * down as f64)
+            })
+            .collect();
+        merge(&mut areas, 1.5, 1.5);
+        assert_eq!(areas.len(), 500);
+        assert!(areas.iter().all(|area| area.width() == 7.0));
+        // Side by side, they stay in the order they are read in.
+        assert!(areas.is_sorted_by(|a, b| (a.top, a.left) <= (b.top, b.left)));
     }
 
     /// The rule everything here serves: a character on the page is in a
