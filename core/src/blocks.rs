@@ -422,10 +422,11 @@ fn furniture(
     };
     let ends = |count: usize| [0, 1, count.wrapping_sub(2), count.wrapping_sub(1)];
     let numbered = (here.iter()).any(|line| line.page_number && line.at.iter().any(|&at| out[at]));
+    let mut found: Vec<(usize, &crate::arrange::Line)> = Vec::new();
     for nth in ends(here.len()) {
         let Some(line) = here.get(nth) else { continue };
         // A page has its number in one place.
-        if numbered && !line.page_number {
+        if numbered && !line.page_number || line.exact.chars().count() >= 120 {
             continue;
         }
         let said = numbers(&line.exact);
@@ -443,13 +444,27 @@ fn furniture(
                             .any(|n| there.iter().flatten().any(|m| m - n == step))
                 })
         });
-        // One line further in than the first and the last may be a footnote
-        // or an item whose number goes up from a page to the next too.
-        let outer = line.page_number || nth == 0 || nth + 1 == here.len();
-        let enough = if outer { 1 } else { around.len().clamp(1, 2) };
-        if counting.count() >= enough && line.exact.chars().count() < 120 {
-            line.at.iter().for_each(|&at| out[at] = true);
+        // Words with a number may be a footnote or an item whose number goes
+        // up from a page to the next as well.
+        let enough = if line.page_number {
+            1
+        } else {
+            around.len().clamp(1, 2)
+        };
+        let counting = counting.count();
+        if counting >= enough {
+            found.push((counting, line));
         }
+    }
+    // Of those that count along, the page's number is the one that does so on
+    // the most pages, and then the one nearest to the page's edge. The others
+    // are such footnotes.
+    let edge = |line: &crate::arrange::Line| line.middle.min(height - line.middle);
+    let found = found.into_iter().max_by(|(count, one), (other, two)| {
+        (count.cmp(other)).then_with(|| edge(two).total_cmp(&edge(one)))
+    });
+    if let Some((_, line)) = found {
+        line.at.iter().for_each(|&at| out[at] = true);
     }
     // A running head or foot is near the page's edge. The last line of a page
     // that ends early may be like that of the next page and is still text.
@@ -3022,6 +3037,12 @@ mod tests {
         // A footnote and a section's number in type as small as the text.
         assert_eq!(text(&[("{} See the {title}.", 8.0, 720.0), foot]), ["2"]);
         assert_eq!(text(&[("{}.1 {title}", 10.0, 60.0)]), [""; 0]);
+        // The same on the page's last line, under a head with its number.
+        let head = ("{} {title}", 10.0, 40.0);
+        assert_eq!(
+            text(&[head, ("{} See {title}.", 8.0, 720.0)]),
+            ["2 Results"]
+        );
         // The last line of the text.
         assert_eq!(text(&[("item {}", 10.0, 150.0 + 14.0 * 40.0), foot]), ["2"]);
     }
