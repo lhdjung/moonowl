@@ -742,8 +742,13 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
             rule.width() < reach(above).max(reach(below)) + 1.5 * size
         };
         let root = near.iter().copied().find(|&at| {
-            text.chars[at] == '\u{221a}'
-                && (edges(at).1 - rule.left).abs() < 0.4 * set[at].size as f64
+            // TeX's own has often no name, and the rule begins at its top
+            // right corner.
+            let size = set[at].size as f64;
+            let meets = (rule.top - text.boxes[at].top as f64).abs() < 0.15 * size;
+            let unnamed = out[at] && set[at].is(Set::MATH) && meets;
+            (text.chars[at] == '\u{221a}' || unnamed)
+                && (edges(at).1 - rule.left).abs() < 0.4 * size
         });
         let size = below
             .iter()
@@ -2984,6 +2989,46 @@ mod tests {
         let area = read[0].area;
         assert!(area.top < 100.0 && area.top > 90.0, "{area:?}");
         assert!(area.top + area.height > 130.0, "{area:?}");
+    }
+
+    /// What stands under a root is shown as the page has it, also where the
+    /// font does not say that the sign is a root.
+    #[test]
+    fn what_is_under_a_root_without_a_name_is_not_read() {
+        let mut text = PageText::default();
+        let mut set = Vec::new();
+        // The sign is 12 points wide and hangs from the top of the letters.
+        for (c, left, top, width, base, flags) in [
+            ('y', 60.0, 104.0, 6.0, 110.0, 0),
+            ('p', 70.0, 98.0, 12.0, 109.0, Set::MATH | Set::UNSURE),
+            ('x', 83.0, 104.0, 6.0, 110.0, 0),
+            ('z', 90.0, 104.0, 6.0, 110.0, 0),
+            ('w', 110.0, 104.0, 6.0, 110.0, 0),
+        ] {
+            text.chars.push(c);
+            text.boxes.push(
+                Rect {
+                    left,
+                    top,
+                    width,
+                    height: if c == 'p' { 14.0 } else { 6.0 },
+                }
+                .into(),
+            );
+            set.push(Set {
+                size: 12.0,
+                base,
+                flags,
+            });
+        }
+        let bar = Area {
+            left: 82.0,
+            top: 98.0,
+            right: 97.0,
+            bottom: 98.5,
+        };
+        let (out, _) = odd(&text, &set, &[bar]);
+        assert_eq!(out, [false, true, true, true, false]);
     }
 
     /// A page that ends in the middle of a word ends with its hyphen.
