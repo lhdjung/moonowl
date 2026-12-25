@@ -1909,13 +1909,29 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
         boxes: Vec::with_capacity(chars.len()),
     };
     let mut high = None;
+    // The last cell's height and its type size. The letters of a run have the
+    // same height, so the size is asked for once for each run.
+    let mut run = (0.0, 0.0);
     for character in chars.iter() {
         let Some(value) = whole(character.unicode_value(), &mut high) else {
             continue;
         };
         let glyph = character
             .loose_bounds()
-            .map(|rect| space.down(&rect))
+            .map(|cell| {
+                let height = cell.height().value;
+                if height != run.0 {
+                    run = (height, character.scaled_font_size().value);
+                }
+                // TeX's tall brackets and roots have the numbers of control
+                // characters, and hang out of the cells their fonts give them.
+                let doubtful = height > OUT_OF_PROPORTION * run.1 || value.is_control();
+                match run.1 > 1.0 && doubtful {
+                    true => cut_down(&character, cell, run.1),
+                    false => cell,
+                }
+            })
+            .map(|cell| space.down(&cell))
             .unwrap_or(Rect {
                 left: 0.0,
                 top: 0.0,
@@ -1926,6 +1942,36 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
         out.boxes.push(glyph.into());
     }
     out
+}
+
+/// How many type sizes tall a letter's cell is when its font is wrong about
+/// it. Most fonts say something between 1 and 1.5.
+const OUT_OF_PROPORTION: f32 = 1.9;
+
+/// The cell of a letter whose font says it is far taller than it is, as tall
+/// as other fonts have theirs, and no smaller than what is drawn. A selection
+/// or a highlight would otherwise cover the lines above and below as well.
+fn cut_down(character: &PdfPageTextChar, cell: PdfRect, size: f32) -> PdfRect {
+    let Ok(base) = character.origin_y() else {
+        return cell;
+    };
+    // Nothing is drawn for a space.
+    let drawn = (character.tight_bounds().ok()).filter(|drawn| drawn.height().value > 0.0);
+    let (mut top, mut bottom) = (base.value + 0.95 * size, base.value - 0.25 * size);
+    match drawn {
+        // The brackets around a fraction are as tall as that, and may hang
+        // from their baseline.
+        Some(drawn) if drawn.height().value > size => {
+            (top, bottom) = (drawn.top().value, drawn.bottom().value);
+        }
+        _ if cell.height().value <= OUT_OF_PROPORTION * size => return cell,
+        _ => {}
+    }
+    if let Some(drawn) = drawn {
+        top = top.max(drawn.top().value);
+        bottom = bottom.min(drawn.bottom().value);
+    }
+    PdfRect::new_from_values(bottom, cell.left().value, top, cell.right().value)
 }
 
 /// The character pdfium names by `value`. One past the first 65,536, such as
@@ -2534,6 +2580,23 @@ mod tests {
             .filter_map(|value| super::whole(value, &mut high))
             .collect();
         assert_eq!(read, ['A', '\u{1d45b}', 'B', 'C']);
+    }
+
+    /// A line selected is that line alone, although its font says its letters
+    /// reach far over and under it.
+    #[test]
+    fn a_letters_cell_is_no_taller_than_its_line() {
+        let document = crate::render::open(&crate::fixture::tall_font_pdf()).unwrap();
+        let text = document.text_of(0);
+        let said: String = text.chars.iter().collect();
+        let from = said.find("The second").expect("the second line");
+        let quads = text.quads(from, from + "The second of three lines".len());
+        assert_eq!(quads.len(), 1);
+        assert!((10.0..14.0).contains(&quads[0].height), "{quads:?}");
+        assert_eq!(
+            crate::markup::quote_under(&text, &quads),
+            "The second of three lines"
+        );
     }
 
     use super::{agreed_first_number, readable_date};

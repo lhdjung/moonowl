@@ -1602,6 +1602,45 @@ fn build_columns() -> Vec<u8> {
     pdf.bytes()
 }
 
+/// Three lines in a font that says its letters are four times as tall as they
+/// are.
+pub fn tall_font_pdf() -> String {
+    written("moonowl-fixture-tall-font.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        let descriptor = pdf.add(
+            "<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /ItalicAngle 0 \
+             /FontBBox [-200 -900 1000 3100] /Ascent 3100 /Descent -900 /CapHeight 720 /StemV 80 >>",
+        );
+        let widths = ["500"; 95].join(" ");
+        let font = pdf.add(format!(
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Helvetica /FirstChar 32 /LastChar 126 \
+             /Widths [{widths}] /Encoding /WinAnsiEncoding /FontDescriptor {descriptor} 0 R >>"
+        ));
+        let stream = "BT /F1 10 Tf 12 TL 72 700 Td (The first of three lines) Tj T* \
+                      (The second of three lines) Tj T* (The third of three lines) Tj ET\n";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+        pdf.put(
+            page,
+            format!(
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                 /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+            ),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// A document with the notes somebody else left in it: a sticky note, a
 /// comment over a passage, an annotation with nothing to read, and a link —
 /// the last two being the cases that must *not* show up as notes.

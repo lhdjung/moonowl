@@ -640,7 +640,12 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
             .fold(0.0, f64::max);
         if let Some(root) = root {
             out[root] = true;
-            below.iter().for_each(|&at| out[at] = true);
+            // And not the line of text under it.
+            let foot = text.boxes[root].top + text.boxes[root].height;
+            (below
+                .iter()
+                .filter(|&&at| set[at].base < foot + 0.3 * set[at].size))
+            .for_each(|&at| out[at] = true);
         } else if above.len().max(below.len()) <= 40
             && !above.is_empty()
             && !below.is_empty()
@@ -903,6 +908,15 @@ fn pieces(text: &PageText, set: &[Set], furniture: &[bool], odd: &[bool]) -> Vec
             odd: odd[at] as usize,
             turned,
         });
+    }
+    // A root or a tall bracket by itself is where it is drawn, and not around
+    // its baseline.
+    for piece in out.iter_mut().filter(|piece| piece.letters == 1) {
+        let (cell, how) = (text.boxes[piece.from], set[piece.from]);
+        if how.is(Set::MATH) && !piece.turned && cell.height > 1.9 * how.size {
+            piece.area.top = cell.top as f64;
+            piece.area.bottom = (cell.top + cell.height) as f64;
+        }
     }
     // The size and the baseline most of its letters have, since a symbol in
     // a line may be from a font that is larger.
@@ -1751,6 +1765,15 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
 /// head and its page number, which are left out.
 pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Vec<Block> {
     let set = &stood_up(text, set);
+    // TeX's fonts of signs have tall brackets where others have a tab or the
+    // end of a line, and those would pass for spaces.
+    let mut spelled = text.clone();
+    for (at, c) in spelled.chars.iter_mut().enumerate() {
+        if matches!(c, '\t'..='\r') && set[at].is(Set::MATH) && text.boxes[at].width > 0.0 {
+            *c = '\0';
+        }
+    }
+    let text = &spelled.clone();
     let body = body_size(set, text);
     let page = Area {
         left: 0.0,
@@ -1765,7 +1788,6 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
     let (mut odd, level) = odd(text, set, &rules);
     // The letters with their accents on, so that everything after this sees
     // the words.
-    let mut spelled = text.clone();
     for (at, whole) in accents(text, set, &mut odd) {
         match whole {
             Some(whole) => spelled.chars[at] = whole,
@@ -1896,9 +1918,9 @@ pub fn blocks(text: &PageText, set: &[Set], furniture: &[bool], ink: &Ink) -> Ve
         let made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
             .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
             .collect();
+        let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
         // The small type at a column's foot is its footnotes, if the first of
         // it begins with a mark. They are read after the page.
-        let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
         let foot = made.len() - made.iter().rev().take_while(|block| small(block)).count();
         let marked = made[foot..].iter().position(|block| {
             block.area.top > 0.45 * page.bottom
@@ -2510,9 +2532,17 @@ mod tests {
 
     /// Lines of ten-point type, each with how tall its font says it is.
     fn read_lines(lines: &[(&str, f64)]) -> Vec<Block> {
+        let lines: Vec<_> = (lines.iter().enumerate())
+            .map(|(nth, &(said, tall))| (said, tall, 10.0, 108.0 + 12.0 * nth as f64))
+            .collect();
+        read_page(&lines, 0..0)
+    }
+
+    /// Lines with their height, their size and their baseline, on a page that
+    /// is black from `drawn.start` to `drawn.end` points down.
+    fn read_page(lines: &[(&str, f64, f32, f64)], drawn: std::ops::Range<usize>) -> Vec<Block> {
         let (mut text, mut set) = (PageText::default(), Vec::new());
-        for (nth, &(said, tall)) in lines.iter().enumerate() {
-            let base = 108.0 + 12.0 * nth as f64;
+        for &(said, tall, size, base) in lines {
             for (at, c) in said.chars().enumerate() {
                 let cell = Rect {
                     left: 72.0 + 5.0 * at as f64,
@@ -2523,13 +2553,16 @@ mod tests {
                 text.chars.push(c);
                 text.boxes.push(cell.into());
                 set.push(Set {
-                    size: 10.0,
+                    size,
                     base: base as f32,
                     flags: 0,
                 });
             }
         }
-        let grey = vec![255u8; 600 * 800];
+        let mut grey = vec![255u8; 600 * 800];
+        for down in drawn {
+            grey[600 * down + 72..600 * down + 400].fill(0);
+        }
         let ink = Ink {
             grey: &grey,
             width: 600,
@@ -2553,6 +2586,40 @@ mod tests {
         assert_eq!(made.len(), 1, "{made:?}");
         assert_eq!(made[0].kind, Kind::Text);
         assert_eq!(made[0].text(), lines.join(" "));
+    }
+
+    /// TeX hangs a root from its baseline, and gives some tall brackets the
+    /// number of a tab.
+    #[test]
+    fn a_tall_sign_is_where_it_is_drawn() {
+        let mut text = PageText {
+            chars: vec!['\t'],
+            ..Default::default()
+        };
+        text.boxes.push(crate::render::Cell {
+            left: 72.0,
+            top: 100.0,
+            width: 8.0,
+            height: 30.0,
+        });
+        let set = [Set {
+            size: 10.0,
+            base: 100.5,
+            flags: Set::MATH,
+        }];
+        let ink = Ink {
+            grey: &vec![255; 600 * 800],
+            width: 600,
+            height: 800,
+            across: 1.0,
+            down: 1.0,
+        };
+        let read = blocks(&text, &set, &[], &ink);
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].kind, Kind::Picture);
+        let area = read[0].area;
+        assert!(area.top < 100.0 && area.top > 90.0, "{area:?}");
+        assert!(area.top + area.height > 130.0, "{area:?}");
     }
 
     /// A page that ends in the middle of a word ends with its hyphen.
