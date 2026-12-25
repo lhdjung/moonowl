@@ -206,6 +206,9 @@ keys.toml         the commented template a new install gets, include_str!
 icons/            generated from the two SVGs by scripts/icons.sh; never edited
 tests/            `cargo test`; one test file per thing the reader does
 examples/         `fixture.rs` from the command line — packaging's smoke document
+core/examples/    `blocks.rs` prints a folder of papers as `blocks.rs` takes them
+                  apart, with the words it leaves out. Run it before and after
+                  a change to `blocks.rs`, and read the difference
 site/             the website and its docs, built by Zola; it has its own
                   AGENTS.md. A commit that changes a feature also changes
                   the docs page that describes it
