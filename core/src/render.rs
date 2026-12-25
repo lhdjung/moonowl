@@ -33,6 +33,11 @@ pub struct Bitmap<'a> {
     pub drew_in: f64,
 }
 
+/// How light a pixel of blue, green, red and alpha is.
+pub(crate) fn shade([b, g, r, _]: &[u8; 4]) -> u8 {
+    ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8
+}
+
 /// A [`Bitmap`] with a buffer of its own. See [`PageSource::render_owned`].
 pub struct Rendered {
     pub width: u32,
@@ -569,10 +574,17 @@ pub trait PageSource: Send + Sync {
         let drawn = self.render_aside(index, width, height, view)?;
         let colour = drawn.bgra.as_chunks::<4>().0;
         let mut grey = Pixels::zeroed(colour.len());
-        for (grey, [b, g, r, _]) in grey.iter_mut().zip(colour) {
-            *grey = ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8;
+        for (grey, pixel) in grey.iter_mut().zip(colour) {
+            *grey = shade(pixel);
         }
         Ok(grey)
+    }
+
+    /// Where page `index` has something on it that is neither its own content
+    /// nor a mark of the reader's: what is filled into its form, words and
+    /// pictures added to it, and signatures.
+    fn added_to(&self, _index: usize) -> Vec<Rect> {
+        Vec::new()
     }
 
     /// Where the document was opened from.

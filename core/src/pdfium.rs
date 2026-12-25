@@ -927,6 +927,28 @@ impl PageSource for Document {
         notes
     }
 
+    fn added_to(&self, index: usize) -> Vec<crate::render::Rect> {
+        use pdfium_render::prelude::PdfPageAnnotationType as Kind;
+        let _library = library_when_free();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(document) = held.document.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(page) = document.pages().get(index as i32) else {
+            return Vec::new();
+        };
+        let space = crate::markup::Space::of(&page);
+        annotations_of(&page)
+            .filter(|(_, annotation)| match annotation.annotation_type() {
+                Kind::Widget | Kind::FreeText | Kind::Stamp => true,
+                // A signature, and not a drawing.
+                Kind::Ink => crate::markup::style_of(annotation).is_none(),
+                _ => false,
+            })
+            .filter_map(|(_, annotation)| space.drawn(&annotation))
+            .collect()
+    }
+
     fn fields_of(&self, index: usize) -> Vec<crate::render::Field> {
         use crate::render::{Choice, Field, FieldKind};
         use pdfium_render::prelude::{PdfFormField, PdfFormFieldCommon, PdfPageAnnotationCommon};

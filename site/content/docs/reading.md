@@ -47,7 +47,8 @@ PDF where the words are printed. Selecting takes the words in the order you
 see them, without the running heads.
 
 Figures, tables and displayed equations are pictures of that part of the
-page. Click one to see it on the page. Moonowl also shows a picture where it is
+page, and so are the filled-in fields of a form, and words, pictures and
+signatures that were put on the page. Click one to see it on the page. Moonowl also shows a picture where it is
 not sure of the text, for example where the PDF does not say which letter a
 symbol is, and for pages in Arabic, Hebrew and other scripts that are written
 from right to left. A scan is all pictures until you

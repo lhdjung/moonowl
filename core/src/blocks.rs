@@ -307,9 +307,51 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         across: width as f64 / size.width.max(1.0),
         down: height as f64 / size.height.max(1.0),
     };
-    let blocks = blocks(&text, &set, &furniture, &ink, &near);
+    let mut added = document.added_to(index);
+    if !added.is_empty() {
+        let view = crate::layout::View::WHOLE;
+        let drawn = document.render_aside(index, width, height, view).ok()?;
+        added.retain_mut(|area| match put_on(&ink, &drawn.bgra, Area::of(*area)) {
+            Some(shown) => {
+                *area = shown.rect();
+                true
+            }
+            None => false,
+        });
+    }
+    let blocks = blocks(&text, &set, &furniture, &ink, &near, &added);
     let body = body_size(&set, &text);
     Some(Page { text, blocks, body })
+}
+
+/// The part of `area` where the page as it is `drawn` with everything on it
+/// is not like its own content in `ink`. A field with nothing in it has none.
+fn put_on(ink: &Ink, drawn: &[u8], area: Area) -> Option<Area> {
+    let drawn = drawn.as_chunks::<4>().0;
+    let pixels = |from: f64, to: f64, per: f64, most: usize| {
+        let at = |side: f64| (side * per).clamp(0.0, most as f64);
+        at(from).floor() as usize..at(to).ceil() as usize
+    };
+    let mut found: Option<Area> = None;
+    for y in pixels(area.top, area.bottom, ink.down, ink.height) {
+        for x in pixels(area.left, area.right, ink.across, ink.width) {
+            let at = y * ink.width + x;
+            let (Some(own), Some(all)) = (ink.grey.get(at), drawn.get(at)) else {
+                continue;
+            };
+            if (*own as i32 - crate::render::shade(all) as i32).abs() <= FAINT {
+                continue;
+            }
+            let pixel = Area {
+                left: x as f64 / ink.across,
+                top: y as f64 / ink.down,
+                right: (x + 1) as f64 / ink.across,
+                bottom: (y + 1) as f64 / ink.down,
+            };
+            found = Some(found.map_or(pixel, |found| found.with(pixel)));
+        }
+    }
+    found
 }
 
 /// A page's text with no place for the letters set sideways in its margin,
@@ -1829,13 +1871,15 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
 
 /// The blocks of a page. `furniture` says which characters are its running
 /// head and its page number, which are left out. The pages `near` it are only
-/// asked how they spell a word.
+/// asked how they spell a word. `added` is where the page has something that
+/// is not in `ink`, as [`PageSource::added_to`] says.
 pub fn blocks(
     text: &PageText,
     set: &[Set],
     furniture: &[bool],
     ink: &Ink,
     near: &[(usize, PageText)],
+    added: &[Rect],
 ) -> Vec<Block> {
     let set = &stood_up(text, set);
     // TeX's fonts of signs have tall brackets where others have a tab or the
@@ -1855,9 +1899,15 @@ pub fn blocks(
         bottom: ink.height as f64 / ink.down.max(0.01),
     };
     let thin = |area: &Area| area.height() <= 2.7 && area.width() >= 0.4 * body;
-    let (rules, rest): (Vec<Patch>, Vec<Patch>) =
+    let (rules, mut rest): (Vec<Patch>, Vec<Patch>) =
         (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area));
     let rules: Vec<Area> = rules.into_iter().map(|patch| patch.area).collect();
+    // What is put on the page is drawn as a figure is, with its labels: a
+    // ticked box stays with what it says.
+    rest.extend(added.iter().map(|area| Patch {
+        area: Area::of(*area),
+        hollow: false,
+    }));
     // A page written from right to left is shown as it is printed, and its
     // words stay in the order the file has them in.
     let letters = || text.chars.iter().filter(|c| c.is_alphabetic());
@@ -1968,7 +2018,8 @@ pub fn blocks(
     regions.retain(|region| {
         let at_edge = region.left < 6.0 || region.right > page.right - 6.0;
         let words = (pieces.iter()).any(|piece| !piece.turned && piece.area.inside(region) > 0.5);
-        words || !at_edge || region.width() > 0.1 * page.right
+        let put = added.iter().any(|area| Area::of(*area).meets(region));
+        words || put || !at_edge || region.width() > 0.1 * page.right
     });
 
     let mut units: Vec<Unit> = (regions.iter())
@@ -2694,6 +2745,38 @@ mod tests {
         assert!(blocks.iter().any(|block| block.kind == Kind::Picture));
     }
 
+    /// What is filled into a form is drawn over the page, and is a picture as
+    /// anything drawn is. A field with nothing in it is none.
+    #[test]
+    fn what_is_put_on_a_page_is_a_picture() {
+        let (_, blocks) = read_first(&crate::fixture::form_pdf());
+        let shown = |left: f64, top: f64| {
+            blocks.iter().any(|block| {
+                let area = block.area;
+                block.kind == Kind::Picture
+                    && (area.left..area.left + area.width).contains(&left)
+                    && (area.top..area.top + area.height).contains(&top)
+            })
+        };
+        assert!(shown(80.0, 130.0), "the name filled in: {blocks:?}");
+        assert!(shown(80.0, 183.0), "a check box: {blocks:?}");
+        assert!(shown(80.0, 400.0), "a field nobody can change: {blocks:?}");
+        assert!(!shown(200.0, 320.0), "an empty field: {blocks:?}");
+        // A box is in the picture its label is in.
+        let boxed = |left: f64, top: f64, label: f64| {
+            blocks.iter().any(|block| {
+                let area = Area::of(block.area);
+                block.kind == Kind::Picture
+                    && area.left < left
+                    && area.right > label
+                    && (area.top..area.bottom).contains(&top)
+            })
+        };
+        assert!(boxed(80.0, 183.0, 120.0), "I agree: {blocks:?}");
+        assert!(boxed(80.0, 233.0, 120.0), "Small: {blocks:?}");
+        assert!(boxed(180.0, 233.0, 220.0), "Large: {blocks:?}");
+    }
+
     /// The page of a scan is one picture.
     #[test]
     fn a_scan_is_a_picture_of_its_page() {
@@ -2747,7 +2830,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        blocks(&text, &set, &[], &ink, &[])
+        blocks(&text, &set, &[], &ink, &[], &[])
     }
 
     /// A font that says its letters are four times as tall as they are does
@@ -2838,7 +2921,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        let read = blocks(&text, &set, &[], &ink, &[]);
+        let read = blocks(&text, &set, &[], &ink, &[], &[]);
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].kind, Kind::Picture);
         let area = read[0].area;
@@ -2979,7 +3062,6 @@ mod tests {
                         height: 10.0,
                     })
                     .collect(),
-                ..Default::default()
             },
             blocks: made,
             body: 10.0,

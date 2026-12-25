@@ -279,6 +279,32 @@ fn what_only_pages_have_goes_back_to_them() {
     assert!(!as_text(&reader), "the pen is for pages");
 }
 
+/// What is filled into a form or typed on a page is in the text as well.
+#[test]
+fn what_is_put_on_a_page_is_shown_in_the_text() {
+    let reader = open(&fixture::form_pdf());
+    assert!(reader.harness.query(".cut").is_some());
+
+    let dir = std::env::temp_dir().join(format!("moonowl-text-typed-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("typed.pdf");
+    std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+    let mut reader = Reader::open(path.to_str().unwrap());
+    reader.settle();
+    reader.right_click_on_page(1, (0.4, 0.5));
+    let items = reader.text_all(".menu.context .menu-item");
+    let add = items.iter().position(|item| item.starts_with("Add text"));
+    reader.click_nth(".menu.context .menu-item", add.expect("the item"));
+    reader.settle();
+    reader.type_text("My own words");
+    reader.press("Enter");
+    reader.settle();
+    switch(&mut reader);
+    assert_eq!(reader.harness.query_all(".cut").len(), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The words of two columns, one after the other and not line by line.
 #[test]
 fn columns_are_read_one_after_the_other() {
