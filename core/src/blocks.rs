@@ -1932,8 +1932,12 @@ pub fn blocks(
         // References are often in small type and numbered as footnotes are.
         let listed: Vec<bool> = (made.iter())
             .map(|block| {
-                if matches!(block.kind, Kind::Heading(_)) {
-                    references = names_the_references(&block.text());
+                // Its heading is often no larger than the text, and passes for
+                // a line of it.
+                if names_the_references(&block.text()) {
+                    references = true;
+                } else if matches!(block.kind, Kind::Heading(_)) {
+                    references = false;
                 }
                 references
             })
@@ -2679,14 +2683,14 @@ mod tests {
     /// is under the heading of the references.
     #[test]
     fn a_list_of_references_is_not_footnotes() {
-        let kinds = |heading: &str| -> Vec<Kind> {
+        let kinds = |heading: &str, size: f32| -> Vec<Kind> {
             let words = "The words of the paper are set in type of ten points";
             let read = read_page(
                 &[
                     (words, 10.0, 10.0, 100.0),
                     (words, 10.0, 10.0, 112.0),
                     (words, 10.0, 10.0, 124.0),
-                    (heading, 14.0, 14.0, 500.0),
+                    (heading, 14.0, size, 500.0),
                     ("1. Somebody A. What they wrote. 2001.", 8.0, 8.0, 520.0),
                     ("2. Somebody B. What they wrote. 2002.", 8.0, 8.0, 530.0),
                 ],
@@ -2695,9 +2699,10 @@ mod tests {
             read.iter().map(|block| block.kind).collect()
         };
         let (text, heading) = (Kind::Text, Kind::Heading(1));
-        assert_eq!(kinds("6. References"), [text, heading, text, text]);
+        assert_eq!(kinds("6. References", 14.0), [text, heading, text, text]);
+        assert_eq!(kinds("REFERENCES", 10.0), [text; 4]);
         assert_eq!(
-            kinds("The results"),
+            kinds("The results", 14.0),
             [text, heading, Kind::Note, Kind::Note]
         );
     }
