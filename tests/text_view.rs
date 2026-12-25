@@ -823,6 +823,23 @@ fn uneven() -> Reader {
     open(&fixture::texts_pdfs("uneven", &lines, &lines).0)
 }
 
+#[test]
+fn a_match_on_a_page_not_set_yet_is_put_on_screen() {
+    let mut reader = uneven();
+    reader.press_chord("mod+f");
+    reader.type_text("zebra");
+    reader.scan_out();
+    reader.settle();
+    let (_, height) = reader.window();
+    let place = |reader: &Reader| reader.box_of(".hit.current").expect("a match").1;
+    let first = place(&reader);
+    assert!((100.0..height as f32 / 2.0).contains(&first), "{first}");
+    reader.press("Enter");
+    reader.settle();
+    let last = place(&reader);
+    assert!((100.0..height as f32).contains(&last), "{last}");
+}
+
 /// The pages after it are taken to be too short to bring it to the top of the
 /// window, until they have been set.
 #[test]

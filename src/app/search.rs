@@ -276,6 +276,16 @@ impl Viewer {
     }
 
     fn show_match(&mut self) {
+        match self.search.current().map(|hit| hit.page) {
+            Some(page) if self.unset(page) => self.land_later(page, text::Landing::Match),
+            _ => self.place_match(false),
+        }
+    }
+
+    /// Scroll to the match Find is at. One already on screen stays where it
+    /// is, unless the window was only put at the top of its page to wait for
+    /// the page to be set (`landing`).
+    pub(super) fn place_match(&mut self, landing: bool) {
         let Some(hit) = self.search.current() else {
             return;
         };
@@ -332,7 +342,8 @@ impl Viewer {
         // paragraph of them jumped the page for every one, and each jump is
         // the reader finding their place again.
         let height = self.layout.viewport.height;
-        if top.is_finite()
+        if !landing
+            && top.is_finite()
             && page.top + top >= self.scroll_top
             && page.top + bottom <= self.scroll_top + height
         {

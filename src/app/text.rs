@@ -88,6 +88,8 @@ pub(super) enum Landing {
     /// What [`Viewer::show_on`] was asked to show, and how far down the
     /// window.
     Band(Finds, f64, f64),
+    /// The match Find is at.
+    Match,
 }
 
 /// The pages being read, shared with the thread that reads them.
@@ -636,6 +638,7 @@ impl Viewer {
                 self.go_to(self.layout.from_kept(kept));
             }
             Landing::Band(band, reach, lead) => self.show_on(page, band, reach, lead),
+            Landing::Match => self.place_match(true),
         }
         self.relaid_at = self.scroll_top;
     }
