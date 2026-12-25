@@ -51,8 +51,8 @@ pub(super) struct TextView {
     /// each was read from. See [`Viewer::in_order`].
     orders: RefCell<Vec<(usize, u64, Rc<InOrder>)>>,
     reads: Arc<Mutex<Reads>>,
-    /// Where to go once the page with this number, one-based, has been set.
-    landing: Option<(usize, Landing)>,
+    /// Where to go once a page has been set.
+    landing: Option<Waiting>,
     /// Where the reader was before the switch. Switching again without having
     /// scrolled goes back there, and not only to the same sentence.
     left: Option<Left>,
@@ -70,6 +70,15 @@ struct Left {
 
 /// Finds a rectangle on a page, once the page has been set.
 type Finds = Box<dyn FnOnce(&Viewer) -> Option<Rect>>;
+
+/// A place to go to once its page has been set.
+struct Waiting {
+    /// The page's number, one-based.
+    page: usize,
+    landing: Landing,
+    /// Where the window has been put until then.
+    arrived: f64,
+}
 
 /// A place on a page that has not been set yet.
 pub(super) enum Landing {
@@ -567,12 +576,19 @@ impl Viewer {
             self.relaid_at = self.scroll_top;
         }
         self.generation += 1;
-        self.land_in_text(anchor.page);
         // The reader has not scrolled; the pages above have found their sizes.
-        if let Some(left) = &mut self.text.left {
-            if (left.arrived - top).abs() < 0.5 {
-                left.arrived = self.scroll_top;
+        let moved = |arrived: &mut f64| {
+            if (*arrived - top).abs() < 0.5 {
+                *arrived = self.scroll_top;
             }
+        };
+        if let Some(waiting) = &mut self.text.landing {
+            moved(&mut waiting.arrived);
+        }
+        let stayed = (self.text.left.as_ref()).is_some_and(|left| (left.arrived - top).abs() < 0.5);
+        self.land_in_text(anchor.page);
+        if let Some(left) = self.text.left.as_mut().filter(|_| stayed) {
+            left.arrived = self.scroll_top;
         }
     }
 
@@ -597,18 +613,20 @@ impl Viewer {
     }
 
     /// Go to the place that waited for its page to be set, if the reader is
-    /// still on that page: a scroll since was a decision.
+    /// still on that page, `on` being the one they are on, or has not moved:
+    /// a scroll since was a decision. One of the last pages may have been too
+    /// short, before it was set, to reach the top of the window.
     fn land_in_text(&mut self, on: usize) {
-        let Some((page, _)) = self.text.landing else {
+        let Some(waiting) = self.text.landing.take() else {
             return;
         };
-        if self.layout.flow(page - 1).is_none() {
+        if self.unset(waiting.page) {
+            self.text.landing = Some(waiting);
             return;
         }
-        let Some((page, landing)) = self.text.landing.take() else {
-            return;
-        };
-        if page != on {
+        let stayed = (waiting.arrived - self.scroll_top).abs() < 0.5;
+        let Waiting { page, landing, .. } = waiting;
+        if page != on && !stayed {
             return;
         }
         match landing {
@@ -631,12 +649,16 @@ impl Viewer {
     /// Go to page `page` and, once it has been set, to `landing` on it.
     pub(super) fn land_later(&mut self, page: usize, landing: Landing) {
         self.go_to(Anchor { page, offset: 0.0 });
-        self.text.landing = Some((page, landing));
+        self.text.landing = Some(Waiting {
+            page,
+            landing,
+            arrived: self.scroll_top,
+        });
     }
 
     /// Whether a place on page `page` waits for the page to be set.
     pub(super) fn text_lands_on(&self, page: usize) -> bool {
-        (self.text.landing.as_ref()).is_some_and(|(on, _)| *on == page)
+        (self.text.landing.as_ref()).is_some_and(|waiting| waiting.page == page)
     }
 
     /// The bar that stands where words were removed since the other version,

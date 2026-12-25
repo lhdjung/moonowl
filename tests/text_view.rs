@@ -800,3 +800,42 @@ fn back_goes_to_a_place_left_in_the_other_view() {
         "the page's first lines are over the window: {top}"
     );
 }
+
+/// Forty pages as text, thirty-six of them short and the last four long, so
+/// that a page not set yet is never as tall as it is taken to be. "Zebra" is
+/// at the foot of pages 20 and 40.
+fn uneven() -> Reader {
+    let long = |page| page == 20 || page > 36;
+    let said: Vec<(usize, u32, String)> = (1..=40)
+        .flat_map(|page| (0..if long(page) { 30 } else { 3 }).map(move |line| (page, line)))
+        .map(|(page, line)| {
+            let word = match line {
+                29 if page == 20 || page == 40 => "zebra",
+                _ => "word",
+            };
+            let said = format!("Line {line} of page {page} has the {word} in it.");
+            (page, 650 - 20 * line, said)
+        })
+        .collect();
+    let lines: Vec<_> = (said.iter())
+        .map(|(page, height, said)| (*page, *height, said.as_str()))
+        .collect();
+    open(&fixture::texts_pdfs("uneven", &lines, &lines).0)
+}
+
+/// The pages after it are taken to be too short to bring it to the top of the
+/// window, until they have been set.
+#[test]
+fn a_place_near_the_end_is_landed_on_once_its_page_is_set() {
+    let mut reader = uneven();
+    switch(&mut reader);
+    jump(&mut reader, "39");
+    reader.wheel(500.0);
+    reader.settle();
+    reader.press("Home");
+    switch(&mut reader);
+    reader.press_chord("mod+[");
+    reader.settle();
+    let top = reader.box_of("[data-page='39']").expect("page 39").1;
+    assert!(top < -100.0, "its first lines are over the window: {top}");
+}
