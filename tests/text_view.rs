@@ -293,7 +293,7 @@ fn the_menu_behind_the_zoom_is_all_in_the_window() {
     }
 }
 
-/// "Choose a font…" opens Settings where the fonts are, ready to search them.
+/// "Font…" opens Settings where the fonts are, ready to search them.
 #[test]
 fn choosing_a_font_opens_the_list_of_fonts_and_searches_it() {
     let mut reader = open(&fixture::prose_pdf());

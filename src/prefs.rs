@@ -922,7 +922,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
         }
         Field {
             label: "Font",
-            note: "The font of a reflowed document, out of those on this computer.",
+            note: "The font of a reflowed document, taken from this computer.",
             FontList {
                 viewer,
                 chosen: text_font,

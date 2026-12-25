@@ -972,7 +972,7 @@ pub(super) fn Toolbar(
                                     class: "menu-item choose-font",
                                     onclick: move |_| viewer.write().choose_font(),
                                     span { class: "menu-tick" }
-                                    span { class: "menu-label", "Choose a font…" }
+                                    span { class: "menu-label", "Font…" }
                                 }
                                 ReadingItems { viewer, reading_line, stroke: ink_on.clone() }
                             }
