@@ -334,8 +334,11 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         .map(|page| Some((page, document.text_aside(page)?)))
         .collect::<Option<Vec<_>>>()?;
     let furniture = furniture(index, &text, &near, (size.width, size.height));
+    // A renderer that cannot leave out the text is asked no more about it.
+    let bare = document.bare_aside(index, width, height).ok();
     let ink = Ink {
         grey: &grey,
+        bare: bare.as_deref().unwrap_or_default(),
         width: width as usize,
         height: height as usize,
         across: width as f64 / size.width.max(1.0),
@@ -555,6 +558,8 @@ fn furniture(
 /// A page drawn in grey, a byte a pixel, and how many pixels a point is.
 pub struct Ink<'a> {
     pub grey: &'a [u8],
+    /// The same without the page's text, or nothing if that is not known.
+    pub bare: &'a [u8],
     pub width: usize,
     pub height: usize,
     pub across: f64,
@@ -879,6 +884,46 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
     (out, level)
 }
 
+/// **The letters that are struck out**: "shall not pay" with a line through
+/// "not" says the opposite of its letters. The line is looked for on the page
+/// without its text, since the letters hide it otherwise. A fraction's bar
+/// and a root's are above or below the letters that belong to them, and an
+/// underline is below them.
+fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
+    if ink.bare.is_empty() {
+        return Vec::new();
+    }
+    let bare = Ink {
+        grey: ink.bare,
+        ..*ink
+    };
+    let lines = patches(&bare, &PageText::default(), body).into_iter();
+    let lines: Vec<Area> = lines
+        .map(|patch| patch.area)
+        .filter(|area| thin(area, body))
+        .collect();
+    let through = |at: &usize| {
+        let (cell, how) = (text.glyph(*at), set[*at]);
+        let (middle, size) = (cell.left + cell.width / 2.0, how.size.max(1.0) as f64);
+        let drawn = cell.width > 0.0 && !text.chars[*at].is_whitespace();
+        drawn
+            && !how.is(Set::TURNED)
+            && lines.iter().any(|line| {
+                let height = (line.top + line.bottom) / 2.0;
+                (0.12..0.45).contains(&((how.base as f64 - height) / size))
+                    && height > cell.top
+                    && height < cell.top + cell.height
+                    && (line.left..line.right).contains(&middle)
+            })
+    };
+    (0..text.chars.len()).filter(through).collect()
+}
+
+/// Whether a patch of ink is a line drawn across the page.
+fn thin(area: &Area, body: f64) -> bool {
+    area.height() <= 2.7 && area.width() >= 0.4 * body
+}
+
 /// **An accent drawn by itself over a letter**, as TeX's older fonts do it,
 /// and the letter it belongs to: "H¨unermund" is one name with an "ü". The
 /// two are one character where there is one, and a small picture of the page
@@ -1140,6 +1185,7 @@ struct Patch {
     hollow: bool,
 }
 
+/// The patches of `ink` that `text` does not explain.
 fn patches(ink: &Ink, text: &PageText, body: f64) -> Vec<Patch> {
     let (width, height) = (ink.width, ink.height);
     if ink.grey.len() < width * height || width == 0 {
@@ -1981,9 +2027,8 @@ pub fn blocks(
         right: ink.width as f64 / ink.across.max(0.01),
         bottom: ink.height as f64 / ink.down.max(0.01),
     };
-    let thin = |area: &Area| area.height() <= 2.7 && area.width() >= 0.4 * body;
     let (rules, mut rest): (Vec<Patch>, Vec<Patch>) =
-        (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area));
+        (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area, body));
     let rules: Vec<Area> = rules.into_iter().map(|patch| patch.area).collect();
     // What is put on the page is drawn as a figure is, with its labels: a
     // ticked box stays with what it says.
@@ -2009,6 +2054,9 @@ pub fn blocks(
         }];
     }
     let (mut odd, level) = odd(text, set, &rules);
+    for at in struck(text, set, ink, body) {
+        odd[at] = true;
+    }
     // The letters with their accents on, so that everything after this sees
     // the words.
     for (at, whole) in accents(text, set, &mut odd) {
@@ -2890,6 +2938,23 @@ mod tests {
         assert!(boxed(180.0, 233.0, 220.0), "Large: {blocks:?}");
     }
 
+    /// A word with a line drawn through it is shown as it is printed, and one
+    /// with a line under it is a word like any other.
+    #[test]
+    fn what_is_struck_out_is_shown_as_it_is_printed() {
+        let lines =
+            "BT /F1 10 Tf 12 TL 72 700 Td (The tenant shall not pay for the repairs that) Tj T* \
+                     (the owner of the house has asked somebody for.) Tj ET\n";
+        let ruled = |up: f64| {
+            let stream = format!("{lines}0.6 w 147 {up} m 163 {up} l S");
+            let path = crate::fixture::drawn_pdf(&format!("ruled-{up}"), &[&stream]);
+            read_first(&path).1[0].text()
+        };
+        let rest = "pay for the repairs that the owner of the house has asked somebody for.";
+        assert_eq!(ruled(702.6), format!("The tenant shall {PRINTED} {rest}"));
+        assert_eq!(ruled(698.4), format!("The tenant shall not {rest}"));
+    }
+
     /// The page of a scan is one picture.
     #[test]
     fn a_scan_is_a_picture_of_its_page() {
@@ -2938,6 +3003,7 @@ mod tests {
         }
         let ink = Ink {
             grey: &grey,
+            bare: &[],
             width: 600,
             height: 800,
             across: 1.0,
@@ -3029,6 +3095,7 @@ mod tests {
         }];
         let ink = Ink {
             grey: &vec![255; 600 * 800],
+            bare: &[],
             width: 600,
             height: 800,
             across: 1.0,

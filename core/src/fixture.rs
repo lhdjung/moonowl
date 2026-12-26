@@ -647,6 +647,40 @@ pub fn swapped_pdfs() -> (String, String) {
     (earlier, later)
 }
 
+/// A document with what each of `streams` draws on a page of its own, in
+/// Helvetica as `/F1`, named after `name`.
+pub fn drawn_pdf(name: &str, streams: &[&str]) -> String {
+    written(&format!("moonowl-fixture-drawn-{name}.pdf"), || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let kids: Vec<String> = (streams.iter())
+            .map(|stream| {
+                let content = pdf.add(format!(
+                    "<< /Length {} >>\nstream\n{stream}\nendstream",
+                    stream.len()
+                ));
+                let id = pdf.add(format!(
+                    "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                ));
+                format!("{id} 0 R")
+            })
+            .collect();
+        pdf.put(
+            tree,
+            format!(
+                "<< /Type /Pages /Count {} /Kids [{}] >>",
+                kids.len(),
+                kids.join(" ")
+            ),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// One empty page with no words on it, as a scan with no text has none.
 pub fn wordless_pdf() -> String {
     written("moonowl-fixture-wordless.pdf", || {

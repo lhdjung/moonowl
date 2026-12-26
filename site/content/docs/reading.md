@@ -51,7 +51,8 @@ page, and so are the filled-in fields of a form, and words, pictures and
 signatures that were put on the page. Click one to see it on the page. Moonowl also shows a picture where it is
 not sure of the text, for example where the PDF does not say which letter a
 symbol is, and for pages in Arabic, Hebrew and other scripts that are written
-from right to left. A scan is all pictures until you
+from right to left. Words that are struck out are pictures too, with the line
+through them. A scan is all pictures until you
 [recognize its text](@/docs/scanned-pages.md).
 
 Drawing, signing, filling in forms and boxing in an area need the page.

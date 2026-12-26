@@ -422,7 +422,15 @@ impl Document {
     ) -> Result<Rendered, String> {
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let mut bgra = Pixels::zeroed(bytes_for(width, height, BGRA));
-        let drew_in = draw(&held, index, (width, height), view, BGRA, true, &mut bgra)?;
+        let drew_in = draw(
+            &held,
+            index,
+            (width, height),
+            view,
+            BGRA,
+            Shown::Everything,
+            &mut bgra,
+        )?;
         Ok(Rendered {
             width,
             height,
@@ -1485,7 +1493,7 @@ impl PageSource for Document {
             (width, height),
             view,
             BGRA,
-            true,
+            Shown::Everything,
             &mut scratch[..wanted],
         );
         if let Ok(drew_in) = drawn {
@@ -1525,14 +1533,42 @@ impl PageSource for Document {
         self.owned_held(index, width, height, view)
     }
 
-    /// Drawn by pdfium straight into a byte a pixel, a quarter of the
-    /// colour page.
     fn grey_aside(
         &self,
         index: usize,
         width: u32,
         height: u32,
         crop: Option<Crop>,
+    ) -> Result<Pixels, String> {
+        self.grey_held(index, (width, height), crop, Shown::Content)
+    }
+
+    fn bare_aside(&self, index: usize, width: u32, height: u32) -> Result<Pixels, String> {
+        self.grey_held(index, (width, height), None, Shown::Bare)
+    }
+}
+
+/// What of a page [`draw`] draws.
+#[derive(Clone, Copy, PartialEq)]
+enum Shown {
+    /// All of it.
+    Everything,
+    /// Its own content, without its annotations and the values in its form
+    /// fields.
+    Content,
+    /// Its own content without the text.
+    Bare,
+}
+
+impl Document {
+    /// A page drawn by pdfium straight into a byte a pixel, a quarter of the
+    /// colour page.
+    fn grey_held(
+        &self,
+        index: usize,
+        (width, height): (u32, u32),
+        crop: Option<Crop>,
+        shown: Shown,
     ) -> Result<Pixels, String> {
         let library = library_when_free();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -1547,7 +1583,7 @@ impl PageSource for Document {
             (width, height),
             view,
             format,
-            false,
+            shown,
             &mut grey,
         )?;
         drop(held);
@@ -1761,16 +1797,14 @@ fn bytes_for(width: u32, height: u32, format: PdfBitmapFormat) -> usize {
 }
 
 /// Draws one page into `into`, which is [`bytes_for`] the size and format,
-/// and answers how long pdfium took. See [`PageSource::render`]. With
-/// `annotations` false, only the page's own content is drawn, without its
-/// annotations or the values in its form fields.
+/// and answers how long pdfium took. See [`PageSource::render`].
 fn draw(
     held: &Open,
     index: usize,
     (width, height): (u32, u32),
     view: View,
     format: PdfBitmapFormat,
-    annotations: bool,
+    shown: Shown,
     into: &mut [u8],
 ) -> Result<f64, String> {
     let page = held
@@ -1780,6 +1814,13 @@ fn draw(
         .pages()
         .get(index as i32)
         .map_err(|e| format!("page {index}: {e}"))?;
+
+    if shown == Shown::Bare {
+        // The page was loaded for this drawing alone, so the document keeps
+        // its text.
+        let bindings = page.bindings();
+        unsafe { crate::redact::hide_text(bindings, bindings.get_handle_from_page(&page), None) };
+    }
 
     let mut bitmap = PdfBitmap::from_bytes(width as i32, height as i32, format, into)
         .map_err(|e| format!("page {index}: {e}"))?;
@@ -1828,8 +1869,8 @@ fn draw(
         None => ((width as f64, height as f64), (0.0, 0.0)),
     };
     let config = PdfRenderConfig::new().set_reverse_byte_order(false);
-    let config = match annotations {
-        true => config
+    let config = match shown {
+        Shown::Everything => config
             .set_target_size(whole_width as i32, whole_height as i32)
             .set_origin(left as i32, top as i32)
             .rotate(
@@ -1845,7 +1886,7 @@ fn draw(
         // itself, so the page is placed by a matrix instead, which draws
         // only the page's own content. This is drawn upright, and
         // `view.rotation` is not used.
-        false => {
+        Shown::Content | Shown::Bare => {
             let (across, down) = (page.width().value as f64, page.height().value as f64);
             config
                 .render_annotations(false)

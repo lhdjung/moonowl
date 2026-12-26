@@ -462,7 +462,10 @@ sets it with Parley, and `leaf.rs` draws the letters.
   (`Kind::Picture`, `PRINTED`). So is a letter that no font has, once the
   lines are set (`Page::shown_as_printed`). Lines are put together from left to right, so
   a page written from right to left is one picture, whose words keep the
-  file's order. What annotations put on the page (`PageSource::added_to`:
+  file's order. A word that is struck out is shown as printed too: the line
+  through it is looked for on the page drawn without its text
+  (`PageSource::bare_aside`, `struck`).
+  What annotations put on the page (`PageSource::added_to`:
   filled-in fields, words, pictures, signatures) is a figure as anything
   drawn is, and keeps its labels. A PDF does not say whether a hyphen at a line's
   end is the word's own; `Words::hyphen_between` goes by the other words on the

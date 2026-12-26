@@ -580,6 +580,12 @@ pub trait PageSource: Send + Sync {
         Ok(grey)
     }
 
+    /// The whole of page `index` as [`PageSource::grey_aside`] draws it, but
+    /// with none of its text: what lies behind the letters and over them.
+    fn bare_aside(&self, _index: usize, _width: u32, _height: u32) -> Result<Pixels, String> {
+        Err("This document cannot be drawn without its text.".into())
+    }
+
     /// Where page `index` has something on it that is neither its own content
     /// nor a mark of the reader's: what is filled into its form, words and
     /// pictures added to it, and signatures.

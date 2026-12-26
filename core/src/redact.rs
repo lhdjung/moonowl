@@ -519,7 +519,7 @@ fn seen(page: &pdfium_render::prelude::PdfPage, text: &mut [Character], size: (f
 
 /// Every text object in `form`, or on the page `page` if there is none,
 /// set to draw nothing, in the forms it draws too.
-unsafe fn hide_text(
+pub(crate) unsafe fn hide_text(
     bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
     page: pdfium_render::prelude::FPDF_PAGE,
     form: Option<pdfium_render::prelude::FPDF_PAGEOBJECT>,

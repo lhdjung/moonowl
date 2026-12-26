@@ -48,13 +48,6 @@ shown as if it were right, so these come first. They also reach reading aloud,
 the words given to a screen reader, what Reflow copies, and `--blocks` in the
 CLI, since all of them read `core/src/blocks.rs`.
 
-1. **Words that are struck out look like any others.** `odd`, at the loop over
-   `rules` (`blocks.rs:732`). "The tenant shall ~~not~~ pay", with a line drawn
-   through "not", reads "shall not pay". Fix: a letter with a rule across its
-   middle, about 0.12 to 0.45 of its size above the line it stands on, is one
-   of the odd ones and is shown as printed, unless the rule belongs to a root
-   or a fraction. Test: the word struck out has a `PRINTED` letter, and an
-   underlined one has none.
 2. **The numbers of numbered lines are set into the sentences**, as journals
    print them beside a manuscript: "a size of 2 type". `lines_of`
    (`blocks.rs:1672`) and `furniture` (`:440`). Fix: leave out pieces that are
