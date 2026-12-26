@@ -326,10 +326,12 @@ pub struct Copied {
 /// in nor is what was filled in drawn. Answers whether every field came
 /// along.
 pub(crate) fn carry(document: &mut Document, copied: &[Copied]) -> bool {
+    let mut all = true;
     // Every file is tried, whatever became of the one before it.
-    (copied.iter()).fold(true, |all, file| {
-        carry_from(document, file).is_some() && all
-    })
+    for file in copied {
+        all &= carry_from(document, file).is_some();
+    }
+    all
 }
 
 fn carry_from(document: &mut Document, file: &Copied) -> Option<()> {
