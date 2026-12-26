@@ -67,13 +67,6 @@ CLI, since all of them read `core/src/blocks.rs`.
    (`:1878`). Fix: do not join two lines that both end in a number set apart
    by a wide gap, more than about 1.5 times the letter's size, or by a row of
    dots. Test: five entries with page numbers are five paragraphs.
-5. **Text that the page does not show appears**: text drawn in render mode 3,
-   and white text on white. `read_set` in `core/src/pdfium.rs` and
-   `blocks.rs:1959`. Fix: leave out what puts no ink on the drawn page.
-   `redact::seen` answers that question already. A scan with recognised text
-   is the exception, since its words are never drawn and must still be read
-   aloud. Test: a page with one ordinary line and one in mode 3 gives the
-   ordinary line alone.
 
 ### What does the wrong thing
 

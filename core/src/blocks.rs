@@ -333,7 +333,7 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         .filter(|&page| page != index && page < document.pages())
         .map(|page| Some((page, document.text_aside(page)?)))
         .collect::<Option<Vec<_>>>()?;
-    let furniture = furniture(index, &text, &near, (size.width, size.height));
+    let mut furniture = furniture(index, &text, &near, (size.width, size.height));
     // A renderer that cannot leave out the text is asked no more about it.
     let bare = document.bare_aside(index, width, height).ok();
     let ink = Ink {
@@ -344,6 +344,8 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         across: width as f64 / size.width.max(1.0),
         down: height as f64 / size.height.max(1.0),
     };
+    let unseen = unseen(&text, &ink, || document.pictures_aside(index));
+    unseen.into_iter().for_each(|at| furniture[at] = true);
     let mut added = document.added_to(index);
     if !added.is_empty() {
         let view = crate::layout::View::WHOLE;
@@ -364,6 +366,58 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
         blocks,
         body,
     })
+}
+
+/// **The characters of the words that the page does not show**: text that is
+/// not drawn, text in the colour of what is behind it, and text under a box.
+/// Those over a picture, or over anything else that is drawn and is not of
+/// one shade, are the words recognised on a scan, and are not among them.
+/// Words are asked about and not letters, since recognised letters stand only
+/// roughly where the scan has them.
+fn unseen(text: &PageText, ink: &Ink, pictures: impl FnOnce() -> Vec<(Rect, f64)>) -> Vec<usize> {
+    if ink.bare.len() < ink.width * ink.height {
+        return Vec::new();
+    }
+    let drawn = |at: &usize| {
+        let cell = text.boxes[*at];
+        cell.width > 0.0 && cell.height > 0.0 && !text.chars[*at].is_whitespace()
+    };
+    let all: Vec<usize> = (0..text.chars.len()).collect();
+    let mut hidden: Vec<(Vec<usize>, Area)> = Vec::new();
+    for word in all.split(|at| !drawn(at)).filter(|word| !word.is_empty()) {
+        // A line's end is not always a character.
+        for word in word.chunk_by(|a, b| {
+            let (a, b) = (text.glyph(*a), text.glyph(*b));
+            b.top < a.top + a.height && a.top < b.top + b.height
+        }) {
+            let cells = word.iter().map(|&at| Area::of(text.glyph(at)));
+            let Some(area) = cells.reduce(Area::with) else {
+                continue;
+            };
+            let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64);
+            let rows = edge(area.top, ink.down, ink.height).floor() as usize
+                ..edge(area.bottom, ink.down, ink.height).ceil() as usize;
+            let columns = edge(area.left, ink.across, ink.width).floor() as usize
+                ..edge(area.right, ink.across, ink.width).ceil() as usize;
+            let pixels = || {
+                (rows.clone())
+                    .flat_map(|row| columns.clone().map(move |column| row * ink.width + column))
+            };
+            // What the page's edge cuts off is not on it either.
+            let shown = pixels().any(|at| ink.grey[at].abs_diff(ink.bare[at]) > 2);
+            let shades = || pixels().map(|at| ink.bare[at] as i32);
+            let drawn_on = shades().max().unwrap_or(0) - shades().min().unwrap_or(0) > FAINT;
+            if !shown && !drawn_on {
+                hidden.push((word.to_vec(), area));
+            }
+        }
+    }
+    if hidden.is_empty() {
+        return Vec::new();
+    }
+    let pictures = pictures();
+    hidden.retain(|(_, area)| !(pictures.iter()).any(|&(at, _)| area.meets(&Area::of(at))));
+    hidden.into_iter().flat_map(|(word, _)| word).collect()
 }
 
 /// The part of the page a character is printed on, a little wider than it is
@@ -2953,6 +3007,29 @@ mod tests {
         let rest = "pay for the repairs that the owner of the house has asked somebody for.";
         assert_eq!(ruled(702.6), format!("The tenant shall {PRINTED} {rest}"));
         assert_eq!(ruled(698.4), format!("The tenant shall not {rest}"));
+    }
+
+    /// Words that are not drawn, or that are as white as the page, are not
+    /// shown. Those recognised on a scan are still there.
+    #[test]
+    fn what_the_page_does_not_show_is_left_out() {
+        let stream = "BT /F1 10 Tf 72 700 Td (The words that anybody can read.) Tj ET\n\
+                      BT 3 Tr /F1 10 Tf 72 640 Td (The words that are not drawn.) Tj ET\n\
+                      BT 0 Tr 1 g /F1 10 Tf 72 600 Td (The words that are white.) Tj ET";
+        let path = crate::fixture::drawn_pdf("unseen", &[stream]);
+        let (_, blocks) = read_first(&path);
+        let said: Vec<String> = blocks.iter().map(Block::text).collect();
+        assert_eq!(said, ["The words that anybody can read."]);
+
+        let (text, blocks) = read_first(&crate::fixture::covered_text_pdf());
+        let held = |said: &str| {
+            let all: String = text.chars.iter().collect();
+            let at = all[..all.find(said).expect(said)].chars().count();
+            (blocks.iter().flat_map(|block| &block.runs))
+                .any(|&(from, to)| (from..to).contains(&at))
+        };
+        assert!(held("Over nothing") && held("Over the picture") && held("Under the scan"));
+        assert!(!held("Under a box") && !held("White on white"));
     }
 
     /// The page of a scan is one picture.
