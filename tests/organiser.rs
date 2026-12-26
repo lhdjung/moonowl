@@ -1892,3 +1892,32 @@ fn a_file_name_typed_is_kept_without_enter() {
         "Tables · 3 pages"
     );
 }
+
+/// **Chapters joined again have each page once**: the page two chapters
+/// share is in the draft twice while they are apart.
+#[test]
+fn chapters_joined_again_have_no_page_twice() {
+    // Joined with the button beside a file's name, or with the one in the
+    // bar, where the file begins at the selected page.
+    for bar in [false, true] {
+        let mut reader = Reader::open(&fixture::midpage_chapters_pdf());
+        reader.settle();
+        arrange(&mut reader);
+        reader.click("[data-item=split]");
+        reader.click("[data-item=split-chapters]");
+        reader.settle();
+        assert_eq!(reader.harness.query_all(".sheet").len(), 7);
+        // The selection stays on its page when the page before it goes.
+        for (begins, after) in [(3, "2"), (4, "4")] {
+            click_sheet(&mut reader, begins, Modifiers::empty());
+            match bar {
+                true => reader.click("[data-item=cut]"),
+                false => reader.click("[data-item=join]"),
+            }
+            reader.settle();
+            assert_eq!(picked(&reader), [after]);
+        }
+        assert_eq!(reader.harness.query_all(".organiser-head").len(), 1);
+        assert_eq!(reader.harness.query_all(".sheet").len(), 6);
+    }
+}

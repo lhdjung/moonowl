@@ -43,13 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-8. **Chapters split and joined again have a page twice** (seen: 6 pages become
-   7). A page that two chapters share is in the draft twice, and `join`
-   (`src/organiser.rs:1067`) leaves both. "Save" is then not offered, and
-   nothing says why. Fix: take out the page before the join if it is `shared`
-   and is the same page of the same file as the one after it. Test:
-   `fixture::midpage_chapters_pdf()`, "split-chapters", then "join" until
-   there is one file.
 9. **Placing a line or a signature on a form field also opens the field**
    (seen). `src/app.rs:10849`: the press places it, and the click that follows
    goes to the field. Read only: over a check box the box is ticked, a ⇧⌘-click

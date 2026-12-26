@@ -1054,16 +1054,16 @@ impl Organiser {
         let Some(at) = self.cut_at() else {
             return;
         };
+        if self.sheets[at].begins.is_some() {
+            return self.join(at);
+        }
         self.step();
-        let sheet = &mut self.sheets[at];
-        sheet.begins = match sheet.begins {
-            Some(_) => None,
-            None => Some(String::new()),
-        };
+        self.sheets[at].begins = Some(String::new());
         self.relayout(self.grid.size);
     }
 
-    /// The file that begins at page `first` joined to the one before it.
+    /// The file that begins at page `first` joined to the one before it. A
+    /// page that Split at each chapter put into both is one page again.
     pub fn join(&mut self, first: usize) {
         if first == 0
             || self
@@ -1075,6 +1075,14 @@ impl Organiser {
         }
         self.step();
         self.sheets[first].begins = None;
+        let (above, page) = (&self.sheets[first - 1], &self.sheets[first]);
+        if above.shared && (above.source, above.page) == (page.source, page.page) {
+            let copy = self.sheets.remove(first - 1);
+            // The copy may be all there is of the file above.
+            self.sheets[first - 1].begins = copy.begins;
+            let moved = |&at: &usize| if at < first { at } else { at - 1 };
+            return self.changed_to(self.picked.iter().map(moved).collect());
+        }
         self.relayout(self.grid.size);
     }
 
