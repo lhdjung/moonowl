@@ -26,7 +26,8 @@ else. These are the places people forget:
 - the same name on another page
 - the table of contents, if a heading mentions it
 - the title and author under Information in the Document menu
-- comments and notes outside the boxes
+- comments and notes outside the boxes, and the name of whoever wrote them
+- the address behind a link, such as an email address
 - files attached to the document
 - what has been typed into a form
 

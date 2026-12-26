@@ -866,6 +866,45 @@ fn a_redacted_copy_says_what_it_keeps() {
     }
 }
 
+/// The address of a link and the name on a mark are not on the page, so they
+/// are said too. A form field's name is not one of a mark.
+#[test]
+fn a_redacted_copy_says_it_keeps_addresses_and_names() {
+    use lopdf::{dictionary, Object};
+    let dir = scratch("kept-links");
+    let said = |name: &str, entries: lopdf::Dictionary| {
+        let from = shared_changed(&dir, |document| {
+            let mut mark = entries;
+            mark.set("Type", "Annot");
+            mark.set("Rect", vec![72.into(), 72.into(), 172.into(), 92.into()]);
+            let mark = document.add_object(mark);
+            let page = document.get_pages()[&1];
+            let page = document.get_dictionary_mut(page).unwrap();
+            page.set("Annots", vec![mark.into()]);
+        });
+        let to = dir.join(name);
+        let to = to.to_str().unwrap();
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to)
+            .expect("redacted")
+            .kept
+    };
+    let action = dictionary! {
+        "S" => "URI", "URI" => Object::string_literal("mailto:jane@example.com"),
+    };
+    let link = said(
+        "link.pdf",
+        dictionary! { "Subtype" => "Link", "A" => action },
+    );
+    assert_eq!(link, ["the addresses of its links"]);
+    let name = Object::string_literal("Jane Doe");
+    let marked = dictionary! {
+        "Subtype" => "Square", "T" => name.clone(), "C" => vec![1.into(), 0.into(), 0.into()],
+    };
+    assert_eq!(said("name.pdf", marked), ["the names on its marks"]);
+    let field = dictionary! { "Subtype" => "Widget", "FT" => "Tx", "T" => name };
+    assert!(said("field.pdf", field).is_empty());
+}
+
 /// So it does where they are written straight into the dictionary that
 /// names them, with no object of their own, and for the places few files
 /// use: pages kept as templates, and articles.

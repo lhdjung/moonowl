@@ -494,15 +494,31 @@ fn kept_outside(document: &Document, kept: &std::collections::HashSet<ObjectId>)
     {
         said.push("its form fields".to_string());
     }
-    // An attached file or a script can be written straight into the
-    // dictionary that names it, with no number of its own.
-    let (mut carried, mut scripted) = (0, false);
+    // Any of these can be written straight into the dictionary that names
+    // it, with no number of its own.
+    let (mut carried, mut scripted, mut linked, mut signed) = (0, false, false, false);
+    let words = |dictionary: &lopdf::Dictionary, key: &[u8]| {
+        (entry(document, Some(dictionary), key).and_then(|value| value.as_str().ok()))
+            .is_some_and(|value| !value.iter().all(|b| b.is_ascii_whitespace() || *b == 0))
+    };
     for object in kept.iter().filter_map(|id| document.get_object(*id).ok()) {
         each_dictionary(object, &mut |dictionary| {
             carried += usize::from(dictionary.has(b"EF"));
-            let action = dictionary.get(b"S").and_then(Object::as_name);
-            scripted |= action.is_ok_and(|action| action == b"JavaScript");
+            let action = dictionary.get(b"S").and_then(Object::as_name).ok();
+            scripted |= action == Some(&b"JavaScript"[..]);
+            linked |= action == Some(&b"URI"[..]) && words(dictionary, b"URI");
+            // A mark's `/T` is who made it, and a form field's is its name.
+            let kind = dictionary.get(b"Subtype").and_then(Object::as_name);
+            signed |= dictionary.has(b"Rect")
+                && kind.is_ok_and(|kind| kind != b"Widget")
+                && words(dictionary, b"T");
         });
+    }
+    if linked {
+        said.push("the addresses of its links".to_string());
+    }
+    if signed {
+        said.push("the names on its marks".to_string());
     }
     match carried {
         0 => {}
