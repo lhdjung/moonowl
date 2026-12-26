@@ -2699,6 +2699,8 @@ pub struct Viewer {
     /// Once, and only for the first result to arrive — after that the reader
     /// is moved by asking, not by the scan catching up.
     revealed: bool,
+    /// The match the reader was last taken to. See [`Viewer::step_match`].
+    match_shown: Option<crate::search::Hit>,
     /// Whether the find bar, since it came up, has filed where the reader
     /// was in the history. See [`Viewer::reveal_match`].
     search_noted: bool,
@@ -3129,6 +3131,7 @@ impl Viewer {
             highlight_all: true,
             scan: 0,
             revealed: false,
+            match_shown: None,
             search_noted: false,
             trimming: false,
             window_width: 0.0,

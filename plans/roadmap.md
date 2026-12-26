@@ -43,13 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-11. **The first Enter after Find is opened again skips a match** (seen).
-    `open_find` and `find_again` (`src/app/search.rs:14`), `step_match`
-    (`:231`), `publish` and `step` (`core/src/search.rs:388`, `:424`). Search,
-    press Escape, go to the next page and press ⌘F: "2 of 3" is chosen but not
-    shown, and Enter goes to "3 of 3". Fix: until the chosen match has been
-    shown, a step forward shows it. Test: those keys on `fixture::prose_pdf()`
-    with "needle".
 12. **The same Find misses a match on the right-hand page of a spread**
     (read). The filter in `open_find` compares with the page `page_at`
     (`core/src/layout.rs:833`) gives, which is the left one. Fix: compare rows.

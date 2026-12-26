@@ -1380,6 +1380,7 @@ impl Viewer {
         self.relaid_at = self.scroll_top;
         self.relay_column();
         self.revealed = false;
+        self.match_shown = None;
         self.reveal_thumb();
         self.notice = String::new();
     }

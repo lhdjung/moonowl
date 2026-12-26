@@ -248,6 +248,16 @@ impl Viewer {
             };
             return;
         }
+        // The match the bar came back with is chosen and counted, and the
+        // reader has not been taken to it. That comes first, unless it is on
+        // the screen already.
+        if forwards && self.match_shown != self.search.current() {
+            let from = (self.scroll_top, self.across);
+            self.reveal_match();
+            if from != (self.scroll_top, self.across) {
+                return;
+            }
+        }
         self.search.step(forwards);
         self.reveal_match();
     }
@@ -268,6 +278,7 @@ impl Viewer {
     /// so that ⌘[ goes back to where the reader was before they searched, not
     /// through every match they stepped over.
     pub fn reveal_match(&mut self) {
+        self.match_shown = self.search.current();
         let from = self.layout.anchor(self.scroll_top);
         self.show_match();
         if !self.search_noted {

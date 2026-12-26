@@ -1163,3 +1163,22 @@ fn a_switch_changed_keeps_the_match() {
     assert_eq!(reader.state().find.as_deref(), Some("3 of 3"));
     assert_eq!(reader.state().scroll, scroll);
 }
+
+/// **The match the bar comes back with is the first one Enter shows.** It
+/// is chosen and counted, and the reader has not been taken to it.
+#[test]
+fn enter_after_find_is_opened_again_goes_to_the_match_it_names() {
+    let mut reader = searching();
+    look_for(&mut reader, "needle");
+    reader.press("Escape");
+    reader.press_action(moonowl::keymap::Action::NextPage);
+    reader.settle();
+    reader.press_chord("mod+f");
+    reader.scan_out();
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 3"));
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 3"));
+    assert_eq!(reader.state().page, 3);
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("3 of 3"));
+}
