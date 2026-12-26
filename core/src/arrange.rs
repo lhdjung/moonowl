@@ -294,15 +294,22 @@ impl Edit {
                 let others = read_others(sheets, drafted)?;
                 crate::markup::rewrite(path, Update::Other, |bytes| {
                     let order = std::cell::RefCell::new(Vec::new());
-                    let mut saved = crate::markup::saved_by_pdfium(path, bytes, |document| {
+                    let sources = std::cell::RefCell::new(Vec::new());
+                    let saved = crate::markup::saved_by_pdfium(path, bytes, |document| {
                         had.set(document.pages().len() as usize);
                         let arranged = arrange_in(document, sheets, others)?;
                         *order.borrow_mut() = arranged.order;
                         *links.borrow_mut() = arranged.links;
                         *headings.borrow_mut() = arranged.headings;
                         behind.set(arranged.behind);
+                        *sources.borrow_mut() = arranged.sources;
                         Ok(())
-                    })?;
+                    });
+                    // Closing them is a call into pdfium.
+                    let held = crate::pdfium::library();
+                    drop(sources);
+                    drop(held);
+                    let mut saved = saved?;
                     let removed = (1..=had.get()).any(|page| {
                         !(sheets.iter()).any(|sheet| sheet.from.is_none() && sheet.page == page)
                     });
@@ -391,6 +398,10 @@ struct Arranged {
     headings: Vec<crate::outline::Entry>,
     /// Whether a copied link led to a page that did not come along.
     behind: bool,
+    /// The other files, to be closed once the document is saved and not
+    /// before. pdfium leaves the `/Parent` of a copied annotation pointing
+    /// into the file it came from, and follows it as it saves.
+    sources: Vec<PdfDocument<'static>>,
 }
 
 /// The pages of every file in `others` that `sheets` use, copied in at the
@@ -420,6 +431,7 @@ fn arrange_in(
     }
     let pdfium = crate::pdfium::pdfium()?;
     let (mut links, mut headings, mut behind) = (Vec::new(), Vec::new(), false);
+    let mut sources = Vec::new();
     for (path, source) in others {
         let source = load_source(pdfium, &path, source, None)?;
         let mine: Vec<usize> = (0..sheets.len())
@@ -464,6 +476,7 @@ fn arrange_in(
         let place = |page: usize| mine.iter().copied().find(|&i| sheets[i].page == page);
         let (read, _) = crate::pdfium::read_outline(&source);
         headings.extend(crate::outline::entries(&read, place));
+        sources.push(source);
     }
     for (index, sheet) in sheets.iter().enumerate() {
         if sheet.turn.rem_euclid(4) != 0 {
@@ -485,6 +498,7 @@ fn arrange_in(
         links,
         headings: crate::outline::in_page_order(headings),
         behind,
+        sources,
     })
 }
 
@@ -1153,6 +1167,8 @@ fn assemble_with(
     let mut links = Vec::new();
     let mut lost = false;
     let mut at = vec![0; sheets.len()];
+    // Closed only once the new file is saved. See `Arranged::sources`.
+    let mut sources = Vec::new();
     let pdfium = crate::pdfium::pdfium()?;
     let held = crate::pdfium::library();
     let made = pdfium.create_new_pdf();
@@ -1198,6 +1214,7 @@ fn assemble_with(
             lost |= unkept;
             let (headings, _) = crate::pdfium::read_outline(&source);
             entries.extend(crate::outline::entries(&headings, place));
+            sources.push(source);
         }
         let _held = crate::pdfium::library();
         for (index, sheet) in sheets.iter().enumerate() {
@@ -1209,9 +1226,10 @@ fn assemble_with(
             .map_err(|e| format!("the new document could not be saved: {e}"))
     };
     let written = copy();
-    // Closing the document is a call into pdfium too.
+    // Closing the documents is a call into pdfium too.
     let held = crate::pdfium::library();
     drop(made);
+    drop(sources);
     drop(held);
     let written = written?;
     let written = reorder(written, &at)?;

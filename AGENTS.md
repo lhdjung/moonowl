@@ -888,6 +888,9 @@ are written as usual.
   reads each link's page before the copy, and `outline::relink` points it
   there again afterwards, by its place in the page's `/Annots`, which pdfium
   keeps. Only a link to a page that did not come along is lost, and said.
+- **A file stays open until what was copied from it is saved**
+  (`Arranged::sources`). pdfium leaves the `/Parent` of a copied annotation
+  pointing into the file it came from, and follows it as it saves.
 - **One import call per new file.** pdfium shares fonts and pictures only
   within a call, so a call per page or per run copies them once each.
 - **Two pages to a sheet, or a booklet** (the organiser's Layout menu,

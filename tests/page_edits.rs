@@ -1182,6 +1182,21 @@ fn pages_put_in_from_the_document_itself_keep_their_named_links() {
     );
 }
 
+/// **A page of a form can be put into another document.** pdfium followed a
+/// box's `/Parent` into the file it came from, which was closed by then, and
+/// the app crashed.
+#[test]
+fn a_page_of_a_form_is_put_into_another_document() {
+    let dir = folder("form-into");
+    let (path, form) = (path_of(&dir, "one.pdf"), path_of(&dir, "two.pdf"));
+    for to in [&path, &form] {
+        std::fs::copy(fixture::form_pdf(), to).expect("a copy");
+    }
+    let edit = arrange::Edit::Arrange(vec![sheet(None, 1, 0), sheet(Some(&form), 1, 0)]);
+    edit.write(&path).expect("written");
+    assert_eq!(render::open(&path).expect("opens").pages(), 2);
+}
+
 #[test]
 fn assembled_pages_come_from_several_files_in_order_and_turned() {
     let dir = folder("assemble");
