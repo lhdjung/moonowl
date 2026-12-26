@@ -746,6 +746,43 @@ fn highlight_with_reply(name: &str) -> String {
     path
 }
 
+/// **A note typed after its document was moved away is not lost.** The write
+/// is refused, since there is no file to write into, and the words come back
+/// in their card, where they can be copied.
+#[cfg(unix)]
+#[test]
+fn a_note_on_a_document_moved_away_stays_in_its_card() {
+    for close in [false, true] {
+        let dir = std::env::temp_dir().join(format!(
+            "moonowl-pinned-{}-moved-{close}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prose.pdf");
+        std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let mut reader = Reader::open(&path);
+        std::fs::rename(&path, format!("{path}.moved")).expect("moved");
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click("[data-item=add-note]");
+        reader.type_text("Look at the figure.");
+        match close {
+            true => reader.press_chord("mod+w"),
+            false => reader.click_on_page(1, (0.8, 0.9)),
+        }
+        reader.settle();
+        let notice = reader.state().notice;
+        assert!(notice.contains("no longer where"), "{notice}");
+        assert!(reader.harness.query(".note-card-field").is_some());
+        assert!(reader.asks().is_empty(), "the window stays");
+        // Refused once, they do not keep the window a second time.
+        reader.press_chord("mod+w");
+        reader.settle();
+        assert_eq!(reader.asks(), [moonowl::app::Ask::Close]);
+    }
+}
+
 /// **A note refused for good does not keep the window from closing.** Its
 /// words stay in the card, and written again they would be refused again.
 #[cfg(unix)]

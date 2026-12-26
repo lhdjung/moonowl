@@ -471,6 +471,28 @@ fn words_refused_for_good_let_the_window_close() {
     assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
 }
 
+/// So do words typed after the document was moved away, whose write has no
+/// file to go into.
+#[cfg(unix)]
+#[test]
+fn words_typed_after_the_document_moved_away_stay_in_their_field() {
+    let path = form_in("moved-away");
+    let mut reader = Reader::open(&path);
+    reader.right_click_on_page(1, (0.2, 0.8));
+    reader.click(".menu.context [data-item='add-text']");
+    reader.type_text("Berlin");
+    std::fs::rename(&path, format!("{path}.moved")).expect("moved");
+    reader.press_chord("mod+w");
+    reader.settle();
+    assert!(reader.asks().is_empty(), "the window stays");
+    let notice = reader.state().notice;
+    assert!(
+        notice.contains("no longer where") && notice.ends_with("still in the field."),
+        "{notice}"
+    );
+    assert!(reader.harness.query(".form-field").is_some());
+}
+
 /// **Words refused while another field is open are said**, since the
 /// field they were typed in has gone and the other keeps its place.
 #[test]

@@ -362,26 +362,22 @@ impl Viewer {
         // **A file that is no longer there is not let go of.** pdfium's
         // handle is then the only thing keeping it readable: released for a
         // write that could only fail, a document moved in the Finder while it
-        // was open would go blank on every page.
-        if expected.is_some() && !std::path::Path::new(self.document.path()).exists() {
-            // Nothing will land to replace the stand-in, so it goes now.
-            self.marking.clear();
-            // What the write would have used is let go of before the refusal
-            // is answered, as it is when a write lands.
-            drop(work);
-            done(
-                self,
-                Err("The document is no longer where it was opened from, so nothing was written into it.".into()),
-            );
-            return;
-        }
+        // was open would go blank on every page. The refusal still lands as
+        // any other does. Given at once, it would put the reader's words back
+        // while the press that saved them is still closing their field.
+        let gone = expected.is_some() && !std::path::Path::new(self.document.path()).exists();
         let work = move |path: &str| {
+            if gone {
+                return Err("The document is no longer where it was opened from, so nothing was written into it.".into());
+            }
             if expected.is_some() && crate::render::stamp_of(path) != expected {
                 return Err(crate::markup::CHANGED.into());
             }
             crate::markup::into_draft(expected, || work(path))
         };
-        self.document.release();
+        if !gone {
+            self.document.release();
+        }
         self.offload(true, touched, unwritten, paging, work, done);
     }
 
@@ -436,7 +432,12 @@ impl Viewer {
                 if let Some(watching) = watching.filter(|_| ours && written.is_ok()) {
                     watching.wrote(&window, std::path::Path::new(&path));
                 }
-                let reopened = crate::render::open_with(&path, password.as_deref());
+                // A document that `write_file` did not let go of has no file
+                // to open again, and goes on being read as it is.
+                let reopened = match ours && !before.released() {
+                    true => Ok(before.clone()),
+                    false => crate::render::open_with(&path, password.as_deref()),
+                };
                 // A write that failed moved nothing, and a compiler's draft is
                 // another document, whose pages are its own.
                 let paging = match paging {
