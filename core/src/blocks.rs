@@ -318,6 +318,9 @@ const PROBE: f64 = 2.0;
 /// than that is the shade behind a box of text.
 const FAINT: i32 = 28;
 
+/// How thick a line drawn across the page is at most, in points.
+const THIN: f64 = 2.7;
+
 /// Page `index` taken apart, waiting its turn at the document
 /// as [`PageSource::text_aside`] does. `None` when the document has been let
 /// go of.
@@ -944,38 +947,39 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
 /// and a root's are above or below the letters that belong to them, and an
 /// underline is below them.
 fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
-    if ink.bare.is_empty() {
+    if ink.bare.len() < ink.width * ink.height {
         return Vec::new();
     }
-    let bare = Ink {
-        grey: ink.bare,
-        ..*ink
-    };
-    let lines = patches(&bare, &PageText::default(), body).into_iter();
-    let lines: Vec<Area> = lines
-        .map(|patch| patch.area)
-        .filter(|area| thin(area, body))
-        .collect();
+    let differ = |a: u8, b: u8| a.abs_diff(b) as i32 > FAINT;
+    // As far over and under a line as it would be if it were not one.
+    let beyond = (THIN * ink.down).ceil() as usize;
     let through = |at: &usize| {
         let (cell, how) = (text.glyph(*at), set[*at]);
-        let (middle, size) = (cell.left + cell.width / 2.0, how.size.max(1.0) as f64);
-        let drawn = cell.width > 0.0 && !text.chars[*at].is_whitespace();
-        drawn
-            && !how.is(Set::TURNED)
-            && lines.iter().any(|line| {
-                let height = (line.top + line.bottom) / 2.0;
-                (0.12..0.45).contains(&((how.base as f64 - height) / size))
-                    && height > cell.top
-                    && height < cell.top + cell.height
-                    && (line.left..line.right).contains(&middle)
+        if cell.width <= 0.0 || text.chars[*at].is_whitespace() || how.is(Set::TURNED) {
+            return false;
+        }
+        let (base, size) = (how.base as f64, how.size as f64);
+        let top = (base - 0.45 * size).max(cell.top) * ink.down;
+        let foot = (base - 0.12 * size).min(cell.top + cell.height) * ink.down;
+        let middle = ((cell.left + cell.width / 2.0) * ink.across).max(0.0) as usize;
+        // It may begin and end a little inside of the word.
+        let long = (0.4 * body).max(0.7 * cell.width) * ink.across;
+        let rows = top.max(beyond as f64) as usize..foot.max(0.0) as usize;
+        middle < ink.width
+            && rows.into_iter().any(|row| {
+                if row + beyond >= ink.height {
+                    return false;
+                }
+                let along = &ink.bare[row * ink.width..(row + 1) * ink.width];
+                let line = along[middle];
+                let apart = |row: usize| differ(line, ink.bare[row * ink.width + middle]);
+                let same = |shade: &&u8| !differ(line, **shade);
+                let before = along[..middle].iter().rev().take_while(same).count();
+                let after = along[middle..].iter().take_while(same).count();
+                apart(row - beyond) && apart(row + beyond) && (before + after) as f64 >= long
             })
     };
     (0..text.chars.len()).filter(through).collect()
-}
-
-/// Whether a patch of ink is a line drawn across the page.
-fn thin(area: &Area, body: f64) -> bool {
-    area.height() <= 2.7 && area.width() >= 0.4 * body
 }
 
 /// **An accent drawn by itself over a letter**, as TeX's older fonts do it,
@@ -1239,7 +1243,6 @@ struct Patch {
     hollow: bool,
 }
 
-/// The patches of `ink` that `text` does not explain.
 fn patches(ink: &Ink, text: &PageText, body: f64) -> Vec<Patch> {
     let (width, height) = (ink.width, ink.height);
     if ink.grey.len() < width * height || width == 0 {
@@ -2081,8 +2084,9 @@ pub fn blocks(
         right: ink.width as f64 / ink.across.max(0.01),
         bottom: ink.height as f64 / ink.down.max(0.01),
     };
+    let thin = |area: &Area| area.height() <= THIN && area.width() >= 0.4 * body;
     let (rules, mut rest): (Vec<Patch>, Vec<Patch>) =
-        (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area, body));
+        (patches(ink, text, body).into_iter()).partition(|patch| thin(&patch.area));
     let rules: Vec<Area> = rules.into_iter().map(|patch| patch.area).collect();
     // What is put on the page is drawn as a figure is, with its labels: a
     // ticked box stays with what it says.
