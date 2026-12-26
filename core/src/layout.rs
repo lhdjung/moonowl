@@ -12,7 +12,7 @@ use crate::flow::Flow;
 use crate::render::Rect;
 
 /// A page's size, in PDF points.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub width: f64,
     pub height: f64,

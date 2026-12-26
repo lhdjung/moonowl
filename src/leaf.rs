@@ -24,12 +24,18 @@ use crate::palette::{mix, Palette};
 use crate::recolor::Rgb;
 use crate::typeset::Leaf;
 
+/// What the page's component has the widget draw.
+#[derive(Default)]
+pub struct Shown {
+    /// The page as it was last set.
+    pub leaf: Option<Rc<Leaf>>,
+    /// The size of the printed page, in points.
+    pub paper: Size,
+}
+
 pub struct LeafWidget {
     index: usize,
-    /// The page as it was last set, which the page's component puts here.
-    leaf: Rc<RefCell<Option<Rc<Leaf>>>>,
-    /// The size of the printed page, in points.
-    paper: Size,
+    shown: Rc<RefCell<Shown>>,
     chosen: Chosen,
     /// Draws the part of the page that has its pictures on it.
     pictures: PageWidget,
@@ -39,16 +45,14 @@ pub struct LeafWidget {
 impl LeafWidget {
     pub fn new(
         index: usize,
-        leaf: Rc<RefCell<Option<Rc<Leaf>>>>,
-        paper: Size,
+        shown: Rc<RefCell<Shown>>,
         chosen: Chosen,
         shell: Option<Arc<dyn ShellProvider>>,
     ) -> Self {
         let view = Rc::new(Cell::new(View::WHOLE));
         LeafWidget {
             index,
-            leaf,
-            paper,
+            shown,
             pictures: PageWidget::new(index, Rc::clone(&view), chosen.clone(), shell),
             chosen,
             view,
@@ -73,13 +77,14 @@ impl LeafWidget {
         let scale = (flow.pictures.iter())
             .map(|picture| picture.place.width / picture.area.width.max(0.1))
             .fold(0.0, f64::max);
+        let paper = self.shown.borrow().paper;
         self.view.set(View {
             rotation: 0,
             crop: Some(Crop {
-                x: all.x0 / self.paper.width,
-                y: all.y0 / self.paper.height,
-                width: all.width() / self.paper.width,
-                height: all.height() / self.paper.height,
+                x: all.x0 / paper.width,
+                y: all.y0 / paper.height,
+                width: all.width() / paper.width,
+                height: all.height() / paper.height,
             }),
         });
         let within = |area: Rect| {
@@ -182,7 +187,7 @@ impl Widget for LeafWidget {
         height: u32,
         density: f64,
     ) -> Scene {
-        let Some(leaf) = self.leaf.borrow().clone() else {
+        let Some(leaf) = self.shown.borrow().leaf.clone() else {
             return Scene::new();
         };
         let theme = self.chosen.get().as_text();

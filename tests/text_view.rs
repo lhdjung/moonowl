@@ -916,3 +916,34 @@ fn a_new_text_size_does_not_bring_the_last_draft_back() {
     assert!(said.contains("was written again"), "{said}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The figures are cut from the page as large as it is now.
+#[test]
+fn a_figure_is_cut_from_the_page_as_large_as_it_is_now() {
+    let (dir, path) = scratch("larger", &fixture::scanned_pdf());
+    let mut reader = open(&path);
+    // As long in the file, so that nothing in it moves.
+    let mut file = std::fs::read(&path).unwrap();
+    let (was, now) = (b"/MediaBox [0 0 612 792]", b"/MediaBox [0 0 700 990]");
+    let places: Vec<usize> = (0..file.len() - was.len())
+        .filter(|&at| file[at..].starts_with(was))
+        .collect();
+    assert!(!places.is_empty());
+    for at in places {
+        file[at..at + now.len()].copy_from_slice(now);
+    }
+    std::fs::write(&path, file).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    let mut fresh = open(&path);
+    let (x, y, width, height) = fresh.box_of(".cut").expect("a figure");
+    let (changed, fresh) = (reader.screenshot(), fresh.screenshot());
+    let mut other = 0;
+    for down in (y as u32 + 5..(y + height).min(700.0) as u32).step_by(3) {
+        for along in (x as u32 + 5..(x + width) as u32 - 5).step_by(3) {
+            other += usize::from(changed.at(along, down) != fresh.at(along, down));
+        }
+    }
+    assert_eq!(other, 0, "it is as it is in a window that opens on it");
+    let _ = std::fs::remove_dir_all(&dir);
+}

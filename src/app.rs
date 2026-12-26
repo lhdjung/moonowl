@@ -10737,18 +10737,21 @@ fn Page(
     };
     // A page in the text view, whose words are drawn by a widget of their own.
     // The key says which of the two a page is, so it never changes under one.
-    let leaf = use_hook(|| Rc::new(RefCell::new(None)));
-    *leaf.borrow_mut() = text.as_ref().and_then(|text| text.leaf.clone());
-    let paper = text.as_ref().map(|text| text.paper);
+    let shown = use_hook(|| Rc::new(RefCell::new(crate::leaf::Shown::default())));
+    if let Some(text) = &text {
+        *shown.borrow_mut() = crate::leaf::Shown {
+            leaf: text.leaf.clone(),
+            paper: text.paper,
+        };
+    }
     let as_text = text.is_some();
     let (widget, detail, turned) = use_hook(|| {
         let shell = dioxus_core::try_consume_context::<
             std::sync::Arc<dyn blitz_traits::shell::ShellProvider>,
         >();
         let turned = std::rc::Rc::new(std::cell::Cell::new(view));
-        if let Some(paper) = paper {
-            let leaf =
-                crate::leaf::LeafWidget::new(index, leaf.clone(), paper, chosen.clone(), shell);
+        if as_text {
+            let leaf = crate::leaf::LeafWidget::new(index, shown.clone(), chosen.clone(), shell);
             return (CustomWidgetAttr::new(leaf), None, turned);
         }
         (
