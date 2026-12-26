@@ -228,6 +228,25 @@ fn an_accent_a_ligature_and_a_soft_hyphen_are_all_findable_by_typing_the_word() 
     }
 }
 
+/// "COVID-" at the end of a line and "19" on the next are one word with its
+/// hyphen, to Find and to what is copied.
+#[test]
+fn a_hyphen_before_a_digit_stays_over_the_end_of_a_line() {
+    let stream = "BT /F1 12 Tf 14 TL 72 700 Td (The patients had all had COVID-) Tj T* \
+                  (19 in the year before.) Tj ET";
+    let path = fixture::drawn_pdf("covid", &[stream]);
+    let mut reader = Reader::open(&path);
+    reader.press_chord("mod+f");
+    look_for(&mut reader, "COVID-19");
+    assert_eq!(reader.state().find.as_deref(), Some("1 of 1"));
+    let text = moonowl::render::open(&path).expect("it opens").text_of(0);
+    let copied = moonowl::select::quote_on_one_line(&text, 0, text.chars.len());
+    assert_eq!(
+        copied,
+        "The patients had all had COVID-19 in the year before."
+    );
+}
+
 /// "Match case" and "Whole words" change what is found; both are settings and
 /// both outlive the bar they are set from.
 #[test]

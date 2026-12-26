@@ -2564,7 +2564,9 @@ impl Words {
             .nth(first.chars().count())
             .is_some_and(|letter| letter.c == '-')
             && matches!(first.as_str(), "and" | "by" | "of" | "the" | "to");
-        if !after.is_empty() && (inner || self.hyphen_between(&first, &after)) {
+        // "COVID-19" is not broken at its hyphen: see [`crate::search::own_hyphen`].
+        let digit = (letters.get(second)).is_some_and(|letter| letter.c.is_ascii_digit());
+        if digit || !after.is_empty() && (inner || self.hyphen_between(&first, &after)) {
             let look = letters[second].look;
             letters.insert(
                 second,
@@ -3236,6 +3238,7 @@ mod tests {
         };
         assert!(broken("step-by", "step").contains("a step-by-step and"));
         assert!(broken("cross-sec", "tional").contains("a cross-sectional and"));
+        assert!(broken("COVID", "19").contains("a COVID-19 and"));
     }
 
     /// The character that stands for a picture in a line is not a letter of

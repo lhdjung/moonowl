@@ -54,14 +54,6 @@ CLI, since all of them read `core/src/blocks.rs`.
    only digits, stand at one shared edge left or right of the text, are at
    least five on the page, and count up by the same step. Test: two pages of
    20 numbered lines, whose text has none of the numbers.
-3. **"COVID-19" at the end of a line becomes "COVID19"**, and so do "IL-6" and
-   "GPT-4". pdfium gives such a hyphen as U+0002. Find is wrong on ordinary
-   pages too: "COVID-19" is not found there, and "COVID19" is. `Words::join`
-   (`blocks.rs:2465`), `ignored` (`core/src/search.rs:706`) and
-   `quote_on_one_line` (`core/src/select.rs:510`). Fix: before a digit, the
-   hyphen is the word's own, so `join` keeps it, and in the fold and in the
-   quote U+0002 and U+FFFE are "-" there. Test: Reflow, Find and Copy, each on
-   a line that ends in "COVID-" with "19" on the next.
 4. **A page of contents becomes one paragraph**, and so does a list in two
    columns with no lines around it. `paragraphs` (`blocks.rs:1846`), at `full`
    (`:1878`). Fix: do not join two lines that both end in a number set apart

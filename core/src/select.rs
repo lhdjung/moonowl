@@ -506,7 +506,7 @@ pub fn quote(text: &PageText, from: usize, to: usize) -> String {
 /// The same range as one line, which is what a quotation pasted into a
 /// sentence wants: every line end a space, and a word the printer broke
 /// across two lines whole again. A hyphen the PDF itself drew before a break
-/// stays, with nothing after it, since "well-known" broke there too.
+/// stays, and so does one before a digit, as in "COVID-19", with nothing after it, since "well-known" broke there too.
 pub fn quote_on_one_line(text: &PageText, from: usize, to: usize) -> String {
     quote_as(text, from, to, true)
 }
@@ -529,6 +529,9 @@ fn quote_as(text: &PageText, from: usize, to: usize, one_line: bool) -> String {
         if one_line {
             match *character {
                 '\u{2}' | '\u{fffe}' => {
+                    if crate::search::own_hyphen(&text.chars, from + at) {
+                        out.push('-');
+                    }
                     joining = true;
                     continue;
                 }
@@ -765,9 +768,10 @@ mod tests {
 
     #[test]
     fn a_quote_on_one_line_mends_the_words_the_printer_broke() {
-        let chars: Vec<char> = "an algo\u{2}\r\nrithm,  well-\r\nknown\r\nhere, 3 - 5\r\n"
-            .chars()
-            .collect();
+        let chars: Vec<char> =
+            "an algo\u{2}\r\nrithm,  well-\r\nknown\r\nhere, 3 - 5 COVID\u{2}\r\n19"
+                .chars()
+                .collect();
         let boxes = vec![
             Cell {
                 left: 0.0,
@@ -780,11 +784,11 @@ mod tests {
         let text = PageText { chars, boxes };
         assert_eq!(
             quote_on_one_line(&text, 0, 900),
-            "an algorithm, well-known here, 3 - 5"
+            "an algorithm, well-known here, 3 - 5 COVID-19"
         );
         assert_eq!(
             quote(&text, 0, 900),
-            "an algo-\nrithm,  well-\nknown\nhere, 3 - 5"
+            "an algo-\nrithm,  well-\nknown\nhere, 3 - 5 COVID-\n19"
         );
     }
 

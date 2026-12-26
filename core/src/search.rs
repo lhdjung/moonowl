@@ -618,6 +618,12 @@ pub fn fold(input: &[char], case_sensitive: bool) -> Fold {
     // break after it goes too: "typo-" and "graphy" are one word.
     let mut joining = false;
     for (source, &character) in input.iter().enumerate() {
+        if own_hyphen(input, source) {
+            text.push('-');
+            origin.push(source as u32);
+            joining = true;
+            continue;
+        }
         // NFKD splits the ligatures into their letters and the accented
         // letters into a letter plus its marks; the marks are then dropped.
         // Done a character at a time so that every piece of the result knows
@@ -709,6 +715,16 @@ pub(crate) fn ignored(character: char) -> bool {
 
 pub(crate) fn hyphen(character: char) -> bool {
     matches!(character as u32, 0x0002 | 0x00ad | 0xfffe)
+}
+
+/// Whether the hyphen at `at`, which pdfium takes for one that only ended a
+/// line, is the word's own: before a digit it is, as in "COVID-19", since no
+/// word is broken there.
+pub(crate) fn own_hyphen(chars: &[char], at: usize) -> bool {
+    matches!(chars.get(at), Some('\u{2}' | '\u{fffe}'))
+        && (chars[at + 1..].iter())
+            .find(|c| !c.is_whitespace())
+            .is_some_and(char::is_ascii_digit)
 }
 
 /// Letters, digits and the underscore: what "whole words" counts as being part
@@ -894,6 +910,7 @@ mod tests {
         assert_eq!(folded("needle\r\nagain  and"), "needle again and");
         assert_eq!(folded("typo\u{2}\r\ngraphy"), "typography");
         assert_eq!(folded("typo\u{ad}graphy"), "typography");
+        assert_eq!(folded("COVID\u{2}\r\n19 and"), "covid-19 and");
     }
 
     /// A Greek word is found whether it is in capitals or not, although
