@@ -239,7 +239,8 @@ impl Viewer {
     /// Enter, Escape, or a press anywhere else: the words go into the
     /// document, if they changed. While another write or a thread reading
     /// the document is under way, the field closes and its words are
-    /// written when that lands.
+    /// written when that lands. Words that were refused for good are let go
+    /// of: the reader was told, and has had the field open to copy them.
     pub fn save_field(&mut self) {
         let Some(filling) = &self.filling else {
             return;
@@ -250,7 +251,7 @@ impl Viewer {
             Goes::Field(field) => filling.draft == field.value,
             Goes::Page { .. } => filling.draft.trim().is_empty(),
         };
-        if unchanged {
+        if unchanged || filling.refused.as_ref() == Some(&filling.draft) {
             self.filling = None;
             return;
         }
@@ -335,10 +336,6 @@ impl Viewer {
                 self.notice = "Writing the comment. Try again in a moment.".into();
                 return true;
             }
-        }
-        let refused = |filling: &Filling| filling.refused.as_ref() == Some(&filling.draft);
-        if self.filling.as_ref().is_some_and(refused) {
-            self.filling = None;
         }
         if self.filling.is_none() && self.fields_owed.is_empty() && self.clicks_owed.is_empty() {
             return false;

@@ -43,12 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-10. **Words that can never be written keep their field open** (seen).
-    `save_field` (`src/app/forms.rs:243`). An emoji typed after "Add text
-    here…" is refused because no font has it, and Escape and a press elsewhere
-    only have it refused again. Fix: if `refused` is the same as the draft,
-    close the field, as `keeps_words_written` does for the window. Test: type
-    "Done 😀", press Enter, and then Escape closes `.form-field`.
 11. **The first Enter after Find is opened again skips a match** (seen).
     `open_find` and `find_again` (`src/app/search.rs:14`), `step_match`
     (`:231`), `publish` and `step` (`core/src/search.rs:388`, `:424`). Search,

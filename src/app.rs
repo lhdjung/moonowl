@@ -10528,6 +10528,11 @@ fn FormField(viewer: Signal<Viewer>, area: Rect, draft: String) -> Element {
             Key::Enter if !multiline || crate::keymap::command(event.modifiers()) => {
                 event.stop_propagation();
                 event.prevent_default();
+                // Words refused before are tried once more, since the reader
+                // may have done something about it.
+                if let Some(filling) = viewer.write().filling.as_mut() {
+                    filling.refused = None;
+                }
                 viewer.write().save_field();
             }
             // Tab takes the keyboard to the next button, so the field is

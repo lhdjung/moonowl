@@ -1203,6 +1203,27 @@ fn a_list_low_in_the_window_opens_above_its_field() {
     assert!(list.y + list.height < field, "{list:?} over {field}");
 }
 
+/// **Words refused for good let their field be closed**: written again,
+/// they would be refused again.
+#[test]
+fn words_no_font_has_can_be_let_go_of() {
+    let path = form_in("no-font");
+    let mut reader = Reader::open(&path);
+    reader.right_click_on_page(1, (0.2, 0.8));
+    reader.click(".menu.context [data-item='add-text']");
+    reader.type_text("Done \u{1F600}");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(reader.field(".form-field"), "Done \u{1F600}");
+    reader.press("Escape");
+    reader.settle();
+    assert!(
+        reader.harness.query(".form-field").is_none(),
+        "{}",
+        reader.state().notice
+    );
+}
+
 /// The Sign window's line with today's date, waiting for a press on a page.
 fn placing_today(path: &str) -> Reader {
     let mut reader = Reader::open(path);
