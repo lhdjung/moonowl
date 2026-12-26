@@ -56,7 +56,7 @@ through them. A scan is all pictures until you
 [recognize its text](@/docs/scanned-pages.md).
 
 Text that the page itself doesn't show, such as white words on white paper, is
-left out.
+left out, and so are the line numbers in the margin of a manuscript.
 
 Drawing, signing, filling in forms and boxing in an area need the page.
 Choosing "Draw" or "Sign…" takes you back to it.

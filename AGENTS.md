@@ -465,6 +465,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
   file's order. A word that is struck out is shown as printed too: the line
   through it is looked for on the page drawn without its text
   (`PageSource::bare_aside`, `struck`).
+  Left out are running heads, page numbers, text that the page does not show
+  (`unseen`) and the numbers of numbered lines (`line_numbers`).
   What annotations put on the page (`PageSource::added_to`:
   filled-in fields, words, pictures, signatures) is a figure as anything
   drawn is, and keeps its labels. A PDF does not say whether a hyphen at a line's

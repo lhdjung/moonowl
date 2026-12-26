@@ -48,12 +48,6 @@ shown as if it were right, so these come first. They also reach reading aloud,
 the words given to a screen reader, what Reflow copies, and `--blocks` in the
 CLI, since all of them read `core/src/blocks.rs`.
 
-2. **The numbers of numbered lines are set into the sentences**, as journals
-   print them beside a manuscript: "a size of 2 type". `lines_of`
-   (`blocks.rs:1672`) and `furniture` (`:440`). Fix: leave out pieces that are
-   only digits, stand at one shared edge left or right of the text, are at
-   least five on the page, and count up by the same step. Test: two pages of
-   20 numbered lines, whose text has none of the numbers.
 4. **A page of contents becomes one paragraph**, and so does a list in two
    columns with no lines around it. `paragraphs` (`blocks.rs:1846`), at `full`
    (`:1878`). Fix: do not join two lines that both end in a number set apart

@@ -349,6 +349,9 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
     };
     let unseen = unseen(&text, &ink, || document.pictures_aside(index));
     unseen.into_iter().for_each(|at| furniture[at] = true);
+    for at in line_numbers(&text, &set, &furniture, &near) {
+        furniture[at] = true;
+    }
     let mut added = document.added_to(index);
     if !added.is_empty() {
         let view = crate::layout::View::WHOLE;
@@ -610,6 +613,136 @@ fn furniture(
         out.fill(false);
     }
     out
+}
+
+/// **The numbers of numbered lines**, as journals print them beside a
+/// manuscript: at least five numbers of digits alone that end or begin at one
+/// place across the page, where nothing else on the page is, and that count
+/// every line, or every second, fifth or tenth. A page of contents may have its chapters' numbers so, and
+/// for that reason one of the pages `near` has to have such numbers at the
+/// same place, or there have to be ten if there are no such pages. The last page of a manuscript may then
+/// have fewer than five.
+fn line_numbers(
+    text: &PageText,
+    set: &[Set],
+    furniture: &[bool],
+    near: &[(usize, PageText)],
+) -> Vec<usize> {
+    let left_out = |at: usize| furniture[at] || set[at].is(Set::TURNED);
+    let words_near = near.iter().any(|(_, text)| !text.chars.is_empty());
+    let mut out = Vec::new();
+    for ends in [true, false] {
+        let around: Vec<Vec<Numbered>> = (near.iter())
+            .map(|(_, text)| numbered(text, ends, |_| false))
+            .collect();
+        for here in numbered(text, ends, left_out) {
+            let same = |other: &&Numbered| {
+                other.step == here.step
+                    && other.at.len().max(here.at.len()) >= 5
+                    && (other.edge - here.edge).abs() < 3.0
+            };
+            let known = match words_near {
+                true => around.iter().flatten().any(|other| same(&other)),
+                false => here.at.len() >= 10,
+            };
+            let digits: HashSet<usize> = here.at.iter().flatten().copied().collect();
+            let cells = || digits.iter().map(|&at| text.glyph(at));
+            let left = cells().map(|cell| cell.left).fold(f64::MAX, f64::min);
+            let right = cells().map(|cell| cell.left + cell.width);
+            let right = right.fold(f64::MIN, f64::max);
+            let alone = || {
+                (0..text.chars.len()).all(|at| {
+                    let cell = text.glyph(at);
+                    digits.contains(&at)
+                        || cell.width <= 0.0
+                        || text.chars[at].is_whitespace()
+                        || left_out(at)
+                        || cell.left >= right
+                        || cell.left + cell.width <= left
+                })
+            };
+            // The lines beside them, on one side or the other, are as many as
+            // they count. An entry of a list of references has more than one.
+            let (first, last) = cells().fold((f64::MAX, f64::MIN), |(first, last), cell| {
+                (first.min(cell.top), last.max(cell.top + cell.height))
+            });
+            let counts_lines = |from: f64, to: f64| {
+                let mut bases: Vec<f32> = (0..text.chars.len())
+                    .filter(|&at| {
+                        let cell = text.glyph(at);
+                        let middle = cell.top + cell.height / 2.0;
+                        cell.width > 0.0
+                            && !text.chars[at].is_whitespace()
+                            && !left_out(at)
+                            && (from..to).contains(&(cell.left + cell.width / 2.0))
+                            && (first..last).contains(&middle)
+                    })
+                    .map(|at| set[at].base)
+                    .collect();
+                bases.sort_by(f32::total_cmp);
+                let lines = bases.chunk_by(|a, b| b - a < 4.0).count() as f64;
+                let counted = ((here.at.len() - 1) * here.step as usize + 1) as f64;
+                (0.5 * counted..=1.3 * counted).contains(&lines)
+            };
+            let counted = || counts_lines(right, right + 60.0) || counts_lines(left - 60.0, left);
+            if known && alone() && counted() {
+                out.extend(digits);
+            }
+        }
+    }
+    out
+}
+
+/// Numbers one under the other that count up. See [`line_numbers`].
+struct Numbered {
+    /// Where they end across the page, or where they begin.
+    edge: f64,
+    step: u32,
+    /// The characters of each.
+    at: Vec<Vec<usize>>,
+}
+
+/// The numbers of a page that stand by themselves and end (or else begin) at
+/// one place, if they count up by one step from the top of the page.
+fn numbered(text: &PageText, ends: bool, left_out: impl Fn(usize) -> bool) -> Vec<Numbered> {
+    let drawn: Vec<usize> = (0..text.chars.len())
+        .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+        .filter(|&at| !left_out(at))
+        .collect();
+    let touches = |a: &usize, b: &usize| {
+        let (one, two) = (text.glyph(*a), text.glyph(*b));
+        *b == a + 1
+            && (one.top - two.top).abs() < one.height.max(two.height)
+            && (two.left - one.left - one.width).abs() < 0.5 * one.height.max(two.height)
+    };
+    let digits =
+        |run: &&[usize]| run.len() <= 6 && run.iter().all(|&at| text.chars[at].is_ascii_digit());
+    let mut found: Vec<(f64, f64, u32, Vec<usize>)> = (drawn.chunk_by(touches).filter(digits))
+        .filter_map(|run| {
+            let (first, last) = (text.glyph(run[0]), text.glyph(run[run.len() - 1]));
+            let edge = match ends {
+                true => last.left + last.width,
+                false => first.left,
+            };
+            let number: String = run.iter().map(|&at| text.chars[at]).collect();
+            let middle = first.top + first.height / 2.0;
+            Some((edge, middle, number.parse().ok()?, run.to_vec()))
+        })
+        .collect();
+    found.sort_by(|a, b| a.0.total_cmp(&b.0));
+    (found.chunk_by(|a, b| b.0 - a.0 < 0.8))
+        .filter_map(|column| {
+            let mut column = column.to_vec();
+            column.sort_by(|a, b| a.1.total_cmp(&b.1));
+            let step = column.get(1)?.2.checked_sub(column[0].2)?;
+            let counts = |two: &[(f64, f64, u32, Vec<usize>)]| two[0].2 + step == two[1].2;
+            (matches!(step, 1 | 2 | 5 | 10) && column.windows(2).all(counts)).then(|| Numbered {
+                edge: column[0].0,
+                step,
+                at: column.into_iter().map(|(.., at)| at).collect(),
+            })
+        })
+        .collect()
 }
 
 /// A page drawn in grey, a byte a pixel, and how many pixels a point is.
@@ -3057,6 +3190,59 @@ mod tests {
         };
         assert!(held("Over nothing") && held("Over the picture") && held("Under the scan"));
         assert!(!held("Under a box") && !held("White on white"));
+    }
+
+    /// The numbers beside the lines of a manuscript are no part of its
+    /// sentences, and a list's own numbers stay.
+    #[test]
+    fn the_numbers_of_numbered_lines_are_left_out() {
+        let page = |first: usize, step: usize| -> String {
+            (0..20)
+                .map(|nth| {
+                    let (up, number) = (700 - 24 * nth, first + nth);
+                    // They end 10 points from the text, as LaTeX sets them.
+                    let left = 62.0 - 3.892 * number.to_string().len() as f64;
+                    let number = match number % step {
+                        0 => format!("BT /F1 7 Tf {left} {up} Td ({number}) Tj ET\n"),
+                        _ => String::new(),
+                    };
+                    format!(
+                        "{number}BT /F1 10 Tf 72 {up} Td \
+                         (words of a manuscript that go on and on in lines of 12 or so) Tj ET\n"
+                    )
+                })
+                .collect()
+        };
+        for step in [1, 2] {
+            let (one, two) = (page(1, step), page(21, step));
+            let name = format!("numbered-lines-{step}");
+            let path = crate::fixture::drawn_pdf(&name, &[&one, &two]);
+            let document = crate::render::open(&path).unwrap();
+            for index in 0..2 {
+                let page = read(document.as_ref(), index).unwrap();
+                let said: Vec<String> = page.blocks.iter().map(Block::text).collect();
+                let said = said.join(" ");
+                assert_eq!(said.matches("lines of 12 or so").count(), 20, "{said}");
+                let rest = said.replace("lines of 12 or so", "");
+                assert!(!rest.contains(|c: char| c.is_ascii_digit()), "{said}");
+            }
+        }
+        // The rows of a table count as well, under words at the same edge.
+        let table: String = (1..=8)
+            .map(|nth| {
+                format!(
+                    "BT /F1 10 Tf 72 {} Td ({nth}   row) Tj ET\n",
+                    600 - 14 * nth
+                )
+            })
+            .collect();
+        let table = format!("BT /F1 10 Tf 72 640 Td (The rows of it) Tj ET\n{table}");
+        let path = crate::fixture::drawn_pdf("counted-rows", &[&table, &table]);
+        let (text, blocks) = read_first(&path);
+        let at = text.chars.iter().position(|&c| c == '7').unwrap();
+        assert!(
+            (blocks.iter().flat_map(|block| &block.runs)).any(|run| (run.0..run.1).contains(&at))
+        );
     }
 
     /// The page of a scan is one picture.
