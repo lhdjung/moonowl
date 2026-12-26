@@ -889,6 +889,23 @@ fn a_ligature_of_three_letters_is_text() {
     assert_eq!(said, ["This coefficient is difficult."]);
 }
 
+/// Also one that was never scrolled.
+#[test]
+fn a_document_left_as_text_at_its_top_opens_as_text() {
+    let (dir, path) = scratch("top", &fixture::long_prose_pdf());
+    let options = || Options {
+        config: dir.join("config"),
+        ..Default::default()
+    };
+    {
+        let mut reader = Reader::open_with(&path, options());
+        switch(&mut reader);
+        reader.flush();
+    }
+    assert!(as_text(&Reader::open_with(&path, options())));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **A page far from the window is read again too once the document has
 /// changed**, also if the lines were set anew before that.
 #[test]

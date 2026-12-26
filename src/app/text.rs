@@ -660,6 +660,9 @@ impl Viewer {
             Landing::End => {}
         }
         self.relaid_at = self.scroll_top;
+        // It was not written while the page was waited for, and at the top of
+        // the page nothing has been scrolled since.
+        self.remember_place();
     }
 
     /// Go to the end of the text, and again as the pages there are set.
