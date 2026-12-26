@@ -43,9 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-18. **Find in Reflow goes to matches in running heads, which it does not
-    show** (read). `place_match` in `src/app/search.rs`. Fix: say that the
-    match is only on the page, or leave it out of the count.
 
 ### What is hard to use
 

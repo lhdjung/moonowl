@@ -1223,3 +1223,43 @@ fn a_match_after_a_new_draft_is_where_the_draft_has_it() {
     assert!(top > 0.0 && f64::from(top) < tall, "at {top} of {tall}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A match in a part of the page that Reflow leaves out is said to be
+/// only on the page**, or Find would name a match that is nowhere to be seen.
+#[test]
+fn a_match_in_a_running_head_is_said_to_be_on_the_page() {
+    let page = |at: usize| {
+        let mut page = "BT /F1 9 Tf 250 760 Td (Quarterly Review) Tj ET\n".to_string();
+        for y in 0..12 {
+            let said = format!("line {y} of page {at}, which is about something else on each page");
+            page += &format!("BT /F1 11 Tf 72 {} Td ({said}) Tj ET\n", 700 - 14 * y);
+        }
+        page + if at == 2 {
+            "BT /F1 11 Tf 72 400 Td (A quarterly paper.) Tj ET\n"
+        } else {
+            ""
+        }
+    };
+    let pages: Vec<String> = (0..5).map(page).collect();
+    let path = fixture::drawn_pdf(
+        "running-head",
+        &pages.iter().map(String::as_str).collect::<Vec<_>>(),
+    );
+    let mut reader = open(&path);
+    reader.press_chord("mod+f");
+    reader.type_text("quarterly");
+    reader.scan_out();
+    reader.settle();
+    let said = "This match is only on the page, in a part that Reflow leaves out.";
+    assert_eq!(reader.state().find.as_deref(), Some("1 of 6"));
+    assert_eq!(reader.state().notice, said);
+    // Page 3 has one in its text as well, after the one in its running head.
+    let told: Vec<bool> = (0..5)
+        .map(|_| {
+            reader.press("Enter");
+            reader.settle();
+            reader.state().notice == said
+        })
+        .collect();
+    assert_eq!(told, [true, true, false, true, true]);
+}

@@ -3,6 +3,10 @@
 
 use super::*;
 
+/// Said of a match in a running head, or in anything else on a page that the
+/// text view does not show.
+const LEFT_OUT: &str = "This match is only on the page, in a part that Reflow leaves out.";
+
 impl Viewer {
     /* ------------------------------------------------------- the search */
 
@@ -300,6 +304,10 @@ impl Viewer {
         let Some(hit) = self.search.current() else {
             return;
         };
+        // Said of the last match, and not of this one.
+        if self.notice == LEFT_OUT {
+            self.notice.clear();
+        }
         let page = match self.layout.box_of(hit.page - 1) {
             Some(page) => page,
             // Paged mode lays out one page and leaves the rest of `boxes`
@@ -364,7 +372,12 @@ impl Viewer {
             page.top + top - height * REVEAL
         } else {
             // A match nothing drew — pdfium generates characters the printer
-            // never put on the page — is still on a page.
+            // never put on the page — is still on a page. So is one in the
+            // running heads and the other parts that the text view leaves
+            // out, and there is nothing to see of it there.
+            if self.as_text() {
+                self.notice = LEFT_OUT.into();
+            }
             page.top
         };
         self.scroll_to(target);
