@@ -8224,7 +8224,8 @@ impl AsText {
         match (line, picture) {
             (Some(line), Some(picture)) if picture.place.top < line.top => picture.place.top,
             (Some(line), _) => (line.top + line.height / 2.0 - 10.0 * self.zoom).max(0.0),
-            (None, picture) => picture.map_or(0.0, |picture| picture.place.top),
+            (None, Some(picture)) => picture.place.top,
+            (None, None) => 0.0,
         }
     }
 }
