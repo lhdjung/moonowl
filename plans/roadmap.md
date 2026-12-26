@@ -43,13 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-15. **A click that only closes a menu can leave Reflow** (seen).
-    `show_picture` (`src/app/text.rs:198`) goes to the page when a figure is
-    clicked, also if the click was meant to put a menu away or to stop the
-    scrolling. Fix: return if `pressed_to_dismiss`. Test:
-    `fixture::scanned_pdf()` in Reflow, open the View menu, click `.cut`.
-16. **A mark on a figure cannot be opened in Reflow** (read), since the same
-    click goes to the page. Fix: `show_picture` returns if `mark_open` is set.
 17. **After a recompile in Reflow, Find, the contents and links can land where
     the last draft had its lines** (read). `leaves_changed`
     (`src/app/text.rs:258`) keeps pages that are not mounted. Fix: drop those.

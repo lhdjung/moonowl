@@ -1142,3 +1142,41 @@ fn the_view_is_remembered_without_the_place() {
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **A click that puts a menu away does nothing else**: it does not go to
+/// the page of a picture under it.
+#[test]
+fn a_click_that_closes_a_menu_stays_in_the_text() {
+    let mut reader = open(&fixture::scanned_pdf());
+    reader.click(".chip.fit");
+    assert!(reader.harness.query(".menu.view").is_some());
+    let (x, y) = middle(&reader, ".cut");
+    reader.click_at(x, y);
+    reader.settle();
+    assert!(reader.harness.query(".menu.view").is_none());
+    assert!(as_text(&reader));
+}
+
+/// **A mark on a figure opens in the text view as it does on the page**,
+/// and the click that opens it does not go to the page.
+#[test]
+fn a_mark_on_a_figure_is_opened_in_the_text() {
+    let (dir, path) = scratch("marked-figure", &fixture::scanned_pdf());
+    let mut reader = Reader::open(&path);
+    // The left half of the scan.
+    reader.box_page(1, (0.02, 0.02), (0.5, 0.6));
+    reader.click(".markup-swatch");
+    reader.settle();
+    switch(&mut reader);
+    let (left, top, wide, tall) = reader.box_of(".cut").expect("a figure");
+    reader.click_at(left + wide * 0.2, top + tall * 0.5);
+    reader.settle();
+    assert!(as_text(&reader));
+    assert!(reader.harness.query(".mark-popover").is_some());
+    reader.press("Escape");
+    // Beside the mark, a click goes to the page as before.
+    reader.click_at(left + wide * 0.9, top + tall * 0.5);
+    reader.settle();
+    assert!(!as_text(&reader));
+    let _ = std::fs::remove_dir_all(&dir);
+}

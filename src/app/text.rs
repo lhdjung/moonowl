@@ -196,8 +196,9 @@ impl Viewer {
 
     /// Go to a picture of the text view on the page it was cut from.
     pub fn show_picture(&mut self, page: usize, area: Rect) {
-        // The end of a drag over a picture, not a click.
-        if self.has_selection() || self.press_spent() {
+        // The end of a drag over a picture, not a click, or a click that put
+        // a menu away, stopped the scrolling, or opened a mark on the picture.
+        if self.has_selection() || self.pressed_to_dismiss || self.mark_open.is_some() {
             return;
         }
         self.show_as_text(false);
