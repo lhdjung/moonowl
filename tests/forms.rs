@@ -249,6 +249,17 @@ fn a_field_on_a_turned_view_is_typed_into_upright() {
     assert!((ratio - was).abs() < 0.1, "{turned:?} {upright:?}");
 }
 
+/// A selection let go of over a check box does not tick it, and neither does
+/// an area boxed with ⌥ (Alt) held.
+#[test]
+fn a_sweep_let_go_of_on_a_box_does_not_tick_it() {
+    let path = form_in("swept");
+    let mut reader = Reader::open(&path);
+    reader.sweep(reader.point_on(1, NAME), reader.point_on(1, AGREE));
+    reader.box_page(1, NAME, AGREE);
+    assert_eq!(fields(&path)[2].0, FieldKind::Check(false));
+}
+
 /// A box clicked again while its first click is still being written, and
 /// so still drawn as it was, is ticked once.
 #[test]

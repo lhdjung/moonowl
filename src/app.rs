@@ -6522,8 +6522,17 @@ impl Viewer {
         self.mark_open.take().is_some()
     }
 
-    /// The button came up: whatever was being dragged is put down.
-    pub fn let_go(&mut self) {
+    /// The button came up: whatever was being dragged is put down. `true` if
+    /// something was, and then the release is not a click on whatever is
+    /// under the pointer. Blitz makes a click there wherever the press was, so
+    /// a selection that ended on a link would follow it, and one that ended on
+    /// "Close file" would close the document.
+    pub fn let_go(&mut self) -> bool {
+        let mut dragged = self.dragging_bar()
+            || self.pen_running()
+            || self.resize_from.is_some()
+            || self.organiser.as_ref().is_some_and(|o| o.drag.is_some())
+            || self.signing.as_ref().is_some_and(|pad| pad.drawing);
         if self.dragging_bar() {
             self.drop_bar();
         }
@@ -6537,8 +6546,11 @@ impl Viewer {
         }
         if self.boxing() {
             self.end_area();
+            dragged |= self.area.is_some();
         }
         if self.sweeping() {
+            // A press that stayed within `CLICK_SLOP` is still a click.
+            dragged |= self.sweep_left;
             self.end_sweep();
             // **A selection offers to mark it**, however it was made.
             // Letting go of a selection is the moment the reader is
@@ -6549,6 +6561,7 @@ impl Viewer {
                 self.open_markup();
             }
         }
+        dragged
     }
 
     /// True while the pointer is down on a page.
@@ -9501,7 +9514,13 @@ pub fn Reader(
                     }
                 }
             },
-            onmouseup: move |_| viewer.write().let_go(),
+            // Blitz makes the click after this handler has run, and makes none
+            // if the default action is prevented.
+            onmouseup: move |event| {
+                if viewer.write().let_go() {
+                    event.prevent_default();
+                }
+            },
             if toolbar_on {
                 Toolbar {
                     viewer,

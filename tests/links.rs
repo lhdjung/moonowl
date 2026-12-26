@@ -641,6 +641,21 @@ fn a_sweep_begun_on_a_link_selects_what_is_under_it() {
     );
 }
 
+/// **A sweep that ends on a link does not follow it.** Blitz makes a click
+/// wherever the button comes up, so letting go of a selection over a link
+/// left the page the reader was selecting on.
+#[test]
+fn a_sweep_let_go_of_on_a_link_does_not_follow_it() {
+    let mut reader = linked();
+    let (left, top, width, height) = link_areas(&reader)[0];
+    let line = top + height * 0.6;
+    let before = (reader.state().scroll, reader.opened());
+    reader.sweep((left + width * 1.6, line), (left + 2.0, line));
+    assert_eq!((reader.state().scroll, reader.opened()), before);
+    reader.press_chord("mod+c");
+    assert!(!reader.copied().is_empty(), "and the words are selected");
+}
+
 /// **A link to where the reader already is moves nothing**, so it does not
 /// put the way back from an older link up again. The window is tall enough
 /// that the end of the document is in it before either link is followed.

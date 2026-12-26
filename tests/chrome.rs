@@ -1075,6 +1075,26 @@ fn a_press_that_slides_a_little_is_still_a_press() {
     assert!(reader.state().empty, "the document was closed");
 }
 
+/// **A drag that ends on a button does not press it.** The button comes up
+/// over "Close file", and the document was closed under a selection, a boxed
+/// area and a drag of the scrollbar alike.
+#[test]
+fn a_drag_let_go_of_on_a_button_does_not_press_it() {
+    let mut reader = book();
+    let (x, y, width, height) = reader.box_of(".chip.close-doc").expect("Close file");
+    let button = (x + width / 2.0, y + height / 2.0);
+    let on_page = reader.point_on(1, (0.5, 0.1));
+    reader.sweep(on_page, button);
+    assert!(!reader.state().empty, "a selection closed the document");
+
+    let (x, y, width, height) = reader.box_of(".bar-thumb").expect("the scrollbar");
+    reader.sweep((x + width / 2.0, y + height / 2.0), button);
+    assert!(!reader.state().empty, "the scrollbar closed the document");
+
+    reader.click(".chip.close-doc");
+    assert!(reader.state().empty, "and a click still closes it");
+}
+
 /// **The cross on Close reddens under the pointer, and nothing else does.**
 ///
 /// Hovering gives the cross `--negative` and leaves the label the bar's own
