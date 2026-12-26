@@ -883,7 +883,7 @@ fn a_place_near_the_end_is_landed_on_once_its_page_is_set() {
 /// still that letter.
 #[test]
 fn a_ligature_of_three_letters_is_text() {
-    let document = render::open(&fixture::ligature_pdf()).ok().expect("open");
+    let document = render::open(&fixture::ligature_pdf()).expect("open");
     let page = moonowl::blocks::read(document.as_ref(), 0).expect("read");
     let said: Vec<_> = page.blocks.iter().map(|block| block.text()).collect();
     assert_eq!(said, ["This coefficient is difficult."]);
@@ -1059,7 +1059,7 @@ fn a_page_edit_keeps_the_line_at_the_top_of_the_text() {
     reader.click("[data-item=remove-pages]");
     reader.click("[data-item=save-into]");
     reader.settle();
-    assert_eq!(render::open(&path).ok().expect("open").pages(), 5);
+    assert_eq!(render::open(&path).expect("open").pages(), 5);
     let now = top(&reader, "3");
     assert!((now - was).abs() < 40.0, "{now} and not {was}");
     let _ = std::fs::remove_dir_all(&dir);

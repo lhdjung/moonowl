@@ -641,7 +641,7 @@ impl Viewer {
         let stayed = (waiting.arrived - self.scroll_top).abs() < 0.5;
         if matches!(waiting.landing, Landing::End) {
             if stayed {
-                self.to_end_of_text();
+                self.go_to_end_of_text();
             }
             return;
         }
@@ -670,7 +670,7 @@ impl Viewer {
     }
 
     /// Go to the end of the text, and again as the pages there are set.
-    pub(super) fn to_end_of_text(&mut self) {
+    pub(super) fn go_to_end_of_text(&mut self) {
         self.scroll_to(self.layout.max_scroll());
         self.relaid_at = self.scroll_top;
         let page = self.pages().max(1);

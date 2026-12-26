@@ -4582,7 +4582,7 @@ impl Viewer {
                 let bottom = self.layout.max_scroll();
                 self.scroll_to(bottom);
             }
-            Mode::Continuous if self.as_text() => self.to_end_of_text(),
+            Mode::Continuous if self.as_text() => self.go_to_end_of_text(),
             Mode::Continuous => {
                 let bottom = self.layout.max_scroll();
                 self.scroll_to(bottom);

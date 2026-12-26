@@ -457,7 +457,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
 
 - **Wrong text is never shown as if it were right.** What `blocks.rs` is not
   sure of, down to one letter in a word, is a picture of that part of the page
-  (`Kind::Picture`, `PRINTED`). Lines are put together from left to right, so
+  (`Kind::Picture`, `PRINTED`). So is a letter that no font has, once the
+  lines are set (`Page::shown_as_printed`). Lines are put together from left to right, so
   a page written from right to left is one picture, whose words keep the
   file's order. What annotations put on the page (`PageSource::added_to`:
   filled-in fields, words, pictures, signatures) is a figure as anything
@@ -481,10 +482,12 @@ sets it with Parley, and `leaf.rs` draws the letters.
   at most `LEAVES_KEPT` of them are kept, or as many as are mounted. The others have a guessed height, and
   what is at the top of the window stays there when a page above it finds its
   own (`text_read`). A place on a page not set yet waits for it
-  (`land_later`).
+  (`land_later`), unless the reader scrolls first. Anything new that goes to
+  a place asks `unset` before it does.
 - **The place shared with the pages is a character** (`spot_at_top`,
   `go_to_character`). The library keeps it as `Entry.text`, and that it is
-  there says the document was last read as text.
+  there says the document was last read as text. Back and Forward keep a place
+  as both views show it (`Been`).
 - The font, size, line spacing, width and justification are settings of their own,
   and changing one sets the lines anew. **Zooming never does**: ⌘+, ⌘− and a
   pinch change `text_zoom`, which is not the zoom of the pages. The page is
