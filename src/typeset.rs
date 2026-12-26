@@ -361,6 +361,21 @@ impl Typesetter {
         }
         let mut layout: parley::Layout<()> = builder.build(&text);
         layout.break_all_lines(Some(style.width as f32));
+        // What no font has would be an empty box, so the page shows it.
+        let missing: Vec<usize> = (layout.lines())
+            .flat_map(|line| line.runs())
+            .flat_map(|run| {
+                (run.clusters())
+                    .filter(|cluster| cluster.glyphs().any(|glyph| glyph.id == 0))
+                    .map(|cluster| letters[cluster.text_range().start] as usize)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        if !missing.is_empty() {
+            if let Some(block) = page.shown_as_printed(block, &missing) {
+                return self.lines(page, &block, style, top, flow, glyphs);
+            }
+        }
         // A heading is short, and its words would be far apart.
         if style.justified && !matches!(block.kind, Kind::Heading(_)) {
             layout.align(Alignment::Justify, AlignmentOptions::default());
@@ -526,6 +541,58 @@ mod tests {
         assert!(!drawable(&bitmap, 0));
         assert_eq!(typesetter(vec![bitmap]).family("Twins"), None);
         assert_eq!(typesetter(Vec::new()).family("Twins"), None);
+    }
+
+    /// A letter that no font has is a small picture of the page in its line.
+    #[test]
+    fn a_letter_the_fonts_do_not_have_is_shown_as_it_is_printed() {
+        let said = "one 字 two";
+        let mut page = Page {
+            body: 10.0,
+            ..Page::default()
+        };
+        let mut letters = Vec::new();
+        for (at, c) in said.chars().enumerate() {
+            page.text.chars.push(c);
+            page.text.boxes.push(Cell {
+                left: 72.0 + 10.0 * at as f32,
+                top: 92.0,
+                width: 10.0,
+                height: 10.0,
+            });
+            page.set.push(Set {
+                size: 10.0,
+                base: 100.0,
+                flags: 0,
+            });
+            letters.push(crate::blocks::Letter {
+                c,
+                at: at as u32,
+                look: 0,
+            });
+        }
+        page.blocks.push(Block {
+            kind: Kind::Text,
+            area: page.text.boxes[0].into(),
+            letters,
+            printed: Vec::new(),
+            runs: vec![(0, said.chars().count())],
+        });
+        let style = Style {
+            font: "Twins".into(),
+            size: 20.0,
+            spacing: 1.5,
+            width: 600.0,
+            justified: false,
+        };
+        let leaf = typesetter(vec![FONT.to_vec()]).set(&page, &style);
+        let flow = &leaf.flow;
+        assert_eq!(flow.letters.len(), said.chars().count());
+        assert_eq!(flow.pictures.len(), 1, "one picture, for one letter");
+        let shown = flow.pictures[0];
+        assert!(shown.inline && (shown.area.left - 111.7).abs() < 0.1);
+        assert_eq!(flow.letters[4].at, 4, "which is still the letter it was");
+        assert!((leaf.glyphs.iter()).all(|set| set.glyphs.iter().all(|glyph| glyph.id != 0)));
     }
 
     /// Both files say they are upright, and the leaning one comes first.

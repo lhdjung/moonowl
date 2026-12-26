@@ -115,6 +115,7 @@ fn as_printed(document: &dyn PageSource, index: usize) -> crate::blocks::Page {
     let size = document.size_of(index);
     crate::blocks::Page {
         text: PageText::default(),
+        set: Vec::new(),
         blocks: vec![crate::blocks::Block {
             kind: crate::blocks::Kind::Picture,
             area: Rect {

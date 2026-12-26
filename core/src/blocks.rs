@@ -78,6 +78,8 @@ pub struct Printed {
 #[derive(Clone, Debug, Default)]
 pub struct Page {
     pub text: PageText,
+    /// How each of its characters is set.
+    pub set: Vec<Set>,
     pub blocks: Vec<Block>,
     /// The size of the type most of the page is set in, in points.
     pub body: f64,
@@ -124,6 +126,38 @@ impl Sentence {
 }
 
 impl Page {
+    /// A block with some of its letters shown as they are printed, for a font
+    /// that does not have them. `None` if none of `missing`, their places
+    /// among the block's letters, is printed anywhere.
+    pub fn shown_as_printed(&self, block: &Block, missing: &[usize]) -> Option<Block> {
+        let mut out = block.clone();
+        out.printed.clear();
+        let mut printed = block.printed.iter();
+        let mut changed = false;
+        for (nth, letter) in out.letters.iter_mut().enumerate() {
+            if letter.c == PRINTED {
+                out.printed.extend(printed.next());
+                continue;
+            }
+            let at = letter.at as usize;
+            if !missing.contains(&nth) || self.text.boxes[at].height <= 0.0 {
+                continue;
+            }
+            // The letter whose line it stands on, for an exponent.
+            let line = (block.letters[..=nth].iter().rev())
+                .find(|one| one.look & (RAISED | LOWERED) == 0 && !matches!(one.c, ' ' | PRINTED))
+                .map_or(self.set[at], |one| self.set[one.at as usize]);
+            out.printed.push(Printed {
+                area: printed_at(&self.text, &self.set, at, self.set[at].size as f64).rect(),
+                base: line.base as f64,
+                size: line.size as f64,
+            });
+            (letter.c, letter.look) = (PRINTED, 0);
+            changed = true;
+        }
+        changed.then_some(out)
+    }
+
     /// The page's sentences in the order they are read in. What is shown as a
     /// picture has none, unless the whole page is one: a scan's recognised
     /// text is read in the order it was written.
@@ -321,7 +355,24 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
     }
     let blocks = blocks(&text, &set, &furniture, &ink, &near, &added);
     let body = body_size(&set, &text);
-    Some(Page { text, blocks, body })
+    Some(Page {
+        text,
+        set,
+        blocks,
+        body,
+    })
+}
+
+/// The part of the page a character is printed on, a little wider than it is
+/// and as tall as a line of its type.
+fn printed_at(text: &PageText, set: &[Set], at: usize, size: f64) -> Area {
+    let (cell, base) = (text.glyph(at), set[at].base as f64);
+    Area {
+        left: cell.left - 0.3,
+        right: cell.left + cell.width + 0.3,
+        top: base - 0.9 * size,
+        bottom: base + 0.3 * size,
+    }
 }
 
 /// The part of `area` where the page as it is `drawn` with everything on it
@@ -2565,15 +2616,8 @@ fn spell(
     for at in piece.from..piece.to {
         let c = text.chars[at];
         if odd[at] && text.boxes[at].height > 0.0 {
-            let (cell, how) = (text.glyph(at), set[at]);
-            let size = (how.size as f64).min(1.3 * line.size);
-            let base = how.base as f64;
-            let area = Area {
-                left: cell.left - 0.3,
-                right: cell.left + cell.width + 0.3,
-                top: base - 0.9 * size,
-                bottom: base + 0.3 * size,
-            };
+            let size = (set[at].size as f64).min(1.3 * line.size);
+            let area = printed_at(text, set, at, size);
             let area = (signs.iter())
                 .filter(|sign| sign.meets(&area.grown(0.5 * size)))
                 .fold(area, |all, sign| all.with(*sign));
@@ -3171,6 +3215,7 @@ mod tests {
                     })
                     .collect(),
             },
+            set: Vec::new(),
             blocks: made,
             body: 10.0,
         };
