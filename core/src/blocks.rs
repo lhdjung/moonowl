@@ -651,7 +651,7 @@ impl Piece {
 
 fn unknown(c: char) -> bool {
     matches!(c, '\0'..='\u{1}' | '\u{3}'..='\u{8}' | '\u{e}'..='\u{1f}' | '\u{7f}'..='\u{9f}'
-        | '\u{fffd}'..='\u{ffff}' | '\u{e000}'..='\u{f8ff}')
+        | '\u{fffc}'..='\u{ffff}' | '\u{e000}'..='\u{f8ff}')
         // The parts tall brackets are made of, and a root, whose reach is
         // drawn and not said.
         || matches!(c, '\u{239b}'..='\u{23b3}' | '\u{221a}')
@@ -3073,6 +3073,13 @@ mod tests {
         };
         let (out, _) = odd(&text, &set, &[bar]);
         assert_eq!(out, [false, true, true, true, false]);
+    }
+
+    /// The character that stands for a picture in a line is not a letter of
+    /// the page's own.
+    #[test]
+    fn a_pictures_own_character_is_not_known() {
+        assert!(unknown(PRINTED));
     }
 
     /// A page that ends in the middle of a word ends with its hyphen.
