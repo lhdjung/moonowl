@@ -154,6 +154,8 @@ impl Viewer {
     /// - A write under way is waited for. If it is refused, it gives the
     ///   words back to this window, and a window that has gone keeps
     ///   nothing.
+    /// - Details typed into the Information window and not saved are asked
+    ///   about.
     /// - Pages arranged and not saved are asked about, and `going` is done
     ///   once the reader closes them without saving. Files being combined
     ///   are not the document's, so only closing the window asks about them.
@@ -179,6 +181,29 @@ impl Viewer {
                     self.quits_after = Some(quit);
                 }
             }
+            return false;
+        }
+        if self.details_unsaved() {
+            // The other document is let go of when this one stays, so there
+            // would be nothing for an answer to go on with.
+            if matches!(going, Going::Opened) {
+                self.notice =
+                    "The details typed in the Information window are not saved yet.".into();
+                return false;
+            }
+            self.asking = Some(Asking {
+                title: "Close without saving?".into(),
+                says: "The details typed in the Information window are not saved yet.".into(),
+                go: "Close without saving",
+                of_document: true,
+                other: Other::Keep("Keep editing"),
+                then: Box::new(move |viewer| {
+                    viewer.close_details();
+                    if viewer.may_put_down(going.clone()) {
+                        going.go(viewer);
+                    }
+                }),
+            });
             return false;
         }
         let leaving = matches!(going, Going::Leave(_));
@@ -663,7 +688,11 @@ impl Viewer {
         if !Arc::ptr_eq(&self.document, &reopened) && reads != Some(Reads::Document) {
             self.document.release();
         }
+        let details_kept = self.details_unsaved();
         self.document = reopened;
+        if !details_kept {
+            self.details_draft = self.given_details();
+        }
         self.chosen.show(self.document.clone());
         // A comparison is a list of places in the text that was there. Only
         // a write of the reader's own that moved nothing, such as a
@@ -1276,6 +1305,8 @@ impl Viewer {
         self.read_markup();
         self.said_standing = false;
         self.close_asking_of_document();
+        // Its Save would write the last document's details into this one.
+        self.close_details();
         self.markup_at = None;
         self.mark_open = None;
         self.close_comment();

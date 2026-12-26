@@ -633,6 +633,62 @@ fn details_refused_are_still_in_the_information_window() {
     assert_eq!(reader.field("[data-detail='1']"), "A Reader");
 }
 
+/// **Another document never takes the Information window over**, or Save
+/// would write the first one's details into it. The window closes with its
+/// document, and with details typed in it, its document stays.
+#[test]
+fn another_document_does_not_take_over_the_information_window() {
+    let picked = fixture::contents_pdf();
+    for typed in [false, true] {
+        let options = Options {
+            picks: vec![picked.clone()],
+            ..Options::default()
+        };
+        let mut reader = Reader::open_with(&fixture::titled_pdf("An old title"), options);
+        reader.while_opening(|reader| {
+            reader.press_chord("mod+o");
+            reader.click(".chip.title");
+            reader.click("[data-item='information']");
+            if typed {
+                reader.click("[data-detail='1']");
+                reader.type_text("Ada Lovelace");
+            }
+        });
+        let open = reader.harness.query(".details-window").is_some();
+        assert_eq!(open, typed);
+        assert_eq!(reader.state().title == "An old title", typed);
+        if typed {
+            assert_eq!(reader.field("[data-detail='1']"), "Ada Lovelace");
+            let notice = reader.state().notice;
+            assert!(notice.contains("not saved yet"), "{notice}");
+        }
+    }
+}
+
+/// **Details typed and not saved are not thrown away** by a press beside the
+/// window, and closing the reader's window asks about them.
+#[test]
+fn details_typed_are_asked_about_before_they_go() {
+    use moonowl::app::Ask;
+    let mut reader = Reader::open(&fixture::titled_pdf("An old title"));
+    reader.click(".chip.title");
+    reader.click("[data-item='information']");
+    reader.click_at(10.0, 890.0);
+    assert!(reader.harness.query(".details-window").is_none());
+
+    reader.click(".chip.title");
+    reader.click("[data-item='information']");
+    reader.click("[data-detail='1']");
+    reader.type_text("Ada Lovelace");
+    reader.click_at(10.0, 890.0);
+    assert_eq!(reader.field("[data-detail='1']"), "Ada Lovelace");
+
+    reader.close_asked(false);
+    assert!(reader.asks().is_empty(), "it asks first");
+    reader.click(".ask-go");
+    assert_eq!(reader.asks(), [Ask::Close]);
+}
+
 /// **Every theme, all on screen at once, where the window has room.** The
 /// menu is as tall as the window less the toolbar and a margin, and the list
 /// of themes is cut short only when the actions under it would otherwise not

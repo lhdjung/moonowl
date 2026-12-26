@@ -1950,6 +1950,7 @@ impl Paged {
 
 /// What the document is put down for, and so what is done once it may be.
 /// See [`Viewer::may_put_down`].
+#[derive(Clone)]
 pub(super) enum Going {
     /// The window goes, or the app: the [`Ask`] that says which.
     Leave(Ask),
@@ -6036,6 +6037,23 @@ impl Viewer {
         }
     }
 
+    /// The details as they stand in the Information window. Spaces around
+    /// one are not written, so they change nothing.
+    fn typed_details(&self) -> crate::objects::Details {
+        let mut draft = self.details_draft.clone();
+        for field in [&mut draft.title, &mut draft.author, &mut draft.subject] {
+            *field = field.trim().to_string();
+        }
+        draft
+    }
+
+    /// Whether the Information window has details typed in it that are not
+    /// saved. A press beside the window then leaves it open, and
+    /// [`Viewer::may_put_down`] asks before the document goes.
+    pub fn details_unsaved(&self) -> bool {
+        self.details_open && self.typed_details() != self.given_details()
+    }
+
     /// A detail typed in the Information window: 0 is the title, 1 the
     /// author and 2 the subject.
     pub fn type_detail(&mut self, which: usize, typed: &str) {
@@ -6067,11 +6085,7 @@ impl Viewer {
     /// The Information window's Save: the details typed written into the
     /// document, and the window closed. Undo puts them back.
     pub fn save_details(&mut self) {
-        let mut draft = self.details_draft.clone();
-        // Spaces around a detail are not written, so they change nothing.
-        for field in [&mut draft.title, &mut draft.author, &mut draft.subject] {
-            *field = field.trim().to_string();
-        }
+        let draft = self.typed_details();
         if draft == self.given_details() {
             self.close_details();
             return;

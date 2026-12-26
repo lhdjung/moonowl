@@ -51,9 +51,13 @@ pub(super) fn DetailsWindow(viewer: Signal<Viewer>) -> Element {
     rsx! {
         div {
             class: "window-scrim",
+            // Details typed and not saved are not thrown away by a press
+            // that missed the window.
             onmousedown: move |event| {
                 event.stop_propagation();
-                viewer.write().close_details();
+                if !viewer.read().details_unsaved() {
+                    viewer.write().close_details();
+                }
             },
             div {
                 class: "window details-window",

@@ -433,7 +433,8 @@ on the debug build (release is stripped).
   (`Viewer::may_put_down`): closing the window or the file, quitting, and
   opening another document all ask it, and it is told what for (`Going`).
   Words typed are written first, a write under way is waited for, and pages
-  arranged and not saved are asked about. A Quit during a write goes by
+  arranged and not saved are asked about, as are details typed into the
+  Information window. A Quit during a write goes by
   itself once the write lands, unless it was refused. Anything new that a
   window must not lose is added there, never in one of the callers. A
   reload does not ask, since the draft on screen has gone from the disk
