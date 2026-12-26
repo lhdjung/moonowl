@@ -1659,7 +1659,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         }
                                         Key::Escape => {
                                             event.stop_propagation();
-                                            viewer.write().close_popup();
+                                            viewer.write().organiser_escape();
                                         }
                                         _ => crate::app::field_keeps(&event),
                                     },

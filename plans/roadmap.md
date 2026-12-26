@@ -43,12 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-7. **A file's name typed in the organiser is lost unless Enter is pressed**
-   (seen). `close_popup` (`src/app/organise.rs:271`) drops it when the reader
-   presses "Save as…" or anywhere else. Fix: call `name_section` first if the
-   popup is `Popup::Name`. Escape still drops the name. Test: split every 3
-   pages, type a name for the second file, press "Save as…", and read
-   `.organiser-head-name`.
 8. **Chapters split and joined again have a page twice** (seen: 6 pages become
    7). A page that two chapters share is in the draft twice, and `join`
    (`src/organiser.rs:1067`) leaves both. "Save" is then not offered, and

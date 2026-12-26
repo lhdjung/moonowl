@@ -140,6 +140,7 @@ impl Viewer {
     /// draft being saved stays until it is, so that a failed save can still
     /// give it back.
     pub(super) fn discarding(&mut self, then: impl FnOnce(&mut Viewer) + 'static) {
+        self.keep_typed_name();
         let saving = (self.organiser.as_ref())
             .is_some_and(|o| o.busy || (o.own().is_some() && self.writing.is_some()));
         if saving {
@@ -188,6 +189,9 @@ impl Viewer {
 
     /// Answer `action` in the organiser, if it is one of the organiser's.
     pub fn organiser_action(&mut self, action: Action) -> bool {
+        if action != Action::Dismiss {
+            self.keep_typed_name();
+        }
         let Some(organiser) = self.organiser.as_mut() else {
             return false;
         };
@@ -267,8 +271,20 @@ impl Viewer {
         busy
     }
 
+    /// A file's name being typed is kept, as Enter keeps it. Only Escape
+    /// drops it.
+    fn keep_typed_name(&mut self) {
+        if matches!(
+            self.organiser.as_ref().and_then(|o| o.popup.as_ref()),
+            Some(Popup::Name(_))
+        ) {
+            self.name_section();
+        }
+    }
+
     /// Whatever is open over the grid is put away.
     pub fn close_popup(&mut self) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.popup = None;
         }
@@ -276,6 +292,7 @@ impl Viewer {
 
     /// `popup` opened, or put away if it was the one open.
     pub fn toggle_popup(&mut self, popup: Popup) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.popup = match organiser.popup == Some(popup.clone()) {
                 true => None,
@@ -295,6 +312,7 @@ impl Viewer {
     /// A right-click on page `at`: its menu, over the selection, which
     /// becomes that page alone unless it is part of it.
     pub fn open_sheet_menu(&mut self, at: usize, pointer: (f64, f64)) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.press = None;
             if !organiser.picked.contains(&at) {
@@ -390,6 +408,7 @@ impl Viewer {
 
     /// A click on a file's heading: a field with its name.
     pub fn open_name_field(&mut self, first: usize) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.typed = (organiser.sheets.get(first))
                 .and_then(|sheet| sheet.begins.clone())
@@ -588,6 +607,7 @@ impl Viewer {
     }
 
     pub fn join_sheets(&mut self, first: usize) {
+        self.keep_typed_name();
         if self.saving_pages() {
             return;
         }

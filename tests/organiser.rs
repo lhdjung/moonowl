@@ -1855,3 +1855,40 @@ fn the_bar_is_pressed_also_when_the_grid_has_scrolled() {
     assert!(reader.harness.query(".organiser-split-menu").is_none());
     assert!(picked(&reader).is_empty(), "no page under it was clicked");
 }
+
+/// **A name typed for a file is kept by a press anywhere else**, as Enter
+/// keeps it. Escape drops it.
+#[test]
+fn a_file_name_typed_is_kept_without_enter() {
+    let dir = folder("name-kept");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    reader.click("[data-item=split]");
+    reader.click(".organiser-every");
+    reader.type_text("3");
+    reader.press("Enter");
+    reader.settle();
+    let mut typed = |name: &str, then: &dyn Fn(&mut Reader)| {
+        reader.click_nth("[data-item=name]", 1);
+        reader.settle();
+        reader.press_chord("mod+a");
+        reader.type_text(name);
+        then(&mut reader);
+        reader.settle();
+        reader.text_all(".organiser-head-name")[1].clone()
+    };
+    // The dialog is cancelled, so the draft stays.
+    let save = |reader: &mut Reader| reader.click("[data-item=save-as]");
+    assert_eq!(typed("Appendix", &save), "Appendix · 3 pages");
+    // Opening another menu keeps it too, and so does a key for the pages.
+    let split = |reader: &mut Reader| {
+        reader.click("[data-item=split]");
+        reader.click("[data-item=split]");
+    };
+    assert_eq!(typed("Tables", &split), "Tables · 3 pages");
+    assert_eq!(
+        typed("Figures", &|reader| reader.press("Escape")),
+        "Tables · 3 pages"
+    );
+}
