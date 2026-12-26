@@ -1180,3 +1180,46 @@ fn a_mark_on_a_figure_is_opened_in_the_text() {
     assert!(!as_text(&reader));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **After a new draft, a place is found on the lines it has now**, also on
+/// a page out of sight, which the last draft had set in other lines.
+#[test]
+fn a_match_after_a_new_draft_is_where_the_draft_has_it() {
+    let line = |y: usize, said: &str| format!("BT /F1 9 Tf 72 {y} Td ({said}) Tj ET\n");
+    let draft = |name: &str, long: bool| {
+        let page = |at: usize| {
+            let mut page = String::new();
+            // Tall enough that page 9 is not read again from page 1.
+            for y in 0..if long || at != 8 { 50 } else { 2 } {
+                let said = "a line of the paragraph above it, which one draft has and one has not";
+                page += &line(720 - 11 * y, said);
+            }
+            page + &line(
+                100,
+                if at == 8 {
+                    "The needle is here."
+                } else {
+                    "And an end."
+                },
+            )
+        };
+        let pages: Vec<String> = (0..16).map(page).collect();
+        fixture::drawn_pdf(name, &pages.iter().map(String::as_str).collect::<Vec<_>>())
+    };
+    let (dir, path) = scratch("draft-lines", &draft("reflow-short", false));
+    let mut reader = open(&path);
+    jump(&mut reader, "9");
+    reader.press("Home");
+    reader.settle();
+    std::fs::copy(draft("reflow-long", true), &path).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    reader.press_chord("mod+f");
+    reader.type_text("needle");
+    reader.scan_out();
+    reader.settle();
+    let (_, top, _, _) = reader.box_of(".hit").expect("the match is on the screen");
+    let (_, tall) = reader.window();
+    assert!(top > 0.0 && f64::from(top) < tall, "at {top} of {tall}");
+    let _ = std::fs::remove_dir_all(&dir);
+}

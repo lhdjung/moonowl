@@ -43,9 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-17. **After a recompile in Reflow, Find, the contents and links can land where
-    the last draft had its lines** (read). `leaves_changed`
-    (`src/app/text.rs:258`) keeps pages that are not mounted. Fix: drop those.
 18. **Find in Reflow goes to matches in running heads, which it does not
     show** (read). `place_match` in `src/app/search.rs`. Fix: say that the
     match is only on the page, or leave it out of the count.

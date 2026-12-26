@@ -255,7 +255,8 @@ impl Viewer {
     }
 
     /// The document has been written or has changed on disk. The pages shown
-    /// stay until they have been read again, unless they are other pages now.
+    /// stay until they have been read again, unless they are other pages now,
+    /// and the others go.
     pub(super) fn leaves_changed(&mut self, same_pages: bool) {
         if !same_pages {
             self.forget_leaves();
@@ -269,6 +270,15 @@ impl Viewer {
             epoch: held.epoch + 1,
             ..Reads::default()
         };
+        drop(held);
+        // A page out of sight is let go of, or a place on it would be looked
+        // for in the lines that the last draft had.
+        let mounted = self.mounted();
+        self.text.kept.retain(|index, _| mounted.contains(index));
+        if let Some(column) = &mut self.layout.column {
+            column.pages.retain(|index, _| mounted.contains(index));
+            self.layout.relayout();
+        }
     }
 
     fn stored_text_width(&self) -> f64 {
