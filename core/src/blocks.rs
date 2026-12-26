@@ -965,6 +965,19 @@ fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
         // It may begin and end a little inside of the word.
         let long = (0.4 * body).max(0.7 * cell.width) * ink.across;
         let rows = top.max(beyond as f64) as usize..foot.max(0.0) as usize;
+        // A letter recognised on a scan is drawn by the scan, and what crosses
+        // it there is its own stroke.
+        let pixels = |from: f64, to: f64, most: usize| {
+            from.clamp(0.0, most as f64) as usize..to.ceil().clamp(0.0, most as f64) as usize
+        };
+        let drawn = || {
+            let (wide, tall) = (cell.left + cell.width, cell.top + cell.height);
+            let across = pixels(cell.left * ink.across, wide * ink.across, ink.width);
+            pixels(cell.top * ink.down, tall * ink.down, ink.height).any(|row| {
+                let mut at = across.clone().map(|column| row * ink.width + column);
+                at.any(|at| ink.grey[at].abs_diff(ink.bare[at]) > 2)
+            })
+        };
         middle < ink.width
             && rows.into_iter().any(|row| {
                 if row + beyond >= ink.height {
@@ -978,6 +991,7 @@ fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
                 let after = along[middle..].iter().take_while(same).count();
                 apart(row - beyond) && apart(row + beyond) && (before + after) as f64 >= long
             })
+            && drawn()
     };
     (0..text.chars.len()).filter(through).collect()
 }
@@ -3013,6 +3027,13 @@ mod tests {
         let rest = "pay for the repairs that the owner of the house has asked somebody for.";
         assert_eq!(ruled(702.6), format!("The tenant shall {PRINTED} {rest}"));
         assert_eq!(ruled(698.4), format!("The tenant shall not {rest}"));
+        // Words that are not drawn themselves stand for a scan's, whose own
+        // strokes are lines too.
+        let hidden = lines.replace("BT", "BT 3 Tr");
+        let stream = format!("{hidden}0.6 w 147 702.6 m 163 702.6 l S");
+        let path = crate::fixture::drawn_pdf("ruled-scan", &[&stream]);
+        let said: String = read_first(&path).1.iter().map(Block::text).collect();
+        assert_eq!(said, "not pay");
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
