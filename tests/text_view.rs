@@ -29,6 +29,8 @@ fn scratch(name: &str, of: &str) -> (std::path::PathBuf, String) {
     std::fs::create_dir_all(&dir).expect("a directory to write in");
     let path = dir.join("document.pdf");
     std::fs::copy(of, &path).expect("copied");
+    // As the library names it, whichever way the document is opened.
+    let path = path.canonicalize().expect("a path");
     (dir, path.to_str().unwrap().to_string())
 }
 
@@ -805,8 +807,12 @@ fn back_goes_to_a_place_left_in_the_other_view() {
 /// that a page not set yet is never as tall as it is taken to be. "Zebra" is
 /// at the foot of pages 20 and 40.
 fn uneven() -> Reader {
-    let long = |page| page == 20 || page > 36;
-    let said: Vec<(usize, u32, String)> = (1..=40)
+    open(&uneven_pdf(40, |page| page == 20 || page > 36))
+}
+
+/// Pages of three lines, but for the `long` ones, which have thirty.
+fn uneven_pdf(pages: usize, long: impl Fn(usize) -> bool) -> String {
+    let said: Vec<(usize, u32, String)> = (1..=pages)
         .flat_map(|page| (0..if long(page) { 30 } else { 3 }).map(move |line| (page, line)))
         .map(|(page, line)| {
             let word = match line {
@@ -820,7 +826,7 @@ fn uneven() -> Reader {
     let lines: Vec<_> = (said.iter())
         .map(|(page, height, said)| (*page, *height, said.as_str()))
         .collect();
-    open(&fixture::texts_pdfs("uneven", &lines, &lines).0)
+    fixture::texts_pdfs(&format!("uneven-{pages}"), &lines, &lines).0
 }
 
 #[test]
@@ -871,4 +877,14 @@ fn a_place_near_the_end_is_landed_on_once_its_page_is_set() {
     reader.settle();
     let top = reader.box_of("[data-page='39']").expect("page 39").1;
     assert!(top < -100.0, "its first lines are over the window: {top}");
+}
+
+/// Each letter of a ligature is as wide as all of it in the file, and is
+/// still that letter.
+#[test]
+fn a_ligature_of_three_letters_is_text() {
+    let document = render::open(&fixture::ligature_pdf()).ok().expect("open");
+    let page = moonowl::blocks::read(document.as_ref(), 0).expect("read");
+    let said: Vec<_> = page.blocks.iter().map(|block| block.text()).collect();
+    assert_eq!(said, ["This coefficient is difficult."]);
 }

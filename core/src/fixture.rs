@@ -1280,6 +1280,36 @@ fn build_prose() -> Vec<u8> {
     pdf.bytes()
 }
 
+/// A line with "ffi" in two words, each drawn as one wide glyph that the file
+/// says is those three letters.
+pub fn ligature_pdf() -> String {
+    written("moonowl-fixture-ligature.pdf", || {
+        let mut pdf = Pdf::new();
+        let (catalog, tree) = (pdf.reserve(), pdf.reserve());
+        let plain = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let map = to_unicode(&mut pdf, "1 beginbfchar <57> <006600660069> endbfchar");
+        let wide = pdf.add(format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode {map} 0 R >>"
+        ));
+        let stream = "BT /F1 12 Tf 72 700 Td (This coe) Tj /F2 12 Tf (W) Tj \
+                      /F1 12 Tf (cient is di) Tj /F2 12 Tf (W) Tj /F1 12 Tf (cult.) Tj ET";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font \
+             << /F1 {plain} 0 R /F2 {wide} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// A `/ToUnicode` CMap around one `beginbfchar` block.
 fn to_unicode(pdf: &mut Pdf, chars: &str) -> usize {
     let cmap = format!(

@@ -2027,6 +2027,7 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
     let mut out = Vec::with_capacity(count.max(0) as usize);
     let mut high = None;
     let mut run = (std::ptr::null_mut(), 0u8, 0u8);
+    let mut last_box = [0.0f64; 4];
     // The characters whose shape is not theirs, and how many were asked.
     let (mut wrong, mut asked) = (Vec::new(), 0);
     for at in 0..count {
@@ -2113,10 +2114,14 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
         };
         if boxed != 0 && width > 0.0 && height > 0.0 && flags & Set::TURNED == 0 {
             asked += 1;
-            if misshapen(c, width, height) {
+            // Each letter of a ligature has the whole ligature's box, and no
+            // "i" is as wide as an "ffi".
+            let ligature = c.is_alphabetic() && last_box == [left, right, bottom, top];
+            if !ligature && misshapen(c, width, height) {
                 wrong.push(out.len());
             }
         }
+        last_box = [left, right, bottom, top];
         let (mut x, mut y) = (0.0, 0.0);
         unsafe { bindings.FPDFText_GetCharOrigin(text, at, &mut x, &mut y) };
         out.push(Set {
