@@ -29,11 +29,11 @@ impl Viewer {
             return None;
         }
         // The match the bar went down on, while the reader is still on its
-        // page; read on past it and the nearest one to where they are is ⌘G's.
+        // page or the one beside it; read on past it and the nearest one to where they are is ⌘G's.
         let page = self.page();
         let was = (self.find_left.take())
             .or(self.search.current())
-            .filter(|hit| hit.page == page);
+            .filter(|hit| self.layout.row_of(hit.page - 1).contains(&(page - 1)));
         self.find_again(was)
     }
 

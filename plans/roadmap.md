@@ -43,9 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-12. **The same Find misses a match on the right-hand page of a spread**
-    (read). The filter in `open_find` compares with the page `page_at`
-    (`core/src/layout.rs:833`) gives, which is the left one. Fix: compare rows.
 13. **"Two pages across" chosen in Reflow leaves both pages cut off** (seen, at
     a fixed 150% in a window 1100 wide: the pages are 1224 wide and begin at
     -682 and 558). `set_spread` (`src/app.rs:7534`) and `fit_the_pair`

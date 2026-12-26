@@ -1182,3 +1182,30 @@ fn enter_after_find_is_opened_again_goes_to_the_match_it_names() {
     reader.press("Enter");
     assert_eq!(reader.state().find.as_deref(), Some("3 of 3"));
 }
+
+/// **The match the bar went down on is kept on the right-hand page of a
+/// spread too**, where the page being read is the left-hand one.
+#[test]
+fn find_opened_again_keeps_a_match_on_the_right_hand_page() {
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            settings: vec![("spread_mode".into(), "two".into())],
+            ..Options::default()
+        },
+    );
+    reader.press("p");
+    reader.type_text("3");
+    reader.press("Enter");
+    reader.settle();
+    reader.press_chord("mod+f");
+    // Once on page 3 and once on page 4, which are side by side.
+    look_for(&mut reader, " it.");
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 2"));
+    assert_eq!(reader.state().page, 3);
+    reader.press("Escape");
+    reader.press_chord("mod+f");
+    reader.scan_out();
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 2"));
+}
