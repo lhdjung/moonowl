@@ -581,6 +581,10 @@ impl Viewer {
     /// document itself is not changed. See [`crate::redact`].
     pub fn begin_redacting(&mut self) -> bool {
         self.close_menu();
+        // Chosen again, it goes on with the areas boxed already.
+        if self.drawing.as_ref().is_some_and(|drawing| drawing.redact) {
+            return true;
+        }
         if self.empty() {
             return false;
         }

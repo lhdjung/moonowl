@@ -438,6 +438,20 @@ fn draw_keeps_the_areas_boxed() {
     assert!(notice.contains("redacted copy"), "{notice}");
 }
 
+/// Choosing Redact again keeps them as well.
+#[test]
+fn redact_chosen_again_keeps_the_areas_boxed() {
+    let mut reader = Reader::open(&moonowl::fixture::prose_pdf());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    assert_eq!(reader.harness.query_all(".ink .redaction").len(), 1);
+    reader.sweep_page(1, (0.05, 0.29), (0.6, 0.33));
+    assert_eq!(reader.harness.query_all(".ink .redaction").len(), 2);
+}
+
 /// The picture in `shared_pdf`, as its stream holds it.
 fn shared_picture() -> Vec<u8> {
     let document = lopdf::Document::load(moonowl::fixture::shared_pdf()).expect("lopdf reads it");
