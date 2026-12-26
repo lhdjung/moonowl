@@ -589,6 +589,8 @@ impl Viewer {
             .filter(|&(_, page)| page == shown)
             .map(|(at, _)| at);
         let mut at = owed.unwrap_or_else(|| self.layout.anchor(self.scroll_top));
+        // Where that is printed, while the pages are still in their places.
+        let mut printed = self.layout.kept(at);
         // The reader stays on the page they were reading, wherever it went;
         // on a page that went, they land at the top of the page after it.
         if let Some(moved) = paged.moved() {
@@ -596,7 +598,7 @@ impl Viewer {
                 Some(page) => at.page = page,
                 None => {
                     at.page = moved.landing(at.page);
-                    at.offset = 0.0;
+                    (at.offset, printed.offset) = (0.0, 0.0);
                 }
             }
         }
@@ -862,7 +864,6 @@ impl Viewer {
             .map(|index| self.document.size_of(index))
             .collect();
         let same_pages = paged.moved().is_none() && self.layout.pages() == self.document.pages();
-        let printed = self.layout.kept(at);
         self.layout.replace_sizes(sizes);
         self.leaves_changed(same_pages);
         // The thumbnail column is laid out from those sizes, and a draft of a

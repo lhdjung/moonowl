@@ -947,3 +947,30 @@ fn a_figure_is_cut_from_the_page_as_large_as_it_is_now() {
     assert_eq!(other, 0, "it is as it is in a window that opens on it");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// The page read is long and the one before it short, so that a place on the
+/// one is no place on the other.
+#[test]
+fn a_page_edit_keeps_the_line_at_the_top_of_the_text() {
+    let (dir, path) = scratch("edit", &uneven_pdf(6, |page| page > 3));
+    let mut reader = open(&path);
+    jump(&mut reader, "4");
+    reader.wheel(450.0);
+    reader.settle();
+    let top = |reader: &Reader, page: &str| {
+        let page = reader.box_of(&format!("[data-page='{page}']"));
+        page.expect("the page").1
+    };
+    let was = top(&reader, "4");
+    reader.click(".chip.title");
+    reader.click("[data-item=arrange]");
+    reader.settle();
+    reader.click(".sheet[data-sheet='2'] .sheet-picture");
+    reader.click("[data-item=remove-pages]");
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(render::open(&path).ok().expect("open").pages(), 5);
+    let now = top(&reader, "3");
+    assert!((now - was).abs() < 40.0, "{now} and not {was}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
