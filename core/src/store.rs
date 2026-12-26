@@ -1058,7 +1058,11 @@ impl Store {
                     self.marks_written = Arc::new(Mutex::new(entry.marks.clone()));
                     self.journal_written = Arc::new(Mutex::new(entry.highlights.clone()));
                     self.crop = entry.crop;
-                    self.as_text = entry.text.map(|at| at as usize);
+                    // That it was read as text is kept without its place too.
+                    let place_kept = self.flag("remember_position");
+                    self.as_text = entry
+                        .text
+                        .map(|at| if place_kept { at as usize } else { 0 });
                     place = Some(Anchor {
                         page: entry.page.max(1) as usize,
                         offset: entry.offset,

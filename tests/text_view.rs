@@ -906,6 +906,32 @@ fn a_document_left_as_text_at_its_top_opens_as_text() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A document that is not to open where it was left still opens as text.
+#[test]
+fn text_opens_at_its_start_if_the_place_is_not_to_be_kept() {
+    let (dir, path) = scratch("start", &fixture::long_prose_pdf());
+    let options = |kept: bool| Options {
+        config: dir.join("config"),
+        settings: vec![("remember_position".into(), kept.into())],
+        ..Default::default()
+    };
+    {
+        let mut reader = Reader::open_with(&path, options(true));
+        switch(&mut reader);
+        // Further down the first page than one line.
+        reader.wheel(250.0);
+        reader.settle();
+        reader.flush();
+    }
+    // In a window that is open already, which has a way of its own.
+    let mut again = Reader::empty(options(false));
+    again.drop_document(&path);
+    again.settle();
+    assert!(as_text(&again));
+    assert_eq!(again.state().scroll, 0.0);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// **A page far from the window is read again too once the document has
 /// changed**, also if the lines were set anew before that.
 #[test]
