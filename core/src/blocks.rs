@@ -2455,7 +2455,14 @@ impl Words {
             .rev()
             .collect();
         let after: String = spelled(&mut letters[second..].iter()).into_iter().collect();
-        if !after.is_empty() && self.hyphen_between(&first, &after) {
+        // "step-by-" goes on with one, where "cross-sec-" does not.
+        let inner = letters[..second]
+            .iter()
+            .rev()
+            .nth(first.chars().count())
+            .is_some_and(|letter| letter.c == '-')
+            && matches!(first.as_str(), "and" | "by" | "of" | "the" | "to");
+        if !after.is_empty() && (inner || self.hyphen_between(&first, &after)) {
             let look = letters[second].look;
             letters.insert(
                 second,
@@ -3073,6 +3080,18 @@ mod tests {
         };
         let (out, _) = odd(&text, &set, &[bar]);
         assert_eq!(out, [false, true, true, true, false]);
+    }
+
+    /// A word of three parts, broken after its second hyphen.
+    #[test]
+    fn a_word_with_two_hyphens_keeps_the_second_at_a_lines_end() {
+        let broken = |first: &str, second: &str| {
+            let first = format!("They are going to need a {first}\u{2}");
+            let second = format!("{second} and then some of the words");
+            read_lines(&[(&first, 10.0), (&second, 10.0)])[0].text()
+        };
+        assert!(broken("step-by", "step").contains("a step-by-step and"));
+        assert!(broken("cross-sec", "tional").contains("a cross-sectional and"));
     }
 
     /// The character that stands for a picture in a line is not a letter of
