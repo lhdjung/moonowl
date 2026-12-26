@@ -7700,7 +7700,8 @@ impl Viewer {
     pub fn follow_system(&mut self, dark: Option<bool>) {
         self.store.set_outside(dark);
         if let Some(index) = self.store.following() {
-            self.set_theme_half(index);
+            let worn = self.store.follow(index);
+            self.show_worn(worn);
         }
     }
 

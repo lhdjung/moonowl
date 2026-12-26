@@ -229,7 +229,8 @@ writes can then overlap, `settings.rs` and `library.rs` hold locks
 `atomic_write` gives every write its own temp file. A settings or library
 file that does not parse is never written over: writes are refused and the
 reader is told. Settings changed meanwhile are held, and the first write
-after the file is fixed writes them too (`settings::REFUSED`). Marks, signatures, themes and palettes are
+after the file is fixed writes them too (`settings::REFUSED`), but not the
+theme worn because the system is dark, which the reader did not choose. Marks, signatures, themes and palettes are
 written off the main thread too.
 
 **Every window shares one settings table** (`store::shared`); a theme worn

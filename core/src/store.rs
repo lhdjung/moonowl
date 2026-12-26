@@ -767,6 +767,20 @@ impl Store {
         self.wear_as(index, true)
     }
 
+    /// Wear the half the system asks for. While `settings.toml` cannot be
+    /// read this is for the run only: nobody chose the theme, and a write held
+    /// until the file is fixed would then replace the one that was chosen.
+    pub fn follow(&mut self, index: usize) -> Worn {
+        if crate::settings::problem(&self.dir).is_none() {
+            return self.wear_half(index);
+        }
+        self.wear_for_now(index);
+        Worn {
+            name: self.theme().name.clone(),
+            overruled: false,
+        }
+    }
+
     fn wear_as(&mut self, index: usize, switched: bool) -> Worn {
         let Some(theme) = self.themes.get(index) else {
             return Worn::default();
@@ -790,16 +804,20 @@ impl Store {
         let dark = self.is_dark(theme);
         let slot = if dark { "dark_theme" } else { "light_theme" };
         let held = self.text(slot);
-        let stands_in = switched
-            && !held.is_empty()
-            && held != id
-            && !self.themes.iter().any(|theme| theme.id == held)
-            && self.other_half(dark) == Some(index);
+        // A pair read while `settings.toml` has a mistake in it may be the
+        // defaults' and not the reader's, so ⌘D writes neither half of it.
+        let unread = switched && crate::settings::problem(&self.dir).is_some();
+        let stands_in = unread
+            || switched
+                && !held.is_empty()
+                && held != id
+                && !self.themes.iter().any(|theme| theme.id == held)
+                && self.other_half(dark) == Some(index);
         let mut moving = vec![("theme".into(), json!(id))];
         if !stands_in {
             moving.push((slot.into(), json!(id)));
         }
-        if theme.built_in {
+        if theme.built_in && !unread {
             let last = if dark {
                 "last_built_in_dark"
             } else {
@@ -1770,6 +1788,42 @@ mod tests {
         store.wear(store.other_half(true).expect("a dark theme"));
         assert_eq!(store.theme().id, "tokyo-night");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **A mistake in `settings.toml` does not cost the reader their theme.**
+    /// While it is there the settings are the defaults, and the system's dark
+    /// then wears the default dark theme. Written once the file is right
+    /// again, that would replace the one the reader chose.
+    #[test]
+    fn a_theme_worn_while_the_settings_cannot_be_read_replaces_none() {
+        for by_hand in [false, true] {
+            let dir = scratch(&format!("mistake-{by_hand}"));
+            std::fs::create_dir_all(&dir).expect("a directory");
+            let file = dir.join("settings.toml");
+            let chosen = "theme = \"nord\"\ndark_theme = \"nord\"\n";
+            std::fs::write(&file, format!("{chosen}zoom = = 2\n")).expect("written");
+            let mut store = Store::at(&dir);
+            store.set_outside(Some(true));
+            let dark = store.following().expect("the default is light");
+            match by_hand {
+                true => store.wear_half(dark),
+                false => store.follow(dark),
+            };
+            assert_eq!(store.theme().id, theme::DEFAULT_DARK, "it is dark");
+
+            std::fs::write(&file, chosen).expect("put right");
+            store.set(vec![("sidebar_width".into(), json!(300.0))]);
+            flush();
+            let now = std::fs::read_to_string(&file).expect("read");
+            assert!(now.contains("sidebar_width"), "{now}");
+            assert!(now.contains("dark_theme = \"nord\""), "{now}");
+            assert!(!now.contains("last_built_in"), "{now}");
+            // ⌘D is the reader's, so the theme it wore is kept.
+            let theme = now.lines().find(|line| line.starts_with("theme ="));
+            let worn = if by_hand { theme::DEFAULT_DARK } else { "nord" };
+            assert_eq!(theme, Some(format!("theme = \"{worn}\"").as_str()), "{now}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// The machine's own light and dark, and the three ways of answering
