@@ -7576,7 +7576,9 @@ impl Viewer {
         if self.window_width > 0.0 {
             self.resize(self.window_width, self.layout.viewport.height);
         }
-        let fitting = self.fit_the_pair();
+        // Of a document shown as text, the pages are fitted once they are
+        // back. See [`Viewer::begin_text`].
+        let fitting = !self.as_text() && self.fit_the_pair();
         // Whether the fit is the pair's rather than the reader's, which is
         // what a window opening on this spread has to know: see
         // [`Viewer::fit_the_pair`]. Two to Cover keeps the pair's fit without
@@ -7587,7 +7589,7 @@ impl Viewer {
                 self.keeping_place(|layout| layout.fit = fit);
             }
         }
-        let fitted = self.fit_before_pair.is_some();
+        let fitted = self.fit_before_pair.is_some() || (self.as_text() && spread != Spread::Single);
         self.store.set(vec![
             (
                 "spread_mode".into(),

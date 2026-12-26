@@ -43,14 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-13. **"Two pages across" chosen in Reflow leaves both pages cut off** (seen, at
-    a fixed 150% in a window 1100 wide: the pages are 1224 wide and begin at
-    -682 and 558). `set_spread` (`src/app.rs:7534`) and `fit_the_pair`
-    (`:7584`). The keys refuse this in Reflow (`src/app/actions.rs:56`), and
-    the rows of the View menu and of Settings for the spread, the way pages
-    turn and the margins do not. Fix: ask `only_on_pages` in the rows too, or
-    call `fit_the_pair` when Reflow is left. Test: 150%, Reflow, the row in the
-    menu, the pages again, and the first page begins at 0 or later.
 14. **A document can open in Reflow for ever** (seen). `remember`
     (`core/src/store.rs:1293`) writes nothing while "Come back to where I
     stopped" is off, so a document last left in Reflow before that opens in it

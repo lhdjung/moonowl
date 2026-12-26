@@ -1064,3 +1064,38 @@ fn a_page_edit_keeps_the_line_at_the_top_of_the_text() {
     assert!((now - was).abs() < 40.0, "{now} and not {was}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Two pages across, chosen while the document is reflowed, are both on
+/// the screen** once the pages are back, as they are when it is chosen on
+/// the pages. A zoom that shows both stays.
+#[test]
+fn a_spread_chosen_in_reflow_is_fitted_when_the_pages_are_back() {
+    for (zoom, fits) in [(1.5, false), (0.5, true)] {
+        let mut reader = Reader::open_with(
+            &fixture::prose_pdf(),
+            Options {
+                settings: vec![
+                    ("fit_mode".into(), "actual".into()),
+                    ("zoom".into(), zoom.into()),
+                ],
+                ..Default::default()
+            },
+        );
+        let before = reader.box_of(".page").unwrap();
+        switch(&mut reader);
+        reader.click(".chip.settings");
+        let rows = reader.text_all(".menu.settings .menu-item");
+        let two = rows.iter().position(|row| row.contains("Two pages across"));
+        reader.click_nth(".menu.settings .menu-item", two.expect("the row"));
+        switch(&mut reader);
+        let (left, _, wide, _) = reader.box_of(".page").unwrap();
+        assert!(left >= 0.0, "the first page begins at {left}");
+        assert!(left + 2.0 * wide <= reader.window().0 as f32);
+        assert_eq!(
+            wide == before.2,
+            fits,
+            "{wide} wide, and {} before",
+            before.2
+        );
+    }
+}
