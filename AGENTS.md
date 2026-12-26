@@ -879,6 +879,10 @@ are written as usual.
   heading that only groups others comes along while one of them does. Where lopdf cannot read the file, the
   outline is left as pdfium wrote it, and the notice says a heading now
   leads nowhere.
+  The form fields on those pages come along too (`forms::carry`): pdfium
+  copies only the boxes, so lopdf reads the other file and brings the form
+  and the fields the boxes belong to. A name the document has already is
+  numbered, and a signature's field stays behind.
   `labels.rs` gives every page the label it had (a page from another file
   is numbered on from the labelled page before it), and "Number pages from here…" in the thumbnail menu numbers
   the pages as a typed first label begins ("iv", "A-1") up to the next

@@ -182,8 +182,8 @@ moonowl combine all.pdf one.pdf two.pdf three.pdf
 ```
 
 This puts every page of each file, in the order given, into a new file.
-Note that the new file's name comes first. Headings and links between the
-pages are kept.
+Note that the new file's name comes first. Headings, links between the pages
+and form fields are kept.
 
 ## Saving some pages as a new file: `moonowl pages`
 

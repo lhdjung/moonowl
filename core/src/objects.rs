@@ -67,7 +67,7 @@ fn read_bytes(bytes: &[u8]) -> lopdf::Result<Document> {
     Document::load_mem_with_options(bytes, bounded(None))
 }
 
-fn read_file(path: &str, password: Option<&str>) -> lopdf::Result<Document> {
+pub(crate) fn read_file(path: &str, password: Option<&str>) -> lopdf::Result<Document> {
     Document::load_with_options(path, bounded(password))
 }
 
@@ -92,6 +92,9 @@ pub struct Work {
     /// new file, and only the pages put in from another file when the
     /// document itself is written.
     pub slim: Vec<usize>,
+    /// The form fields of these pages, copied from other files, are given to
+    /// the document (`forms::carry`).
+    pub forms: Vec<crate::forms::Copied>,
     /// Every page keeps the label it had before this edit
     /// (`labels::follow`). The number is how many pages the document had
     /// before it, which an arrangement does not say for itself.
@@ -169,6 +172,8 @@ pub struct Done {
     /// Whether some link of `relink` was not where it should be, and so
     /// was not written.
     pub links_lost: bool,
+    /// Whether some form field of `forms` could not be brought along.
+    pub fields_lost: bool,
     /// Whether the pages were put in `order`.
     pub ordered: bool,
     /// Why the pages could not be numbered as asked, if they could not.
@@ -202,6 +207,11 @@ impl Work {
         if !self.slim.is_empty() {
             crate::arrange::slim_pages(document, &self.slim);
             changed |= crate::arrange::own_annotations(document);
+        }
+        // By the places of the annotations too, as `relink` is.
+        if !self.forms.is_empty() {
+            done.fields_lost = !crate::forms::carry(document, &self.forms);
+            changed = true;
         }
         if let Some((edit, had)) = &self.follow {
             changed |= crate::labels::follow(document, &edit.moved(*had));

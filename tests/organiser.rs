@@ -867,9 +867,8 @@ fn a_page_saved_without_the_page_its_link_leads_to_says_so() {
     reader.settle();
     let notice = reader.state().notice;
     assert!(
-        notice.starts_with(
-            "Saved first.pdf, 1 page. Links in them to pages that were left out do not work."
-        ),
+        notice
+            .starts_with("Saved first.pdf, 1 page. Links to pages that were left out do not work."),
         "{notice}"
     );
 }
@@ -1780,7 +1779,7 @@ fn an_empty_window_says_links_were_lost_in_the_file_it_opens() {
     assert_eq!(reader.state().pages, 1, "the new file is open");
     assert_eq!(
         reader.state().notice,
-        "Links in this document to pages that were left out do not work."
+        "Saved first.pdf. Links to pages that were left out do not work."
     );
 }
 

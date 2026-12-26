@@ -141,7 +141,7 @@ fn combine(paths: &[&str], to: &str) -> Result<bool, String> {
             (1..=count).map(move |page| sheet(Some(path), page, 0))
         })
         .collect();
-    arrange::assemble(None, &sheets, arrange::Layout::One, to)
+    arrange::assemble(None, &sheets, arrange::Layout::One, to).map(|lost| lost.links)
 }
 
 /// `pages` (one-based, in this order) of the document at `path` written to
@@ -154,6 +154,7 @@ fn save_pages(
 ) -> Result<bool, String> {
     let sheets: Vec<arrange::Sheet> = pages.iter().map(|&page| sheet(None, page, 0)).collect();
     arrange::assemble(Some((path, password)), &sheets, arrange::Layout::One, to)
+        .map(|lost| lost.links)
 }
 
 /// Every page of a document of `count` pages but `gone`, in order.
@@ -1197,6 +1198,93 @@ fn a_page_of_a_form_is_put_into_another_document() {
     assert_eq!(render::open(&path).expect("opens").pages(), 2);
 }
 
+/// The fields on page `page` of `path`, one-based, as (kind, value).
+fn fields_on(path: &str, page: usize) -> Vec<(render::FieldKind, String)> {
+    (render::open(path)
+        .expect("opens")
+        .fields_of(page - 1)
+        .into_iter())
+    .map(|field| (field.kind, field.value))
+    .collect()
+}
+
+/// How many pixels of page `page` of `path` are dark: the words printed on
+/// it, and those filled in.
+fn dark_on(path: &str, page: usize) -> usize {
+    let drawn = render::open(path)
+        .expect("opens")
+        .render_owned(page - 1, 612, 792, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    let dark = |pixel: &&[u8]| pixel[..3].iter().all(|&shade| shade < 100);
+    drawn.bgra.chunks(4).filter(dark).count()
+}
+
+/// The form with its first field and its large radio button filled in.
+fn filled_form(dir: &std::path::Path) -> String {
+    use moonowl::forms::{fill, Fill};
+    let path = path_of(dir, "form.pdf");
+    std::fs::copy(fixture::form_pdf(), &path).expect("a copy");
+    for (at, with) in [(0, Fill::Text("Ada".into())), (4, Fill::Click)] {
+        let spot = render::open(&path).unwrap().fields_of(0)[at].spot;
+        fill(&path, 1, spot, with).expect("filled in");
+    }
+    path
+}
+
+/// **A new file made from a form is still a form.** What was filled in is
+/// drawn, every field can be filled in again, and a group of radio buttons
+/// is still one field.
+#[test]
+fn a_new_file_keeps_the_fields_of_a_form() {
+    use moonowl::forms::{fill, Fill};
+    let dir = folder("assemble-form");
+    let form = filled_form(&dir);
+    let was = fields_on(&form, 1);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(None, 1, 0), sheet(Some(&form), 1, 0)];
+    let prose = prose_in(&dir);
+    let lost = arrange::assemble(Some((&prose, None)), &sheets, arrange::Layout::One, &to);
+    assert_eq!(lost, Ok(arrange::Lost::default()));
+    assert_eq!(fields_on(&to, 2), was);
+    assert_eq!(dark_on(&to, 2), dark_on(&form, 1));
+
+    let spot = |at: usize| render::open(&to).unwrap().fields_of(1)[at].spot;
+    fill(&to, 2, spot(0), Fill::Text("Grace".into())).expect("filled in");
+    fill(&to, 2, spot(3), Fill::Click).expect("clicked");
+    let now = fields_on(&to, 2);
+    assert_eq!(now[0].1, "Grace");
+    assert_eq!(now[3].0, render::FieldKind::Radio(true));
+    assert_eq!(now[4].0, render::FieldKind::Radio(false), "one group");
+}
+
+/// Two forms put together keep a field each, even of one name, and so does
+/// a form put into a document that has one of its own.
+#[test]
+fn forms_put_together_keep_their_own_fields() {
+    use moonowl::forms::{fill, Fill};
+    let dir = folder("two-forms");
+    let one = filled_form(&dir);
+    let two = path_of(&dir, "two.pdf");
+    std::fs::copy(fixture::form_pdf(), &two).expect("a copy");
+    let blank = fields_on(&two, 1);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(Some(&one), 1, 0), sheet(Some(&two), 1, 0)];
+    arrange::assemble(None, &sheets, arrange::Layout::One, &to).expect("assembled");
+    let into = path_of(&dir, "into.pdf");
+    std::fs::copy(&one, &into).expect("a copy");
+    let edit = arrange::Edit::Arrange(vec![sheet(None, 1, 0), sheet(Some(&two), 1, 0)]);
+    let wrote = edit.write(&into).expect("written");
+    assert!(!wrote.fields_lost);
+    for path in [&to, &into] {
+        assert_eq!(fields_on(path, 1), fields_on(&one, 1));
+        assert_eq!(fields_on(path, 2), blank);
+        let spot = render::open(path).unwrap().fields_of(1)[0].spot;
+        fill(path, 2, spot, Fill::Text("Grace".into())).expect("filled in");
+        assert_eq!(fields_on(path, 2)[0].1, "Grace");
+        assert_eq!(fields_on(path, 1)[0].1, "Ada", "a field of its own");
+    }
+}
+
 #[test]
 fn assembled_pages_come_from_several_files_in_order_and_turned() {
     let dir = folder("assemble");
@@ -1219,7 +1307,7 @@ fn assembled_pages_come_from_several_files_in_order_and_turned() {
         &to,
     )
     .expect("assembled");
-    assert!(!lost);
+    assert_eq!(lost, arrange::Lost::default());
     assert_eq!(
         words(&to),
         vec![

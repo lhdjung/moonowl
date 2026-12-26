@@ -56,6 +56,9 @@ pub struct Wrote {
     /// A link on a page put in from another file led to a page of that
     /// file that did not come along, and leads nowhere now.
     pub links_left_behind: bool,
+    /// The form fields on pages put in from another file could not be
+    /// brought along, and what was filled in is not shown.
+    pub fields_lost: bool,
     /// How many headings that led to removed pages were taken out of the
     /// document, with the links and named destinations that led there. None
     /// are for a document lopdf does not read (`objects::rework`); those
@@ -211,6 +214,7 @@ impl Edit {
         let had = std::cell::Cell::new(0);
         let links = std::cell::RefCell::new(Vec::new());
         let headings = std::cell::RefCell::new(Vec::new());
+        let forms = std::cell::RefCell::new(Vec::new());
         let behind = std::cell::Cell::new(false);
         // `forget` is whether to look for what led to removed pages.
         // The pages are put in order by lopdf, or by pdfium where lopdf
@@ -247,6 +251,7 @@ impl Edit {
                 forget,
                 relink: links.borrow().clone(),
                 headings: headings.borrow().clone(),
+                forms: forms.borrow().clone(),
                 ..Default::default()
             };
             let reworked = crate::objects::rework(bytes, &work);
@@ -260,6 +265,10 @@ impl Edit {
                     Err(_) => !links.borrow().is_empty() || !work.unnamed.is_empty(),
                 },
                 links_left_behind: behind.get(),
+                fields_lost: match &reworked {
+                    Ok((_, done)) => done.fields_lost,
+                    Err(_) => !forms.borrow().is_empty(),
+                },
             });
             // A document whose pages lopdf could not put in order comes
             // back as it was (`objects::rework`). pdfium could put them in
@@ -301,6 +310,7 @@ impl Edit {
                         *order.borrow_mut() = arranged.order;
                         *links.borrow_mut() = arranged.links;
                         *headings.borrow_mut() = arranged.headings;
+                        *forms.borrow_mut() = arranged.forms;
                         behind.set(arranged.behind);
                         *sources.borrow_mut() = arranged.sources;
                         Ok(())
@@ -396,6 +406,8 @@ struct Arranged {
     links: Vec<crate::outline::Relink>,
     /// The headings of the copied pages.
     headings: Vec<crate::outline::Entry>,
+    /// The pages copied from files with a form.
+    forms: Vec<crate::forms::Copied>,
     /// Whether a copied link led to a page that did not come along.
     behind: bool,
     /// The other files, to be closed once the document is saved and not
@@ -432,7 +444,9 @@ fn arrange_in(
     let pdfium = crate::pdfium::pdfium()?;
     let (mut links, mut headings, mut behind) = (Vec::new(), Vec::new(), false);
     let mut sources = Vec::new();
+    let mut forms = Vec::new();
     for (path, source) in others {
+        let read = crate::render::stamp_of(&path);
         let source = load_source(pdfium, &path, source, None)?;
         let mine: Vec<usize> = (0..sheets.len())
             .filter(|&index| sheets[index].from.as_deref() == Some(path.as_str()))
@@ -473,6 +487,14 @@ fn arrange_in(
         let (kept, unkept) = links_kept(&source, copies);
         links.extend(kept);
         behind |= unkept;
+        if has_form(&source) {
+            forms.push(crate::forms::Copied {
+                from: path.clone(),
+                password: None,
+                read,
+                pages: mine.iter().map(|&i| (sheets[i].page - 1, i)).collect(),
+            });
+        }
         let place = |page: usize| mine.iter().copied().find(|&i| sheets[i].page == page);
         let (read, _) = crate::pdfium::read_outline(&source);
         headings.extend(crate::outline::entries(&read, place));
@@ -497,9 +519,34 @@ fn arrange_in(
         order,
         links,
         headings: crate::outline::in_page_order(headings),
+        forms,
         behind,
         sources,
     })
+}
+
+/// Whether `document` has a form.
+fn has_form(document: &PdfDocument<'static>) -> bool {
+    let bindings = document.bindings();
+    // `FORMTYPE_NONE` is 0.
+    unsafe { bindings.FPDF_GetFormType(bindings.get_handle_from_document(document)) > 0 }
+}
+
+/// What did not come along into a new file.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Lost {
+    /// Some page had a link to a page that is not in the new file, and the
+    /// link leads nowhere there.
+    pub links: bool,
+    /// The form fields on its pages could not be brought along.
+    pub fields: bool,
+}
+
+impl std::ops::BitOrAssign for Lost {
+    fn bitor_assign(&mut self, other: Lost) {
+        self.links |= other.links;
+        self.fields |= other.fields;
+    }
 }
 
 /// The document in `bytes` with its pages put in `order`: the page now at
@@ -1069,9 +1116,8 @@ fn links_kept(
 /// Write the pages `sheets` name, in that order and each turned as it
 /// says, to a new file at `to`. A sheet from no other file is a page of
 /// `document`, the path and password of the document open. No file is
-/// changed. Answers whether some page had a link to a page that did not
-/// come along, which does not work in the new file. With a [`Layout`] of
-/// two pages to a sheet, the sheets are written instead of the pages.
+/// changed. Answers what did not come along. With a [`Layout`] of two pages
+/// to a sheet, the sheets are written instead of the pages.
 // ponytail: no size ceiling. The files are held in memory several times
 // over while this runs (as read, as pdfium holds them, as saved, loaded
 // again by `reorder`, and copied to the helper), so a 400MB scan wants
@@ -1082,7 +1128,7 @@ pub fn assemble(
     sheets: &[Sheet],
     layout: Layout,
     to: &str,
-) -> Result<bool, String> {
+) -> Result<Lost, String> {
     assemble_with(document, sheets, layout, to, &[], crate::atomic_write)
 }
 
@@ -1098,7 +1144,7 @@ pub fn assemble_drafted(
     layout: Layout,
     to: &str,
     drafted: &Drafted,
-) -> Result<bool, String> {
+) -> Result<Lost, String> {
     assemble_with(document, sheets, layout, to, drafted, crate::atomic_write)
 }
 
@@ -1110,7 +1156,7 @@ pub fn assemble_new(
     layout: Layout,
     to: &str,
     drafted: &Drafted,
-) -> Result<bool, String> {
+) -> Result<Lost, String> {
     assemble_with(
         document,
         sheets,
@@ -1128,7 +1174,7 @@ fn assemble_with(
     to: &str,
     drafted: &Drafted,
     write: fn(&std::path::Path, &[u8]) -> Result<(), String>,
-) -> Result<bool, String> {
+) -> Result<Lost, String> {
     if sheets.is_empty() {
         return Err("A document needs at least one page.".into());
     }
@@ -1146,25 +1192,33 @@ fn assemble_with(
             .collect::<Vec<_>>(),
     );
     let mut whole = whole.into_iter();
-    let read: Vec<(&str, Option<&str>, Source)> = (files.iter())
+    type Read<'a> = (
+        &'a str,
+        Option<&'a str>,
+        Option<crate::render::Stamp>,
+        Source,
+    );
+    let read: Vec<Read> = (files.iter())
         .map(|file| match file {
             Some(path) => {
                 let whole = whole.next().unwrap_or(false);
                 let source = read_whole_as(path, whole)?;
                 unchanged(drafted, path)?;
-                Ok((*path, None, source))
+                Ok((*path, None, crate::render::stamp_of(path), source))
             }
             None => {
                 let (path, password) =
                     document.ok_or("There is no document to take pages from.")?;
                 let bytes = std::fs::read(path).map_err(|e| format!("{path}: {e}"))?;
                 unchanged(drafted, path)?;
-                Ok((path, password, Source::Pdf(bytes)))
+                let stamp = crate::render::stamp_of(path);
+                Ok((path, password, stamp, Source::Pdf(bytes)))
             }
         })
         .collect::<Result<_, String>>()?;
     let mut entries = Vec::new();
     let mut links = Vec::new();
+    let mut forms = Vec::new();
     let mut lost = false;
     let mut at = vec![0; sheets.len()];
     // Closed only once the new file is saved. See `Arranged::sources`.
@@ -1178,7 +1232,7 @@ fn assemble_with(
     // drawn for the window go between them. Nothing else knows the new
     // document, so it cannot change between them.
     let copy = || -> Result<Vec<u8>, String> {
-        for ((path, password, bytes), file) in read.into_iter().zip(&files) {
+        for ((path, password, stamp, bytes), file) in read.into_iter().zip(&files) {
             let _held = crate::pdfium::library_when_free();
             let source = load_source(pdfium, path, bytes, password)?;
             let mine: Vec<usize> = (0..sheets.len())
@@ -1212,6 +1266,14 @@ fn assemble_with(
             let (kept, unkept) = links_kept(&source, copies);
             links.extend(kept);
             lost |= unkept;
+            if has_form(&source) {
+                forms.push(crate::forms::Copied {
+                    from: path.into(),
+                    password: password.map(str::to_string),
+                    read: stamp,
+                    pages: mine.iter().map(|&i| (sheets[i].page - 1, i)).collect(),
+                });
+            }
             let (headings, _) = crate::pdfium::read_outline(&source);
             entries.extend(crate::outline::entries(&headings, place));
             sources.push(source);
@@ -1235,15 +1297,17 @@ fn assemble_with(
     let written = reorder(written, &at)?;
     let entries = crate::outline::in_page_order(entries);
     if layout == Layout::One {
-        let (written, relinked) = slim_with(written, sheets.len(), &entries, &links);
+        let (written, mut left) = slim_with(written, sheets.len(), &entries, &links, &forms);
         write(std::path::Path::new(to), &written)?;
-        return Ok(lost || !relinked);
+        left.links |= lost;
+        return Ok(left);
     }
-    // The sheets carry no links or headings, so none is written before the
-    // pages are laid out, and none is said to be lost. The pages are
+    // The sheets carry no links, headings or form fields, so none is written
+    // before the pages are laid out, and none is said to be lost. What was
+    // filled in is drawn into its page. The pages are
     // slimmed first, since a page drawn onto a sheet takes its resources
     // with it.
-    let (written, _) = slim_with(written, sheets.len(), &[], &[]);
+    let (written, _) = slim_with(written, sheets.len(), &[], &[], &[]);
     let work = crate::objects::Work {
         merge: true,
         ..Default::default()
@@ -1252,7 +1316,7 @@ fn assemble_with(
     let laid =
         crate::objects::rework(laid, &work).map_or_else(|refused| refused.bytes, |(laid, _)| laid);
     write(std::path::Path::new(to), &laid)?;
-    Ok(false)
+    Ok(Lost::default())
 }
 
 /// How the pages of a new file are put on its sheets of paper.
@@ -1391,24 +1455,32 @@ fn lay_out(bytes: Vec<u8>, layout: Layout) -> Result<Vec<u8>, String> {
 }
 
 /// A new file of `count` pages, every page slimmed, with `entries` written
-/// as its outline and `links` pointed at their pages again. Answers whether
-/// there were no links, or they were written.
+/// as its outline, `links` pointed at their pages again, and the fields of
+/// `forms`. Answers which of these could not be written.
 fn slim_with(
     bytes: Vec<u8>,
     count: usize,
     entries: &[crate::outline::Entry],
     links: &[crate::outline::Relink],
-) -> (Vec<u8>, bool) {
+    forms: &[crate::forms::Copied],
+) -> (Vec<u8>, Lost) {
     let work = crate::objects::Work {
         slim: (0..count).collect(),
         unnamed: (0..count).collect(),
         outline: entries.to_vec(),
         relink: links.to_vec(),
+        forms: forms.to_vec(),
         ..Default::default()
     };
     match crate::objects::rework(bytes, &work) {
-        Ok((bytes, done)) => (bytes, !done.links_lost),
-        Err(refused) => (refused.bytes, links.is_empty()),
+        Ok((bytes, done)) => {
+            let (links, fields) = (done.links_lost, done.fields_lost);
+            (bytes, Lost { links, fields })
+        }
+        Err(refused) => {
+            let (links, fields) = (!links.is_empty(), !forms.is_empty());
+            (refused.bytes, Lost { links, fields })
+        }
     }
 }
 

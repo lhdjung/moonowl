@@ -944,19 +944,16 @@ impl Viewer {
                     }
                     let name = crate::store::file_name(&to);
                     let pages = if count == 1 { "page" } else { "pages" };
+                    let lost = left_behind(lost);
                     // A window with nothing in it opens the new file, which
-                    // says what happened by itself, but not that links were
-                    // lost.
+                    // says what happened by itself, but not what was lost.
                     if viewer.empty() {
-                        if lost {
-                            let said =
-                                "Links in this document to pages that were left out do not work.";
+                        if !lost.is_empty() {
                             let to = crate::config::absolute(&to);
-                            viewer.said_once_open = Some((to, said.into()));
+                            viewer.said_once_open = Some((to, format!("Saved {name}.{lost}")));
                         }
                         viewer.open_here(&to);
                     } else {
-                        let lost = if lost { LINKS_LEFT_BEHIND } else { "" };
                         let said = format!("Saved {name}, {count} {pages}.{lost}");
                         viewer.offer_open(said, to);
                     }
@@ -1031,7 +1028,7 @@ impl Viewer {
                     ));
                 }
                 let document = (document.as_ref()).map(|(p, w)| (p.as_str(), w.as_deref()));
-                let mut lost = false;
+                let mut lost = crate::arrange::Lost::default();
                 for (saved, (sheets, to)) in written.iter().enumerate() {
                     // Never over a file, even one put in the folder while
                     // the set is written, which would then be taken away
@@ -1049,7 +1046,7 @@ impl Viewer {
                         }
                     }
                 }
-                Ok::<bool, String>(lost)
+                Ok::<_, String>(lost)
             },
             move |viewer, saved| {
                 // A failure keeps the draft, so it can be saved again.
@@ -1066,7 +1063,7 @@ impl Viewer {
                 }
                 viewer.notice = match saved {
                     Ok(lost) => {
-                        let lost = if lost { LINKS_LEFT_BEHIND } else { "" };
+                        let lost = left_behind(lost);
                         format!("Saved {count} files in {into}.{lost}")
                     }
                     Err(said) => said,
@@ -1181,9 +1178,17 @@ fn let_go((_, _, document, _made): Taken) {
     document.release();
 }
 
-/// Said after a save, when a page had a link to a page that did not come
-/// along.
-const LINKS_LEFT_BEHIND: &str = " Links in them to pages that were left out do not work.";
+/// What a save says when something on the pages did not come along.
+fn left_behind(lost: crate::arrange::Lost) -> String {
+    let mut said = String::new();
+    if lost.links {
+        said += " Links to pages that were left out do not work.";
+    }
+    if lost.fields {
+        said += " The form fields could not be brought along.";
+    }
+    said
+}
 
 #[cfg(test)]
 mod tests {

@@ -906,6 +906,9 @@ impl Viewer {
                         if wrote.links_left_behind {
                             said += LINKS_TO_PAGES_LEFT_OUT;
                         }
+                        if wrote.fields_lost {
+                            said += " The form fields on the pages put in could not be brought along.";
+                        }
                         said
                     }
                     Err(refused) => refused,

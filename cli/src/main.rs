@@ -715,14 +715,19 @@ fn sheet(input: &str, page: usize) -> arrange::Sheet {
     }
 }
 
+const FIELDS_LOST: &str = " The form fields could not be brought along.";
+
 fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
     new_file(out)?;
-    let links_lost =
+    let lost =
         arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[]).map_err(written)?;
     let pages = sheets.len();
     let mut said = format!("Saved {pages} page{} as {out}.", plural(pages));
-    if links_lost {
+    if lost.links {
         said += " Some links led to pages that were left out, and lead nowhere now.";
+    }
+    if lost.fields {
+        said += FIELDS_LOST;
     }
     Ok(said)
 }
@@ -793,11 +798,11 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
         new_file(&taken.to_string_lossy())?;
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
-    let mut links_lost = false;
+    let mut lost = arrange::Lost::default();
     for (made, (sheets, to)) in parts.iter().enumerate() {
         let to = to.to_string_lossy();
         match arrange::assemble_new(None, sheets, arrange::Layout::One, &to, &[]) {
-            Ok(lost) => links_lost |= lost,
+            Ok(left) => lost |= left,
             // No half of the set is left behind.
             Err(said) => {
                 for (_, done) in &parts[..made] {
@@ -809,8 +814,11 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     }
     let count = parts.len();
     let mut said = format!("Saved {count} chapters in {folder}.");
-    if links_lost {
+    if lost.links {
         said += " Some links led to other chapters, and lead nowhere now.";
+    }
+    if lost.fields {
+        said += FIELDS_LOST;
     }
     Ok(said)
 }
