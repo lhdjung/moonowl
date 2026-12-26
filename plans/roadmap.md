@@ -48,11 +48,6 @@ shown as if it were right, so these come first. They also reach reading aloud,
 the words given to a screen reader, what Reflow copies, and `--blocks` in the
 CLI, since all of them read `core/src/blocks.rs`.
 
-4. **A page of contents becomes one paragraph**, and so does a list in two
-   columns with no lines around it. `paragraphs` (`blocks.rs:1846`), at `full`
-   (`:1878`). Fix: do not join two lines that both end in a number set apart
-   by a wide gap, more than about 1.5 times the letter's size, or by a row of
-   dots. Test: five entries with page numbers are five paragraphs.
 
 ### What does the wrong thing
 

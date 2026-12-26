@@ -2093,6 +2093,12 @@ fn begins_an_item(text: &PageText, line: &Line, pieces: &[Piece]) -> bool {
     ) || numbered(&word)
 }
 
+/// What stands between an entry of a table of contents and its number.
+enum Leader {
+    Dots,
+    Gap,
+}
+
 fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragraph> {
     let lines: Vec<&Line> = (items.iter())
         .filter_map(|item| match item {
@@ -2136,6 +2142,27 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
             .find(|c| !c.is_whitespace());
         matches!(end, Some('.' | '!' | '?' | ':'))
     };
+    // Whether a line is an entry of a table of contents or of a list like it,
+    // which ends in a number of its own: after a row of dots, or after a gap.
+    let entry = |line: &Line| -> Option<Leader> {
+        let mut said: Vec<usize> = (line.pieces.iter())
+            .flat_map(|&at| pieces[at].from..pieces[at].to)
+            .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+            .collect();
+        let count = (said.iter().rev())
+            .take_while(|&&at| text.chars[at].is_ascii_digit())
+            .count();
+        let number = said.split_off(said.len() - count);
+        let (first, before) = (text.glyph(*number.first()?), text.glyph(*said.last()?));
+        let dots = (said.iter().rev())
+            .take_while(|&&at| matches!(text.chars[at], '.' | '\u{b7}' | '\u{2026}' | '\u{2024}'))
+            .count();
+        let gap = first.left - before.left - before.width;
+        match dots >= 3 {
+            true => Some(Leader::Dots),
+            false => (gap > 1.5 * line.size).then_some(Leader::Gap),
+        }
+    };
     // Whether the entries here hang: their first lines stand out to the left
     // and end full, where a paragraph's indented line comes after a short one.
     let (mut hangs, mut indents) = (0, 0);
@@ -2174,7 +2201,13 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
                 let middle = |line: &Line| (line.area.left + line.area.right) / 2.0;
                 let centred =
                     (middle(&line) - middle(before)).abs() < 0.4 * size && step.abs() > 0.8 * size;
-                (line.size - size).abs() < 0.12 * size
+                let entries = match entry(before) {
+                    Some(Leader::Dots) => true,
+                    Some(Leader::Gap) => entry(&line).is_some(),
+                    None => false,
+                };
+                !entries
+                    && (line.size - size).abs() < 0.12 * size
                     && (line.bold == before.bold || full(before, &line) && !stops(before))
                     && apart > 0.0
                     && apart < (lead * 1.28).max(lead + 0.2)
@@ -3243,6 +3276,40 @@ mod tests {
         assert!(
             (blocks.iter().flat_map(|block| &block.runs)).any(|run| (run.0..run.1).contains(&at))
         );
+    }
+
+    /// Each entry of a table of contents is a paragraph of its own, whether
+    /// dots or only a gap lead to its number.
+    #[test]
+    fn the_entries_of_a_table_of_contents_are_apart() {
+        let titles = [
+            "Preface",
+            "A first chapter",
+            "A second one",
+            "The last",
+            "Index",
+        ];
+        let page = |dots: &str| -> String {
+            (titles.iter().zip(0..))
+                .map(|(title, nth)| {
+                    let up = 700 - 14 * nth;
+                    format!(
+                        "BT /F1 10 Tf 72 {up} Td ({title} {dots}) Tj ET\n\
+                         BT /F1 10 Tf 400 {up} Td ({}) Tj ET\n",
+                        3 + 11 * nth + nth % 2
+                    )
+                })
+                .collect()
+        };
+        for (name, dots) in [("gap", ""), ("dots", ". . . . . . . . . . .")] {
+            let path = crate::fixture::drawn_pdf(&format!("contents-{name}"), &[&page(dots)]);
+            let (_, blocks) = read_first(&path);
+            let said: Vec<String> = blocks.iter().map(Block::text).collect();
+            assert_eq!(said.len(), 5, "{said:?}");
+            for (said, title) in said.iter().zip(titles) {
+                assert!(said.starts_with(title), "{said}");
+            }
+        }
     }
 
     /// The page of a scan is one picture.
