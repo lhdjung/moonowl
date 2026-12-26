@@ -557,7 +557,7 @@ impl Viewer {
                     .unwrap_or_else(|e| e.into_inner())
                     .set(&page, &style),
             };
-            news |= self.keep_leaf(index, Arc::new(page), leaf);
+            news |= self.keep_leaf(index, Arc::new(page), leaf, self.edition);
         }
         // The pages mounted are each asked for with the pages beside them.
         // One of those let go of would be read again at once, for ever.
@@ -598,7 +598,15 @@ impl Viewer {
         }
     }
 
-    fn keep_leaf(&mut self, index: usize, page: Arc<crate::blocks::Page>, leaf: Leaf) -> bool {
+    /// Keep a page as it has been set, `edition` being the draft it was read
+    /// from.
+    fn keep_leaf(
+        &mut self,
+        index: usize,
+        page: Arc<crate::blocks::Page>,
+        leaf: Leaf,
+        edition: u64,
+    ) -> bool {
         let set = Rc::new(leaf);
         // Without a column the page was read for a screen reader.
         let zoom = (self.layout.column.as_ref()).map_or(1.0, |column| column.zoom);
@@ -612,7 +620,7 @@ impl Viewer {
                 page,
                 set,
                 leaf,
-                edition: self.edition,
+                edition,
             },
         );
         news
@@ -811,7 +819,7 @@ impl Viewer {
                 .unwrap_or_else(|e| e.into_inner());
             for (index, was) in kept {
                 let leaf = fonts.set(&was.page, &style);
-                self.keep_leaf(index, was.page, leaf);
+                self.keep_leaf(index, was.page, leaf, was.edition);
             }
         }
         self.layout.relayout();

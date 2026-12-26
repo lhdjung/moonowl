@@ -888,3 +888,31 @@ fn a_ligature_of_three_letters_is_text() {
     let said: Vec<_> = page.blocks.iter().map(|block| block.text()).collect();
     assert_eq!(said, ["This coefficient is difficult."]);
 }
+
+/// **A page far from the window is read again too once the document has
+/// changed**, also if the lines were set anew before that.
+#[test]
+fn a_new_text_size_does_not_bring_the_last_draft_back() {
+    let (dir, path) = scratch("drafts", &fixture::long_prose_pdf());
+    let mut reader = open(&path);
+    reader.read_out();
+    jump(&mut reader, "9");
+    let said = |reader: &Reader| {
+        reader
+            .attribute_all("[data-page='9'] .says", "aria-label")
+            .join(" ")
+    };
+    assert!(said(&reader).contains("has some words"));
+    reader.press("Home");
+    reader.settle();
+    std::fs::copy(fixture::long_prose_edited_pdf(), &path).unwrap();
+    reader.document_changed(&path);
+    reader.settle();
+    reader.click(".chip.fit");
+    reader.click_nth(".menu.text-view .step-up", 1);
+    reader.press("Escape");
+    jump(&mut reader, "9");
+    let said = said(&reader);
+    assert!(said.contains("was written again"), "{said}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
