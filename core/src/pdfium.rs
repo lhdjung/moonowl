@@ -2176,6 +2176,8 @@ fn font_flags(name: &str, flags: i32, weight: i32) -> u8 {
     // The six letters before the name of a font that is only partly in the
     // file.
     let name = name.split_once('+').map_or(name.as_str(), |(_, name)| name);
+    // Monotype is a maker, whose Corsiva is not a font for code.
+    let name = &name.replace("monotype", "");
     let any = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
     let starts = |parts: &[&str]| parts.iter().any(|part| name.starts_with(part));
     let mut out = 0;
@@ -2607,6 +2609,14 @@ mod tests {
             .filter_map(|value| super::whole(value, &mut high))
             .collect();
         assert_eq!(read, ['A', '\u{1d45b}', 'B', 'C']);
+    }
+
+    #[test]
+    fn a_font_for_code_is_not_known_by_its_maker() {
+        use crate::render::Set;
+        let mono = |name: &str| super::font_flags(name, 0, 400) & Set::MONO != 0;
+        assert!(!mono("ABCDEF+MonotypeCorsiva"));
+        assert!(mono("AndaleMono") && mono("ABCDEF+DejaVuSansMono"));
     }
 
     /// A line selected is that line alone, although its font says its letters
