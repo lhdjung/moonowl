@@ -12,6 +12,8 @@ pub struct Comparing {
     pub name: String,
     /// The other file, and what it says about itself.
     other: crate::report::File,
+    /// How many pages of the document have no text.
+    bare: crate::compare::Bare,
     pub changes: Vec<crate::compare::Change>,
     /// The change the reader went to last, from the list.
     pub at: Option<usize>,
@@ -257,16 +259,26 @@ impl Viewer {
                 let document = open_to_compare(&here, password_here.as_deref())?;
                 let other = open_to_compare(&path, password.as_deref())?;
                 let changes = crate::compare::compare_until(&*document, &*other, &stopping);
-                let about = crate::report::File::of(&*other);
+                let mut about = crate::report::File::of(&*other);
                 document.release();
                 other.release();
-                changes.map(|changes| (changes, about))
+                let (changes, [bare, about_bare]) = changes?;
+                about.bare = about_bare;
+                Ok((changes, about, bare))
             }
         };
         let then = {
             let stop = Arc::clone(&stop);
             let name = name.clone();
-            move |viewer: &mut Viewer, changes: Result<(Vec<crate::compare::Change>, crate::report::File), String>| {
+            move |viewer: &mut Viewer,
+                  changes: Result<
+                (
+                    Vec<crate::compare::Change>,
+                    crate::report::File,
+                    crate::compare::Bare,
+                ),
+                String,
+            >| {
                 if viewer.text_edition != text_edition {
                     viewer.notice = Self::CHANGED_WHILE_READ.into();
                     return;
@@ -276,8 +288,8 @@ impl Viewer {
                     return;
                 }
                 match changes {
-                    Ok((changes, about)) => {
-                        viewer.show_changes(name, about, changes);
+                    Ok((changes, about, bare)) => {
+                        viewer.show_changes(name, about, changes, bare);
                         if let Some(at) = at {
                             viewer.go_to_change_at(at);
                         }
@@ -298,12 +310,16 @@ impl Viewer {
         name: String,
         other: crate::report::File,
         changes: Vec<crate::compare::Change>,
+        bare: crate::compare::Bare,
     ) {
-        self.notice = match changes.len() {
-            0 => format!("The text is the same as in {name}."),
-            1 => format!("1 difference from {name}."),
-            n => format!("{n} differences from {name}."),
+        let found = match changes.len() {
+            0 if crate::compare::all_bare(bare, other.bare) => String::new(),
+            0 => format!("The text is the same as in {name}. "),
+            1 => format!("1 difference from {name}. "),
+            n => format!("{n} differences from {name}. "),
         };
+        let bare_said = crate::compare::bare_said(bare, other.bare).unwrap_or_default();
+        self.notice = (found + &bare_said).trim_end().into();
         if changes.is_empty() {
             self.stop_comparing();
             return;
@@ -326,6 +342,7 @@ impl Viewer {
         self.comparing = Some(Comparing {
             name,
             other,
+            bare,
             changes,
             at: None,
             open: None,
@@ -708,7 +725,8 @@ impl Viewer {
             .collect();
         let compared = self.comparing.as_ref().and_then(|comparing| {
             let other = comparing.other.clone();
-            let here = crate::report::File::of(&*self.document);
+            let mut here = crate::report::File::of(&*self.document);
+            here.bare = comparing.bare;
             let [a, b] = [&files[0].path, &files[1].path];
             if (a, b) == (&other.path, &here.path) {
                 Some((other, here, comparing.changes.clone()))
@@ -750,7 +768,7 @@ impl Viewer {
                             let there = open_to_compare(&a.path, a.password.as_deref())?;
                             let here = open_to_compare(&b.path, b.password.as_deref())?;
                             let changes = crate::compare::compare_until(&*here, &*there, &stopping);
-                            let files = (
+                            let mut files = (
                                 crate::report::File::of(&*there),
                                 crate::report::File::of(&*here),
                             );
@@ -759,7 +777,9 @@ impl Viewer {
                             if stopped() {
                                 return Err(REPORT_STOPPED.to_string());
                             }
-                            (files.0, files.1, changes?)
+                            let (changes, [bare_here, bare_there]) = changes?;
+                            (files.0.bare, files.1.bare) = (bare_there, bare_here);
+                            (files.0, files.1, changes)
                         }
                     };
                     if stopped() {

@@ -41,21 +41,8 @@ names of the functions are the safer guide.
 - **Read** means that it was only found in the code. Write a failing test for
   it before anything else.
 
-### Reflow shows words that are wrong
-
-All seen, on small PDFs made for it. AGENTS.md says that wrong text is never
-shown as if it were right, so these come first. They also reach reading aloud,
-the words given to a screen reader, what Reflow copies, and `--blocks` in the
-CLI, since all of them read `core/src/blocks.rs`.
-
-
 ### What does the wrong thing
 
-6. **"The text is the same" is said of two scans with no text** (seen).
-   `src/app/compare.rs:303` and `core/src/report.rs:489`. Fix: say "Neither
-   file has text to compare. Recognise their text first.", and where only some
-   pages have none, say how many. Test: compare two copies of
-   `fixture::wordless_pdf()`.
 7. **A file's name typed in the organiser is lost unless Enter is pressed**
    (seen). `close_popup` (`src/app/organise.rs:271`) drops it when the reader
    presses "Save as…" or anywhere else. Fix: call `name_section` first if the

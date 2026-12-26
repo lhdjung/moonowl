@@ -266,22 +266,47 @@ impl Change {
 // word, or 45MB for two versions of a 1,700-page book. Comparing page by
 // page would need the pages to line up.
 pub fn compare(document: &dyn PageSource, other: &dyn PageSource) -> Result<Vec<Change>, String> {
-    compare_until(document, other, &Default::default())
+    compare_until(document, other, &Default::default()).map(|(changes, _)| changes)
+}
+
+/// How many pages of a file have no text, and how many it has.
+pub type Bare = (usize, usize);
+
+/// Whether neither of two files has any text to compare.
+pub fn all_bare(a: Bare, b: Bare) -> bool {
+    [a, b]
+        .iter()
+        .all(|&(bare, pages)| bare > 0 && bare == pages)
+}
+
+/// What is said of the pages of two files that have no text, since a
+/// comparison of their words says nothing about them.
+pub fn bare_said(a: Bare, b: Bare) -> Option<String> {
+    if all_bare(a, b) {
+        return Some("Neither file has text to compare. Recognise their text first.".into());
+    }
+    match a.0.max(b.0) {
+        0 => None,
+        1 => Some("1 page has no text and was not compared.".into()),
+        n => Some(format!("{n} pages have no text and were not compared.")),
+    }
 }
 
 /// [`compare`], which stops reading the two files when `stop` is set and
-/// answers with an empty error.
+/// answers with an empty error. Beside the changes is how many pages of
+/// `document` and of `other` have no text.
 pub fn compare_until(
     document: &dyn PageSource,
     other: &dyn PageSource,
     stop: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<Change>, String> {
+) -> Result<(Vec<Change>, [Bare; 2]), String> {
     use similar::DiffOp;
     use std::collections::{HashMap, HashSet};
     use std::time::Instant;
     let mut vocabulary = Vocabulary::default();
-    let (ours, margins_here) = words_of(document, &mut vocabulary, stop)?;
-    let (theirs, margins_there) = words_of(other, &mut vocabulary, stop)?;
+    let (ours, margins_here, bare_here) = words_of(document, &mut vocabulary, stop)?;
+    let (theirs, margins_there, bare_there) = words_of(other, &mut vocabulary, stop)?;
+    let bare = [(bare_here, document.pages()), (bare_there, other.pages())];
     let (our_keys, their_keys) = (keys(&ours), keys(&theirs));
     let diff = |old: &[u32], new: &[u32], deadline: Instant| {
         similar::capture_diff_slices_deadline(
@@ -703,14 +728,14 @@ pub fn compare_until(
         now_at[old] = new;
     }
     let mut changes: Vec<Option<Change>> = changes.into_iter().map(Some).collect();
-    Ok(order
-        .into_iter()
+    let changes = (order.into_iter())
         .map(|at| {
             let mut change = changes[at].take().expect("each once");
             change.moved = change.moved.map(|other| now_at[other]);
             change
         })
-        .collect())
+        .collect();
+    Ok((changes, bare))
 }
 
 /// The part of a pair that is one passage, as its first and last
@@ -1085,13 +1110,15 @@ fn places(all: &[Word], range: Range<usize>) -> Vec<(usize, usize, usize)> {
 /// Every word of a document, in the order its pages have them, without
 /// its running heads, page numbers and line numbers, and with each
 /// footnote after its mark ([`at_marks`]). Also which characters of the
-/// first page are in its margins ([`margins`]).
+/// first page are in its margins ([`margins`]), and how many pages have no
+/// text.
 fn words_of(
     document: &dyn PageSource,
     vocabulary: &mut Vocabulary,
     stop: &std::sync::atomic::AtomicBool,
-) -> Result<(Vec<Word>, Vec<bool>), String> {
+) -> Result<(Vec<Word>, Vec<bool>, usize), String> {
     let mut words = Vec::new();
+    let mut bare = 0;
     let mut margins_of_first = Vec::new();
     let count = document.pages();
     // The pages from two before the page to two after it, each with its
@@ -1123,6 +1150,7 @@ fn words_of(
             .filter(|(at, ..)| *at != index)
             .map(|(.., lines)| lines.as_slice())
             .collect();
+        bare += usize::from(text.chars.iter().all(|c| c.is_whitespace()));
         let height = document.size_of(index).height;
         let mut skip =
             crate::arrange::furniture_of(lines, text.chars.len(), &around, height, false);
@@ -1138,7 +1166,7 @@ fn words_of(
         let page = (text, skip.as_slice(), row.as_slice(), size, next);
         broken = words_noted(page, index + 1, broken, vocabulary, &mut words);
     }
-    Ok((words, margins_of_first))
+    Ok((words, margins_of_first, bare))
 }
 
 /// [`words_on`], with each footnote after its mark ([`at_marks`]). The

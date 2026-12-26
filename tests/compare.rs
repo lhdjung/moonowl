@@ -1384,3 +1384,62 @@ fn a_highlight_does_not_wait_for_a_comparison() {
     assert!(reader.harness.query("[data-tab='changes']").is_some());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// **Pages with no text are not said to be the same.** Two scans have
+/// nothing to compare, and of a file where only one page has no text, that
+/// page is counted.
+#[test]
+fn pages_without_text_are_not_said_to_be_the_same() {
+    let dir = std::env::temp_dir().join(format!("moonowl-no-text-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let words = "BT /F1 12 Tf 72 700 Td (Some words on this page.) Tj ET";
+    let drawing = "100 100 200 200 re f";
+    let mixed = fixture::drawn_pdf("one-drawing", &[words, drawing]);
+    for (file, said) in [
+        (
+            fixture::wordless_pdf(),
+            "Neither file has text to compare. Recognise their text first.",
+        ),
+        (
+            mixed,
+            "The text is the same as in copy.pdf. 1 page has no text and was not compared.",
+        ),
+    ] {
+        let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
+        std::fs::copy(&file, &copy).unwrap();
+        let mut reader = Reader::open(&file);
+        compare_with(&mut reader, copy.clone());
+        reader.settle();
+        assert_eq!(reader.state().notice, said);
+
+        // And the report says it too.
+        let (a, b) = (
+            moonowl::render::open(&copy).unwrap(),
+            moonowl::render::open(&file).unwrap(),
+        );
+        let (changes, bare) =
+            moonowl::compare::compare_until(&*b, &*a, &Default::default()).unwrap();
+        let about = |document: &dyn moonowl::render::PageSource, bare| moonowl::report::File {
+            bare,
+            ..moonowl::report::File::of(document)
+        };
+        let (report, _) = moonowl::report::write(
+            &about(&*a, bare[1]),
+            &about(&*b, bare[0]),
+            &changes,
+            &moonowl::report::COLOURS,
+        )
+        .unwrap();
+        let to = dir.join("report.pdf").to_string_lossy().into_owned();
+        std::fs::write(&to, report).unwrap();
+        let text = moonowl::render::open(&to).unwrap().text_of(0).chars;
+        let text: String = (text.iter().collect::<String>().split_whitespace())
+            .collect::<Vec<_>>()
+            .join(" ");
+        let same = text.contains("The text of the two files is the same.");
+        assert_eq!(same, !said.starts_with("Neither"), "{text}");
+        let last = said.split_once(". ").unwrap().1;
+        assert!(text.contains(last), "{text}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}

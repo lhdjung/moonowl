@@ -1071,8 +1071,9 @@ fn copy_new(input: &str, out: &str) -> Result<(), Failure> {
 fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
     new_file(out)?;
     let (there, here) = (open(a)?, open(b)?);
-    let changes = compare::compare(&*here, &*there)?;
-    let (there_file, here_file) = (report::File::of(&*there), report::File::of(&*here));
+    let (changes, bare) = compare::compare_until(&*here, &*there, &Default::default())?;
+    let (mut there_file, mut here_file) = (report::File::of(&*there), report::File::of(&*here));
+    [here_file.bare, there_file.bare] = bare;
     there.release();
     here.release();
     let lacking = report::save(report::Asked {
@@ -1085,8 +1086,9 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
     })
     .map_err(written)?;
     let count = changes.len();
+    let bare = compare::bare_said(bare[0], bare[1]).map_or(String::new(), |said| said + " ");
     Ok(format!(
-        "{count} difference{}. Saved the comparison as {out}{}",
+        "{count} difference{}. {bare}Saved the comparison as {out}{}",
         plural(count),
         lacking.said()
     ))
