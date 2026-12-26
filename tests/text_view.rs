@@ -991,6 +991,36 @@ fn a_figure_is_cut_from_the_page_as_large_as_it_is_now() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A window that opens on text has no pages to fit yet, and fits the two
+/// that Settings puts side by side once it shows them.
+#[test]
+fn two_pages_are_fitted_when_the_text_is_left() {
+    let (dir, path) = scratch("pair", &Reader::book());
+    let options = |settings| Options {
+        config: dir.join("config"),
+        settings,
+        ..Options::with_letter_keys()
+    };
+    {
+        let mut reader = Reader::open_with(
+            &path,
+            options(vec![
+                ("fit_mode".into(), "actual".into()),
+                ("zoom".into(), 1.75.into()),
+            ]),
+        );
+        reader.press("s");
+        assert_eq!(reader.state().zoom, "Fit width");
+        switch(&mut reader);
+        reader.flush();
+    }
+    let mut again = Reader::open_with(&path, options(Vec::new()));
+    assert!(as_text(&again));
+    switch(&mut again);
+    assert_eq!(again.state().zoom, "Fit width");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The page read is long and the one before it short, so that a place on the
 /// one is no place on the other.
 #[test]

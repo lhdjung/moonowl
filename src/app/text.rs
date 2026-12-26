@@ -188,6 +188,10 @@ impl Viewer {
             TextColumn::new(self.stored_text_width(), zoom, self.layout.pages())
         });
         self.layout.relayout();
+        // A window that opened in the text view had no pages to fit yet.
+        if !on && self.store.flag("spread_fitted") {
+            self.fit_the_pair();
+        }
     }
 
     /// Go to a picture of the text view on the page it was cut from.
