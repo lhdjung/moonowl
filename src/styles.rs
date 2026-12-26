@@ -1744,7 +1744,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   display: flex; flex-direction: column;
   background: var(--surround); color: var(--text);
 }
+/* **Over the pages for a click too.** The sheet of pages, once scrolled,
+   reaches up under the bar, and Blitz gives a click to what it finds there
+   although the grid does not show it. */
 .organiser-bar {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
   height: 52px; box-sizing: border-box; padding: 0 12px 0 18px;
   background: var(--surface); border-bottom: 1px solid var(--line);

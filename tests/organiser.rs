@@ -1831,3 +1831,28 @@ fn opening_a_document_asks_about_the_pages_arranged() {
     assert!(reader.harness.query(".organiser").is_none());
     assert!(shows(&reader, &path));
 }
+
+/// Far down a long document the sheet of pages reaches up under the bar, out
+/// of sight, and a click on the bar is still the bar's.
+#[test]
+fn the_bar_is_pressed_also_when_the_grid_has_scrolled() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    reader.press("p");
+    reader.type_text("200");
+    reader.press("Enter");
+    reader.settle();
+    arrange(&mut reader);
+    assert_eq!(picked(&reader), ["199"]);
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    assert_eq!(reader.text_all(".organiser-count"), ["399 pages"]);
+    // What opens from the bar lies over the pages.
+    reader.click("[data-item=layout]");
+    reader.settle();
+    let items = reader.text_all(".organiser-split-menu .menu-item");
+    assert!(!items.is_empty());
+    reader.click_nth(".organiser-split-menu .menu-item", 1);
+    reader.settle();
+    assert!(reader.harness.query(".organiser-split-menu").is_none());
+    assert!(picked(&reader).is_empty(), "no page under it was clicked");
+}
