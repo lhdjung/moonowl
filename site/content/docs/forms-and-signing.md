@@ -11,6 +11,9 @@ the words are written into the file. In a field with several lines, Enter starts
 a new line, so use Escape there. Check boxes and radio buttons work with
 one click. ⌘Z (Ctrl+Z on Windows and Linux) takes back whatever you did last.
 
+Some fields only take so many characters. If you type more, Moonowl writes
+nothing and says so, and your words stay in the field for you to shorten.
+
 Click a drop-down list to see its choices, and click the one you want. In a
 list that takes several, click each of them, and then somewhere else to finish.
 Some lists also let you write something of your own. They have "Something else…"

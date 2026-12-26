@@ -471,6 +471,39 @@ fn words_refused_for_good_let_the_window_close() {
     assert_eq!(reader.asks(), [Ask::Close], "{}", reader.state().notice);
 }
 
+/// **Text longer than the field allows is refused**, not cut short, and the
+/// words stay in the field to be shortened.
+#[test]
+fn text_too_long_for_its_field_is_not_cut() {
+    let path = form_in("too-long");
+    let mut document = lopdf::Document::load(&path).unwrap();
+    for object in document.objects.values_mut() {
+        if let Ok(field) = object.as_dict_mut() {
+            if field.get(b"FT").and_then(|kind| kind.as_name()).ok() == Some(b"Tx") {
+                field.set("MaxLen", 6);
+            }
+        }
+    }
+    document.save(&path).unwrap();
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, NAME);
+    reader.type_text(" Lovelace");
+    reader.press("Enter");
+    reader.settle();
+    let notice = reader.state().notice;
+    assert!(notice.contains("does not have room"), "{notice}");
+    assert_eq!(reader.field(".form-field"), "Ada Lovelace");
+    assert_eq!(fields(&path)[0].1, "Ada");
+
+    // What fits is written, and so are lines, whose breaks pdfium changes.
+    fn fill(path: &str, at: usize, text: &str) -> Result<(), String> {
+        forms::fill(path, 1, index(path, at), Fill::Text(text.into()))
+    }
+    fill(&path, 0, "Byron").expect("written");
+    fill(&path, 1, "a\nb\nc").expect("written");
+    assert_eq!(fields(&path)[0].1, "Byron");
+}
+
 /// So do words typed after the document was moved away, whose write has no
 /// file to go into.
 #[cfg(unix)]

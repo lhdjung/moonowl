@@ -118,6 +118,11 @@ unsafe fn fill_page(
                 if focused {
                     bindings.FORM_SelectAllText(form, sheet);
                     bindings.FORM_ReplaceSelection(form, sheet, wide.as_ptr());
+                    bindings.FORM_ForceToKillFocus(form);
+                    if !holds(bindings, form, annotation, text) {
+                        bindings.FPDFPage_CloseAnnot(annotation);
+                        return Err(TOO_LONG);
+                    }
                 }
                 focused
             }
@@ -195,6 +200,8 @@ unsafe fn fill_page(
 const GONE: &str = "That field is no longer there.";
 const UNMOVED: &str = "That box did not change.";
 const OTHER_LIST: &str = "That list has changed. Choose from it again.";
+const TOO_LONG: &str =
+    "This field does not have room for all of that text, so nothing was written.";
 const NOT_CHOSEN: &str = "That choice could not be made in this list.";
 
 /// A string pdfium writes into a buffer, by `ask`, which answers its length
@@ -207,6 +214,26 @@ fn said(ask: impl Fn(*mut u16, std::os::raw::c_ulong) -> std::os::raw::c_ulong) 
     }
     let said = String::from_utf16_lossy(&wide);
     said.trim_end_matches('\0').to_string()
+}
+
+/// Whether the field keeps all of `typed`. pdfium cuts words longer than the
+/// field's `/MaxLen` without a word. Spaces and line breaks are left out of
+/// the count, since a field may write a line break in its own way.
+unsafe fn holds(
+    bindings: &dyn PdfiumLibraryBindings,
+    form: FPDF_FORMHANDLE,
+    annotation: FPDF_ANNOTATION,
+    typed: &str,
+) -> bool {
+    let kept = said(|buffer, length| unsafe {
+        bindings.FPDFAnnot_GetFormFieldValue(form, annotation, buffer, length)
+    });
+    let count = |words: &str| {
+        (words.chars())
+            .filter(|c| !c.is_whitespace() && !c.is_control())
+            .count()
+    };
+    count(&kept) >= count(typed)
 }
 
 /// pdfium's `FPDF_ANNOT_WIDGET`, the subtype of a form field's annotation.
