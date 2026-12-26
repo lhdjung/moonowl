@@ -68,14 +68,7 @@ struct Scribe {
 enum Job {
     /// Where the reader is in one document, superseding whatever was pending
     /// for it.
-    Place {
-        dir: PathBuf,
-        file: String,
-        page: u32,
-        offset: f64,
-        label: String,
-        text: Option<u32>,
-    },
+    Place { dir: PathBuf, file: String, at: At },
     /// A setting that moves continuously — the zoom during a pinch — held until
     /// it stops moving, because one write per frame of a gesture is one
     /// whole-file rewrite per frame, and only the value the gesture ends on
@@ -139,15 +132,8 @@ fn run(inbox: Receiver<Job>) {
             inbox.recv_timeout(SETTLE)
         };
         match job {
-            Ok(Job::Place {
-                dir,
-                file,
-                page,
-                offset,
-                label,
-                text,
-            }) => {
-                pending.insert((dir, file), (page, offset, label, text));
+            Ok(Job::Place { dir, file, at }) => {
+                pending.insert((dir, file), at);
             }
             Ok(Job::Setting { dir, key, value }) => {
                 settings_pending.insert((dir, key), value);
@@ -176,21 +162,28 @@ fn run(inbox: Receiver<Job>) {
     }
 }
 
-/// A place waiting to be written: the page, how far down it, what the page is
-/// called, and the character for a document read as text.
-type At = (u32, f64, String, Option<u32>);
+/// What waits to be written about where the reader is in a document.
+enum At {
+    /// The page, how far down it, what the page is called, and the character
+    /// for a document read as text.
+    Place(u32, f64, String, Option<u32>),
+    /// Only whether the document is read as text.
+    View(bool),
+}
 
 fn write_out(pending: &mut BTreeMap<(PathBuf, String), At>) {
-    for ((dir, file), (page, offset, label, text)) in std::mem::take(pending) {
+    for ((dir, file), at) in std::mem::take(pending) {
         // A library that cannot be written is a reader who loses their place,
         // which is worth nothing at all on a thread with nowhere to say it.
         // The notice for that case is raised at open, where the same file is
         // written by `touch` and somebody is looking at the screen.
-        refused(
-            &dir,
-            "library",
-            library::remember(&dir, &file, page, offset, &label, text),
-        );
+        let written = match at {
+            At::Place(page, offset, label, text) => {
+                library::remember(&dir, &file, page, offset, &label, text)
+            }
+            At::View(as_text) => library::remember_view(&dir, &file, as_text),
+        };
+        refused(&dir, "library", written);
     }
 }
 
@@ -1307,18 +1300,20 @@ impl Store {
     /// read can say what the toolbar said, without opening the document.
     ///
     /// `text` is the character at the top of the window of a document read as
-    /// text, and `None` for one read as pages.
+    /// text, and `None` for one read as pages. Which of the two it is is
+    /// written also where the place is not to be kept.
     pub fn remember(&self, at: Anchor, label: String, text: Option<usize>) {
-        if self.file.is_empty() || !self.flag("remember_position") {
+        if self.file.is_empty() {
             return;
         }
+        let at = match self.flag("remember_position") {
+            true => At::Place(at.page as u32, at.offset, label, text.map(|at| at as u32)),
+            false => At::View(text.is_some()),
+        };
         let _ = Scribe::get().jobs.send(Job::Place {
             dir: self.dir.clone(),
             file: self.file.clone(),
-            page: at.page as u32,
-            offset: at.offset,
-            label,
-            text: text.map(|at| at as u32),
+            at,
         });
     }
 

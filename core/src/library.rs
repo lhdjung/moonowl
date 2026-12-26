@@ -330,6 +330,20 @@ pub fn remember(
     save(dir, &library)
 }
 
+/// Whether `file` is read as text, written down without the place in it, for
+/// a reader who does not want the place kept.
+pub fn remember_view(dir: &Path, file: &str, as_text: bool) -> Result<(), String> {
+    let _guard = crate::config::hold(&LOCK, &path(dir));
+    let mut library = read(dir)?;
+    match library.files.iter_mut().find(|e| e.path == file) {
+        Some(entry) if entry.text.is_some() != as_text => {
+            entry.text = as_text.then_some(0);
+            save(dir, &library)
+        }
+        _ => Ok(()),
+    }
+}
+
 pub fn forget(dir: &Path, file: &str) -> Result<Library, String> {
     let _guard = crate::config::hold(&LOCK, &path(dir));
     let mut library = read(dir)?;

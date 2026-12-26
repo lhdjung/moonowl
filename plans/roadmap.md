@@ -43,13 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-14. **A document can open in Reflow for ever** (seen). `remember`
-    (`core/src/store.rs:1293`) writes nothing while "Come back to where I
-    stopped" is off, so a document last left in Reflow before that opens in it
-    every time, and Reflow chosen since is not remembered. Fix: with the
-    setting off, still write whether it is read as text, and leave the page and
-    the offset alone. Test: extend
-    `text_opens_at_its_start_if_the_place_is_not_to_be_kept`.
 15. **A click that only closes a menu can leave Reflow** (seen).
     `show_picture` (`src/app/text.rs:198`) goes to the page when a figure is
     clicked, also if the click was meant to put a menu away or to stop the

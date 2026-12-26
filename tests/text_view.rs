@@ -1099,3 +1099,46 @@ fn a_spread_chosen_in_reflow_is_fitted_when_the_pages_are_back() {
         );
     }
 }
+
+/// **Whether a document is read as text is remembered on its own**, also
+/// while the place in it is not.
+#[test]
+fn the_view_is_remembered_without_the_place() {
+    let (dir, path) = scratch("view-alone", &fixture::long_prose_pdf());
+    let options = |kept: bool| Options {
+        config: dir.join("config"),
+        settings: vec![("remember_position".into(), kept.into())],
+        ..Default::default()
+    };
+    // Left as text halfway down page 1, with the place kept.
+    {
+        let mut reader = Reader::open_with(&path, options(true));
+        switch(&mut reader);
+        reader.wheel(250.0);
+        reader.settle();
+        reader.flush();
+    }
+    let kept = || {
+        let library = std::fs::read_to_string(dir.join("config/library.toml")).unwrap();
+        let line = |key: &str| {
+            let mut lines = library.lines();
+            lines.find(|line| line.starts_with(key)).map(str::to_string)
+        };
+        (line("page = "), line("offset = "))
+    };
+    let place = kept();
+    for shown in [false, true] {
+        let mut reader = Reader::open_with(&path, options(false));
+        assert_eq!(as_text(&reader), !shown);
+        switch(&mut reader);
+        reader.wheel(700.0);
+        reader.settle();
+        reader.flush();
+        drop(reader);
+        let reader = Reader::open_with(&path, options(false));
+        assert_eq!(as_text(&reader), shown);
+        assert_eq!(reader.state().scroll, 0.0, "it opens at its start");
+        assert_eq!(kept(), place, "the place is left as it was");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
