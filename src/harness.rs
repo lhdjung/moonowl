@@ -448,6 +448,51 @@ impl Reader {
         });
     }
 
+    /// A screen reader starts reading the window, as the shell says when one
+    /// first asks what is in it.
+    pub fn read_out(&mut self) {
+        self.deliver(crate::emit::News {
+            event: Event::ReadOut,
+            target: None,
+        });
+    }
+
+    /// What a screen reader is told of the window now.
+    pub fn told(&self) -> blitz_dom::accesskit::TreeUpdate {
+        self.harness.doc.inner().build_accessibility_tree()
+    }
+
+    /// A screen reader asks something of the element it calls `name`, as
+    /// `Shell` answers it. `false` when it came to nothing.
+    pub fn screen_reader_asks(&mut self, name: &str, action: blitz_dom::accesskit::Action) -> bool {
+        use blitz_dom::accesskit::{Action, ActionRequest, TreeId};
+        let Some((node, _)) = (self.told().nodes.into_iter())
+            .find(|(_, node)| node.label() == Some(name) || node.value() == Some(name))
+        else {
+            return false;
+        };
+        if action == Action::ScrollIntoView {
+            let id = blitz_dom::NodeId::from_u64(node.0);
+            let place = crate::app::place_on_page(&self.harness.doc.inner(), id);
+            if let Some((page, place)) = place {
+                self.deliver(crate::emit::News {
+                    event: Event::ShowOnPage(page, place),
+                    target: None,
+                });
+                return true;
+            }
+        }
+        let request = ActionRequest {
+            action,
+            target_tree: TreeId::ROOT,
+            target_node: node,
+            data: None,
+        };
+        let answered = blitz_dom::handle_accessibility_action(&mut self.harness.doc, &request);
+        self.settle();
+        answered
+    }
+
     /// The drag left the window without anything being let go.
     pub fn drag_left(&mut self) {
         self.deliver(crate::emit::News {
@@ -979,6 +1024,10 @@ impl Reader {
             let _ = crate::library::set_open(&options.config, std::slice::from_ref(&path));
         }
 
+        // And the document as text is set in the same one font.
+        if !options.system_font {
+            let _ = crate::typeset::PINNED.set(pinned_font);
+        }
         // `Harness::from_vdom`, taken apart for the one field it does not
         // offer: the fonts.
         let mut doc = DioxusDocument::new(
@@ -1080,8 +1129,8 @@ impl Reader {
                 self.harness.pump();
                 // What the shell does after every event. See `app::place_carets`.
                 crate::app::place_carets(&mut self.harness.doc.inner_mut());
-                crate::sidebar::reveal_rows(&mut self.harness.doc.inner_mut());
                 crate::prefs::scroll_to_top(&mut self.harness.doc.inner_mut());
+                crate::sidebar::reveal_rows(&mut self.harness.doc.inner_mut());
                 crate::prefs::hide_empty(&mut self.harness.doc.inner_mut());
                 crate::app::keyboard_if_lost(&mut self.harness.doc.inner_mut());
             }

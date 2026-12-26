@@ -31,6 +31,7 @@ impl Viewer {
             self.notice = format!("{}, so it cannot be signed.", self.standing.refused);
             return false;
         }
+        self.back_to_pages();
         self.signing = Some(Signing {
             kept: self.signatures(),
             // The pad opens empty and the name opens empty with it. A default
@@ -360,17 +361,30 @@ impl Viewer {
     /// Where "Sign here…" was chosen, the click on the page has been made
     /// already.
     fn place_where_asked(&mut self) {
-        if let Some((page, point)) = self.sign_here.take() {
-            self.sign_on(page, point);
+        match self.sign_here.take() {
+            Some((page, point, edition)) if edition == self.text_edition => {
+                self.sign_on(page, point)
+            }
+            // A reload or a page edit since may have moved what was there.
+            Some(_) => {
+                self.notice = "The document changed while the Sign window was open. \
+                               Click on the page where it should go."
+                    .into()
+            }
+            None => {}
         }
     }
 
     /// "Sign here…": the Sign window, and wherever the right-click was is
     /// where what is chosen in it goes.
     pub fn open_signing_at(&mut self, page: usize, on: (f64, f64)) {
+        let on = match self.as_text() {
+            true => self.back_to_pages_at(page, on),
+            false => on,
+        };
         if self.open_signing() {
             let point = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
-            self.sign_here = Some((page, point));
+            self.sign_here = Some((page, point, self.text_edition));
         }
     }
 
@@ -519,6 +533,13 @@ impl Viewer {
         if self.drawing.as_ref().is_some_and(|drawing| !drawing.redact) {
             return true;
         }
+        // Areas boxed to black out are never put away unasked.
+        if (self.drawing.as_ref()).is_some_and(|drawing| !drawing.strokes.is_empty()) {
+            self.notice = "Save the redacted copy, or press Escape to put the areas away, \
+                           before drawing."
+                .into();
+            return false;
+        }
         if self.markup_reading.is_some() {
             self.notice = "Still reading this document. Try again in a moment.".into();
             return false;
@@ -534,20 +555,19 @@ impl Viewer {
             self.notice = format!("{}, so nothing can be drawn on it.", self.standing.refused);
             return false;
         }
-        // Boxes to black out are put away.
+        // Redaction with no areas boxed yet is put away.
         self.finish_drawing();
         self.selection = None;
         self.markup_at = None;
         self.mark_open = None;
         self.area = None;
         self.placing = None;
-        // The highlighter's stroke lies over the words, multiplied into
-        // them, so the pen is offered the colours as a highlight is.
-        let colours = self.markup_colors(crate::markup::Style::Highlight);
-        let colour = (self.last_colour.clone())
-            .filter(|colour| colours.contains(colour))
-            .or_else(|| colours.first().cloned())
+        let style = self.last_nib.offered_as();
+        let colour = (self.last_colour.as_deref())
+            .and_then(|last| self.offered_as(last, style))
+            .or_else(|| self.markup_colors(style).into_iter().next())
             .unwrap_or_else(|| crate::sign::INK.to_string());
+        self.back_to_pages();
         self.drawing = Some(Drawing {
             nib: self.last_nib,
             colour,
@@ -586,6 +606,7 @@ impl Viewer {
         self.mark_open = None;
         self.area = None;
         self.placing = None;
+        self.back_to_pages();
         self.drawing = Some(Drawing {
             colour: "#000000".into(),
             redact: true,
@@ -782,8 +803,14 @@ impl Viewer {
     /// the next drawing while the window is open.
     pub fn choose_nib(&mut self, nib: crate::markup::Nib) {
         self.last_nib = nib;
+        // The same colour of the palette, as the other nib is offered it.
+        let colour = (self.drawing.as_ref())
+            .and_then(|drawing| self.offered_as(&drawing.colour, nib.offered_as()));
         if let Some(drawing) = self.drawing.as_mut() {
             drawing.nib = nib;
+            if let Some(colour) = colour {
+                drawing.colour = colour;
+            }
         }
     }
 
@@ -830,8 +857,11 @@ impl Viewer {
                 None => drawings.push((page, vec![stroke], colour, nib)),
             }
         }
-        self.inked = drawings.clone();
+        // Beside a drawing written before whose page has not been drawn
+        // again yet, which would otherwise go off the page until it is.
+        self.inked.extend(drawings.iter().cloned());
         self.inked_until += 1;
+        let mine = drawings.clone();
         let author = self.author();
         let drawn_on = self.document.stamp();
         self.write_step(
@@ -839,23 +869,18 @@ impl Viewer {
             move |path| crate::markup::add_drawing(path, &drawings, &author),
             move |viewer, written| match written {
                 // Nothing said: the drawing on the page is the answer.
-                Ok(()) => {
-                    let event = Event::InkDrawn(viewer.inked_until);
-                    viewer.inked_by = crate::emit::now() + INK_STAYS;
-                    crate::emit::after(INK_STAYS, viewer.post.clone(), event.clone());
-                    (viewer.chosen).tell_landing(Some((viewer.post.clone(), event)));
-                }
+                Ok(()) => viewer.ink_until_drawn(),
                 // A new draft on disk, read in before this answer: the
                 // strokes are places on the pages of the one that has gone,
                 // so they go too.
                 Err(_) if viewer.document.stamp() != drawn_on => {
-                    viewer.inked.clear();
+                    viewer.inked_off(&mine);
                     viewer.notice = "The document changed on disk, so what was drawn and not yet written was put away.".into();
                 }
                 // Only the file can carry the strokes, so the pen comes out
                 // again with them, for Done to try again.
                 Err(refused) => {
-                    viewer.inked.clear();
+                    viewer.inked_off(&mine);
                     viewer.drawing = Some(Drawing {
                         refused: true,
                         ..drawing
@@ -865,6 +890,27 @@ impl Viewer {
             },
         );
         true
+    }
+
+    /// The strokes written are shown over their pages until each page has
+    /// been drawn with them, and for [`INK_STAYS`] at most.
+    fn ink_until_drawn(&mut self) {
+        let event = Event::InkDrawn(self.inked_until);
+        self.inked_by = crate::emit::now() + INK_STAYS;
+        crate::emit::after(INK_STAYS, self.post.clone(), event.clone());
+        (self.chosen).tell_landing(Some((self.post.clone(), event)));
+    }
+
+    /// The strokes of a drawing that was not written taken off the pages,
+    /// and no more news of pages landing asked for once none are left. Those
+    /// of a drawing written before it are waited for again, since the news
+    /// they waited for carries a token this drawing replaced.
+    fn inked_off(&mut self, drawings: &[crate::markup::Drawn]) {
+        self.inked.retain(|drawn| !drawings.contains(drawn));
+        match self.inked.is_empty() {
+            true => self.chosen.tell_landing(None),
+            false => self.ink_until_drawn(),
+        }
     }
 
     /// Whether a drawing just written, with this token, is still shown over

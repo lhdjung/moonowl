@@ -807,3 +807,27 @@ fn as_printed_shares_the_names_baseline() {
         "the name's baseline is at {name}, the note's at {note}"
     );
 }
+
+/// The list of themes scrolls under the switches, and a click on a switch is
+/// not one on a theme that has been scrolled out of sight behind it.
+#[test]
+fn a_scrolled_list_of_themes_leaves_the_switches_their_clicks() {
+    let mut reader = Reader::open_with(
+        &Reader::book(),
+        Options {
+            width: 1300,
+            height: 420,
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.theme");
+    let worn = reader.text_all(".theme-list .on");
+    reader.wheel_over(".theme-list", 400.0);
+    let (left, top, width, _) = reader.box_of(".theme-list").expect("the themes");
+    // Between the switches and the list, where there is nothing to press.
+    reader.click_at(left + width / 2.0, top - 4.0);
+    assert_eq!(reader.text_all(".theme-list .on"), worn);
+    // "Follow the system", which leaves the theme as it is here.
+    reader.click_at(left + 60.0, top - 30.0);
+    assert_eq!(reader.text_all(".theme-list .on"), worn);
+}

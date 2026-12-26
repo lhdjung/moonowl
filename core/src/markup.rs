@@ -70,6 +70,8 @@ pub struct Mark {
     pub made: Option<PdfDate>,
     /// A highlight, an underline, a strike-out or a squiggly line.
     pub style: Style,
+    /// For a drawing, whether it was drawn with the pen or the highlighter.
+    pub nib: Option<Nib>,
 }
 
 impl Mark {
@@ -398,23 +400,87 @@ pub fn abutting(style: Style, quads: &[Rect]) -> Vec<Rect> {
     if style != Style::Highlight {
         return runs;
     }
-    for upper in 0..runs.len() {
-        for lower in 0..runs.len() {
-            let (a, b) = (runs[upper], runs[lower]);
-            let shared = (a.top + a.height) - b.top;
-            let below = b.top > a.top && b.top + b.height > a.top + a.height;
-            let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
-            // Sharing half the shorter run or more, the two are one line.
-            if !below || !side_by_side || shared <= 0.0 || shared >= a.height.min(b.height) / 2.0 {
-                continue;
+    // Where `b`, on the next line down, meets `a`: halfway through their
+    // overlap. Both are read as they were given, so a line that meets two
+    // runs below it, or above it, meets each at the same height.
+    let meet = |a: &Rect, b: &Rect| {
+        let shared = (a.top + a.height) - b.top;
+        let below = b.top > a.top && b.top + b.height > a.top + a.height;
+        let side_by_side = a.left < b.left + b.width && b.left < a.left + a.width;
+        // Sharing half the shorter run or more, the two are one line.
+        (below && side_by_side && shared > 0.0 && shared < a.height.min(b.height) / 2.0)
+            .then_some(b.top + shared / 2.0)
+    };
+    // Each run ends where it meets the highest run below it.
+    for (upper, a) in quads.iter().enumerate() {
+        for b in quads {
+            if let Some(middle) = meet(a, b) {
+                runs[upper].height = runs[upper].height.min(middle - runs[upper].top);
             }
-            let middle = b.top + shared / 2.0;
-            runs[upper].height = middle - a.top;
-            runs[lower].top = middle;
-            runs[lower].height = b.top + b.height - middle;
+        }
+    }
+    // Runs above the same run end at the same height, the highest of
+    // them, so that the run below meets every one of them: a run that
+    // ended lower, as one of larger type does, would be laid over it.
+    for b in quads {
+        let above: Vec<usize> = (quads.iter().enumerate())
+            .filter(|(_, a)| meet(a, b).is_some())
+            .map(|(upper, _)| upper)
+            .collect();
+        let end = (above.iter())
+            .map(|&upper| runs[upper].top + runs[upper].height)
+            .reduce(f64::min);
+        if let Some(end) = end {
+            for &upper in &above {
+                runs[upper].height = runs[upper].height.min(end - runs[upper].top);
+            }
+        }
+    }
+    // Each run then begins where the runs above it now end, so that no
+    // stripe of the page is left between two lines.
+    for (lower, b) in quads.iter().enumerate() {
+        let ends = (quads.iter().enumerate())
+            .filter(|(_, a)| meet(a, b).is_some())
+            .map(|(upper, _)| runs[upper].top + runs[upper].height);
+        if let Some(top) = ends.reduce(f64::min) {
+            let bottom = runs[lower].top + runs[lower].height;
+            runs[lower].top = top;
+            runs[lower].height = bottom - top;
         }
     }
     runs
+}
+
+/// The run `run` had before [`abutting`] made it meet the lines next to
+/// it: as tall as the words in it, which `text` gives, and as wide as it
+/// is. A run that was not cut short, or has no words in it, is `None`.
+fn whole_run(text: &crate::render::PageText, run: &Rect) -> Option<Rect> {
+    let inside = (0..text.chars.len()).filter(|&at| {
+        let glyph = text.glyph(at);
+        let (x, y) = (
+            glyph.left + glyph.width / 2.0,
+            glyph.top + glyph.height / 2.0,
+        );
+        glyph.width > 0.0
+            && (run.left..=run.left + run.width).contains(&x)
+            && (run.top..=run.top + run.height).contains(&y)
+    });
+    let (from, to) = inside.fold(None, |span: Option<(usize, usize)>, at| {
+        Some(span.map_or((at, at + 1), |(from, _)| (from, at + 1)))
+    })?;
+    let words = text.quads(from, to);
+    let top = words.iter().map(|w| w.top).fold(f64::MAX, f64::min);
+    let bottom = (words.iter())
+        .map(|w| w.top + w.height)
+        .fold(f64::MIN, f64::max);
+    // Only ever taller, and only where the run lies within the words' height.
+    let slack = 0.01;
+    let cut = run.top >= top - slack && run.top + run.height <= bottom + slack;
+    (cut && bottom - top > run.height + slack).then_some(Rect {
+        top,
+        height: bottom - top,
+        ..*run
+    })
 }
 
 /// The side of a pinned note's icon, in points, about the size Acrobat and
@@ -687,6 +753,17 @@ impl Nib {
         match self {
             Nib::Pen => AREA_BORDER as f64,
             Nib::Highlighter => 12.0,
+        }
+    }
+
+    /// The kind of mark whose colours this nib is offered. The
+    /// highlighter's stroke lies under the type, as a highlight does, so its
+    /// colours are made light enough to read the type through. The pen's
+    /// stroke is a line, which keeps its colour.
+    pub fn offered_as(self) -> Style {
+        match self {
+            Nib::Pen => Style::Underline,
+            Nib::Highlighter => Style::Highlight,
         }
     }
 
@@ -1558,10 +1635,16 @@ fn remake_on(
             .filter_map(|&key| Some((key, string_value(&page, index, key)?)))
             .collect();
         // A drawing is made again from its strokes.
-        let strokes = match (page.annotations().get(index).ok()).and_then(|old| style_of(&old)) {
+        let had = (page.annotations().get(index).ok()).and_then(|old| style_of(&old));
+        let strokes = match had {
             Some(Style::Ink) => ink_list(&page, index),
             _ => Vec::new(),
         };
+        // A highlight made into a line needs the runs its lines had before
+        // they were made to meet, which the page's text gives back.
+        let text = (had == Some(Style::Highlight) && style.is_some_and(|s| s != Style::Highlight))
+            .then(|| crate::pdfium::read_text(&page));
+        let space = Space::of(&page);
         let annotations = page.annotations_mut();
         let gone = || "That highlight is no longer there.".to_string();
         let old = annotations.get(index).map_err(|_| gone())?;
@@ -1618,6 +1701,37 @@ fn remake_on(
         }
         new.set_bounds(bounds)
             .map_err(|e| format!("the highlight could not be placed: {e}"))?;
+        // A line made into a highlight has its runs meet, as a new
+        // highlight's do, or the colour is laid down twice between the
+        // lines. A run that does not change keeps its corners as the file
+        // gave them.
+        let quads = if style == Style::Highlight && was != Style::Highlight {
+            let runs: Vec<Rect> = quads
+                .iter()
+                .map(|quad| space.down(&quad.to_rect()))
+                .collect();
+            (quads.iter().zip(abutting(style, &runs)).zip(&runs))
+                .map(|((quad, met), run)| {
+                    if met == *run {
+                        *quad
+                    } else {
+                        corners(&met, &space)
+                    }
+                })
+                .collect()
+        } else if let Some(text) = &text {
+            (quads.into_iter())
+                .map(|quad| {
+                    let run = space.down(&quad.to_rect());
+                    match whole_run(text, &run) {
+                        Some(whole) if whole != run => corners(&whole, &space),
+                        _ => quad,
+                    }
+                })
+                .collect()
+        } else {
+            quads
+        };
         for quad in quads {
             append(&mut new, quad)?;
         }
@@ -1922,7 +2036,38 @@ pub(crate) fn saved_by_pdfium(
     let bytes = document
         .save_to_bytes()
         .map_err(|e| format!("the document could not be saved: {e}"))?;
+    reads_back(document.bindings(), &bytes, document.pages().len() as usize)?;
     Ok(Saved { bytes, signed })
+}
+
+/// Said when what pdfium saved does not read back as the document.
+const NOT_WHOLE: &str = "The changed document did not read back as it should, \
+     so nothing was written and the file is as it was.";
+
+/// Check the bytes pdfium saved before they replace the reader's document:
+/// they must open, with the table of objects as it was written and not
+/// rebuilt from what could be found, and have as many `pages` as the
+/// document that was saved. pdfium reports a save as done even where it
+/// wrote something it cannot read, and the copy for undo goes when the
+/// window closes. Opening reads the table alone, so this takes no time that
+/// can be noticed, even in a large book.
+///
+/// The caller holds pdfium's lock.
+pub(crate) fn reads_back(
+    bindings: &dyn pdfium_render::prelude::PdfiumLibraryBindings,
+    bytes: &[u8],
+    pages: usize,
+) -> Result<(), String> {
+    let whole = unsafe {
+        let saved = bindings.FPDF_LoadMemDocument64(bytes, None);
+        !saved.is_null() && {
+            let whole = bindings.is_true(bindings.FPDF_DocumentHasValidCrossReferenceTable(saved))
+                && bindings.FPDF_GetPageCount(saved) as usize == pages;
+            bindings.FPDF_CloseDocument(saved);
+            whole
+        }
+    };
+    whole.then_some(()).ok_or_else(|| NOT_WHOLE.into())
 }
 
 /// Whether the document carries a signature with something in it. A blank
@@ -1975,6 +2120,10 @@ pub const CERTIFIED_BY: &str = "The author of this document certified it";
 /// Said when a signature locks the field being filled in.
 pub const LOCKED: &str = "A signature in this document locks that field, so it was not changed. \
                       Changing it would make the signature invalid.";
+
+/// Said when a signature locks the whole document against the change.
+const CLOSED: &str = "A signature in this document allows no such change, \
+     which would make the signature invalid.";
 
 /// Said when a document's certification does not allow the change.
 const CERTIFIED: &str = "The author of this document certified it, \
@@ -2107,6 +2256,7 @@ fn changed(
                     return Err(match why {
                         Unwritten::Certified => CERTIFIED.to_string(),
                         Unwritten::Locked => LOCKED.to_string(),
+                        Unwritten::Closed => CLOSED.to_string(),
                         Unwritten::Failed => KEEPS_ITS_SIGNATURE.to_string(),
                         Unwritten::Stopped => format!(
                             "The change could not be added to this document: {}",
@@ -3025,6 +3175,51 @@ mod runs {
         let lines = [run(10.0, 100.0, 200.0, 14.0), run(10.0, 110.0, 200.0, 14.0)];
         assert_eq!(abutting(Style::Underline, &lines), lines.to_vec());
     }
+
+    /// A line that meets two runs on the line below, as a line with a wide
+    /// gap in it has, meets both at the same height, so no stripe of the
+    /// page shows between the lines.
+    #[test]
+    fn a_line_over_two_runs_leaves_no_stripe() {
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 200.0, 14.0),
+                run(10.0, 110.0, 90.0, 14.0),
+                run(120.0, 110.0, 90.0, 14.0),
+            ],
+        );
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!((met[1].top, met[2].top), (112.0, 112.0));
+        // And two runs over one line.
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 90.0, 14.0),
+                run(120.0, 100.0, 90.0, 14.0),
+                run(10.0, 110.0, 200.0, 14.0),
+            ],
+        );
+        assert_eq!(met[0].top + met[0].height, 112.0);
+        assert_eq!(met[1].top + met[1].height, 112.0);
+        assert_eq!(met[2].top, 112.0);
+    }
+
+    /// Two runs over one line that end at different heights, as runs of
+    /// two sizes of type do, both end where the line below begins.
+    #[test]
+    fn runs_of_two_heights_over_one_line_do_not_overlap_it() {
+        let met = abutting(
+            Style::Highlight,
+            &[
+                run(10.0, 100.0, 90.0, 14.0),
+                run(120.0, 100.0, 90.0, 16.0),
+                run(10.0, 110.0, 200.0, 14.0),
+            ],
+        );
+        let ends = (met[0].top + met[0].height, met[1].top + met[1].height);
+        assert_eq!(ends, (met[2].top, met[2].top), "{met:?}");
+    }
 }
 
 #[cfg(test)]
@@ -3348,6 +3543,35 @@ mod kept {
             .take(paper.to_str().expect("a path"))
             .expect("copied");
         assert_eq!(before.bytes(), 1234);
+    }
+}
+
+#[cfg(test)]
+mod read_back {
+    use pdfium_render::prelude::PdfiumLibraryBindingsAccessor;
+
+    /// What pdfium saved is written only if it opens again with every page
+    /// and an intact table of objects. pdfium opens a file that was cut
+    /// short by rebuilding the table, so opening alone says too little.
+    #[test]
+    fn a_save_that_is_cut_short_or_lacks_a_page_is_refused() {
+        let path = crate::fixture::prose_pdf();
+        let bytes = std::fs::read(&path).unwrap();
+        let mut pages = 0;
+        let saved = super::saved_by_pdfium(&path, bytes, |document| {
+            pages = document.pages().len() as usize;
+            Ok(())
+        })
+        .expect("a sound save is accepted")
+        .bytes;
+        let _library = crate::pdfium::library();
+        let bindings = crate::pdfium::pdfium().unwrap().bindings();
+        let check = |bytes: &[u8], pages| super::reads_back(bindings, bytes, pages);
+        assert_eq!(check(&saved, pages), Ok(()));
+        assert!(check(&saved, pages + 1).is_err(), "a page is missing");
+        assert!(check(&saved[..saved.len() - 200], pages).is_err(), "cut");
+        assert!(check(&saved[..saved.len() / 2], pages).is_err(), "half");
+        assert!(check(&[], pages).is_err(), "nothing");
     }
 }
 

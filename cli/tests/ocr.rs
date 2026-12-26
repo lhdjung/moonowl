@@ -28,7 +28,7 @@ fn windows_reads() -> bool {
 /// as it is on Linux in CI, a machine without it fails the test instead of
 /// skipping it.
 fn has_tesseract() -> bool {
-    let found = std::process::Command::new("tesseract")
+    let found = std::process::Command::new(moonowl_core::ocr::tesseract_program())
         .arg("--version")
         .output()
         .is_ok();
@@ -202,6 +202,21 @@ fn a_folder_and_the_names_of_the_copies() {
     let two = run(&[scans.to_str().unwrap(), "--to", "x.pdf"]);
     assert_eq!(two.status.code(), Some(2));
     assert!(String::from_utf8_lossy(&two.stderr).contains("--into"));
+
+    // Two files of one name for one folder are a mistake in the command.
+    let (a, b) = (dir.join("a"), dir.join("b"));
+    for folder in [&a, &b] {
+        std::fs::create_dir_all(folder).unwrap();
+        std::fs::copy(moonowl_core::fixture::scanned_pdf(), folder.join("x.pdf")).unwrap();
+    }
+    let same = run(&[
+        a.join("x.pdf").to_str().unwrap(),
+        b.join("x.pdf").to_str().unwrap(),
+        "--into",
+        copies.to_str().unwrap(),
+    ]);
+    assert_eq!(same.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&same.stderr).contains("both be saved"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 

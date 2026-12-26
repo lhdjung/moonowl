@@ -66,6 +66,12 @@ pub enum Event {
     /// failed, with why for the notice where the voice can say better than
     /// the window, and nothing where it cannot. See `Viewer::read_aloud`.
     Spoken(u64, Result<(), String>),
+    /// A screen reader has asked what is in the window, so the pages are to
+    /// say their words. See `Viewer::words_on`.
+    ReadOut,
+    /// A screen reader is on something on this page, at this place in the
+    /// page's box, and wants it in sight.
+    ShowOnPage(usize, crate::render::Rect),
     /// The margins a thread measured off the document, and which asking this
     /// answers — see `Viewer::measure_crop`.
     CropMeasured(Option<crate::layout::Crop>, u64),
@@ -101,6 +107,9 @@ pub enum Event {
     /// opened on its thread. See `Viewer::opened`.
     DocumentOpened,
     AnnotationsRead,
+    /// Pages have been read and set for the text view.
+    /// See `Viewer::text_read`.
+    TextRead,
     /// A document is over the window, and whether it is one this reader would
     /// open.
     DragOver(bool),

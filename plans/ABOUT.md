@@ -55,13 +55,14 @@ comment to a highlight, change its colour, or undo it. Highlight colours come
 in palettes, which you can edit.
 
 **It is small and quick.** The whole app, PDF engine included, is about
-22 MB. It uses Chrome's PDF engine to draw pages, so documents look as they do
+27 MB. It uses Chrome's PDF engine to draw pages, so documents look as they do
 in Chrome. When you are not doing anything, it uses no processor time at all.
 
 ## What it can do
 
 ### Reading
 
+- Reflow the document into one column, in your own font and size.
 - Fit the page to the width or to the window, zoom, trim white margins, and
   show two pages side by side, with or without a cover page.
 - Hide the toolbar for reading with nothing else on screen, or go full
@@ -101,6 +102,9 @@ editor can show the matching place in the PDF.
   signature valid when you highlight in it.
 - **Read aloud** with the system's own voice, a sentence at a time, with
   the sentence being read highlighted.
+- **Use a screen reader** such as VoiceOver, on macOS and Windows: it reads
+  the buttons, the menus and the text of the pages. Not on Linux yet, and not
+  tested on Windows.
 - **Redact**: black out areas of pages in a copy, where the words under
   them are gone from the file rather than covered.
 - **Put a picture on a page**, with a description that screen readers
@@ -140,7 +144,8 @@ editor can show the matching place in the PDF.
 - **The downloads are not signed by Apple or Microsoft.** macOS and Windows
   warn you the first time you open the app, and you have to allow it once.
   The [README](../README.md) explains the steps.
-- **Printing on Windows has not been tried on a real Windows computer yet.**
+- **Printing, text recognition and reading aloud have not been tried on a
+  real Windows computer yet.**
 
 ## Getting it
 

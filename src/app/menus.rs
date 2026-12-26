@@ -117,7 +117,7 @@ pub(super) fn document_items(
             },
             Icon { name: "mark", stroke: ink.clone() }
             span { class: "menu-label", "{bookmark}" }
-            span { class: "menu-tick", if marked { Icon { name: "check", stroke: accent.clone() } } }
+            Tick { on: marked, stroke: accent.clone() }
             span { class: "menu-key", "{key_mark}" }
         }
         // **Signing** — see [`crate::sign`]. From a right-click it goes
@@ -559,7 +559,7 @@ pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
 
 /// A menu row's height and a rule's, as `.menu-item` and `.menu-rule` come
 /// out, for keeping the right-click menu inside the window.
-const MENU_ROW: f64 = 35.0;
+pub(super) const MENU_ROW: f64 = 35.0;
 const MENU_RULE: f64 = 11.0;
 /// As wide as the right-click menu is allowed to come out, which is what it
 /// is kept clear of the window's right edge by.
@@ -626,21 +626,21 @@ impl MarkMenu {
                 .markup
                 .iter()
                 .find(|mark| mark.page == *page && mark.index == *index)
-                .map(|mark| mark.style),
+                .map(|mark| (mark.style, mark.nib)),
             MarkKey::Beside(id) => held
                 .store
                 .journal()
                 .iter()
                 .find(|held| held.id == *id)
-                .map(|held| held.style),
+                .map(|held| (held.style, None)),
         };
-        // A drawing is offered the pen's colours, which are a highlight's.
-        let lines = kind.is_some_and(|kind| {
-            !matches!(
-                kind,
-                crate::markup::Style::Highlight | crate::markup::Style::Ink
-            )
+        // A drawing is offered the colours its nib is offered.
+        let lines = kind.is_some_and(|(kind, nib)| match kind {
+            crate::markup::Style::Highlight => false,
+            crate::markup::Style::Ink => nib != Some(crate::markup::Nib::Highlighter),
+            _ => true,
         });
+        let kind = kind.map(|(kind, _)| kind);
         // A box and a drawing are not marks on a passage, so they have no
         // other kinds to become.
         let style = kind.filter(|style| {
@@ -1259,7 +1259,7 @@ pub(super) fn title_menu(mut viewer: Signal<Viewer>) -> Element {
                         held.close_menu();
                         held.set_decorative_title(on);
                     },
-                    span { class: "menu-tick", if decorative == on { Icon { name: "check", stroke: accent.clone() } } }
+                    Tick { on: decorative == on, stroke: accent.clone() }
                     span { class: "menu-label", "{label}" }
                 }
             }

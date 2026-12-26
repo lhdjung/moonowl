@@ -259,16 +259,7 @@ fn SettingsWindow(viewer: Signal<Viewer>, frame: crate::app::Frame) -> Element {
                                 }
                             },
                             oninput: move |event| typed.set(event.value()),
-                            // Escape empties the field first, and leaves it
-                            // only once it is empty.
-                            onkeydown: move |event: KeyboardEvent| {
-                                if event.key() == Key::Escape && !typed.peek().is_empty() {
-                                    event.stop_propagation();
-                                    typed.set(String::new());
-                                } else {
-                                    typing_is_not_a_shortcut(&event, root);
-                                }
-                            },
+                            onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
                         }
                     }
                     button {
@@ -360,6 +351,7 @@ pub(crate) fn Field(
     #[props(default)] note: Option<String>,
     children: Element,
 ) -> Element {
+    use_context_provider(|| FieldName(label.clone()));
     if !use_shown(&format!("{label} {}", note.as_deref().unwrap_or(""))) {
         return rsx! {};
     }
@@ -375,6 +367,16 @@ pub(crate) fn Field(
             }
         }
     }
+}
+
+/// What a [`Field`] is called, for the control inside it to tell a screen
+/// reader.
+#[derive(Clone)]
+struct FieldName(String);
+
+/// The name a control was given, or else that of the field it is in.
+fn named(label: Option<String>) -> Option<String> {
+    label.or_else(|| try_consume_context::<FieldName>().map(|name| name.0))
 }
 
 /// A setting that is a switch: the words beside it flip it too, as a label
@@ -399,7 +401,7 @@ pub(crate) fn SwitchField(
                     onclick: move |_| onchange.call(!on),
                     "{label}"
                 }
-                div { class: "field-control", Toggle { on, onchange } }
+                div { class: "field-control", Toggle { label, on, onchange } }
             }
             if let Some(note) = note {
                 p { class: "field-note", "{note}" }
@@ -411,11 +413,12 @@ pub(crate) fn SwitchField(
 /// A switch. `role="switch"` and `aria-checked`, because it is a button that
 /// answers a yes-or-no question and the shape of it says nothing.
 #[component]
-pub(crate) fn Toggle(on: bool, onchange: EventHandler<bool>) -> Element {
+pub(crate) fn Toggle(label: String, on: bool, onchange: EventHandler<bool>) -> Element {
     rsx! {
         button {
             class: if on { "switch on" } else { "switch" },
             role: "switch",
+            "aria-label": label,
             "aria-checked": if on { "true" } else { "false" },
             onclick: move |_| onchange.call(!on),
             span { class: "switch-knob" }
@@ -455,6 +458,8 @@ fn Segmented(
                         let value = value.clone();
                         move |_| onchange.call(value.clone())
                     },
+                    // Two words, though they stand in one line.
+                    "aria-label": (default == Some(value.as_str())).then(|| format!("{label}, default")),
                     "{label}"
                     if default == Some(value.as_str()) {
                         span { class: "segment-default", "Default" }
@@ -479,6 +484,9 @@ pub(crate) fn Stepper(
     max: f64,
     step: f64,
     #[props(default)] unit: Option<String>,
+    /// What the number is, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
     /// Whether every keystroke is applied, or only the finished number.
     ///
     /// Live by default, which is what a setting wants: the page gap moves
@@ -567,6 +575,7 @@ pub(crate) fn Stepper(
             // on the page and not let go of it on a click elsewhere.
             input {
                 class: "step-field",
+                "aria-label": named(label),
                 style: "width: {width}px;",
                 r#type: "text",
                 value: "{showing}",
@@ -636,6 +645,104 @@ fn Note(text: String) -> Element {
 
 /* ------------------------------------------------------------- the pages */
 
+/// The whole path of the app, in double quotes if it has spaces, for an
+/// editor to run. The name alone is not enough: the app is not on the PATH
+/// on macOS, and there and on Windows `Moonowl` also finds the command-line
+/// tool, `moonowl`. An AppImage runs from a folder that goes when it quits,
+/// so its own file is named instead.
+fn own_program() -> String {
+    let named = |name| std::env::var_os(name).map(std::path::PathBuf::from);
+    // The folder may be reached through a link, and the program's path is not.
+    let mounted = named("APPDIR").map(|dir| dir.canonicalize().unwrap_or(dir));
+    let exe = std::env::current_exe().ok();
+    let program = program_file(named("APPIMAGE"), mounted, exe)
+        .map_or("Moonowl".to_string(), |path| path.display().to_string());
+    match program.contains(' ') {
+        true => format!("\"{program}\""),
+        false => program,
+    }
+}
+
+/// `appimage` if the program `exe` runs from `mounted`, the folder that
+/// AppImage is unpacked in, and `exe` itself otherwise: a program started
+/// from another one's AppImage, such as an editor's, is given its variables.
+fn program_file(
+    appimage: Option<std::path::PathBuf>,
+    mounted: Option<std::path::PathBuf>,
+    exe: Option<std::path::PathBuf>,
+) -> Option<std::path::PathBuf> {
+    let inside =
+        (mounted.as_ref().zip(exe.as_ref())).is_some_and(|(dir, exe)| exe.starts_with(dir));
+    appimage.filter(|_| inside).or(exe)
+}
+
+/// The fonts installed, to choose one from. It is a component of its own so
+/// that the list, which can be hundreds of names, is only made again when the
+/// choice changes.
+#[component]
+fn FontList(viewer: Signal<Viewer>, chosen: String, onchange: EventHandler<String>) -> Element {
+    let root: crate::app::RootFocus = use_context();
+    let families = use_hook(|| std::rc::Rc::new(crate::typeset::families()));
+    // Whether Settings was opened to choose a font, and so opens here.
+    let asked = use_hook(|| viewer.peek().choosing_font);
+    let ink = crate::palette::hex(viewer.peek().palette().muted());
+    let mut typed = use_signal(String::new);
+    let query = typed.read().trim().to_string();
+    let rows: Vec<(&str, &str)> = std::iter::once(("", "The system's font"))
+        .chain(families.iter().map(|name| (name.as_str(), name.as_str())))
+        .filter(|(_, label)| matches(&query, label))
+        .collect();
+    rsx! {
+        div { class: "fonts", "data-reveal": asked.then_some("true"),
+            // Blitz draws no placeholder, so the symbol says what the field is.
+            div { class: "font-find",
+                Icon { name: "search", stroke: ink }
+                input {
+                    class: "text-field font-search",
+                    r#type: "text",
+                    placeholder: "Search fonts",
+                    "aria-label": "Search fonts",
+                    value: "{typed}",
+                    onmounted: move |event| {
+                        // Taken back, so that the list does not take the keyboard
+                        // when a search of all settings makes it anew.
+                        if viewer.peek().choosing_font {
+                            viewer.write().choosing_font = false;
+                            let task = event.data().set_focus(true);
+                            spawn(async move { let _ = task.await; });
+                        }
+                    },
+                    oninput: move |event| typed.set(event.value()),
+                    onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
+                }
+            }
+            // See `.scroll-clip` in `styles.rs`.
+            div { class: "scroll-clip",
+                div { class: "font-list",
+                    // Each search is shown from its first match.
+                    "data-scroll-top": "{query}",
+                    if rows.is_empty() {
+                        p { class: "font-none", "No font has this name." }
+                    }
+                    for (name, label) in rows {
+                        button {
+                            key: "{name}",
+                            class: if name == chosen { "menu-item on" } else { "menu-item" },
+                            "aria-pressed": "{name == chosen}",
+                            "data-reveal": (name == chosen).then_some("true"),
+                            onclick: {
+                                let name = name.to_string();
+                                move |_| onchange.call(name.clone())
+                            },
+                            span { class: "menu-label", "{label}" }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[component]
 fn Reading(viewer: Signal<Viewer>) -> Element {
     let held = viewer.read();
@@ -665,6 +772,41 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
     let fourth = held.store.text("fourth_click");
     let author = held.store.text("author");
     let editor = held.store.text("synctex_editor");
+    let text_font = held.store.text("text_font");
+    let text_justified = held.store.flag("text_justified");
+    // The document as text. See [`Viewer::show_as_text`].
+    use crate::app::text::{TEXT_SIZES, TEXT_SPACINGS, TEXT_WIDTHS};
+    let number = |key| held.store.number(key);
+    let text_fields = [
+        (
+            "Text size",
+            "The size of the words when the document is reflowed. A new size moves words from line to line, which zooming does not.",
+            "text_size",
+            number("text_size"),
+            TEXT_SIZES,
+            1.0,
+            "px",
+        ),
+        (
+            "Line spacing",
+            "The height of a line of that text, as a multiple of its size.",
+            "text_spacing",
+            number("text_spacing"),
+            TEXT_SPACINGS,
+            0.1,
+            "×",
+        ),
+        (
+            "Column width",
+            "How wide the text is. A window with less room than that shows it narrower.",
+            "text_width",
+            number("text_width"),
+            TEXT_WIDTHS,
+            // The least, the default and the most are all whole steps apart.
+            40.0,
+            "px",
+        ),
+    ];
     drop(held);
     // The editor whose command is in the field, if it is one Settings offers.
     let preset = (crate::synctex::EDITORS.iter())
@@ -762,6 +904,31 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
                 }
             }
         }
+        for (label, note, key, value, (min, max), step, unit) in text_fields {
+            Field { key: "{key}",
+                label, note,
+                Stepper {
+                    value, min, max, step, unit,
+                    live: false,
+                    onchange: move |value: f64| viewer.write().set_text_setting(key, serde_json::json!(value)),
+                }
+            }
+        }
+        SwitchField {
+            label: "Justify text",
+            note: "The lines of a reflowed document all end at the same edge. If turned off, the space between words is always the same instead.",
+            on: text_justified,
+            onchange: move |on: bool| viewer.write().set_text_setting("text_justified", serde_json::json!(on)),
+        }
+        Field {
+            label: "Font",
+            note: "The font of a reflowed document, taken from this computer.",
+            FontList {
+                viewer,
+                chosen: text_font,
+                onchange: move |name: String| viewer.write().set_text_setting("text_font", serde_json::json!(name)),
+            }
+        }
         SwitchField {
             label: "Come back to where I stopped",
             note: "Each document reopens on the page you left it on.",
@@ -838,8 +1005,8 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
             onchange: move |on| viewer.write().set_reading_line(on),
         }
         Field {
-            label: "Speed of scrolling by itself",
-            note: "Scroll by itself in the View menu starts the page moving. Any key, click or scroll stops it.",
+            label: "Auto-scroll speed",
+            note: "Auto-scroll in the View menu starts the page moving. Any key, click or scroll stops it.",
             Stepper {
                 value: glide_speed, min: Viewer::SCROLL_SPEEDS.0, max: Viewer::SCROLL_SPEEDS.1, step: 5.0, unit: "pixels a second",
                 onchange: move |value: f64| viewer.write().set_scroll_speed(value),
@@ -883,7 +1050,7 @@ fn Reading(viewer: Signal<Viewer>) -> Element {
         }
         Field {
             label: "Editor command",
-            note: "Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run moonowl --synctex-forward LINE:0:FILE.tex FILE.pdf.",
+            note: format!("Moonowl runs this with %file and %line filled in. To show a line here from your editor, have it run {} --synctex-forward LINE:0:FILE.tex FILE.pdf.", own_program()),
             TextField {
                 value: editor,
                 onchange: move |command: String| viewer.write().set_synctex_editor(command),
@@ -1041,6 +1208,7 @@ fn Appearance(viewer: Signal<Viewer>) -> Element {
                         // and cannot otherwise see until they meet a link.
                         div {
                             class: "theme-swatch",
+                            "aria-hidden": "true",
                             style: "background: {colours[0]}; color: {colours[1]};",
                             span { class: "swatch-body", "Aa" }
                             span { class: "swatch-link", style: "color: {colours[2]};", "Link" }
@@ -1543,6 +1711,7 @@ pub(crate) fn MarkupColours(viewer: Signal<Viewer>) -> Element {
                     div { class: "colours-row",
                         span { class: "colours-label", "Name" }
                         TextField {
+                            label: "Name",
                             value: draft.name.clone(),
                             onchange: move |name| viewer.write().set_palette_name(name),
                         }
@@ -1552,6 +1721,7 @@ pub(crate) fn MarkupColours(viewer: Signal<Viewer>) -> Element {
                             span { class: "colours-label", "Colour {index + 1}" }
                             ColorField {
                                 viewer,
+                                label: "Colour {index + 1}",
                                 field: *key,
                                 upward: index >= 3,
                                 value: colour.clone(),
@@ -1662,15 +1832,33 @@ fn typing_is_not_a_shortcut(event: &KeyboardEvent, root: crate::app::RootFocus) 
     }
 }
 
+/// A key pressed in a search field. Escape empties the field first, and leaves
+/// it only once it is empty.
+fn search_key(event: &KeyboardEvent, mut typed: Signal<String>, root: crate::app::RootFocus) {
+    if event.key() == Key::Escape && !typed.peek().is_empty() {
+        event.stop_propagation();
+        typed.set(String::new());
+    } else {
+        typing_is_not_a_shortcut(event, root);
+    }
+}
+
 /// A line of text somebody types.
 ///
 /// What is typed is taken as it is typed, so Enter only leaves the field.
 #[component]
-pub(crate) fn TextField(value: String, onchange: EventHandler<String>) -> Element {
+pub(crate) fn TextField(
+    value: String,
+    /// What it is, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
+    onchange: EventHandler<String>,
+) -> Element {
     let root: crate::app::RootFocus = use_context();
     rsx! {
         input {
             class: "text-field",
+            "aria-label": named(label),
             r#type: "text",
             value: "{value}",
             oninput: move |event| onchange.call(event.value()),
@@ -1843,6 +2031,9 @@ pub(crate) fn ColorField(
     /// [`Viewer::picking`].
     field: &'static str,
     value: String,
+    /// What the colour is of, for a screen reader, outside a [`Field`].
+    #[props(default)]
+    label: Option<String>,
     /// Where a change goes, when it is not a theme draft — the highlight
     /// colours write straight to the settings.
     #[props(default)]
@@ -1970,6 +2161,7 @@ pub(crate) fn ColorField(
             }
             input {
                 class: if unreadable { "text-field color-hex unreadable" } else { "text-field color-hex" },
+                "aria-label": named(label),
                 r#type: "text",
                 value: "{showing}",
                 onkeydown: move |event: KeyboardEvent| {
@@ -2379,5 +2571,33 @@ fn OpenPath(viewer: Signal<Viewer>, label: String, path: String) -> Element {
             },
             "{label}"
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// An AppImage names its own file, and a program started from another
+    /// one's AppImage is not taken for that one.
+    #[test]
+    fn only_the_apps_own_appimage_is_named() {
+        let path = |path: &str| Some(std::path::PathBuf::from(path));
+        let named = |exe| {
+            program_file(
+                path("/apps/One.AppImage"),
+                path("/tmp/.mount_One"),
+                path(exe),
+            )
+        };
+        assert_eq!(
+            named("/tmp/.mount_One/usr/bin/Moonowl"),
+            path("/apps/One.AppImage")
+        );
+        assert_eq!(named("/usr/bin/Moonowl"), path("/usr/bin/Moonowl"));
+        assert_eq!(
+            program_file(None, None, path("/usr/bin/Moonowl")),
+            path("/usr/bin/Moonowl")
+        );
     }
 }

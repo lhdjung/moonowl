@@ -51,6 +51,14 @@ pub fn reveal_rows(doc: &mut blitz_dom::BaseDocument) -> bool {
     };
     let mut moved = false;
     for row in asking {
+        // A row that has just been added has no place until the next layout,
+        // and keeps asking until then.
+        if doc
+            .get_node(row)
+            .is_some_and(|row| row.final_layout().size.height == 0.0)
+        {
+            continue;
+        }
         if let Some(element) = doc
             .get_node_mut(row)
             .and_then(|node| node.element_data_mut())
@@ -71,9 +79,9 @@ pub fn reveal_rows(doc: &mut blitz_dom::BaseDocument) -> bool {
             if node.is_some_and(|node| {
                 node.attr(blitz_dom::LocalName::from("class"))
                     .is_some_and(|class| {
-                        class
-                            .split(' ')
-                            .any(|word| word == "panel" || word == "theme-list")
+                        class.split(' ').any(|word| {
+                            ["panel", "theme-list", "font-list", "settings-pane"].contains(&word)
+                        })
                     })
             }) {
                 break;

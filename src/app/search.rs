@@ -276,6 +276,16 @@ impl Viewer {
     }
 
     fn show_match(&mut self) {
+        match self.search.current().map(|hit| hit.page) {
+            Some(page) if self.unset(page) => self.land_later(page, text::Landing::Match),
+            _ => self.place_match(false),
+        }
+    }
+
+    /// Scroll to the match Find is at. One already on screen stays where it
+    /// is, unless the window was only put at the top of its page to wait for
+    /// the page to be set (`landing`).
+    pub(super) fn place_match(&mut self, landing: bool) {
         let Some(hit) = self.search.current() else {
             return;
         };
@@ -306,7 +316,7 @@ impl Viewer {
             .quads_on(hit.page)
             .into_iter()
             .filter(|(_, current)| *current)
-            .map(|(quad, _)| self.layout.place_on(hit.page - 1, quad))
+            .flat_map(|(quad, _)| self.layout.places_on(hit.page - 1, quad))
             .fold(
                 (
                     f64::INFINITY,
@@ -332,7 +342,8 @@ impl Viewer {
         // paragraph of them jumped the page for every one, and each jump is
         // the reader finding their place again.
         let height = self.layout.viewport.height;
-        if top.is_finite()
+        if !landing
+            && top.is_finite()
             && page.top + top >= self.scroll_top
             && page.top + bottom <= self.scroll_top + height
         {
@@ -374,10 +385,12 @@ impl Viewer {
         self.find(&query)
     }
 
-    /// A setting changed, here or in another window: draw again, and take up
-    /// the find bar's switches, looking again if they moved.
+    /// A setting changed, here or in another window: draw again, set reflowed
+    /// text anew if it is one of that, and take up the find bar's switches,
+    /// looking again if they moved.
     pub fn settings_changed(&mut self) -> Option<u64> {
         self.generation += 1;
+        self.set_text_anew();
         let options = Find {
             match_case: self.store.flag("search_match_case"),
             whole_words: self.store.flag("search_whole_words"),
@@ -428,7 +441,8 @@ impl Viewer {
             .filter(|held| held.page as usize == page && !held.lost)
             .flat_map(|held| {
                 (crate::markup::unflat(&held.quads, height).into_iter())
-                    .map(|rect| (self.layout.place_on(index, rect), held.color.clone()))
+                    .flat_map(|rect| self.layout.places_on(index, rect))
+                    .map(|area| (area, held.color.clone()))
             })
             .collect()
     }
@@ -449,7 +463,9 @@ impl Viewer {
             .quads_on(page)
             .into_iter()
             .filter(|(_, current)| self.highlight_all || *current)
-            .map(|(quad, current)| (self.layout.place_on(page - 1, quad), current))
+            .flat_map(|(quad, current)| {
+                (self.layout.places_on(page - 1, quad).into_iter()).map(move |area| (area, current))
+            })
             .collect()
     }
 
@@ -671,7 +687,7 @@ impl Viewer {
     pub(super) fn reveal_line(&mut self, page: usize, line: Rect, figure: bool) {
         let from = self.layout.anchor(self.scroll_top);
         let lead = if figure { 2.0 / 3.0 } else { REVEAL };
-        let placed = |viewer: &Self| Some(viewer.layout.place_on(page - 1, line));
+        let placed = move |viewer: &Self| Some(viewer.layout.place_on(page - 1, line));
         self.show_on(page, placed, 0.0, lead);
         if self.note_jump(from) {
             self.offer_back();
@@ -687,10 +703,14 @@ impl Viewer {
     pub(super) fn show_on(
         &mut self,
         page: usize,
-        band: impl FnOnce(&Self) -> Option<Rect>,
+        band: impl FnOnce(&Self) -> Option<Rect> + 'static,
         reach: f64,
         lead: f64,
     ) {
+        if self.unset(page) {
+            let band = text::Landing::Band(Box::new(band), reach, lead);
+            return self.land_later(page, band);
+        }
         if self.layout.box_of(page - 1).is_none() {
             self.go_to(Anchor { page, offset: 0.0 });
         }

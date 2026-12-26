@@ -1,0 +1,64 @@
+# What goes out of date without a commit: pdfium, which reads files from
+# anywhere, and the Rust crates. A run that fails is the reminder, since
+# GitHub sends the owner a mail when a scheduled run does. It changes nothing
+# itself: a new pdfium wants new sums and a run of the suite (see "CI and
+# releasing" in AGENTS.md).
+#
+# It is not part of `checks.yml`, so that an advisory published today does not
+# hold up a pull request that has nothing to do with it.
+
+name: Weekly
+
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+  pull_request:
+    paths: [".github/workflows/weekly.yml"]
+
+permissions:
+  contents: read
+
+env:
+  AUDIT_VERSION: v0.23.0
+  AUDIT_SHA256: b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59
+  # A build comes out every few days, and most change nothing for a reader.
+  PDFIUM_DAYS: 60
+
+jobs:
+  pdfium:
+    name: pdfium is recent
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Compare the pinned build with the newest
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          builds=repos/bblanchon/pdfium-binaries/releases
+          pinned=$(sed -n 's/^TAG=//p' scripts/pdfium.sh)
+          newest=$(gh api "$builds/latest" --jq .tag_name)
+          from=$(gh api "$builds/tags/$pinned" --jq .published_at)
+          to=$(gh api "$builds/latest" --jq .published_at)
+          days=$(( ($(date -d "$to" +%s) - $(date -d "$from" +%s)) / 86400 ))
+          echo "Pinned: ${pinned/\%2F//}, $days days older than $newest."
+          if [ "$days" -gt "$PDFIUM_DAYS" ]; then
+            echo "::error::pdfium is $days days behind. Move the pin to $newest."
+            exit 1
+          fi
+
+  crates:
+    name: No crate has a known vulnerability
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - name: Install cargo-audit
+        run: |
+          name="cargo-audit-x86_64-unknown-linux-gnu-${AUDIT_VERSION}"
+          curl -fsSLO "https://github.com/rustsec/rustsec/releases/download/cargo-audit%2F${AUDIT_VERSION}/${name}.tgz"
+          echo "${AUDIT_SHA256}  ${name}.tgz" | sha256sum --check
+          tar -xzf "${name}.tgz" -C "${RUNNER_TEMP}" --strip-components=1 "${name}/cargo-audit"
+      # Crates that are unmaintained or yanked are listed and do not fail it.
+      - name: Look the crates up
+        run: '"${RUNNER_TEMP}/cargo-audit" audit'

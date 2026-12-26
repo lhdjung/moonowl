@@ -207,9 +207,10 @@ impl Edit {
     pub fn write_drafted(&self, path: &str, drafted: &Drafted) -> Result<Wrote, String> {
         let wrote = std::cell::Cell::new(Wrote::default());
         // The number of pages before the edit, and the links between pages
-        // put in from another file.
+        // put in from another file, with the headings of those pages.
         let had = std::cell::Cell::new(0);
         let links = std::cell::RefCell::new(Vec::new());
+        let headings = std::cell::RefCell::new(Vec::new());
         let behind = std::cell::Cell::new(false);
         // `forget` is whether to look for what led to removed pages.
         // The pages are put in order by lopdf, or by pdfium where lopdf
@@ -245,6 +246,7 @@ impl Edit {
                 follow: Some((self.clone(), had.get())),
                 forget,
                 relink: links.borrow().clone(),
+                headings: headings.borrow().clone(),
                 ..Default::default()
             };
             let reworked = crate::objects::rework(bytes, &work);
@@ -294,10 +296,11 @@ impl Edit {
                     let order = std::cell::RefCell::new(Vec::new());
                     let mut saved = crate::markup::saved_by_pdfium(path, bytes, |document| {
                         had.set(document.pages().len() as usize);
-                        let (placed, relinks, left) = arrange_in(document, sheets, others)?;
-                        *order.borrow_mut() = placed;
-                        *links.borrow_mut() = relinks;
-                        behind.set(left);
+                        let arranged = arrange_in(document, sheets, others)?;
+                        *order.borrow_mut() = arranged.order;
+                        *links.borrow_mut() = arranged.links;
+                        *headings.borrow_mut() = arranged.headings;
+                        behind.set(arranged.behind);
                         Ok(())
                     })?;
                     let removed = (1..=had.get()).any(|page| {
@@ -378,17 +381,26 @@ fn unchanged(drafted: &Drafted, path: &str) -> Result<(), String> {
     }
 }
 
+/// What [`arrange_in`] leaves to be done once pdfium has saved.
+struct Arranged {
+    /// Where each sheet's page is now, for `put_in_order`.
+    order: Vec<usize>,
+    /// The links between copied pages.
+    links: Vec<crate::outline::Relink>,
+    /// The headings of the copied pages.
+    headings: Vec<crate::outline::Entry>,
+    /// Whether a copied link led to a page that did not come along.
+    behind: bool,
+}
+
 /// The pages of every file in `others` that `sheets` use, copied in at the
 /// end of `document`, one import call per file; every sheet turned as it
-/// says; and every page of the document no sheet uses taken out. Answers
-/// where each sheet's page is now, for [`reorder`], the links between
-/// copied pages, to be written again once the pages are in order, and
-/// whether a copied link led to a page that did not come along.
+/// says; and every page of the document no sheet uses taken out.
 fn arrange_in(
     document: &mut PdfDocument<'static>,
     sheets: &[Sheet],
     others: Vec<(String, Source)>,
-) -> Result<(Vec<usize>, Vec<crate::outline::Relink>, bool), String> {
+) -> Result<Arranged, String> {
     if sheets.is_empty() {
         return Err("A document needs at least one page.".into());
     }
@@ -407,7 +419,7 @@ fn arrange_in(
         }
     }
     let pdfium = crate::pdfium::pdfium()?;
-    let (mut links, mut behind) = (Vec::new(), false);
+    let (mut links, mut headings, mut behind) = (Vec::new(), Vec::new(), false);
     for (path, source) in others {
         let source = load_source(pdfium, &path, source, None)?;
         let mine: Vec<usize> = (0..sheets.len())
@@ -449,6 +461,9 @@ fn arrange_in(
         let (kept, unkept) = links_kept(&source, copies);
         links.extend(kept);
         behind |= unkept;
+        let place = |page: usize| mine.iter().copied().find(|&i| sheets[i].page == page);
+        let (read, _) = crate::pdfium::read_outline(&source);
+        headings.extend(crate::outline::entries(&read, place));
     }
     for (index, sheet) in sheets.iter().enumerate() {
         if sheet.turn.rem_euclid(4) != 0 {
@@ -465,7 +480,12 @@ fn arrange_in(
     let order = (at.iter())
         .map(|&index| index - gone.iter().filter(|&&g| g < index).count())
         .collect();
-    Ok((order, links, behind))
+    Ok(Arranged {
+        order,
+        links,
+        headings: crate::outline::in_page_order(headings),
+        behind,
+    })
 }
 
 /// The document in `bytes` with its pages put in `order`: the page now at
@@ -640,7 +660,6 @@ fn unmade(name: &str, why: crate::objects::Why) -> String {
 /// A PNG's or a JPEG's width and height in pixels, as it is shown once its
 /// EXIF has turned it upright. Only the file's headers are read.
 pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
-    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
     use image::ImageDecoder;
     let name = crate::store::file_name(path);
     let unread = |e: &dyn std::fmt::Display| format!("{name} could not be read as a picture: {e}");
@@ -650,11 +669,23 @@ pub fn picture_pixels(path: &str) -> Result<(u32, u32), String> {
         .map_err(|e| unread(&e))?
         .into_decoder()
         .map_err(|e| unread(&e))?;
-    let (width, height) = decoder.dimensions();
-    Ok(match decoder.orientation() {
-        Ok(Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH) => (height, width),
+    let orientation = decoder
+        .orientation()
+        .unwrap_or(image::metadata::Orientation::NoTransforms);
+    Ok(shown_size(decoder.dimensions(), orientation))
+}
+
+/// A picture's width and height as it is shown once `orientation` has
+/// turned it upright.
+fn shown_size(
+    (width, height): (u32, u32),
+    orientation: image::metadata::Orientation,
+) -> (u32, u32) {
+    use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
+    match orientation {
+        Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
         _ => (width, height),
-    })
+    }
 }
 
 /// A picture as a PDF of one page, for the organiser to draw and copy. A
@@ -727,7 +758,9 @@ pub fn picture_as_pdf(path: &str, longest: u32) -> Result<Vec<u8>, String> {
 /// upright, as its EXIF says, if it has any, and where it is transparent
 /// its alpha is a soft mask, so that what is under it shows: the paper on
 /// a page of its own, and the page under a stamp. A JPEG made smaller is
-/// written as a JPEG again. This decodes every pixel, so
+/// written as a JPEG again. An RGB colour profile the picture carries goes
+/// with it, so that a photograph in Display P3 keeps its colours. This
+/// decodes every pixel, so
 /// [`crate::objects::picture`] runs it in another process.
 pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     use image::ImageDecoder;
@@ -740,6 +773,10 @@ pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
     let orientation = decoder
         .orientation()
         .unwrap_or(image::metadata::Orientation::NoTransforms);
+    // A profile says what its colour space is at bytes 16 to 20. The
+    // pixels are written as RGB, so only an RGB profile describes them.
+    let profile = (decoder.icc_profile().ok().flatten())
+        .filter(|profile| profile.get(16..20) == Some(b"RGB "));
     let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
     picture.apply_orientation(orientation);
     if picture.width().max(picture.height()) > longest {
@@ -770,6 +807,19 @@ pub fn picture_pdf(bytes: &[u8], longest: u32) -> Option<Vec<u8>> {
         "ColorSpace" => "DeviceRGB",
         "BitsPerComponent" => 8,
     };
+    if let Some(profile) = profile {
+        let profile = document.add_object(
+            Stream::new(
+                dictionary! { "N" => 3, "Alternate" => "DeviceRGB" },
+                profile,
+            )
+            .with_compression(true),
+        );
+        image.set(
+            "ColorSpace",
+            vec![Object::Name(b"ICCBased".to_vec()), profile.into()],
+        );
+    }
     if let Some(alpha) = alpha {
         let mask = document.add_object(Stream::new(
             dictionary! {
@@ -877,11 +927,7 @@ fn load_source(
     let made = || -> Result<PdfDocument<'static>, PdfiumError> {
         use pdfium_render::prelude::*;
         let mut document = pdfium.create_new_pdf()?;
-        use image::metadata::Orientation::{Rotate270, Rotate270FlipH, Rotate90, Rotate90FlipH};
-        let (shown_width, shown_height) = match orientation {
-            Rotate90 | Rotate270 | Rotate90FlipH | Rotate270FlipH => (height, width),
-            _ => (width, height),
-        };
+        let (shown_width, shown_height) = shown_size((width, height), orientation);
         let (across, down) = picture_page(shown_width, shown_height);
         let mut object =
             PdfPageImageObject::new_from_jpeg_reader(&document, std::io::Cursor::new(bytes))?;
@@ -1628,11 +1674,10 @@ pub(crate) fn slimmed(
             .get_object(stream)
             .and_then(Object::as_stream)
             .ok()?;
-        if stream.dict.has(b"Filter") && stream.decompressed_content().is_err() {
-            return None;
-        }
+        crate::objects::content_of(stream)?;
     }
-    let used = names_in(document.get_page_content(page))?;
+    let content = document.get_page_content_with_limit(page, crate::objects::COMPARED);
+    let used = names_in(content.ok()?)?;
     let slim = keep_named(document, resources, &used)?;
     // pdfium also draws an annotation's appearance that has no resources of
     // its own with the page's.
@@ -1782,11 +1827,7 @@ pub(crate) fn named_by(
 ) -> Option<lopdf::Dictionary> {
     let mut used = Named::new();
     for stream in contents {
-        let content = match stream.dict.has(b"Filter") {
-            true => stream.decompressed_content().ok()?,
-            false => stream.content.clone(),
-        };
-        for (category, names) in names_in(content)? {
+        for (category, names) in names_in(crate::objects::content_of(stream)?)? {
             // A category the stream's own resources do not have is looked
             // up in whatever draws it.
             if !own.has(category) {
@@ -1799,13 +1840,14 @@ pub(crate) fn named_by(
 }
 
 /// The resource dictionary `page` draws with: its own, or the nearest one
-/// up the page tree. `None` when there is none, or it cannot be read.
+/// up the page tree. `None` when there is none, or it cannot be read. The
+/// walk is bounded, since a broken tree can lead round.
 pub(crate) fn resources_of(
     document: &lopdf::Document,
     page: lopdf::ObjectId,
 ) -> Option<&lopdf::Dictionary> {
     let mut node = document.get_dictionary(page).ok()?;
-    loop {
+    for _ in 0..64 {
         if let Ok(found) = node.get(b"Resources") {
             return document.dereference(found).ok()?.1.as_dict().ok();
         }
@@ -1815,6 +1857,7 @@ pub(crate) fn resources_of(
             .ok()?;
         node = document.get_dictionary(parent).ok()?;
     }
+    None
 }
 
 /// Whether drawing `stream`, whose resources are `own`, may look a name up
@@ -1828,10 +1871,7 @@ fn takes_from_page(
     own: Option<&lopdf::Object>,
     stream: &lopdf::Stream,
 ) -> Option<bool> {
-    let content = match stream.dict.has(b"Filter") {
-        true => stream.decompressed_content().ok()?,
-        false => stream.content.clone(),
-    };
+    let content = crate::objects::content_of(stream)?;
     let Some(own) = own else {
         return Some(!content.iter().all(u8::is_ascii_whitespace));
     };
@@ -2041,18 +2081,72 @@ fn text_above(text: &PageText, around: &[PageText], down: f64, height: f64) -> b
 /// One line of a page's text.
 pub(crate) struct Line {
     /// The height of its middle, in points from the top of the page.
-    middle: f64,
+    pub(crate) middle: f64,
     /// Whether it holds only a page number: "12", "xii", "– 12 –" or
     /// "Page 12".
-    page_number: bool,
+    pub(crate) page_number: bool,
     /// Its characters from left to right, without spaces and digits, so
     /// that a running head with a page number in it reads the same on
     /// every page.
     words: String,
     /// The same with its digits.
-    exact: String,
+    pub(crate) exact: String,
     /// Where its characters are in the page's text.
-    at: Vec<usize>,
+    pub(crate) at: Vec<usize>,
+    /// How tall its letters are, or 0 if it has none.
+    tall: f32,
+}
+
+/// How tall a line's letters have to be for it to be a heading, which is
+/// never a running head, although "Problem 1" at the top of one page and
+/// "Problem 2" at the top of the next are alike: clearly taller than the
+/// text in the middle of the page and of the pages `around` it, each
+/// `height` points tall. The tallest type that a sixth of the letters there
+/// are in counts, since a page of small type may have a head of the size the
+/// text has on the page before.
+pub(crate) fn heading_height(lines: &[Line], around: &[&[Line]], height: f64) -> f32 {
+    let text = |lines: &[Line]| -> f32 {
+        let mut tall: Vec<f32> = (lines.iter())
+            .filter(|line| (0.18 * height..0.82 * height).contains(&line.middle))
+            .flat_map(|line| std::iter::repeat_n(line.tall, line.words.len()))
+            .filter(|&tall| tall > 0.0)
+            .collect();
+        tall.sort_by(|one, other| other.total_cmp(one));
+        tall.get(tall.len() / 6).copied().unwrap_or_default()
+    };
+    let most = around
+        .iter()
+        .map(|lines| text(lines))
+        .fold(text(lines), f32::max);
+    match most > 0.0 {
+        true => 1.15 * most,
+        false => f32::MAX,
+    }
+}
+
+impl Line {
+    /// Whether it is words in type of [`heading_height`] or taller. No
+    /// heading stands at the foot of a page, `height` points tall.
+    pub(crate) fn is_heading(&self, tall: f32, height: f64) -> bool {
+        !self.page_number && self.tall >= tall && self.middle < 0.5 * height
+    }
+
+    /// Whether two lines of numbers alone can be the page numbers of two
+    /// pages. A page number may have a second number beside it, which is the
+    /// same on both: "3/12" and "4/12", or "2-7" and "2-8". Where more of
+    /// them differ, as in "987–991." and "79–94.", they end two references.
+    fn counts_with(&self, other: &Line) -> bool {
+        let numbers = |line: &Line| -> Vec<String> {
+            (line.exact.split(|c: char| !c.is_ascii_digit()))
+                .filter(|run| !run.is_empty())
+                .map(str::to_string)
+                .collect()
+        };
+        let (here, there) = (numbers(self), numbers(other));
+        here.len().max(there.len()) <= 1
+            || here.len() == there.len()
+                && here.iter().zip(&there).filter(|(a, b)| a != b).count() <= 1
+    }
 }
 
 /// Which characters of a page's text are a running head or a page number:
@@ -2066,28 +2160,41 @@ pub(crate) struct Line {
 pub(crate) fn furniture(text: &PageText, around: &[&PageText], height: f64) -> Vec<bool> {
     let around: Vec<Vec<Line>> = around.iter().map(|text| lines(text)).collect();
     let around: Vec<&[Line]> = around.iter().map(Vec::as_slice).collect();
-    furniture_of(&lines(text), text.chars.len(), &around, height)
+    furniture_of(&lines(text), text.chars.len(), &around, height, false)
 }
 
 /// [`furniture`], of a page with `count` characters whose lines are
 /// `lines`, among pages whose lines are `around`: each page's lines are
 /// worked out once, though five pages ask for them.
+///
+/// With `ends`, the first and the last line of a full page may be furniture
+/// wherever they are, since a small page set on a large sheet has them
+/// further in. Without the page's own look they cannot be told from its
+/// text, such as a total that is another one on each page, so a comparison
+/// does not ask for them.
 pub(crate) fn furniture_of(
     lines: &[Line],
     count: usize,
     around: &[&[Line]],
     height: f64,
+    ends: bool,
 ) -> Vec<bool> {
     let near = || around.iter().flat_map(|lines| lines.iter());
     let mut out = vec![false; count];
-    for line in lines {
-        let in_margin =
-            line.middle < height * MARGIN_BAND || line.middle > height * (1.0 - MARGIN_BAND);
+    for (nth, line) in lines.iter().enumerate() {
+        // On a page with little on it the first and the last are its text.
+        let ends = ends && lines.len() >= 8 && (nth == 0 || nth + 1 == lines.len());
+        let in_margin = line.middle < height * MARGIN_BAND
+            || line.middle > height * (1.0 - MARGIN_BAND)
+            || ends;
         let level = |other: &Line| (other.middle - line.middle).abs() <= SAME_HEIGHT;
         let repeated = || {
             let short = line.words.chars().count() <= HEAD_AT_MOST;
             near().any(|other| {
-                other.words == line.words && (short || other.exact == line.exact) && level(other)
+                other.words == line.words
+                    && (short || other.exact == line.exact)
+                    && level(other)
+                    && (!line.page_number || line.counts_with(other))
             })
         };
         // A number alone, such as the last line of a reference "45–67.",
@@ -2095,7 +2202,7 @@ pub(crate) fn furniture_of(
         let numbered = || {
             line.page_number
                 && line.exact.chars().any(char::is_alphanumeric)
-                && near().any(|other| other.page_number && level(other))
+                && near().any(|other| other.page_number && level(other) && line.counts_with(other))
         };
         if in_margin && (numbered() || repeated()) {
             for &at in &line.at {
@@ -2148,6 +2255,11 @@ pub(crate) fn lines(text: &PageText) -> Vec<Line> {
                 .map(|(character, _, _)| character.to_ascii_lowercase())
                 .filter(|character| character.is_alphanumeric())
                 .collect();
+            let mut tall: Vec<f32> = (line.iter())
+                .filter(|(character, ..)| character.is_alphabetic())
+                .map(|(_, cell, _)| cell.height)
+                .collect();
+            tall.sort_by(f32::total_cmp);
             let number = (kept.strip_prefix("page"))
                 .or_else(|| kept.strip_prefix('p'))
                 .filter(|rest| !rest.is_empty())
@@ -2165,6 +2277,7 @@ pub(crate) fn lines(text: &PageText) -> Vec<Line> {
                     .filter(|character| !character.is_whitespace())
                     .collect(),
                 at: line.iter().map(|&(_, _, at)| at).collect(),
+                tall: tall.get(tall.len() / 2).copied().unwrap_or_default(),
             }
         })
         .collect()
@@ -2249,6 +2362,36 @@ mod tests {
 
     use super::*;
 
+    /// A picture's RGB colour profile goes with it onto its page, and a
+    /// grey one, which no longer describes pixels written as RGB, does not.
+    #[test]
+    fn a_picture_keeps_its_colour_profile() {
+        use image::ImageEncoder;
+        let colour_space = |kind: &[u8; 4]| {
+            let mut profile = vec![0u8; 128];
+            profile[16..20].copy_from_slice(kind);
+            let mut png = Vec::new();
+            let mut encoder = image::codecs::png::PngEncoder::new(&mut png);
+            encoder.set_icc_profile(profile).expect("a profile");
+            let pixels = vec![200u8; 40 * 20 * 3];
+            (encoder.write_image(&pixels, 40, 20, image::ExtendedColorType::Rgb8)).expect("a PNG");
+            let pdf = picture_pdf(&png, 10).expect("a page");
+            let document = lopdf::Document::load_mem(&pdf).expect("read");
+            let picture = (document.objects.values())
+                .filter_map(|object| object.as_stream().ok())
+                .find(|stream| {
+                    stream.dict.get(b"Subtype").and_then(|s| s.as_name()).ok() == Some(b"Image")
+                })
+                .expect("a picture");
+            match picture.dict.get(b"ColorSpace").expect("a colour space") {
+                lopdf::Object::Array(space) => space[0].as_name().unwrap().to_vec(),
+                other => other.as_name().unwrap().to_vec(),
+            }
+        };
+        assert_eq!(colour_space(b"RGB "), b"ICCBased");
+        assert_eq!(colour_space(b"GRAY"), b"DeviceRGB");
+    }
+
     /// Pages put in order by pdfium keep the box and the turn they took
     /// from their branch of the page tree.
     #[test]
@@ -2326,6 +2469,16 @@ mod tests {
         let before = page_of(&[("Body.", 300.0)]);
         let page = page_of(&[("Body.", 300.0), ("45-67.", 760.0)]);
         assert!(furniture(&page, &[&before], 792.0).iter().all(|skip| !skip));
+        // Nor where the page before ends in a reference as well, however alike
+        // the two are.
+        for last in ["987-991.", "14(1), 79-94."] {
+            let before = page_of(&[("Body.", 300.0), (last, 760.0)]);
+            let skip = furniture(&page, &[&before], 792.0);
+            assert!(skip.iter().all(|skip| !skip), "{last}");
+        }
+        // A page number may say how many pages there are.
+        let (before, page) = (page_of(&[("3/12", 760.0)]), page_of(&[("4/12", 760.0)]));
+        assert!(furniture(&page, &[&before], 792.0).iter().all(|&skip| skip));
     }
 
     #[test]
@@ -2388,6 +2541,18 @@ mod tests {
         // The last page gone, a reader on it lands on the last left.
         let moved = arranged(&[1, 2]).moved(3);
         assert_eq!(moved.landing(3), 2);
+    }
+
+    /// A page tree whose node is its own parent, with no resources on the
+    /// way, is not walked for ever.
+    #[test]
+    fn a_page_tree_that_leads_round_has_no_resources() {
+        let mut document = lopdf::Document::with_version("1.7");
+        let tree = document.new_object_id();
+        let page = document.add_object(lopdf::dictionary! { "Type" => "Page", "Parent" => tree });
+        let node = lopdf::dictionary! { "Type" => "Pages", "Parent" => tree };
+        document.objects.insert(tree, node.into());
+        assert!(resources_of(&document, page).is_none());
     }
 
     #[test]

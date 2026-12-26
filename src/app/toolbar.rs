@@ -49,6 +49,8 @@ pub(super) struct Bar {
     shown_percent: f64,
     actual_100: bool,
     reading_line: bool,
+    /// How the document is set as text, if it is shown as text.
+    as_text: Option<crate::typeset::Style>,
     theme_name: String,
     theme_rows: Vec<ThemeRow>,
     theme_index: usize,
@@ -95,6 +97,7 @@ pub(super) struct Bar {
     key_help: String,
     key_rotate_left: String,
     key_rotate_right: String,
+    key_as_text: String,
     /// The Document menu's items, while it is open.
     document: Option<super::menus::DocumentFacts>,
 }
@@ -118,14 +121,14 @@ struct ThemeRow {
 }
 
 /// What the bar shows that changes seldom — the Theme menu's rows, drawn
-/// from every theme's colours, and sixteen chords looked up in the keymap —
+/// from every theme's colours, and seventeen chords looked up in the keymap —
 /// read again only when the themes or the keys are replaced, which
 /// `Store::themes_rev` and `Viewer::keys_rev` say. [`Bar::of`] runs on every
 /// write of the viewer, so a scroll frame; this does not.
 #[derive(Clone, Debug, PartialEq)]
 struct Seldom {
     theme_rows: Vec<ThemeRow>,
-    keys: [String; 16],
+    keys: [String; 17],
 }
 
 impl Seldom {
@@ -169,6 +172,7 @@ impl Seldom {
                 Action::Help,
                 Action::RotateLeft,
                 Action::RotateRight,
+                Action::Reflow,
             ]
             .map(|action| held.chord_for(action)),
         }
@@ -177,7 +181,7 @@ impl Seldom {
 
 impl Bar {
     fn of(held: &Viewer, seldom: &Seldom) -> Bar {
-        let [key_open, key_new_window, key_new_tab, key_mark, key_print, key_fit_width, key_fit_page, key_actual, key_dark, key_toolbar, key_fullscreen, key_present, key_settings, key_help, key_rotate_left, key_rotate_right] =
+        let [key_open, key_new_window, key_new_tab, key_mark, key_print, key_fit_width, key_fit_page, key_actual, key_dark, key_toolbar, key_fullscreen, key_present, key_settings, key_help, key_rotate_left, key_rotate_right, key_as_text] =
             seldom.keys.clone();
         let wearing = held.palette();
         let on_bar = wearing.on_bars();
@@ -230,6 +234,7 @@ impl Bar {
             numbering_by_position,
             fit: held.layout.fit,
             zoom: match held.layout.fit {
+                _ if held.as_text() => format!("{:.0}%", held.zoom_percent()),
                 Fit::Width => "Fit width".to_string(),
                 Fit::Page => "Fit page".to_string(),
                 Fit::Actual => format!("{:.0}%", held.layout.zoom * 100.0),
@@ -242,6 +247,7 @@ impl Bar {
             // only when both are true.
             actual_100: held.layout.fit == Fit::Actual && (zoom_now - 100.0).abs() < 0.5,
             reading_line: held.reading_line_on(),
+            as_text: held.as_text().then(|| held.text_style()),
             theme_name: held.theme_name(),
             theme_rows: seldom.theme_rows.clone(),
             theme_index: held.store.theme_index(),
@@ -278,6 +284,7 @@ impl Bar {
             key_help,
             key_rotate_left,
             key_rotate_right,
+            key_as_text,
             document: (held.menu == Some(Menu::Document))
                 .then(|| super::menus::DocumentFacts::of(held, None)),
         }
@@ -330,6 +337,7 @@ pub(super) fn Toolbar(
         shown_percent,
         actual_100,
         reading_line,
+        as_text,
         theme_name,
         theme_rows,
         theme_index,
@@ -366,6 +374,7 @@ pub(super) fn Toolbar(
         key_help,
         key_rotate_left,
         key_rotate_right,
+        key_as_text,
         document,
     } = bar();
     // The window, for the two switches in the Settings menu that ask it to go
@@ -647,7 +656,7 @@ pub(super) fn Toolbar(
                         move |_| {
                             viewer.write().close_menu();
                             if viewer.read().tabs.get() {
-                                if viewer.write().may_close() {
+                                if viewer.write().may_put_down(Going::Leave(Ask::Close)) {
                                     frame.ask(Ask::Close);
                                 }
                                 return;
@@ -789,7 +798,7 @@ pub(super) fn Toolbar(
                     button {
                         class: "page-now",
                         style: "width: {page_box}px;",
-                        "aria-label": "Go to page",
+                        "aria-label": "Page {page_field}. Go to another page",
                         onclick: move |_| viewer.write().open_page_field(),
                         "{page_field}"
                     }
@@ -815,14 +824,14 @@ pub(super) fn Toolbar(
                                     button {
                                         class: if numbering_printed { "menu-item on" } else { "menu-item" },
                                         onclick: move |_| { viewer.write().set_page_numbering(true); viewer.write().close_menu(); },
-                                        span { class: "menu-tick", if numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                        Tick { on: numbering_printed, stroke: ink_on.clone() }
                                         span { class: "menu-label", "{numbering_as_printed}" }
                                         span { class: "menu-key", "As printed" }
                                     }
                                     button {
                                         class: if !numbering_printed { "menu-item on" } else { "menu-item" },
                                         onclick: move |_| { viewer.write().set_page_numbering(false); viewer.write().close_menu(); },
-                                        span { class: "menu-tick", if !numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                        Tick { on: !numbering_printed, stroke: ink_on.clone() }
                                         span { class: "menu-label", "{numbering_by_position}" }
                                         span { class: "menu-key", "Count from 1" }
                                     }
@@ -869,6 +878,7 @@ pub(super) fn Toolbar(
                 // turning a page that came in sideways is one press, free,
                 // which is a point about this reader — Acrobat Reader
                 // meets the same wish with a paywall.
+                if as_text.is_none() {
                 button {
                     class: "chip rotate-left",
                     "aria-label": "Turn the page left",
@@ -884,6 +894,20 @@ pub(super) fn Toolbar(
                     onclick: move |_| viewer.write().rotate(1),
                     Icon { name: "rotateRight", stroke: bar_ink.clone() }
                     span { class: "chip-label", "Right" }
+                }
+                }
+                // The one switch between the pages and the document as text.
+                button {
+                    class: if as_text.is_some() { "chip as-text on" } else { "chip as-text" },
+                    "aria-label": "Reflow",
+                    "aria-pressed": "{as_text.is_some()}",
+                    title: if as_text.is_some() { "Show the pages again — {key_as_text}" } else { "Reflow the document into one column — {key_as_text}" },
+                    onclick: {
+                        let on = as_text.is_none();
+                        move |_| viewer.write().show_as_text(on)
+                    },
+                    Icon { name: "text", stroke: if as_text.is_some() { bar_ink_on.clone() } else { bar_ink.clone() } }
+                    span { class: "chip-label", "Reflow" }
                 }
                 }
                 if !empty {
@@ -909,7 +933,70 @@ pub(super) fn Toolbar(
                             onclick: move |_| viewer.write().show_menu(Menu::View),
                             "{zoom}"
                         }
-                        if menu == Some(Menu::View) {
+                        if let (Some(style), Some(Menu::View)) = (&as_text, menu) {
+                            div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Reflow",
+                                style: "max-height: {menu_reach}px;",
+                                onmousedown: move |event| event.stop_propagation(),
+                                // The sheet as it is, larger or smaller.
+                                // Below it is what sets the lines anew.
+                                div { class: "menu-row",
+                                    label { class: "menu-row-text",
+                                        span { class: "menu-row-label", "Zoom to" }
+                                    }
+                                    crate::prefs::Stepper {
+                                        label: "Zoom to",
+                                        value: shown_percent,
+                                        min: 25.0,
+                                        max: 600.0,
+                                        step: 25.0,
+                                        unit: "%".to_string(),
+                                        live: false,
+                                        arrive: true,
+                                        onchange: move |value: f64| viewer.write().set_text_zoom(value / 100.0),
+                                    }
+                                }
+                                div { class: "menu-rule" }
+                                for (label, key, value, (min, max), step, unit) in [
+                                    ("Text size", "text_size", style.size, super::text::TEXT_SIZES, 1.0, "px"),
+                                    ("Line spacing", "text_spacing", style.spacing, super::text::TEXT_SPACINGS, 0.1, "×"),
+                                    ("Column width", "text_width", viewer.peek().store.number("text_width"), super::text::TEXT_WIDTHS, 40.0, "px"),
+                                ] {
+                                    div { key: "{key}", class: "menu-row",
+                                        label { class: "menu-row-text",
+                                            span { class: "menu-row-label", "{label}" }
+                                        }
+                                        crate::prefs::Stepper {
+                                            label, value, min, max, step,
+                                            unit: unit.to_string(),
+                                            live: false,
+                                            onchange: move |value: f64| viewer.write().set_text_setting(key, json!(value)),
+                                        }
+                                    }
+                                }
+                                div { class: "menu-row",
+                                    label { class: "menu-row-text",
+                                        onclick: {
+                                            let on = !style.justified;
+                                            move |_| viewer.write().set_text_setting("text_justified", json!(on))
+                                        },
+                                        span { class: "menu-row-label", "Justify text" }
+                                    }
+                                    crate::prefs::Toggle {
+                                        label: "Justify text",
+                                        on: style.justified,
+                                        onchange: move |on: bool| viewer.write().set_text_setting("text_justified", json!(on)),
+                                    }
+                                }
+                                div { class: "menu-rule" }
+                                button {
+                                    class: "menu-item choose-font",
+                                    onclick: move |_| viewer.write().choose_font(),
+                                    span { class: "menu-tick" }
+                                    span { class: "menu-label", "Font…" }
+                                }
+                                ReadingItems { viewer, reading_line, stroke: ink_on.clone() }
+                            }
+                        } else if menu == Some(Menu::View) {
                             div { class: "menu view", style: "{menu_vars}", role: "menu", "aria-label": "View",
                                 style: "max-height: {menu_reach}px;",
                                 // A press inside a menu is not a press outside it: the root
@@ -937,6 +1024,7 @@ pub(super) fn Toolbar(
                                         span { class: "menu-row-label", "Zoom to" }
                                     }
                                     crate::prefs::Stepper {
+                                        label: "Zoom to",
                                         value: shown_percent,
                                         min: 25.0,
                                         max: 600.0,
@@ -954,21 +1042,21 @@ pub(super) fn Toolbar(
                                 button {
                                     class: if fit == Fit::Width { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().set_fit(Fit::Width),
-                                    span { class: "menu-tick", if fit == Fit::Width { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: fit == Fit::Width, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Fit width" }
                                     span { class: "menu-key", "{key_fit_width}" }
                                 }
                                 button {
                                     class: if fit == Fit::Page { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().set_fit(Fit::Page),
-                                    span { class: "menu-tick", if fit == Fit::Page { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: fit == Fit::Page, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Fit page" }
                                     span { class: "menu-key", "{key_fit_page}" }
                                 }
                                 button {
                                     class: if actual_100 { "menu-item on" } else { "menu-item" },
                                     onclick: move |_| viewer.write().actual_size(),
-                                    span { class: "menu-tick", if actual_100 { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: actual_100, stroke: ink_on.clone() }
                                     span { class: "menu-label", "Actual size" }
                                     span { class: "menu-key", "{key_actual}" }
                                 }
@@ -981,29 +1069,14 @@ pub(super) fn Toolbar(
                                                 key: "{percent}",
                                                 class: if on { "menu-item on" } else { "menu-item" },
                                                 onclick: move |_| viewer.write().set_zoom(percent / 100.0),
-                                                span { class: "menu-tick", if on { Icon { name: "check", stroke: ink_on.clone() } } }
+                                                Tick { on, stroke: ink_on.clone() }
                                                 span { class: "menu-label", "{percent:.0}%" }
                                             }
                                         }
                                     }
                                 }
                                 div { class: "menu-rule" }
-                                // A band under the line being read. See
-                                // [`Viewer::set_reading_line`].
-                                button {
-                                    class: if reading_line { "menu-item reading-line on" } else { "menu-item reading-line" },
-                                    onclick: move |_| viewer.write().set_reading_line(!reading_line),
-                                    span { class: "menu-tick", if reading_line { Icon { name: "check", stroke: ink_on.clone() } } }
-                                    span { class: "menu-label", "Reading line" }
-                                }
-                                // Stopped by any press, key or wheel. See
-                                // [`Viewer::scroll_by_itself`].
-                                button {
-                                    class: "menu-item scroll-by-itself",
-                                    onclick: move |_| viewer.write().scroll_by_itself(),
-                                    span { class: "menu-tick" }
-                                    span { class: "menu-label", "Scroll by itself" }
-                                }
+                                ReadingItems { viewer, reading_line, stroke: ink_on.clone() }
                             }
                         }
                     }
@@ -1049,6 +1122,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_dark}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Dark mode",
                                     on: dark_now,
                                     onchange: move |on: bool| viewer.write().set_dark(on),
                                 }
@@ -1062,6 +1136,7 @@ pub(super) fn Toolbar(
                                     }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Follow the system",
                                     on: following,
                                     onchange: move |on: bool| viewer.write().set_follow_system(on),
                                 }
@@ -1078,53 +1153,57 @@ pub(super) fn Toolbar(
                             // appearance puts the menu away: a theme is
                             // something you try on, so the tick moves and
                             // the list stays.
-                            div { class: "theme-list",
-                                {
-                                    let ink_on = ink_on.clone();
-                                    let row = move |(index, ThemeRow { name, ink, paper, printed, .. }): (usize, ThemeRow)| {
-                                        let worn = index == theme_index;
-                                        rsx! {
-                                            button {
-                                                key: "{index}:{name}",
-                                                class: if worn { "menu-item on" } else { "menu-item" },
-                                                // The list opens scrolled to the theme in use.
-                                                "data-reveal": worn.then_some("current"),
-                                                onclick: move |_| viewer.write().set_theme(index),
-                                                span { class: "menu-tick", if worn { Icon { name: "check", stroke: ink_on.clone() } } }
-                                                // A letter in the theme's own
-                                                // colours, read through
-                                                // `palette`: a swatch that
-                                                // hands a raw string to CSS
-                                                // shows a colour the renderer
-                                                // cannot read.
-                                                span {
-                                                    class: "swatch",
-                                                    style: "background: {paper}; color: {ink};",
-                                                    "A"
-                                                }
-                                                span { class: "menu-label", "{name}" }
-                                                // A theme that does not recolour
-                                                // changes only the interface, which
-                                                // the swatch alone does not say.
-                                                if printed {
-                                                    span { class: "menu-aside", "As printed" }
+                            // See `.scroll-clip` in `styles.rs`.
+                            div { class: "scroll-clip",
+                                div { class: "theme-list",
+                                    {
+                                        let ink_on = ink_on.clone();
+                                        let row = move |(index, ThemeRow { name, ink, paper, printed, .. }): (usize, ThemeRow)| {
+                                            let worn = index == theme_index;
+                                            rsx! {
+                                                button {
+                                                    key: "{index}:{name}",
+                                                    class: if worn { "menu-item on" } else { "menu-item" },
+                                                    // The list opens scrolled to the theme in use.
+                                                    "data-reveal": worn.then_some("current"),
+                                                    onclick: move |_| viewer.write().set_theme(index),
+                                                    Tick { on: worn, stroke: ink_on.clone() }
+                                                    // A letter in the theme's own
+                                                    // colours, read through
+                                                    // `palette`: a swatch that
+                                                    // hands a raw string to CSS
+                                                    // shows a colour the renderer
+                                                    // cannot read.
+                                                    span {
+                                                        class: "swatch",
+                                                        "aria-hidden": "true",
+                                                        style: "background: {paper}; color: {ink};",
+                                                        "A"
+                                                    }
+                                                    span { class: "menu-label", "{name}" }
+                                                    // A theme that does not recolour
+                                                    // changes only the interface, which
+                                                    // the swatch alone does not say.
+                                                    if printed {
+                                                        span { class: "menu-aside", "As printed" }
+                                                    }
                                                 }
                                             }
+                                        };
+                                        let (yours, shipped): (Vec<_>, Vec<_>) =
+                                            theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.yours);
+                                        let (light, dark): (Vec<_>, Vec<_>) =
+                                            shipped.into_iter().partition(|(_, theme)| theme.light);
+                                        rsx! {
+                                            if !yours.is_empty() {
+                                                div { class: "menu-section", "Your themes" }
+                                                {yours.into_iter().map(row.clone())}
+                                            }
+                                            div { class: "menu-section", "Light" }
+                                            {light.into_iter().map(row.clone())}
+                                            div { class: "menu-section", "Dark" }
+                                            {dark.into_iter().map(row)}
                                         }
-                                    };
-                                    let (yours, shipped): (Vec<_>, Vec<_>) =
-                                        theme_rows.iter().cloned().enumerate().partition(|(_, theme)| theme.yours);
-                                    let (light, dark): (Vec<_>, Vec<_>) =
-                                        shipped.into_iter().partition(|(_, theme)| theme.light);
-                                    rsx! {
-                                        if !yours.is_empty() {
-                                            div { class: "menu-section", "Your themes" }
-                                            {yours.into_iter().map(row.clone())}
-                                        }
-                                        div { class: "menu-section", "Light" }
-                                        {light.into_iter().map(row.clone())}
-                                        div { class: "menu-section", "Dark" }
-                                        {dark.into_iter().map(row)}
                                     }
                                 }
                             }
@@ -1225,6 +1304,7 @@ pub(super) fn Toolbar(
                                 // toolbar off leaves it anchored to
                                 // nothing.
                                 crate::prefs::Toggle {
+                                    label: "Show menu bar",
                                     on: toolbar_set,
                                     onchange: move |_| {
                                         viewer.write().toggle_toolbar();
@@ -1242,6 +1322,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_fullscreen}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Full screen",
                                     on: full_screen,
                                     onchange: move |on: bool| {
                                         viewer.write().set_full_screen(on);
@@ -1269,6 +1350,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "{key_present}" }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Presenting",
                                     on: false,
                                     onchange: {
                                         let frame = frame.clone();
@@ -1288,7 +1370,7 @@ pub(super) fn Toolbar(
                                     viewer.write().set_scroll_mode(crate::layout::Mode::Continuous);
                                     viewer.write().close_menu();
                                 },
-                                span { class: "menu-tick", if scroll_mode == crate::layout::Mode::Continuous { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: scroll_mode == crate::layout::Mode::Continuous, stroke: ink_on.clone() }
                                 span { class: "menu-label", "Continuous scrolling" }
                                 span { class: "menu-key", "Default" }
                             }
@@ -1298,7 +1380,7 @@ pub(super) fn Toolbar(
                                     viewer.write().set_scroll_mode(crate::layout::Mode::Paged);
                                     viewer.write().close_menu();
                                 },
-                                span { class: "menu-tick", if scroll_mode == crate::layout::Mode::Paged { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: scroll_mode == crate::layout::Mode::Paged, stroke: ink_on.clone() }
                                 span { class: "menu-label", "One page at a time" }
                             }
                             div { class: "menu-rule" }
@@ -1314,7 +1396,7 @@ pub(super) fn Toolbar(
                                         viewer.write().set_spread(choice);
                                         viewer.write().close_menu();
                                     },
-                                    span { class: "menu-tick", if spread == choice { Icon { name: "check", stroke: ink_on.clone() } } }
+                                    Tick { on: spread == choice, stroke: ink_on.clone() }
                                     span { class: "menu-label", "{label}" }
                                 }
                             }
@@ -1326,6 +1408,7 @@ pub(super) fn Toolbar(
                                     span { class: "menu-row-note", "Only when the menu bar is hidden." }
                                 }
                                 crate::prefs::Toggle {
+                                    label: "Show page number while scrolling",
                                     on: page_pill,
                                     onchange: move |on: bool| viewer.write().set_page_pill(on),
                                 }
@@ -1335,14 +1418,14 @@ pub(super) fn Toolbar(
                             button {
                                 class: if numbering_printed { "menu-item on" } else { "menu-item" },
                                 onclick: move |_| { viewer.write().set_page_numbering(true); viewer.write().close_menu(); },
-                                span { class: "menu-tick", if numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: numbering_printed, stroke: ink_on.clone() }
                                 span { class: "menu-label", "As printed on the page" }
                                 span { class: "menu-key", "Default" }
                             }
                             button {
                                 class: if !numbering_printed { "menu-item on" } else { "menu-item" },
                                 onclick: move |_| { viewer.write().set_page_numbering(false); viewer.write().close_menu(); },
-                                span { class: "menu-tick", if !numbering_printed { Icon { name: "check", stroke: ink_on.clone() } } }
+                                Tick { on: !numbering_printed, stroke: ink_on.clone() }
                                 span { class: "menu-label", "Count from 1" }
                             }
                             div { class: "menu-rule" }
@@ -1483,6 +1566,7 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
                 // typing replaces it. See [`place_carets`].
                 "data-caret": "all {find_asked}",
                 placeholder: "Search this document",
+                "aria-label": "Search this document",
                 // While the bar is up, this is the element that wants
                 // the keyboard, inside the one that otherwise does —
                 // which is what makes `give_keyboard_back`'s rule "the
@@ -1539,7 +1623,13 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
             // no `:empty`.
             button {
                 class: if find_count.is_empty() { "find-count" } else { "find-count ready" },
-                "aria-label": "Show every match",
+                "aria-label": if find_count.is_empty() {
+                    "Show every match".to_string()
+                } else {
+                    format!("{find_count}. Show every match")
+                },
+                // Said as it changes, since it is the answer to a search.
+                "aria-live": "polite",
                 onmousedown: move |event| event.stop_propagation(),
                 onclick: move |_| viewer.write().show_results(),
                 "{find_count}"
@@ -1608,6 +1698,29 @@ pub(super) fn FindCard(viewer: Signal<Viewer>, place: String, on_bar: bool) -> E
                 "Whole words"
             }
         }
+        }
+    }
+}
+
+/// The end of the menu behind the zoom, which is the same for the pages and
+/// for the text.
+#[component]
+fn ReadingItems(viewer: Signal<Viewer>, reading_line: bool, stroke: String) -> Element {
+    rsx! {
+        // A band under the line being read. See [`Viewer::set_reading_line`].
+        button {
+            class: if reading_line { "menu-item reading-line on" } else { "menu-item reading-line" },
+            onclick: move |_| viewer.write().set_reading_line(!reading_line),
+            Tick { on: reading_line, stroke }
+            span { class: "menu-label", "Reading line" }
+        }
+        // Stopped by any press, key or wheel. See
+        // [`Viewer::scroll_by_itself`].
+        button {
+            class: "menu-item scroll-by-itself",
+            onclick: move |_| viewer.write().scroll_by_itself(),
+            span { class: "menu-tick" }
+            span { class: "menu-label", "Auto-scroll" }
         }
     }
 }

@@ -287,6 +287,9 @@ textarea { font-family: inherit; }
   .toolbar .title-name { display: none; }
   .toolbar .title-chevron { margin-left: -3px; }
 }
+@media (max-width: 640px) {
+  .toolbar:not(.empty) .chip { padding: 0 3px; }
+}
 
 .chip {
   display: flex; align-items: center; gap: 7px;
@@ -369,6 +372,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    bar, which would otherwise run off it. */
 .menu.document, .menu.open, .menu.view { left: 0; }
 .menu.theme, .menu.settings { right: 0; }
+/* The buttons right of the zoom are only symbols here, which leaves less room
+   beside it than its menu is wide. */
+@media (max-width: 1200px) { .menu.view { left: auto; right: 0; } }
 /* Every menu here is taller than a short window — the theme list, the
    settings — and rows past the window's bottom cannot be reached. The height
    is set on the element, from the window's. */
@@ -379,8 +385,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    first; everything else keeps its own. */
 .menu.theme { display: flex; flex-direction: column; overflow: hidden; }
 .menu.theme > * { flex: none; }
-.menu.theme > .theme-list {
+.menu.theme > .scroll-clip { flex: 0 1 auto; min-height: 0; }
+.menu.theme .theme-list {
   flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+/* **A list that scrolls is in a box of its own if anything stands above it.**
+   Blitz gives a scrolled list the clicks as far above its top as it has been
+   scrolled, so a click on what is there would land on a row out of sight. It
+   does not look into this box for a click that is outside of it. */
+.scroll-clip { display: flex; flex-direction: column; }
 /* Wide enough for "Show page number while scrolling" and its note beside a
    switch, which is the widest row any menu here has. */
 .menu.settings { min-width: 330px; }
@@ -712,6 +724,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    cross-reference, following the link is the gesture that meant something. */
 .link { z-index: 2; cursor: pointer; }
 
+/* What a screen reader reads on a page. See `words.rs`. */
+.says { position: absolute; pointer-events: none; }
+
 /* **A note somebody left in the document.** pdfium paints the annotation's
    own appearance into the page — a sticky note arrives as the little icon it
    was drawn as — so nothing is painted here: this is the hit area over it,
@@ -723,15 +738,18 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .form-spot { z-index: 3; cursor: pointer; border-radius: 2px; }
 .form-spot.text { cursor: text; }
 .form-spot:hover { background: var(--accent-soft); }
+/* A list's choices, under its field. Its height is set on the element. */
+.menu.form-list { box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; }
+.menu.form-list .menu-item { width: 100%; }
 .form-field {
   z-index: 4; box-sizing: border-box; margin: 0; padding: 0 3px;
   border: 2px solid var(--accent); border-radius: 2px;
   background: var(--paper); color: var(--text); font-family: inherit; resize: none;
 }
-/* Where a link leads, shown while the pointer rests on the link. Only its
-   strip takes the pointer: the strip keeps the card up, and a click on it goes
-   where the link leads. The rest lets presses through to the text under it.
-   See `Viewer::glance_card`. */
+/* Where a link leads, shown while the pointer rests on the link or on the
+   card. Only its strip takes the pointer, and a click on it goes where the
+   link leads. The rest lets presses through to the text under it. See
+   `Viewer::glance_card` and `Viewer::glance_hold_changes`. */
 .glance {
   position: absolute; z-index: 6; overflow: hidden; pointer-events: none;
   display: flex; flex-direction: column;
@@ -1351,7 +1369,27 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* `--page`, not white. A page whose texture has not arrived draws as this
    and nothing else, and every re-key — a zoom step, a jump, a theme, a turn —
    makes a page whose texture has not arrived. See `variables` above. */
-.page { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+.page, .text-sheet { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+
+/* The document as text: a sheet for each page, with the page's number in the
+   margin beside its first line. The page's box is the text alone, and the
+   sheet is a box of its own under it, `layout::SHEET` larger on every side.
+   As a shadow of the page it would go when the text has left the window,
+   since Blitz does not paint a box that is out of sight. */
+.text-sheet { position: absolute; pointer-events: none; }
+.as-text .page { background: none; box-shadow: none; }
+.page-number {
+  text-align: right; color: var(--faint); white-space: nowrap; pointer-events: none;
+}
+.cut { cursor: pointer; }
+.fonts { display: flex; flex-direction: column; gap: 6px; width: 240px; }
+.font-find { display: flex; align-items: center; gap: 8px; }
+.font-search { flex: 1 1 auto; }
+.font-none { padding: 6px 10px; color: var(--note); }
+.font-list {
+  width: 240px; height: 190px; overflow-x: hidden; overflow-y: scroll;
+  border: 1px solid var(--line); border-radius: 9px; padding: 4px;
+}
 
 /* A document being dragged over the window — the half of "or drop a PDF here"
    that makes the sentence true. Over the whole window rather than over the
@@ -1706,7 +1744,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   display: flex; flex-direction: column;
   background: var(--surround); color: var(--text);
 }
+/* **Over the pages for a click too.** The sheet of pages, once scrolled,
+   reaches up under the bar, and Blitz gives a click to what it finds there
+   although the grid does not show it. */
 .organiser-bar {
+  position: relative; z-index: 1;
   display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
   height: 52px; box-sizing: border-box; padding: 0 12px 0 18px;
   background: var(--surface); border-bottom: 1px solid var(--line);
@@ -2128,7 +2170,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .field-head { display: flex; align-items: center; gap: 18px; }
 .field-label { flex: 1 1 auto; color: var(--text); font-weight: 500; }
 .field-control { flex: 0 0 auto; display: flex; align-items: center; }
-.field-note { margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5; }
+/* A note can name the path of the app, which is one long word. */
+.field-note {
+  margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5;
+  word-break: break-word; overflow-wrap: anywhere;
+}
 /* A narrow window leaves the pane about two hundred pixels, too little for a
    row of segments beside its label. There the control goes under its
    label when the two do not fit side by side, and the nav column gives up a

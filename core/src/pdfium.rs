@@ -360,7 +360,8 @@ impl Document {
                     .filter(|quad| quad.width > 0.0 && quad.height > 0.0)
                     .collect();
                 // A drawing is where its strokes go, in small boxes.
-                if let Some(nib) = crate::markup::Nib::of(&annotation) {
+                let nib = crate::markup::Nib::of(&annotation);
+                if let Some(nib) = nib {
                     quads = crate::markup::ink_runs(&page, index, nib, &space);
                 }
                 if quads.is_empty() {
@@ -381,6 +382,7 @@ impl Document {
                         .flatten()
                         .find_map(|raw| crate::markup::shown_date(&raw)),
                     style,
+                    nib,
                 });
             }
         }
@@ -576,7 +578,7 @@ impl Document {
             .get(PdfDocumentMetadataTagType::Title)
             .map(|tag| tag.value().trim().to_string())
             .unwrap_or_default();
-        let (details, dates) = read_details(&document, sizes.first(), path);
+        let (details, dates) = read_details(&document, sizes.first(), path, password);
         // **A signature field is not a signature.** `FPDF_GetSignatureCount`
         // counts every `/FT /Sig` field in the `/AcroForm`, signed or not, and
         // a great many documents ship with a blank one — the line at the foot
@@ -782,28 +784,63 @@ impl PageSource for Document {
                     }
                 }
             };
-            links.push(Link { rect: area, target });
+            links.push(Link {
+                rect: area,
+                tint: area,
+                target,
+            });
         }
-        // **A link covers its words whole, top to bottom.** Word draws a
-        // `/Rect` from the ascender to the baseline, so a tint inside it would
-        // leave every p, g and j its printed blue below the line. Each link takes in
-        // the height of the characters centred inside it; its width is the
-        // file's.
-        if !links.is_empty() {
-            let text = read_text(&page);
-            for link in &mut links {
-                let r = link.rect;
-                let (mut top, mut bottom) = (r.top, r.top + r.height);
-                for cell in text.boxes.iter().filter(|cell| cell.width > 0.0) {
-                    let x = (cell.left + cell.width / 2.0) as f64;
-                    let y = (cell.top + cell.height / 2.0) as f64;
-                    if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
-                        top = top.min(cell.top as f64);
-                        bottom = bottom.max((cell.top + cell.height) as f64);
-                    }
+        // **A link is tinted over its words, top to bottom, and nothing above
+        // or below them.** Word draws a `/Rect` from the ascender to the
+        // baseline, so a tint inside it would leave every p, g and j its
+        // printed blue below the line. LaTeX draws one as tall as the line
+        // and a point more, which reaches the descenders of the line above,
+        // and the tint would colour them. So a link that has characters
+        // centred inside it is tinted exactly as tall as their glyphs, and half a
+        // point more for the edges the type is smoothed into; its width is
+        // the file's. A link over no text, such as a figure, is tinted whole.
+        // So is one taller than its words by more than a line, such as a
+        // figure with a caption, or a button.
+        // It is clicked anywhere in the file's rectangle and on its words,
+        // since the ink of a dash alone is too low to hit.
+        // The glyphs are measured by their ink, since the boxes pdfium gives
+        // the selection are as tall as the font says it is, and Latin
+        // Modern says 1.4 em, taller than the lines it is set in.
+        // How tall the font says it is comes with each, as the line's height.
+        let glyphs: Vec<(Rect, f64)> = match page.text() {
+            Ok(text) if !links.is_empty() => text
+                .chars()
+                .iter()
+                .filter_map(|character| {
+                    let glyph = space.down(&character.tight_bounds().ok()?);
+                    let line = space.down(&character.loose_bounds().ok()?).height;
+                    Some((glyph, line))
+                })
+                .filter(|(glyph, _)| glyph.width > 0.0 && glyph.height > 0.0)
+                .collect(),
+            _ => Vec::new(),
+        };
+        for link in &mut links {
+            let r = link.rect;
+            let mut span: Option<(f64, f64)> = None;
+            let mut tallest = 0.0_f64;
+            for (glyph, line) in &glyphs {
+                let x = glyph.left + glyph.width / 2.0;
+                let y = glyph.top + glyph.height / 2.0;
+                if x >= r.left && x <= r.left + r.width && y >= r.top && y <= r.top + r.height {
+                    let (top, bottom) = (glyph.top - 0.5, glyph.top + glyph.height + 0.5);
+                    span = Some(span.map_or((top, bottom), |(t, b)| (t.min(top), b.max(bottom))));
+                    tallest = tallest.max(*line);
                 }
-                link.rect.top = top;
-                link.rect.height = bottom - top;
+            }
+            if let Some((top, bottom)) = span {
+                link.rect.top = top.min(r.top);
+                link.rect.height = bottom.max(r.top + r.height) - link.rect.top;
+                link.tint = link.rect;
+                if r.height - (bottom - top) <= tallest {
+                    link.tint.top = top;
+                    link.tint.height = bottom - top;
+                }
             }
         }
         links
@@ -844,12 +881,21 @@ impl PageSource for Document {
             if text.is_empty() && !crate::markup::is_note(&annotation) {
                 continue;
             }
-            let Some(rect) = space.drawn(&annotation) else {
-                continue;
+            // A note with no size is listed at its corner, as big as a
+            // note's icon, since a copy without notes takes it out too.
+            let rect = match space.drawn(&annotation) {
+                Some(rect) if rect.width > 0.0 && rect.height > 0.0 => rect,
+                found if crate::markup::is_note(&annotation) => {
+                    let (left, top) = found.map_or((0.0, 0.0), |rect| (rect.left, rect.top));
+                    crate::render::Rect {
+                        left,
+                        top,
+                        width: crate::markup::NOTE_SIDE,
+                        height: crate::markup::NOTE_SIDE,
+                    }
+                }
+                _ => continue,
             };
-            if rect.width <= 0.0 || rect.height <= 0.0 {
-                continue;
-            }
             notes.push(crate::render::Note {
                 // A sticky note is always drawn as an icon, whatever the
                 // size of the page. Anything else is a marker when it is
@@ -881,8 +927,30 @@ impl PageSource for Document {
         notes
     }
 
+    fn added_to(&self, index: usize) -> Vec<crate::render::Rect> {
+        use pdfium_render::prelude::PdfPageAnnotationType as Kind;
+        let _library = library_when_free();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(document) = held.document.as_ref() else {
+            return Vec::new();
+        };
+        let Ok(page) = document.pages().get(index as i32) else {
+            return Vec::new();
+        };
+        let space = crate::markup::Space::of(&page);
+        annotations_of(&page)
+            .filter(|(_, annotation)| match annotation.annotation_type() {
+                Kind::Widget | Kind::FreeText | Kind::Stamp => true,
+                // A signature, and not a drawing.
+                Kind::Ink => crate::markup::style_of(annotation).is_none(),
+                _ => false,
+            })
+            .filter_map(|(_, annotation)| space.drawn(&annotation))
+            .collect()
+    }
+
     fn fields_of(&self, index: usize) -> Vec<crate::render::Field> {
-        use crate::render::{Field, FieldKind};
+        use crate::render::{Choice, Field, FieldKind};
         use pdfium_render::prelude::{PdfFormField, PdfFormFieldCommon, PdfPageAnnotationCommon};
         let _library = library();
         let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -903,6 +971,19 @@ impl PageSource for Document {
             let Some(field) = annotation.as_form_field() else {
                 continue;
             };
+            let choices: Vec<Choice> = match field {
+                PdfFormField::ComboBox(combo) => Some(combo.options()),
+                PdfFormField::ListBox(list) => Some(list.options()),
+                _ => None,
+            }
+            .into_iter()
+            .flat_map(|options| options.iter())
+            .map(|option| Choice {
+                label: option.label().cloned().unwrap_or_default(),
+                on: option.is_set(),
+            })
+            .collect();
+            let picked: Vec<usize> = (0..choices.len()).filter(|&at| choices[at].on).collect();
             let (kind, value) = match field {
                 PdfFormField::Text(text) if !text.is_read_only() && !text.is_password() => (
                     FieldKind::Text {
@@ -928,6 +1009,26 @@ impl PageSource for Document {
                     );
                     (FieldKind::Radio(on), String::new())
                 }
+                PdfFormField::ComboBox(combo) if !combo.is_read_only() => {
+                    let typed = combo.has_editable_text_box();
+                    // With nothing to choose, it is a field to type in.
+                    let kind = match (choices.is_empty(), typed) {
+                        (true, false) => continue,
+                        (true, true) => FieldKind::Text { multiline: false },
+                        (false, typed) => FieldKind::List {
+                            several: false,
+                            typed,
+                        },
+                    };
+                    (kind, crate::render::chosen(&choices, &picked))
+                }
+                PdfFormField::ListBox(list) if !list.is_read_only() && !choices.is_empty() => (
+                    FieldKind::List {
+                        several: list.is_multiselect(),
+                        typed: false,
+                    },
+                    crate::render::chosen(&choices, &picked),
+                ),
                 _ => continue,
             };
             let Ok(bounds) = annotation.bounds() else {
@@ -953,6 +1054,7 @@ impl PageSource for Document {
                 },
                 kind,
                 value,
+                choices,
             });
         }
         fields
@@ -1210,6 +1312,19 @@ impl PageSource for Document {
     fn text_aside(&self, index: usize) -> Option<PageText> {
         let _library = library_when_free();
         self.text_held(index)
+    }
+
+    fn set_aside(&self, index: usize) -> Option<(PageText, Vec<crate::render::Set>)> {
+        let _library = library_when_free();
+        let held = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let Ok(page) = held.document.as_ref()?.pages().get(index as i32) else {
+            return Some(Default::default());
+        };
+        self.learn(index, crate::markup::Space::of(&page));
+        let text = read_text(&page);
+        let set = read_set(&page);
+        // The two are read by the same rule, so they are as long.
+        (set.len() == text.chars.len()).then_some((text, set))
     }
 
     fn pictures_of(&self, index: usize) -> Vec<(Rect, f64)> {
@@ -1815,13 +1930,30 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
         chars: Vec::with_capacity(chars.len()),
         boxes: Vec::with_capacity(chars.len()),
     };
+    let mut high = None;
+    // The last cell's height and its type size. The letters of a run have the
+    // same height, so the size is asked for once for each run.
+    let mut run = (0.0, 0.0);
     for character in chars.iter() {
-        let Some(value) = character.unicode_char() else {
+        let Some(value) = whole(character.unicode_value(), &mut high) else {
             continue;
         };
         let glyph = character
             .loose_bounds()
-            .map(|rect| space.down(&rect))
+            .map(|cell| {
+                let height = cell.height().value;
+                if height != run.0 {
+                    run = (height, character.scaled_font_size().value);
+                }
+                // TeX's tall brackets and roots have the numbers of control
+                // characters, and hang out of the cells their fonts give them.
+                let doubtful = height > OUT_OF_PROPORTION * run.1 || value.is_control();
+                match run.1 > 1.0 && doubtful {
+                    true => cut_down(&character, cell, run.1),
+                    false => cell,
+                }
+            })
+            .map(|cell| space.down(&cell))
             .unwrap_or(Rect {
                 left: 0.0,
                 top: 0.0,
@@ -1830,6 +1962,250 @@ pub(crate) fn read_text(page: &PdfPage) -> PageText {
             });
         out.chars.push(value);
         out.boxes.push(glyph.into());
+    }
+    out
+}
+
+/// How many type sizes tall a letter's cell is when its font is wrong about
+/// it. Most fonts say something between 1 and 1.5.
+const OUT_OF_PROPORTION: f32 = 1.9;
+
+/// The cell of a letter whose font says it is far taller than it is, as tall
+/// as other fonts have theirs, and no smaller than what is drawn. A selection
+/// or a highlight would otherwise cover the lines above and below as well.
+fn cut_down(character: &PdfPageTextChar, cell: PdfRect, size: f32) -> PdfRect {
+    let Ok(base) = character.origin_y() else {
+        return cell;
+    };
+    // Nothing is drawn for a space.
+    let drawn = (character.tight_bounds().ok()).filter(|drawn| drawn.height().value > 0.0);
+    let (mut top, mut bottom) = (base.value + 0.95 * size, base.value - 0.25 * size);
+    match drawn {
+        // The brackets around a fraction are as tall as that, and may hang
+        // from their baseline.
+        Some(drawn) if drawn.height().value > size => {
+            (top, bottom) = (drawn.top().value, drawn.bottom().value);
+        }
+        _ if cell.height().value <= OUT_OF_PROPORTION * size => return cell,
+        _ => {}
+    }
+    if let Some(drawn) = drawn {
+        top = top.max(drawn.top().value);
+        bottom = bottom.min(drawn.bottom().value);
+    }
+    PdfRect::new_from_values(bottom, cell.left().value, top, cell.right().value)
+}
+
+/// The character pdfium names by `value`. One past the first 65,536, such as
+/// the "𝑛" of a formula, comes in two halves, and the first is kept in `high`
+/// until the second is here.
+pub(crate) fn whole(value: u32, high: &mut Option<u16>) -> Option<char> {
+    let half = value as u16;
+    match (value, high.take()) {
+        (0xd800..=0xdbff, _) => {
+            *high = Some(half);
+            None
+        }
+        (0xdc00..=0xdfff, Some(first)) => char::decode_utf16([first, half])
+            .next()
+            .and_then(Result::ok),
+        _ => char::from_u32(value),
+    }
+}
+
+/// How each of the characters [`read_text`] reads is set. The font is asked
+/// once for each run of characters the file draws together.
+fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
+    use crate::render::Set;
+    let space = crate::markup::Space::of(page);
+    let bindings = page.bindings();
+    let text = unsafe { bindings.FPDFText_LoadPage(bindings.get_handle_from_page(page)) };
+    if text.is_null() {
+        return Vec::new();
+    }
+    let count = unsafe { bindings.FPDFText_CountChars(text) };
+    let mut out = Vec::with_capacity(count.max(0) as usize);
+    let mut high = None;
+    let mut run = (std::ptr::null_mut(), 0u8, 0u8);
+    let mut last_box = [0.0f64; 4];
+    // The characters whose shape is not theirs, and how many were asked.
+    let (mut wrong, mut asked) = (Vec::new(), 0);
+    for at in 0..count {
+        let value = unsafe { bindings.FPDFText_GetUnicode(text, at) };
+        let Some(c) = whole(value, &mut high) else {
+            continue;
+        };
+        let object = unsafe { bindings.FPDFText_GetTextObject(text, at) };
+        if object != run.0 || object.is_null() {
+            let (mut name, mut flags) = ([0u8; 128], 0);
+            let length = unsafe {
+                bindings.FPDFText_GetFontInfo(
+                    text,
+                    at,
+                    name.as_mut_ptr().cast(),
+                    name.len() as _,
+                    &mut flags,
+                )
+            };
+            let name = &name[..(length as usize).saturating_sub(1).min(name.len())];
+            let weight = unsafe { bindings.FPDFText_GetFontWeight(text, at) };
+            let name = String::from_utf8_lossy(name);
+            // Fonts one publisher makes, which draw "=" and call it "¼".
+            // And fonts of symbols alone, which have no letters.
+            let own = name
+                .split('+')
+                .next_back()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
+            let symbols = [
+                "cmsy",
+                "cmex",
+                "cmbsy",
+                "msam",
+                "mtsy",
+                "mtex",
+                "mathematicalpi",
+                "symbol",
+            ];
+            let borrowed = match own.starts_with("adv") {
+                true => 1,
+                false if symbols.iter().any(|font| own.starts_with(font)) => 2,
+                false => 0,
+            };
+            run = (object, font_flags(&name, flags, weight), borrowed);
+        }
+        let mut flags = run.1;
+        let borrowed = run.2 == 1 && matches!(c, '\u{a1}'..='\u{bf}' | 'Æ' | 'ð' | 'þ' | 'Þ' | 'ł' | 'Ł')
+            // A brace that calls itself an "f".
+            || run.2 == 2 && (c.is_ascii_lowercase() || c.is_ascii_digit());
+        if borrowed || unsafe { bindings.FPDFText_HasUnicodeMapError(text, at) } == 1 {
+            flags |= Set::UNSURE;
+        }
+        let mut matrix = pdfium_render::prelude::FS_MATRIX {
+            a: 1.0,
+            b: 0.0,
+            c: 0.0,
+            d: 1.0,
+            e: 0.0,
+            f: 0.0,
+        };
+        unsafe { bindings.FPDFText_GetMatrix(text, at, &mut matrix) };
+        // Where the text's own right goes on the page as drawn.
+        let (from, to) = (
+            space.point_down(0.0, 0.0),
+            space.point_down(matrix.a as f64, matrix.b as f64),
+        );
+        let (across, down) = (to.0 - from.0, to.1 - from.1);
+        if down.abs() > 0.1 * across.abs() || across < 0.0 {
+            flags |= Set::TURNED;
+        }
+        let size =
+            unsafe { bindings.FPDFText_GetFontSize(text, at) } as f32 * matrix.c.hypot(matrix.d);
+        let [mut left, mut right, mut bottom, mut top] = [0.0f64; 4];
+        let boxed = unsafe {
+            bindings.FPDFText_GetCharBox(text, at, &mut left, &mut right, &mut bottom, &mut top)
+        };
+        let (width, height) = ((right - left) as f32 / size, (top - bottom) as f32 / size);
+        // Type set sideways has the two the other way round, and no size is a
+        // character pdfium put in.
+        let (width, height) = match space.point_down(1.0, 0.0).1 != space.point_down(0.0, 0.0).1 {
+            true => (height, width),
+            false => (width, height),
+        };
+        if boxed != 0 && width > 0.0 && height > 0.0 && flags & Set::TURNED == 0 {
+            asked += 1;
+            // Each letter of a ligature has the whole ligature's box, and no
+            // "i" is as wide as an "ffi".
+            let ligature = c.is_alphabetic() && last_box == [left, right, bottom, top];
+            if !ligature && misshapen(c, width, height) {
+                wrong.push(out.len());
+            }
+        }
+        last_box = [left, right, bottom, top];
+        let (mut x, mut y) = (0.0, 0.0);
+        unsafe { bindings.FPDFText_GetCharOrigin(text, at, &mut x, &mut y) };
+        out.push(Set {
+            size,
+            base: space.point_down(x, y).1 as f32,
+            flags,
+        });
+    }
+    unsafe { bindings.FPDFText_ClosePage(text) };
+    // Where a good part of them fail, the boxes are what is wrong: text
+    // recognised on a scan is often in a font with no shapes.
+    if wrong.len() * 5 < asked {
+        wrong.iter().for_each(|&at| out[at].flags |= Set::UNSURE);
+    }
+    // A page that is all bold is in a font whose weight is not told rightly.
+    let bold = out.iter().filter(|how| how.is(Set::BOLD)).count();
+    if bold * 2 > out.len() {
+        out.iter_mut().for_each(|how| how.flags &= !Set::BOLD);
+    }
+    out
+}
+
+/// Whether a character cannot be the one pdfium says it is, since it is drawn
+/// `width` by `height` ems large. A font with no table of its characters has
+/// its codes taken for characters: a dash comes out as a "3", a bracket as
+/// an "Œ", and nothing in the file says that this is wrong.
+fn misshapen(c: char, width: f32, height: f32) -> bool {
+    match c {
+        '-' | '\u{2010}'..='\u{2015}' | '\u{2212}' | '_' => height > 0.3,
+        '.' | ',' | '\u{b7}' | '\'' | '\u{2019}' => height > 0.5 || width > 0.45,
+        ':' | ';' | '|' | '[' | ']' | '(' | ')' | '!' => width > 0.6 || height < 0.25,
+        '\u{af}' | '\u{b0}' | '\u{b4}' | '\u{a8}' | '`' => height > 0.5,
+        '\u{b1}' | '\u{ae}' | '\u{a9}' => height < 0.3 || width < 0.3,
+        'i' | 'j' | 'l' | 'I' => width > 0.75 || height < 0.3,
+        'm' | 'w' | 'M' | 'W' | '\u{152}' | '\u{153}' | '\u{c6}' | '%' => {
+            width < 0.35 || height < 0.3
+        }
+        'J' | '1' => height < 0.3 || width > 1.3,
+        c if c.is_ascii_digit() => height < 0.3 || width > 1.3 || width < 0.12,
+        c if c.is_uppercase() && c < '\u{250}' && !matches!(c, '\u{cc}'..='\u{cf}') => {
+            height < 0.3 || width > 1.3 || width < 0.2
+        }
+        c if c.is_alphabetic() && c < '\u{250}' => height < 0.25 || width > 1.3,
+        _ => false,
+    }
+}
+
+/// What a font's name, its flags in the file and its weight say about it.
+fn font_flags(name: &str, flags: i32, weight: i32) -> u8 {
+    use crate::render::Set;
+    let name = name.to_ascii_lowercase();
+    // The six letters before the name of a font that is only partly in the
+    // file.
+    let name = name.split_once('+').map_or(name.as_str(), |(_, name)| name);
+    // Monotype is a maker, whose Corsiva is not a font for code.
+    let name = &name.replace("monotype", "");
+    let any = |parts: &[&str]| parts.iter().any(|part| name.contains(part));
+    let starts = |parts: &[&str]| parts.iter().any(|part| name.starts_with(part));
+    let mut out = 0;
+    // Computer Modern's bold and its text italic are named by letters.
+    if weight >= 600
+        || any(&["bold", "black", "heavy", "semibold", "demi"])
+        || starts(&["cmbx", "sfbx", "cmssbx"])
+    {
+        out |= Set::BOLD;
+    }
+    if flags & (1 << 6) != 0
+        || any(&["italic", "oblique", "slanted"])
+        || starts(&["cmti", "cmsl", "sfti", "sfsl"])
+    {
+        out |= Set::ITALIC;
+    }
+    if flags & 1 != 0 || any(&["mono", "courier", "consolas", "menlo"]) || starts(&["cmtt", "sftt"])
+    {
+        out |= Set::MONO;
+    }
+    if any(&["math", "symbol", "mtsy", "mtmi", "mtex", "rmtmi"])
+        || starts(&[
+            "cmmi", "cmsy", "cmex", "cmbsy", "cmmib", "msam", "msbm", "eufm", "eusm", "rsfs",
+            "stmary", "wasy", "txsy", "txmi", "txex", "pxsy", "pxmi", "pxex", "esint", "bbm",
+            "lmsy", "lmmi", "lmex",
+        ])
+    {
+        out |= Set::MATH;
     }
     out
 }
@@ -1954,6 +2330,7 @@ fn read_details(
     document: &PdfDocument<'_>,
     first: Option<&Size>,
     path: &str,
+    password: Option<&str>,
 ) -> (Vec<(String, String)>, crate::render::Dates) {
     let metadata = document.metadata();
     let tag = |which: PdfDocumentMetadataTagType| {
@@ -1983,94 +2360,43 @@ fn read_details(
             .map(|number| number.replace('_', ".")),
     );
     let created = tag(PdfDocumentMetadataTagType::CreationDate);
-    let changed = tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path));
+    let changed =
+        tag(PdfDocumentMetadataTagType::ModificationDate).or_else(|| mod_date(path, password));
     put("Created", created.as_deref().map(readable_date));
     put("Changed", changed.as_deref().map(readable_date));
     let dates = [created, changed].map(|raw| crate::markup::shown_date(&raw?));
     (out, dates)
 }
 
-/// `/ModDate`, read out of the file, because pdfium will never be asked for it.
+/// `/ModDate`, asked of pdfium by its own name.
 ///
 /// **`pdfium-render` asks pdfium for the wrong key.** `PdfMetadata::get` spells
 /// it `"ModificationDate"` (0.9.3, `src/pdf/document/metadata.rs`) where the
 /// specification's `/Info` key is `ModDate`, so the call returns a length of
-/// zero and the tag reads as absent. Every other tag is spelled correctly,
-/// which is what makes it quiet. `PdfDocument::handle()` is `pub(crate)`, so
-/// the raw call cannot be made from out here either.
-///
-/// So the bytes are read. **Bounded, and from the end first**: an `/Info`
-/// dictionary sits near the trailer in most documents, and necessarily in the
-/// last update of one this reader has appended to. The front is tried after,
-/// because a linearised document puts its first-page objects at the head. One
-/// that keeps it in the middle gets no row, which is what it gets today.
-fn mod_date(path: &str) -> Option<String> {
-    use std::io::{Read, Seek, SeekFrom};
-
-    /// As much of either end as is worth reading. An `/Info` dictionary is a
-    /// few hundred bytes and sits beside the trailer.
-    const WINDOW: u64 = 128 * 1024;
-
-    let mut file = std::fs::File::open(path).ok()?;
-    let size = file.metadata().ok()?.len();
-    let mut read_at = |from: u64| -> Option<Vec<u8>> {
-        file.seek(SeekFrom::Start(from)).ok()?;
-        let mut bytes = vec![0u8; WINDOW.min(size - from) as usize];
-        file.read_exact(&mut bytes).ok()?;
-        Some(bytes)
-    };
-
-    let tail = read_at(size.saturating_sub(WINDOW))?;
-    if let Some(found) = last_mod_date(&tail) {
-        return Some(found);
-    }
-    if size <= WINDOW {
+/// zero and the tag reads as absent. `PdfDocument::handle()` is
+/// `pub(crate)`, so the file is opened once more through the raw calls,
+/// which read only its table of objects and the `/Info` it names: the
+/// newest one, decrypted, wherever in the file it is.
+fn mod_date(path: &str, password: Option<&str>) -> Option<String> {
+    let bindings = pdfium().ok()?.bindings();
+    let document = unsafe { bindings.FPDF_LoadDocument(path, password) };
+    if document.is_null() {
         return None;
     }
-    last_mod_date(&read_at(0)?)
-}
-
-/// The last `/ModDate (…)` in a run of bytes, as it was written.
-///
-/// The *last*, because a document that has been appended to carries every
-/// version of its `/Info` and only the newest one counts. A date written as a
-/// hex string — `/ModDate <44 3a ...>`, which the format allows and no producer
-/// uses — is left alone rather than guessed at; [`readable_date`] hands
-/// anything it cannot read straight back, and this does the same by finding
-/// nothing.
-fn last_mod_date(bytes: &[u8]) -> Option<String> {
-    const KEY: &[u8] = b"/ModDate";
-    let mut found = None;
-    let mut at = 0usize;
-    while let Some(offset) = bytes[at..]
-        .windows(KEY.len())
-        .position(|window| window == KEY)
-    {
-        let after = at + offset + KEY.len();
-        at = after;
-        // Whitespace, then a literal string. Anything else is a key that merely
-        // begins the same way, or a shape this does not read — and it is
-        // skipped rather than given up on, because giving up would throw away a
-        // date already found earlier in the window.
-        let Some(open) = bytes[after..]
-            .iter()
-            .position(|byte| !byte.is_ascii_whitespace())
-            .map(|at| at + after)
-        else {
-            break;
+    // The length in bytes of UTF-16, with the two of its ending.
+    let length = unsafe { bindings.FPDF_GetMetaText(document, "ModDate", std::ptr::null_mut(), 0) };
+    let mut buffer = vec![0u8; length as usize];
+    if length > 2 {
+        unsafe {
+            bindings.FPDF_GetMetaText(document, "ModDate", buffer.as_mut_ptr().cast(), length)
         };
-        if bytes.get(open) != Some(&b'(') {
-            continue;
-        }
-        let Some(close) = bytes[open + 1..].iter().position(|byte| *byte == b')') else {
-            break;
-        };
-        let value = &bytes[open + 1..open + 1 + close];
-        if let Ok(text) = std::str::from_utf8(value) {
-            found = Some(text.to_string());
-        }
     }
-    found
+    unsafe { bindings.FPDF_CloseDocument(document) };
+    let units: Vec<u16> = (buffer.as_chunks::<2>().0.iter())
+        .map(|&pair| u16::from_le_bytes(pair))
+        .take_while(|&unit| unit != 0)
+        .collect();
+    Some(String::from_utf16_lossy(&units)).filter(|date| !date.trim().is_empty())
 }
 
 /// A page's size, which is what the app shows: PDF points are 1/72 inch, and
@@ -2274,6 +2600,42 @@ pub fn field_named(name: Option<&str>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    /// A character that comes in two halves is one, and half of one is none.
+    #[test]
+    fn two_halves_are_one_character() {
+        let mut high = None;
+        let read: Vec<char> = [0x41, 0xd835, 0xdc5b, 0xd835, 0x42, 0xdc5b, 0x43]
+            .into_iter()
+            .filter_map(|value| super::whole(value, &mut high))
+            .collect();
+        assert_eq!(read, ['A', '\u{1d45b}', 'B', 'C']);
+    }
+
+    #[test]
+    fn a_font_for_code_is_not_known_by_its_maker() {
+        use crate::render::Set;
+        let mono = |name: &str| super::font_flags(name, 0, 400) & Set::MONO != 0;
+        assert!(!mono("ABCDEF+MonotypeCorsiva"));
+        assert!(mono("AndaleMono") && mono("ABCDEF+DejaVuSansMono"));
+    }
+
+    /// A line selected is that line alone, although its font says its letters
+    /// reach far over and under it.
+    #[test]
+    fn a_letters_cell_is_no_taller_than_its_line() {
+        let document = crate::render::open(&crate::fixture::tall_font_pdf()).unwrap();
+        let text = document.text_of(0);
+        let said: String = text.chars.iter().collect();
+        let from = said.find("The second").expect("the second line");
+        let quads = text.quads(from, from + "The second of three lines".len());
+        assert_eq!(quads.len(), 1);
+        assert!((10.0..14.0).contains(&quads[0].height), "{quads:?}");
+        assert_eq!(
+            crate::markup::quote_under(&text, &quads),
+            "The second of three lines"
+        );
+    }
+
     use super::{agreed_first_number, readable_date};
 
     /// **A heading that only groups others leads to the first of them that

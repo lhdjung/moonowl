@@ -1901,3 +1901,23 @@ fn the_sidebar_width_waits_for_the_whole_number() {
     let after = reader.state().sidebar_width;
     assert!((after - 300.0).abs() < 2.0, "{after}");
 }
+
+/// The note about jumps from an editor names the app by its whole path,
+/// since `Moonowl` alone also finds the command-line tool on macOS and
+/// Windows. However long the path is, the note stays inside the window.
+#[test]
+fn the_editor_note_names_the_app_by_its_path() {
+    let mut reader = book();
+    reader.press_chord("mod+,");
+    let notes = reader.harness.query_all(".field-note");
+    let said = reader.text_all(".field-note");
+    let at = (said
+        .iter()
+        .position(|note| note.contains("--synctex-forward")))
+    .expect("the note");
+    let program = std::env::current_exe().unwrap().display().to_string();
+    assert!(said[at].contains(&program), "{}", said[at]);
+    let note = reader.harness.layout_rect_of(notes[at]);
+    let pane = reader.harness.layout_rect(".window-pane");
+    assert!(note.x + note.width <= pane.x + pane.width, "{note:?}");
+}

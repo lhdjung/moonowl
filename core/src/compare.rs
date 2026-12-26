@@ -1124,7 +1124,8 @@ fn words_of(
             .map(|(.., lines)| lines.as_slice())
             .collect();
         let height = document.size_of(index).height;
-        let mut skip = crate::arrange::furniture_of(lines, text.chars.len(), &around, height);
+        let mut skip =
+            crate::arrange::furniture_of(lines, text.chars.len(), &around, height, false);
         line_numbers(text, &mut skip);
         let row = rows(text, &skip);
         let size = body_size(&row);

@@ -3,7 +3,8 @@
 //! same code the reader runs.
 
 use moonowl_core::{
-    arrange, compare, config, export, markup, objects, ocr, render, report, search, select, synctex,
+    arrange, blocks, compare, config, export, markup, objects, ocr, render, report, search, select,
+    synctex,
 };
 use serde_json::{json, Value};
 use std::process::ExitCode;
@@ -14,6 +15,8 @@ moonowl: read, combine, split and compare PDFs, and make scanned ones searchable
 Usage:
   moonowl text IN.pdf [PAGES]              The text of the document, or of the
                                            pages named, for example 1-3,7.
+      --blocks                             As headings, paragraphs, captions,
+                                           footnotes and pictures.
   moonowl search IN.pdf WORDS              Every place the words are, with the
                                            page and the sentence around them.
                                            Accents, ligatures and case are
@@ -56,6 +59,19 @@ Usage:
       --notes                              Take out only the notes: sticky
                                            notes, text boxes, and comments other
                                            programs left on shapes.
+  moonowl annotations add IN.pdf FINDINGS.json OUT.pdf
+                                           Save a copy with each passage in
+                                           FINDINGS.json highlighted, with its
+                                           comment, for checking them in a
+                                           reader. FINDINGS.json is a list of
+                                           {\"quote\": \"t(28) = 2.20, p = .036\",
+                                           \"page\": 7, \"comment\": \"p should be
+                                           .037\", \"color\": \"#f2b8b0\"}, where
+                                           only the quote is needed. A quote is
+                                           looked for from its page outwards,
+                                           as search finds words. Other fields
+                                           are ignored. moonowl skill describes
+                                           the file in full.
   moonowl synctex IN.pdf PAGE X Y          The source line that made a place on a
                                            page (PAGE from 1, X and Y in points
                                            from the top left).
@@ -234,7 +250,13 @@ fn main() -> ExitCode {
                 )));
             }
             match std::env::var(name) {
-                Ok(password) => _ = PASSWORD.set(password),
+                Ok(password) => {
+                    _ = PASSWORD.set(password);
+                    // Taken out of the environment, so that the second
+                    // process this tool starts does not inherit it. No
+                    // thread has been started yet.
+                    std::env::remove_var(name);
+                }
                 Err(_) => {
                     return finish(Err(misused(format!(
                         "The environment variable {name} holds no password."
@@ -248,17 +270,22 @@ fn main() -> ExitCode {
     // file's name, so that `-o out.pdf` or `--to out.pdf` given to the
     // wrong command writes no file called `-o` or `--to`. A name that
     // begins with a dash goes after `--`.
-    let options: &[&str] = match args.first() {
-        Some(&"split") => &["--chapters"],
-        Some(&"annotations") => &["--highlights", "--notes"],
-        Some(&"search") => &["--match-case", "--whole-words"],
+    let options: &[&str] = match args[..] {
+        ["split", ..] => &["--chapters"],
+        ["annotations", "remove", ..] => &["--highlights", "--notes"],
+        ["search", ..] => &["--match-case", "--whole-words"],
+        ["text", ..] => &["--blocks"],
         _ => &[],
     };
     let stray = (args.iter()).position(|arg| arg.starts_with('-') && !options.contains(arg));
     if let (Some(at), false) = (stray, ocr) {
+        let command = match args[..] {
+            ["annotations", which, ..] if at > 1 => format!("annotations {which}"),
+            _ => args[0].to_string(),
+        };
         let said = match at {
             0 => format!("{} is not a command. The command comes first.", args[0]),
-            _ => format!("{} is not an option of {}.", args[at], args[0]),
+            _ => format!("{} is not an option of {command}.", args[at]),
         };
         return finish(Err(misused(said)));
     }
@@ -279,8 +306,10 @@ fn main() -> ExitCode {
     };
     let said = |done: Result<String, Failure>| done.map(Out::Said);
     let done = match args.as_slice() {
-        ["text", input] => text(input, None),
-        ["text", input, pages] => text(input, Some(pages)),
+        ["text", input] if flags.is_empty() => text(input, None),
+        ["text", input, pages] if flags.is_empty() => text(input, Some(pages)),
+        ["text", input] => blocks_of(input, None),
+        ["text", input, pages] => blocks_of(input, Some(pages)),
         ["search", input, words] => {
             let options = search::Options {
                 match_case: flags.contains(&"--match-case"),
@@ -317,6 +346,10 @@ fn main() -> ExitCode {
         }
         ["annotations", "remove", ..] => Err(misused(
             "annotations remove needs the document and the name of the copy.",
+        )),
+        ["annotations", "add", input, findings, out] => add_annotations(input, findings, out),
+        ["annotations", "add", ..] => Err(misused(
+            "annotations add needs the document, the findings and the name of the copy.",
         )),
         ["synctex", pdf, tex, line] => said(synctex_forward(pdf, tex, line)),
         ["synctex", pdf, page, x, y] => said(synctex_inverse(pdf, page, x, y)),
@@ -469,6 +502,53 @@ fn text(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
             texts.push(words.to_string());
         }
         listed.push(json!({ "page": page, "label": label(&labels, page), "text": words }));
+    }
+    Ok(Out::Data {
+        text: texts.join("\n\n"),
+        json: json!({ "file": input, "pages": listed }),
+    })
+}
+
+/// The pages `wanted` names, or every page, taken apart into headings,
+/// paragraphs, captions, footnotes and pictures in the order they are read
+/// in. A picture is a part of the page that has no text to give, or whose
+/// text may be wrong, so its place is given instead.
+fn blocks_of(input: &str, wanted: Option<&str>) -> Result<Out, Failure> {
+    let document = open(input)?;
+    let count = document.pages();
+    let pages = match wanted {
+        Some(wanted) => page_list(wanted, count)?,
+        None => (1..=count).collect(),
+    };
+    let labels = document.labels();
+    let mut texts = Vec::new();
+    let mut listed = Vec::new();
+    for page in pages {
+        let page_read = blocks::read(document.as_ref(), page - 1)
+            .ok_or_else(|| Failure::from(format!("Page {page} could not be read.")))?;
+        let mut here = Vec::new();
+        for block in page_read.blocks {
+            let sides = |area: &render::Rect| {
+                [area.left, area.top, area.width, area.height]
+                    .map(|side| (side * 10.0).round() / 10.0)
+            };
+            let area = sides(&block.area);
+            let printed: Vec<_> = block.printed.iter().map(|part| sides(&part.area)).collect();
+            let said = block.text();
+            texts.push(match block.kind {
+                blocks::Kind::Picture => format!(
+                    "[Picture on page {page}, {} by {} points at {}, {}]",
+                    area[2], area[3], area[0], area[1]
+                ),
+                _ => said.clone(),
+            });
+            here.push(json!({ "kind": block.kind.name(), "area": area, "text": said, "printed": printed }));
+        }
+        let size = document.size_of(page - 1);
+        listed.push(json!({
+            "page": page, "label": label(&labels, page),
+            "width": size.width, "height": size.height, "blocks": here,
+        }));
     }
     Ok(Out::Data {
         text: texts.join("\n\n"),
@@ -829,6 +909,156 @@ fn remove_annotations(input: &str, out: &str, leaving: markup::Leaving) -> Resul
     }
 }
 
+/// The colour a finding is highlighted in when it names none: the first
+/// colour of the reader's own palette, Soft.
+const FINDING_COLOUR: &str = "#f7df8b";
+
+/// A copy of `input` as `out`, with every passage that `findings`, a JSON
+/// file, quotes highlighted, and its comment on the highlight. A passage
+/// that is not found is said, and the copy is saved with the rest; when
+/// none is found, no copy is saved.
+fn add_annotations(input: &str, findings: &str, out: &str) -> Result<Out, Failure> {
+    new_file(out)?;
+    let read = std::fs::read_to_string(findings).map_err(|e| Failure {
+        code: UNREADABLE,
+        said: format!("{findings}: {e}"),
+    })?;
+    let listed: Value = serde_json::from_str(&read).map_err(|e| Failure {
+        code: UNREADABLE,
+        said: format!("{findings} is not JSON: {e}"),
+    })?;
+    let Some(listed) = listed.as_array() else {
+        return Err(misused(format!(
+            "{findings} is not a list. It needs to be a list of findings, each with a quote."
+        )));
+    };
+    // Every finding is read before the document is, so that a mistake in
+    // the tenth is said before any work is done.
+    let mut wanted = Vec::with_capacity(listed.len());
+    for (at, finding) in listed.iter().enumerate() {
+        let number = at + 1;
+        let field = |name: &str| finding.get(name).filter(|value| !value.is_null());
+        let text = |name: &str| -> Result<Option<&str>, Failure> {
+            match field(name) {
+                None => Ok(None),
+                Some(value) => value
+                    .as_str()
+                    .map(Some)
+                    .ok_or_else(|| misused(format!("Finding {number}: its {name} is not text."))),
+            }
+        };
+        let quote = text("quote")?.filter(|quote| !search::folded(quote).is_empty());
+        let Some(quote) = quote else {
+            return Err(misused(format!("Finding {number} has no quote.")));
+        };
+        let page = match field("page") {
+            None => None,
+            Some(page) => match page.as_u64() {
+                Some(page) if page >= 1 => Some(page as usize),
+                _ => {
+                    return Err(misused(format!(
+                        "Finding {number}: its page is not a number from 1."
+                    )))
+                }
+            },
+        };
+        let comment = text("comment")?.unwrap_or("");
+        let color = text("color")?.unwrap_or(FINDING_COLOUR);
+        if moonowl_core::palette::read_colour(color).is_none() {
+            return Err(misused(format!(
+                "Finding {number}: {color} is not a colour. Give it as #rrggbb."
+            )));
+        }
+        wanted.push((quote, page, comment, color));
+    }
+    let document = open(input)?;
+    let pages = document.pages();
+    if let Some((at, (_, Some(page), ..))) =
+        (wanted.iter().enumerate()).find(|(_, (_, page, ..))| page.is_some_and(|page| page > pages))
+    {
+        return Err(format!(
+            "Finding {}: {input} has no page {page}. It has {pages}.",
+            at + 1
+        )
+        .into());
+    }
+    // Each page is read once, however many quotes are looked for on it.
+    let texts: Vec<render::PageText> = (0..pages).map(|index| document.text_of(index)).collect();
+    let labels = document.labels();
+    document.release();
+    let (mut marks, mut lines, mut found) = (Vec::new(), Vec::new(), Vec::new());
+    for (at, (quote, page, comment, color)) in wanted.iter().enumerate() {
+        let place = search::find_quote(pages, |index| &texts[index], page.unwrap_or(1), quote);
+        match place {
+            Some((page, quads)) => {
+                found.push(json!({
+                    "quote": quote, "page": page, "label": label(&labels, page),
+                }));
+                marks.push((
+                    page,
+                    quads,
+                    color.to_string(),
+                    comment.to_string(),
+                    markup::Style::Highlight,
+                ));
+            }
+            None => {
+                lines.push(format!("Not found: finding {}, “{quote}”.", at + 1));
+                found.push(json!({ "quote": quote, "page": null, "label": null }));
+            }
+        }
+    }
+    let count = marks.len();
+    let copy = match count {
+        0 => None,
+        _ => {
+            copy_new(input, out)?;
+            if let Err(why) = markup::add_each(out, &marks, "") {
+                let _ = std::fs::remove_file(out);
+                return Err(written(why));
+            }
+            Some(out)
+        }
+    };
+    let said = match copy {
+        None => format!("None of the passages quoted is in {input}, so no copy was saved."),
+        Some(out) => format!(
+            "Highlighted {count} of {} finding{} in {out}.",
+            wanted.len(),
+            plural(wanted.len())
+        ),
+    };
+    lines.insert(0, said);
+    Ok(Out::Data {
+        text: lines.join("\n"),
+        json: json!({
+            "file": input, "copy": copy, "highlighted": count, "findings": found,
+        }),
+    })
+}
+
+/// `input` copied to `out`, which must not exist, even if a file appears
+/// there while the command works.
+fn copy_new(input: &str, out: &str) -> Result<(), Failure> {
+    let mut from = std::fs::File::open(input).map_err(|e| format!("{input}: {e}"))?;
+    let mut to = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(out)
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::AlreadyExists => Failure {
+                code: EXISTS,
+                said: format!("{out} already exists."),
+            },
+            _ => format!("{out}: {e}").into(),
+        })?;
+    if let Err(e) = std::io::copy(&mut from, &mut to) {
+        let _ = std::fs::remove_file(out);
+        return Err(format!("{out}: {e}").into());
+    }
+    Ok(())
+}
+
 /// `a` and `b` compared word by word, and the report saved as `out`.
 fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
     new_file(out)?;
@@ -948,7 +1178,7 @@ fn ocr_command(args: &[&str]) -> Result<String, Failure> {
         .collect();
     let mut taken = std::collections::HashSet::new();
     if let Some((_, out)) = jobs.iter().find(|(_, out)| !taken.insert(key(out))) {
-        return Err(format!("Two files would both be saved as {out}.").into());
+        return Err(misused(format!("Two files would both be saved as {out}.")));
     }
     if let Some(folder) = into {
         std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;

@@ -294,6 +294,30 @@ fn the_pen_draws_and_done_writes_the_drawing() {
     assert!(render::open(&path).expect("reopens").markup().is_empty());
 }
 
+/// A drawing written while one before it waits for its page to be drawn
+/// again leaves the earlier one's strokes over the page too.
+#[test]
+fn a_second_drawing_keeps_the_first_over_the_page() {
+    let path = readable("second");
+    let mut reader = open(&path);
+    for top in [0.3, 0.6] {
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='draw']");
+        reader.sweep_page(1, (0.2, top), (0.6, top + 0.1));
+        reader.click(".draw-done");
+        reader.settle();
+    }
+    assert_eq!(render::open(&path).expect("opens").markup().len(), 2);
+    assert_eq!(
+        reader.harness.query_all(".ink polyline").len(),
+        2,
+        "both drawings stay until pdfium has drawn them"
+    );
+    reader.screenshot();
+    reader.later(0.1);
+    assert!(reader.harness.query(".ink polyline").is_none());
+}
+
 /// Undo while a stroke is being drawn takes that stroke back, and the rest
 /// of the drag draws nothing, rather than carrying on the stroke before it.
 #[test]
@@ -525,8 +549,8 @@ fn a_drawing_is_listed_by_its_page() {
     assert!(row.trim().starts_with("Page 1"), "{row:?}");
 }
 
-/// On a page the file turns, a drawing is where it was drawn on the page
-/// as it is seen, and reads back there.
+/// On a page the file turns, a drawing is drawn where it was drawn on the
+/// page as it is seen, and reads back there.
 #[test]
 fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
     for turn in [90, 180, 270] {
@@ -563,5 +587,56 @@ fn a_drawing_on_a_turned_page_reads_back_where_it_was_drawn() {
             );
         }
         assert!(!covers(size.width * 0.4, size.height * 0.6), "at {turn}");
+
+        // And pdfium draws it there, upright as the page is seen.
+        let (wide, high) = (600u32, (600.0 * size.height / size.width) as u32);
+        let drawn = (render::open(&path).expect("opens"))
+            .render_owned(0, wide, high, moonowl::layout::View::WHOLE)
+            .expect("drawn")
+            .bgra
+            .to_vec();
+        let blue_near = |x: f64, y: f64| {
+            let (x, y) = ((x * wide as f64) as i64, (y * high as f64) as i64);
+            (y - 4..=y + 4).any(|row| {
+                let at =
+                    ((row.clamp(0, high as i64 - 1) as usize) * wide as usize + x as usize) * 4;
+                let (b, r) = (drawn[at] as i32, drawn[at + 2] as i32);
+                b > r + 60
+            })
+        };
+        for x in [0.3, 0.4, 0.5] {
+            assert!(blue_near(x, 0.3), "drawn at {x}, 0.3 at {turn}");
+        }
+        assert!(!blue_near(0.4, 0.6), "nothing at 0.4, 0.6 at {turn}");
     }
+}
+
+/// A second drawing that is refused does not leave the strokes of the first
+/// over the page, which has them in it by then.
+#[test]
+fn a_refused_second_drawing_lets_the_first_go() {
+    let path = readable("second-refused");
+    let mut reader = open(&path);
+    let draw = |reader: &mut Reader, top: f32| {
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='draw']");
+        reader.sweep_page(1, (0.2, top), (0.6, top + 0.1));
+    };
+    draw(&mut reader, 0.3);
+    reader.click(".draw-done");
+    draw(&mut reader, 0.6);
+    let aside = format!("{path}.aside");
+    std::fs::rename(&path, &aside).expect("moved away");
+    reader.click(".draw-done");
+    std::fs::rename(&aside, &path).expect("moved back");
+    assert!(reader.harness.query(".draw-bar").is_some(), "refused");
+    assert_eq!(reader.harness.query_all(".ink polyline").len(), 2);
+
+    reader.screenshot();
+    reader.later(5.0);
+    assert_eq!(
+        reader.harness.query_all(".ink polyline").len(),
+        1,
+        "only the drawing not yet written is shown over the page"
+    );
 }

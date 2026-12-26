@@ -74,6 +74,7 @@ enum Job {
         page: u32,
         offset: f64,
         label: String,
+        text: Option<u32>,
     },
     /// A setting that moves continuously — the zoom during a pinch — held until
     /// it stops moving, because one write per frame of a gesture is one
@@ -129,7 +130,7 @@ impl Scribe {
 /// continuous scroll cost one write — and means that a scroll which never
 /// pauses is not written down until something asks for a flush.
 fn run(inbox: Receiver<Job>) {
-    let mut pending: BTreeMap<(PathBuf, String), (u32, f64, String)> = BTreeMap::new();
+    let mut pending: BTreeMap<(PathBuf, String), At> = BTreeMap::new();
     let mut settings_pending: BTreeMap<(PathBuf, String), Value> = BTreeMap::new();
     loop {
         let job = if pending.is_empty() && settings_pending.is_empty() {
@@ -144,8 +145,9 @@ fn run(inbox: Receiver<Job>) {
                 page,
                 offset,
                 label,
+                text,
             }) => {
-                pending.insert((dir, file), (page, offset, label));
+                pending.insert((dir, file), (page, offset, label, text));
             }
             Ok(Job::Setting { dir, key, value }) => {
                 settings_pending.insert((dir, key), value);
@@ -174,8 +176,12 @@ fn run(inbox: Receiver<Job>) {
     }
 }
 
-fn write_out(pending: &mut BTreeMap<(PathBuf, String), (u32, f64, String)>) {
-    for ((dir, file), (page, offset, label)) in std::mem::take(pending) {
+/// A place waiting to be written: the page, how far down it, what the page is
+/// called, and the character for a document read as text.
+type At = (u32, f64, String, Option<u32>);
+
+fn write_out(pending: &mut BTreeMap<(PathBuf, String), At>) {
+    for ((dir, file), (page, offset, label, text)) in std::mem::take(pending) {
         // A library that cannot be written is a reader who loses their place,
         // which is worth nothing at all on a thread with nowhere to say it.
         // The notice for that case is raised at open, where the same file is
@@ -183,7 +189,7 @@ fn write_out(pending: &mut BTreeMap<(PathBuf, String), (u32, f64, String)>) {
         refused(
             &dir,
             "library",
-            library::remember(&dir, &file, page, offset, &label),
+            library::remember(&dir, &file, page, offset, &label, text),
         );
     }
 }
@@ -284,6 +290,7 @@ fn same_journal(a: &[Highlight], b: &[Highlight]) -> bool {
                 && x.page == y.page
                 && x.quads == y.quads
                 && x.color == y.color
+                && x.style == y.style
                 && x.quote == y.quote
                 && x.note == y.note
                 && x.annotation_id == y.annotation_id
@@ -533,6 +540,8 @@ pub struct Store {
     journal_rev: u64,
     /// The margins last measured off this document, as the library has them.
     crop: Option<[f64; 4]>,
+    /// See [`Store::as_text`].
+    as_text: Option<usize>,
     /// The shelf as last read, with the library file's modification time it
     /// was read at. See [`Store::recents`].
     recents: std::cell::RefCell<Option<(Option<std::time::SystemTime>, Vec<Recent>)>>,
@@ -582,6 +591,7 @@ impl Store {
             journal_written: Arc::default(),
             journal_rev: 0,
             crop: None,
+            as_text: None,
             recents: std::cell::RefCell::new(None),
             title: String::new(),
             outside: None,
@@ -706,6 +716,13 @@ impl Store {
     /// one back as it was. See `Viewer::set_find_options` in the app.
     pub fn set_find_switch(&mut self, key: &str, on: bool) {
         self.set(vec![(key.into(), json!(on))]);
+        tell(&self.dir, crate::emit::Event::SettingsChanged);
+    }
+
+    /// One of the settings of reflowed text, written and said to every
+    /// window, each of which sets its pages anew.
+    pub fn set_text_setting(&mut self, key: &str, value: serde_json::Value) {
+        self.set(vec![(key.into(), value)]);
         tell(&self.dir, crate::emit::Event::SettingsChanged);
     }
 
@@ -1027,6 +1044,7 @@ impl Store {
         self.marks_written = Arc::default();
         self.journal_written = Arc::default();
         self.crop = None;
+        self.as_text = None;
         // The place the reader just left the last document at is still with
         // the scribe, and this document's may be too — a return within the
         // settle read the place before. See `close_document`, which waits for
@@ -1040,6 +1058,11 @@ impl Store {
                     self.marks_written = Arc::new(Mutex::new(entry.marks.clone()));
                     self.journal_written = Arc::new(Mutex::new(entry.highlights.clone()));
                     self.crop = entry.crop;
+                    // That it was read as text is kept without its place too.
+                    let place_kept = self.flag("remember_position");
+                    self.as_text = entry
+                        .text
+                        .map(|at| if place_kept { at as usize } else { 0 });
                     place = Some(Anchor {
                         page: entry.page.max(1) as usize,
                         offset: entry.offset,
@@ -1264,7 +1287,10 @@ impl Store {
     ///
     /// `label` is what the page is called — "vii", "2681" — so that Recently
     /// read can say what the toolbar said, without opening the document.
-    pub fn remember(&self, at: Anchor, label: String) {
+    ///
+    /// `text` is the character at the top of the window of a document read as
+    /// text, and `None` for one read as pages.
+    pub fn remember(&self, at: Anchor, label: String, text: Option<usize>) {
         if self.file.is_empty() || !self.flag("remember_position") {
             return;
         }
@@ -1274,7 +1300,14 @@ impl Store {
             page: at.page as u32,
             offset: at.offset,
             label,
+            text: text.map(|at| at as u32),
         });
+    }
+
+    /// Whether this document was last read as text, and the character that
+    /// was at the top of the window.
+    pub fn as_text(&self) -> Option<usize> {
+        self.as_text
     }
 
     /// The pages the reader has put a pin in, by page number, in page order.

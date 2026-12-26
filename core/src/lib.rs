@@ -4,6 +4,8 @@
 
 /// Page edits: removing, turning, moving, combining and splitting pages.
 pub mod arrange;
+/// A page taken apart into headings, paragraphs, notes and pictures.
+pub mod blocks;
 pub mod compare;
 pub mod config;
 pub mod crop;
@@ -14,6 +16,7 @@ pub mod export;
 /// Documents written by hand for the tests. Not in the binary.
 #[cfg(feature = "harness")]
 pub mod fixture;
+pub mod flow;
 pub mod forms;
 /// Page labels, written through lopdf when pages change or are numbered.
 pub mod labels;

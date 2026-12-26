@@ -19,9 +19,10 @@ Moonowl's public fork of Blitz, [lhdjung/blitz](https://github.com/lhdjung/blitz
 | [Cinzel Decorative](https://github.com/NDISCOVER/Cinzel), by Natanael Gama — the start screen's title, embedded in the binary | SIL Open Font License 1.1 | `fonts/OFL-Cinzel.txt`, and the font's own `name` table |
 
 The pdfium build shipped beside the binary is Google's own source, compiled by
-`bblanchon/pdfium-binaries`. It has FreeType, libjpeg-turbo, libpng, OpenJPEG,
-LittleCMS, ICU and abseil compiled into it, and every one of those wants its
-notice reproduced with a binary distribution. So the `licenses/` folder from
+`bblanchon/pdfium-binaries`. It has FreeType, HarfBuzz, libjpeg-turbo, libyuv,
+libpng, OpenJPEG, LittleCMS, Brotli, Highway, ICU, abseil and the Rust standard
+library compiled into it, and every one of those wants its notice reproduced
+with a binary distribution. So the `licenses/` folder from
 that archive travels with the app — `Contents/Resources/licenses` in the `.app`,
 `/usr/lib/Moonowl/licenses` on Linux, `licenses` beside the executable on
 Windows — together with this file and Moonowl's own `LICENSE`. The About pane

@@ -1783,3 +1783,76 @@ fn an_empty_window_says_links_were_lost_in_the_file_it_opens() {
         "Links in this document to pages that were left out do not work."
     );
 }
+
+/// **A document opened while pages are being arranged does not take the
+/// other one's arrangement.** Off macOS, the file picker leaves the window
+/// free, so pages can be arranged while it is open.
+#[test]
+fn opening_a_document_asks_about_the_pages_arranged() {
+    let dir = folder("open-under");
+    let path = prose_in(&dir);
+    let other = path_of(&dir, "other.pdf");
+    fixture::draft(std::path::Path::new(&other), 6);
+    let (mine, was) = (words(&path), words(&other));
+    let shows = |reader: &Reader, document: &str| {
+        let shown = |ask: &moonowl::app::Ask| match ask {
+            moonowl::app::Ask::Showing { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        // Both as the system writes them: on Windows, a path made canonical
+        // begins with `\\?\`, and the one the window shows does not.
+        let real = |path: &str| std::fs::canonicalize(path).ok();
+        (reader.asks().iter().rev().find_map(shown))
+            .is_some_and(|path| real(document) == real(&path))
+    };
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    click_sheet(&mut reader, 1, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    reader.hand_over(&other);
+    reader.settle();
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_some());
+    reader.hand_over(&other);
+    reader.settle();
+    reader.click(".ask-go");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &other));
+    assert_eq!(words(&path), mine);
+    assert_eq!(words(&other), was);
+    // With nothing arranged yet, there is nothing to ask about.
+    arrange(&mut reader);
+    reader.hand_over(&path);
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &path));
+}
+
+/// Far down a long document the sheet of pages reaches up under the bar, out
+/// of sight, and a click on the bar is still the bar's.
+#[test]
+fn the_bar_is_pressed_also_when_the_grid_has_scrolled() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    reader.press("p");
+    reader.type_text("200");
+    reader.press("Enter");
+    reader.settle();
+    arrange(&mut reader);
+    assert_eq!(picked(&reader), ["199"]);
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    assert_eq!(reader.text_all(".organiser-count"), ["399 pages"]);
+    // What opens from the bar lies over the pages.
+    reader.click("[data-item=layout]");
+    reader.settle();
+    let items = reader.text_all(".organiser-split-menu .menu-item");
+    assert!(!items.is_empty());
+    reader.click_nth(".organiser-split-menu .menu-item", 1);
+    reader.settle();
+    assert!(reader.harness.query(".organiser-split-menu").is_none());
+    assert!(picked(&reader).is_empty(), "no page under it was clicked");
+}

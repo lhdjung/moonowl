@@ -65,6 +65,19 @@ fn read_aloud_reads_on_from_page_to_page_and_paints_the_sentence() {
     assert_eq!(reader.spoken().len(), 2, "a stopped voice reads no further");
 }
 
+/// A word selected while a sentence is read leaves the sentence painted.
+#[test]
+fn a_selection_made_while_reading_leaves_the_sentence_painted() {
+    let mut reader = reader();
+    reader.right_click_on_page(1, (0.5, 0.05));
+    reader.click(".menu.context [data-item='read-aloud']");
+    let painted = reader.harness.query_all(".selected").len();
+    assert!(painted > 0);
+    reader.sweep_page(1, (0.3, 0.108), (0.4, 0.108));
+    assert!(reader.voice_reading());
+    assert_eq!(reader.harness.query_all(".selected").len(), painted + 1);
+}
+
 #[test]
 fn read_aloud_begins_at_the_selection_and_ends_with_the_document() {
     let mut reader = reader();

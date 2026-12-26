@@ -1,7 +1,8 @@
 //! Filling in a form on the page. A click on a check box or a radio button
 //! writes the click into the document at once; a click on a text field
 //! opens a field over it, and what is typed there is written when the
-//! reader presses Enter or Escape or clicks anywhere else. Every change is
+//! reader presses Enter or Escape or clicks anywhere else. A click on a
+//! drop-down list or a list box opens its choices under it. Every change is
 //! a step of its own, so ⌘Z takes it back. See `forms.rs` for the writing.
 //!
 //! "Add text here…" in a page's right-click menu opens the same field where
@@ -11,15 +12,19 @@
 
 use super::*;
 use crate::forms::Fill;
-use crate::render::{Field, FieldKind, Spot};
+use crate::render::{chosen, Field, FieldKind, Spot};
 
-/// The text field being typed in: its page (one-based), where it is on the
-/// page, what has been typed, and where the words go.
+/// The text field being typed in, or the list being chosen from: its page
+/// (one-based), where it is on the page, what has been typed, and where the
+/// words go.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Filling {
     pub page: usize,
     pub rect: Rect,
+    /// What has been typed, or the choices made in a list, in words.
     pub draft: String,
+    /// The places of the choices made in a list, in the list's order.
+    pub picked: Vec<usize>,
     pub goes: Goes,
     /// The words as they were when their write was refused for good. Words
     /// still as they were refused are not written again when the window
@@ -36,6 +41,22 @@ pub enum Goes {
     /// far the view was turned when the field opened, so that the line
     /// reads across the page as the reader saw it.
     Page { turn: u32 },
+}
+
+impl Filling {
+    /// The field of the form, if it is a list being chosen from.
+    pub fn list(&self) -> Option<&Field> {
+        match &self.goes {
+            Goes::Field(field) if matches!(field.kind, FieldKind::List { .. }) => Some(field),
+            _ => None,
+        }
+    }
+}
+
+/// The places of the choices made in `field` in the document.
+fn picked_in(field: &Field) -> Vec<usize> {
+    let on = field.choices.iter().enumerate().filter(|(_, c)| c.on);
+    on.map(|(at, _)| at).collect()
 }
 
 impl Viewer {
@@ -58,7 +79,8 @@ impl Viewer {
         let Some(index) = page.checked_sub(1) else {
             return Vec::new();
         };
-        if self.layout.box_of(index).is_none() {
+        // The text view shows what is filled in and fills nothing in.
+        if self.layout.box_of(index).is_none() || self.as_text() {
             return Vec::new();
         }
         self.fields_on(index)
@@ -75,11 +97,15 @@ impl Viewer {
         if (self.filling.as_ref()).is_some_and(|filling| {
             filling.page == page && matches!(&filling.goes, Goes::Field(f) if f.spot == field.spot)
         }) {
+            // A list is closed by a second click, as a menu is.
+            if (self.filling.as_ref()).is_some_and(|filling| filling.list().is_some()) {
+                self.save_field();
+            }
             return;
         }
         self.save_field();
         match field.kind {
-            FieldKind::Text { .. } => {
+            FieldKind::Text { .. } | FieldKind::List { .. } => {
                 if self.refuses_fields() {
                     return;
                 }
@@ -89,8 +115,13 @@ impl Viewer {
                     return;
                 }
                 if self.filled == Some(this) && self.writing.is_some() {
-                    self.notice =
-                        "Still writing the words into this field. Try again in a moment.".into();
+                    self.notice = match field.kind {
+                        FieldKind::List { .. } => {
+                            "Still writing the last choice into this list. Try again in a moment."
+                        }
+                        _ => "Still writing the words into this field. Try again in a moment.",
+                    }
+                    .into();
                     return;
                 }
                 // Words typed into it before, which wait for a write, are
@@ -99,14 +130,22 @@ impl Viewer {
                     matches!(&owed.goes, Goes::Field(f) if f.spot == field.spot)
                         && owed.page == page
                 });
-                let draft = match owed {
-                    Some(at) => self.fields_owed.remove(at).draft,
-                    None => field.value.clone(),
+                let mut field = field;
+                let (draft, picked) = match owed.map(|at| self.fields_owed.remove(at)) {
+                    Some(owed) => {
+                        // Words typed in place of a choice open as words again.
+                        if let Goes::Field(before) = &owed.goes {
+                            field.kind = before.kind;
+                        }
+                        (owed.draft, owed.picked)
+                    }
+                    None => (field.value.clone(), picked_in(&field)),
                 };
                 self.filling = Some(Filling {
                     page,
                     rect: field.rect,
                     draft,
+                    picked,
                     goes: Goes::Field(field),
                     refused: None,
                 });
@@ -163,6 +202,40 @@ impl Viewer {
         }
     }
 
+    /// A line of the open list pressed. Where only one can be chosen, that
+    /// is the choice, and it is written. Where several can, the list stays
+    /// open for the next, and closing it writes them all at once.
+    pub fn pick(&mut self, at: usize) {
+        let Some(filling) = &mut self.filling else {
+            return;
+        };
+        let Some(field) = filling.list().cloned() else {
+            return;
+        };
+        let several = matches!(field.kind, FieldKind::List { several: true, .. });
+        match filling.picked.iter().position(|&on| on == at) {
+            Some(on) if several => drop(filling.picked.remove(on)),
+            Some(_) => {}
+            None if several => {
+                filling.picked.push(at);
+                filling.picked.sort_unstable();
+            }
+            None => filling.picked = vec![at],
+        }
+        filling.draft = chosen(&field.choices, &filling.picked);
+        if !several {
+            self.save_field();
+        }
+    }
+
+    /// "Something else…" in a list that takes other words: the list becomes
+    /// a field to type in.
+    pub fn type_instead(&mut self) {
+        if let Some(Goes::Field(field)) = self.filling.as_mut().map(|f| &mut f.goes) {
+            field.kind = FieldKind::Text { multiline: false };
+        }
+    }
+
     /// Enter, Escape, or a press anywhere else: the words go into the
     /// document, if they changed. While another write or a thread reading
     /// the document is under way, the field closes and its words are
@@ -171,7 +244,9 @@ impl Viewer {
         let Some(filling) = &self.filling else {
             return;
         };
+        let list = filling.list().is_some();
         let unchanged = match &filling.goes {
+            Goes::Field(field) if list => filling.picked == picked_in(field),
             Goes::Field(field) => filling.draft == field.value,
             Goes::Page { .. } => filling.draft.trim().is_empty(),
         };
@@ -182,6 +257,10 @@ impl Viewer {
         let onto_page = matches!(filling.goes, Goes::Page { .. });
         if self.busy() {
             self.notice = match onto_page {
+                false if list => {
+                    "The choice will be written into the form once the work \
+                                   under way is done."
+                }
                 false => {
                     "The words will be written into the form once the work \
                                    under way is done."
@@ -205,8 +284,15 @@ impl Viewer {
             Goes::Field(field) if self.locked(filling.page, field.spot) => {}
             Goes::Field(field) => {
                 let (page, spot) = (filling.page, field.spot);
-                let draft = filling.draft.clone();
-                self.fill_field_then(page, spot, Fill::Text(draft), Some(filling), true);
+                let fill = match list {
+                    true => Fill::Choose(
+                        (filling.picked.iter())
+                            .map(|&at| (at, field.choices[at].label.clone()))
+                            .collect(),
+                    ),
+                    false => Fill::Text(filling.draft.clone()),
+                };
+                self.fill_field_then(page, spot, fill, Some(filling), true);
             }
         }
     }
@@ -218,8 +304,9 @@ impl Viewer {
     /// Answers whether it stays.
     pub(super) fn keeps_typed_words(&mut self) -> bool {
         // A drawing not yet written is written first, as typed words are.
-        // Areas boxed to black out are never written into the document, so
-        // they go with it, and so does a drawing the document refused.
+        // Areas boxed to black out are never written into the document, and
+        // neither is a drawing the document refused. They are no reason to
+        // stay, and go once the document does.
         if (self.drawing.as_ref()).is_some_and(|drawing| {
             !drawing.redact && !drawing.refused && !drawing.strokes.is_empty()
         }) {
@@ -233,13 +320,7 @@ impl Viewer {
         // A picture is placed only when the reader says so, and its card
         // is a comment's, which would otherwise be saved below.
         self.drop_picture();
-        // Areas boxed go only once the window is sure to go: while words are
-        // still being written it stays, and the areas stay with it.
-        let stays = self.keeps_words_written();
-        if !stays {
-            self.drawing = None;
-        }
-        stays
+        self.keeps_words_written()
     }
 
     /// The half of [`Viewer::keeps_typed_words`] for comments and form fields.
@@ -307,6 +388,7 @@ impl Viewer {
             return;
         }
         self.save_field();
+        let on = self.back_to_pages_at(page, on);
         let index = page.saturating_sub(1);
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
         let turn = self.layout.rotation;
@@ -342,6 +424,7 @@ impl Viewer {
                 height: (one.1 - two.1).abs(),
             },
             draft: String::new(),
+            picked: Vec::new(),
             goes: Goes::Page { turn },
             refused: None,
         });
@@ -484,6 +567,9 @@ impl Viewer {
                 if locked {
                     viewer.fields_locked.push((page, spot));
                 }
+                // A choice refused is not opened again: the page shows that
+                // it was not made, and there are no words to lose.
+                let typed = typed.filter(|typed| typed.list().is_none());
                 if let Some(typed) = typed.as_ref().filter(|_| viewer.filling.is_some()) {
                     viewer.say_unwritten(&typed.draft);
                 } else if let Some(typed) = typed {

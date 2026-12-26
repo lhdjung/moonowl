@@ -38,32 +38,63 @@ not anyone has asked for it. In the order they are worth doing.
    Presenting is already a mode of the window; the second window on the
    second display is the work, and the shell already makes windows.
    Medium.
-2. **Drop-down lists and list boxes in forms.** Government and university
-   forms use them often, and a form that cannot be finished is a form
-   printed and filled in by hand. pdfium's form-fill environment, which
-   text fields and check boxes already go through, chooses an option
-   with `FORM_SetIndexSelected`. A form's own scripts stay out: pdfium
-   is built without a JavaScript engine. Small to medium.
-3. **Tesseract in the reader's languages.** It is asked for English
-   only, so a German or French scan comes out with its accents wrong on
-   Linux. `tesseract --list-langs` says what is installed, and the
-   system's languages say what to ask for. Vision and Windows' own
-   recognition already read the reader's languages. Small.
-4. **A trimmed copy**, under Export: the margins `crop.rs` already
+2. **A trimmed copy**, under Export: the margins `crop.rs` already
    measures, written into a new file as each page's `/CropBox`, so a
    paper reads on an e-reader or a phone. A copy rather than a change to
    the document, since every other program would show the document
    trimmed. Small.
-5. **Lines and arrows**, for pointing at a figure or a row (Preview,
+3. **Lines and arrows**, for pointing at a figure or a row (Preview,
    Okular). The pen and the area box are built, so this is a third tool
    in the same bar, written as `/Line` with arrow ends, which every
    reader shows. Medium, for the handles to move the ends afterwards.
-6. **`moonowl split --ranges`**, with a page in several parts (a cover in
+4. **`moonowl split --ranges`**, with a page in several parts (a cover in
    every part), from `pdfmt-assessment.md`. Small. The rest of that
    assessment's list, an `<area> <action>` grammar for every command and
    shell completions, is not worth its cost: the commands are few, the
    readers who script them are mostly agents, which read `SKILL.md`, and
    a renamed command breaks the scripts already written.
+5. **Opening a list of findings in the reader.** `moonowl annotations add`
+   writes them into a copy as highlights. The reader could also take the
+   JSON file itself and list the findings in the sidebar, each marked as
+   checked or not, without a copy. Worth it only if checking from a copy
+   proves clumsy. Medium.
+
+## The text view: what is left
+
+The document as text (`src/app/text.rs`) was built on 24 December 2026. Left
+for later, each worth doing only if somebody misses it:
+
+- **A paragraph that runs over a page is in two parts**, one on each
+  sheet, with the first page's notes between them. In 11 of 15 papers that
+  is so at a third of the page breaks or more. Joining them means setting a
+  page with the end of the one before it, so that a page could no longer be
+  set alone. A sheet would then hold words of the next page, and every place
+  that asks for a page's highlights, links, matches or selection would have
+  to ask for those too.
+- **Tagged documents** name their paragraphs and headings in the structure
+  tree, which `blocks.rs` does not read. Of 14 papers looked at in December
+  2026, 3 were tagged.
+- **Letters kept on the graphics card.** Every letter in the window is drawn
+  afresh in each frame, which takes 6 milliseconds at the size of a 14-inch
+  MacBook's window, against 1.5 for pages. Measured on a book of 1,312 pages,
+  both kept to the screen's 60 frames a second. If a larger or faster screen
+  does not, `anyrender_vello_hybrid` can turn on vello's cache of letters
+  (`atlas_cache`), which it leaves off.
+
+## Assessed: extracting statistics for meta-science
+
+Asked in December 2026 whether the CLI could help extract summary
+statistics from papers. Extraction is not where Moonowl has an advantage:
+PyMuPDF, pypdfium2 and poppler already give each word with its place and
+font, as fast, and GROBID rebuilds tables. What goes wrong (symbols a font
+maps to the wrong character, maths with no text at all, reading order,
+tables) goes wrong in every one of them, and JATS XML avoids it where a
+publisher has it. What a checking script lacks is the step after: a person
+going through every flag in the paper itself. RegCheck highlights its own
+evidence in its web viewer, after sending the paper to hosted services;
+statcheck and GRIM scripts give a table with no place in the PDF. So the
+CLI's `annotations add` highlights any tool's findings in a copy that every
+reader opens, on the reader's own machine.
 
 ## Not planned
 
@@ -95,6 +126,7 @@ not anyone has asked for it. In the order they are worth doing.
   LibreOffice when it is installed.
 - **PDF into Word or EPUB.** The results are poor in every program,
   because a PDF does not record its paragraphs or its reading order.
+  The text view has the same difficulty, and falls back on the page.
 - **Reading EPUB.** Blitz could lay out its chapters, but nearly every
   feature is built on pdfium's fixed pages and would not carry over, and
   free programs already read EPUB well. See `epub-assessment.md`.

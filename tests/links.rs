@@ -47,9 +47,9 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
     // The first link's area, from the file: 128 × 20 points, 72 from the left,
     // 72 from the top of a page 792 points tall — its bottom on the baseline
     // of 18pt type, as Word draws one. The width is the file's; the height
-    // takes in the descenders below that line (Helvetica's are 0.21 em), so a
-    // tint covers every letter whole.
-    let (left, _top, width, height) = areas[0];
+    // takes in the descenders below that line (Helvetica's are 0.21 em). The
+    // tint is only as tall as the letters, so it never colours the line above.
+    let (left, top, width, height) = areas[0];
     let page = reader.harness.query(".page").expect("a page is mounted");
     let page_rect = reader.harness.layout_rect_of(page);
     let scale = page_rect.width / 612.0;
@@ -57,9 +57,19 @@ fn a_link_is_a_node_where_the_document_says_it_is() {
         (width / scale - 128.0).abs() < 1.5,
         "the link keeps the width the file gives it: {width}"
     );
+    let bottom = (top + height - page_rect.y) / scale;
     assert!(
-        (height / scale - (20.0 + 0.21 * 18.0)).abs() < 1.0,
-        "the link reaches down to its descenders: {height}"
+        bottom >= 92.0 + 0.21 * 18.0 - 0.5,
+        "the link reaches down to its descenders: {bottom}"
+    );
+    assert!(
+        (top - page_rect.y) / scale <= 72.5,
+        "the link is clicked from the top the file gives it: {top}"
+    );
+    let tint = reader.document.links_of(0)[0].tint;
+    assert!(
+        tint.height <= 1.2 * 18.0 && tint.top + tint.height >= 92.0 + 0.21 * 18.0 - 0.5,
+        "the tint is as tall as its type: {tint:?}"
     );
     // And it starts where the page's own left margin does, which is the same
     // 72 points the text is set at.
@@ -750,6 +760,30 @@ fn the_card_stays_while_the_pointer_is_on_it() {
     );
 }
 
+/// The pointer on the page the card shows keeps the card up too, not only
+/// on its strip.
+#[test]
+fn the_card_stays_while_the_pointer_is_on_its_page() {
+    let mut reader = linked();
+    let (x, y) = link_middle(&reader, "Page 5 of this document");
+    reader.point_to(x, y);
+    reader.later(0.5);
+    let card = reader.harness.query(".glance").expect("the card is up");
+    let rect = reader.harness.layout_rect_of(card);
+    reader.point_to(x, rect.y + rect.height * 0.75);
+    reader.later(1.0);
+    assert!(
+        reader.harness.query(".glance").is_some(),
+        "held by the pointer on its page"
+    );
+    reader.point_to(x, rect.y + rect.height + 40.0);
+    reader.later(0.4);
+    assert!(
+        reader.harness.query(".glance").is_none(),
+        "and gone a moment after it leaves the card"
+    );
+}
+
 /// A press on the strip puts away an open menu, as a press anywhere else
 /// does.
 #[test]
@@ -1084,4 +1118,93 @@ fn a_window_put_away_lets_go_of_the_preview() {
     assert!(reader.harness.query(".glance").is_none(), "put away");
     reader.deliver(seen(true));
     assert!(reader.harness.query(".glance").is_some(), "shown again");
+}
+
+/// A link much taller than the words in it, such as a figure with a line of
+/// text, is clicked anywhere on it.
+#[test]
+fn a_linked_figure_with_words_in_it_keeps_its_size() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("figure.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let link = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![40.into(), 300.into(), 560.into(), 780.into()],
+        "A" => dictionary! {
+            "S" => "URI", "URI" => lopdf::Object::string_literal("https://example.com"),
+        },
+    });
+    (document.get_dictionary_mut(page).unwrap()).set("Annots", vec![link.into()]);
+    document.save(&path).unwrap();
+    let read = moonowl::render::open(&path).unwrap();
+    assert!(!read.text_of(0).chars.is_empty());
+    let rect = read.links_of(0)[0].rect;
+    assert!((rect.height - 480.0).abs() < 1.0, "{rect:?}");
+}
+
+/// A link on a dash is clicked anywhere in the rectangle the file gives it,
+/// and tinted only where the dash is.
+#[test]
+fn a_link_on_a_dash_is_as_tall_as_the_file_says() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("dash.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::links_pdf()).unwrap();
+    let page = *document.get_pages().get(&1).unwrap();
+    let drawn = b"BT /F1 10 Tf 72 700 Td (-) Tj ET".to_vec();
+    let drawn = document.add_object(lopdf::Stream::new(dictionary! {}, drawn));
+    let link = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![71.into(), 697.into(), 77.into(), 709.into()],
+        "A" => dictionary! {
+            "S" => "URI", "URI" => lopdf::Object::string_literal("https://example.com"),
+        },
+    });
+    let page = document.get_dictionary_mut(page).unwrap();
+    page.set("Contents", drawn);
+    page.set("Annots", vec![link.into()]);
+    document.save(&path).unwrap();
+    let link = moonowl::render::open(&path).unwrap().links_of(0).remove(0);
+    assert!((link.rect.height - 12.0).abs() < 0.1, "{link:?}");
+    assert!(link.tint.height < 4.0, "{link:?}");
+}
+
+/// The card is over the lines under the link, and a link hidden there does
+/// not take the card's place when the pointer crosses it on the card.
+#[test]
+fn a_link_under_the_card_does_not_replace_it() {
+    use lopdf::dictionary;
+    let dir = std::env::temp_dir().join(format!("moonowl-links-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("under.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::links_pdf()).unwrap();
+    let pages = document.get_pages();
+    let under = document.add_object(dictionary! {
+        "Type" => "Annot", "Subtype" => "Link",
+        "Rect" => vec![72.into(), 540.into(), 200.into(), 560.into()],
+        "Dest" => vec![pages[&4].into(), "Fit".into()],
+    });
+    let page = document.get_dictionary_mut(pages[&1]).unwrap();
+    let annots = page.get_mut(b"Annots").unwrap().as_array_mut().unwrap();
+    annots.push(under.into());
+    document.save(&path).unwrap();
+
+    let mut reader = Reader::open(&path);
+    let (x, y) = link_middle(&reader, "Page 5 of this document");
+    let (under_x, under_y) = link_middle(&reader, "Page 4 of this document");
+    reader.point_to(x, y);
+    reader.later(0.5);
+    let card = reader.harness.query(".glance").expect("the card is up");
+    let rect = reader.harness.layout_rect_of(card);
+    assert!(
+        rect.y < under_y && under_y < rect.y + rect.height,
+        "the other link is under the card: {under_y} against {rect:?}"
+    );
+    reader.point_to(under_x, under_y);
+    reader.later(1.0);
+    assert_eq!(reader.attribute_all(".glance", "data-shows"), ["5"]);
 }

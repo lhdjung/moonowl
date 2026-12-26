@@ -105,6 +105,7 @@ actions! {
     RotateRight => "rotate-right",
     RotateLeft => "rotate-left",
     Dark => "dark",
+    Reflow => "reflow",
     Sidebar => "sidebar",
     Toolbar => "menu-bar",
     Fullscreen => "fullscreen",
@@ -436,6 +437,14 @@ pub const ACTIONS: &[Spec] = &[
         ["mod+l"]
     ),
     spec!(A::Dark, "Turn dark mode on or off", L, ["mod+d"]),
+    // The key Safari has for its Reader.
+    spec!(
+        A::Reflow,
+        "Reflow the document, or show its pages again",
+        L,
+        ["mod+shift+r"],
+        doc
+    ),
     spec!(A::Sidebar, "Show or hide the sidebar", L, ["mod+b"], doc),
     // ⌘⇧M, for menu bar, everywhere: ⌘M is Minimize on a Mac, ⌘B is the
     // sidebar's, and ⌘R turns the page.

@@ -405,15 +405,18 @@ fn closing_writes_the_words_being_typed_first() {
             false => reader.press_chord("mod+w"),
             true => reader.close_asked(true),
         }
-        assert!(reader.asks().is_empty(), "{quit}: {:?}", reader.asks());
         reader.settle();
+        // A Quit goes by itself once the words are in, and a close is
+        // asked for again.
+        let gone: &[Ask] = if quit { &[Ask::QuitAnswered] } else { &[] };
+        assert_eq!(reader.asks(), gone);
     }
     let read = fields(&path);
     assert_eq!(read[0].1, "Ada!");
     assert_eq!(read[1].1, "Later");
     reader.press_chord("mod+w");
     reader.settle();
-    assert_eq!(reader.asks(), [Ask::Close]);
+    assert_eq!(reader.asks().last(), Some(&Ask::Close));
 }
 
 /// A field opened and left as it was does not keep the window while the
@@ -627,6 +630,69 @@ fn a_field_a_signature_locks_is_not_filled_in() {
         assert_eq!(filled.is_err(), refused, "{locks}: {filled:?}");
         let value = &render::open(&path).unwrap().fields_of(0)[0].value;
         assert_eq!(value.is_empty(), refused, "{locks}");
+    }
+}
+
+/// The same where the lists the lock is found by, and its own, are objects
+/// of their own, as some programs write them.
+#[test]
+fn a_lock_written_in_objects_of_its_own_is_followed() {
+    let path = certified_in("locked-indirect", 2);
+    lock(&path, "Name");
+    let mut document = lopdf::Document::load(&path).unwrap();
+    let apart = |document: &mut lopdf::Document, key: &[u8]| {
+        let lists: Vec<_> = (document.objects.iter())
+            .filter_map(|(id, object)| {
+                let mut dictionary = object.as_dict().ok()?;
+                if key == b"Fields" && dictionary.has(b"Lock") {
+                    dictionary = dictionary.get(b"Lock").ok()?.as_dict().ok()?;
+                }
+                Some((*id, dictionary.get(key).ok()?.as_array().ok()?.clone()))
+            })
+            .collect();
+        for (id, list) in lists {
+            let list = document.add_object(list);
+            let mut dictionary = document.get_dictionary_mut(id).unwrap();
+            if key == b"Fields" && dictionary.has(b"Lock") {
+                dictionary = (dictionary.get_mut(b"Lock").unwrap())
+                    .as_dict_mut()
+                    .unwrap();
+            }
+            dictionary.set(key, list);
+        }
+    };
+    apart(&mut document, b"Fields");
+    document.save(&path).unwrap();
+    let at = render::open(&path).unwrap().fields_of(0)[0].spot;
+    let filled = forms::fill(&path, 1, at, Fill::Text("Ada".into()));
+    assert_eq!(filled, Err(moonowl::markup::LOCKED.to_string()));
+}
+
+/// A lock's `/P` says what may change after the signature, as a
+/// certification's does: 1 nothing, 2 a form, 3 annotations too.
+#[test]
+fn a_lock_on_the_whole_document_refuses_every_change() {
+    for permission in 1..=3 {
+        let path = certified_in(&format!("closed-{permission}"), 3);
+        lock(&path, "Other");
+        let mut document = lopdf::Document::load(&path).unwrap();
+        for object in document.objects.values_mut() {
+            if let Ok(lock) = (object.as_dict_mut()).and_then(|field| field.get_mut(b"Lock")) {
+                lock.as_dict_mut().unwrap().set("P", permission);
+            }
+        }
+        document.save(&path).unwrap();
+        let at = render::open(&path).unwrap().fields_of(0)[0].spot;
+        let filled = forms::fill(&path, 1, at, Fill::Text("Ada".into()));
+        assert_eq!(filled.is_ok(), permission >= 2, "{permission}: {filled:?}");
+        let on = render::Rect {
+            left: 60.0,
+            top: 60.0,
+            width: 80.0,
+            height: 12.0,
+        };
+        let marked = moonowl::markup::add(&path, &[(1, vec![on])], "#ffd43b", "Ada");
+        assert_eq!(marked.is_ok(), permission == 3, "{permission}: {marked:?}");
     }
 }
 
@@ -947,4 +1013,126 @@ fn words_a_signature_refuses_stay_in_the_field() {
     assert!(render::open(&path).unwrap().fields_of(0)[0]
         .value
         .is_empty());
+}
+
+/// A copy of the form with lists in it.
+fn lists_in(name: &str) -> String {
+    let path = form_in(name);
+    std::fs::copy(fixture::form_lists_pdf(), &path).expect("the form with lists");
+    path
+}
+
+/// The middle of the four lists, as fractions of page 1.
+const COUNTRY: (f32, f32) = (186.0 / 612.0, 130.0 / 792.0);
+const TITLE: (f32, f32) = (186.0 / 612.0, 180.0 / 792.0);
+const LANGUAGES: (f32, f32) = (186.0 / 612.0, 357.0 / 792.0);
+
+fn values(path: &str) -> Vec<String> {
+    fields(path).into_iter().map(|(_, value)| value).collect()
+}
+
+#[test]
+fn a_choice_clicked_in_a_drop_down_list_is_written_and_taken_back() {
+    let path = lists_in("list-clicked");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, COUNTRY);
+    assert_eq!(reader.harness.query_all(".form-list .menu-item").len(), 3);
+    assert_eq!(reader.harness.query_all(".form-list .on").len(), 1);
+    reader.click("[data-choice='2']");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    assert_eq!(values(&path)[0], "Poland");
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(values(&path)[0], "Germany");
+}
+
+/// The keyboard alone chooses: the arrows move through the list, Enter
+/// takes a line, and Escape closes the list with nothing written.
+#[test]
+fn a_list_is_used_from_the_keyboard() {
+    let path = lists_in("list-keys");
+    let mut reader = Reader::open(&path);
+    let before = std::fs::read(&path).unwrap();
+    reader.click_on_page(1, COUNTRY);
+    reader.press("ArrowDown");
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    reader.click_on_page(1, COUNTRY);
+    reader.press("ArrowDown");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(values(&path)[0], "France");
+}
+
+/// A second click on the field closes its list, as with a menu, and so does
+/// a click anywhere else.
+#[test]
+fn a_list_closes_on_a_second_click_and_on_one_elsewhere() {
+    let path = lists_in("list-closed");
+    let mut reader = Reader::open(&path);
+    for elsewhere in [COUNTRY, (0.9, 0.9)] {
+        reader.click_on_page(1, COUNTRY);
+        assert!(reader.harness.query(".form-list").is_some());
+        reader.click_on_page(1, elsewhere);
+        assert!(
+            reader.harness.query(".form-list").is_none(),
+            "{elsewhere:?}"
+        );
+    }
+}
+
+/// A list that takes several choices stays open for the next, and they are
+/// written together when it closes, which closing the window does too.
+#[test]
+fn several_choices_are_written_when_the_list_closes() {
+    use moonowl::app::Ask;
+    let path = lists_in("list-several");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, LANGUAGES);
+    reader.click("[data-choice='2']");
+    reader.click("[data-choice='1']");
+    reader.click("[data-choice='0']");
+    assert_eq!(reader.harness.query_all(".form-list .on").len(), 2);
+    assert_eq!(values(&path)[3], "English", "not written yet");
+    reader.close_asked(true);
+    reader.settle();
+    assert_eq!(values(&path)[3], "German, Polish");
+    assert_eq!(reader.asks(), [Ask::QuitAnswered]);
+}
+
+/// A list that takes other words offers a field for them.
+#[test]
+fn something_else_can_be_typed_where_the_list_takes_it() {
+    let path = lists_in("list-typed");
+    let mut reader = Reader::open(&path);
+    reader.click_on_page(1, COUNTRY);
+    assert!(reader.harness.query("[data-choice='typed']").is_none());
+    reader.press("Escape");
+    reader.click_on_page(1, TITLE);
+    reader.click("[data-choice='typed']");
+    reader.settle();
+    assert!(reader.harness.query(".form-list").is_none());
+    reader.type_text("Dame");
+    reader.press("Enter");
+    reader.settle();
+    let bytes = std::fs::read(&path).unwrap();
+    assert!(String::from_utf8_lossy(&bytes).contains("(Dame)"));
+}
+
+/// A list near the bottom of the window opens above its field, inside the
+/// window.
+#[test]
+fn a_list_low_in_the_window_opens_above_its_field() {
+    let options = moonowl::harness::Options {
+        height: 780,
+        ..Default::default()
+    };
+    let mut reader = Reader::open_with(&lists_in("list-low"), options);
+    let field = reader.point_on(1, LANGUAGES).1;
+    reader.click_on_page(1, LANGUAGES);
+    let list = reader.harness.layout_rect(".form-list");
+    assert!(list.y + list.height < field, "{list:?} over {field}");
 }

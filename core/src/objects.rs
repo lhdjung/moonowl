@@ -48,6 +48,29 @@ fn changed_at(executable: &std::path::Path) -> Option<std::time::SystemTime> {
         .ok()
 }
 
+/// The most that one stream of objects may unpack to as a document is read.
+/// Programs put a few hundred objects into each, so a real one is far
+/// smaller, while a file of two kilobytes can hold one that unpacks to
+/// gigabytes.
+const PACKED_MOST: usize = 64 << 20;
+
+/// How every document is read: with no stream of objects larger than
+/// [`PACKED_MOST`]. lopdf leaves out one that is, which [`read_whole`]
+/// notices.
+fn bounded(password: Option<&str>) -> lopdf::LoadOptions {
+    let mut options = lopdf::LoadOptions::with_max_decompressed_size(PACKED_MOST);
+    options.password = password.map(str::to_string);
+    options
+}
+
+fn read_bytes(bytes: &[u8]) -> lopdf::Result<Document> {
+    Document::load_mem_with_options(bytes, bounded(None))
+}
+
+fn read_file(path: &str, password: Option<&str>) -> lopdf::Result<Document> {
+    Document::load_with_options(path, bounded(password))
+}
+
 /// Do lopdf's work in a process of its own, by running `executable` with
 /// [`APART`]. The app names itself at start; a test names the binary cargo
 /// built.
@@ -77,6 +100,9 @@ pub struct Work {
     pub forget: bool,
     /// These headings are written as the outline (`outline::write`).
     pub outline: Vec<crate::outline::Entry>,
+    /// These headings, of pages put in from other files, go among the
+    /// headings the document has (`outline::add`).
+    pub headings: Vec<crate::outline::Entry>,
     /// These links are pointed at their pages again (`outline::relink`).
     pub relink: Vec<crate::outline::Relink>,
     /// Every other link on these pages (zero-based, as `slim`) loses a
@@ -150,6 +176,9 @@ pub struct Done {
     /// How many replies to annotations taken out before were taken out
     /// too, where pdfium could not follow them ([`Work::untag`]).
     pub replies: usize,
+    /// What a redacted copy still carries outside its pages' content, in
+    /// words ([`Work::redacted`]).
+    pub kept: Vec<String>,
 }
 
 impl Work {
@@ -187,6 +216,7 @@ impl Work {
             changed |= done.forgot > 0;
         }
         changed |= crate::outline::write(document, &self.outline);
+        changed |= crate::outline::add(document, &self.headings);
         if let Some((page, typed, printed)) = &self.number {
             match crate::labels::number_from(document, page.saturating_sub(1), typed, *printed) {
                 Ok(()) => changed = true,
@@ -235,9 +265,8 @@ impl Work {
 /// with other pages, as scans often do, would keep its picture in the file.
 /// For the same reason, every form, pattern, soft mask and Type3 font that
 /// is drawn keeps only the resources its own content uses.
-/// A redacted page that still has a content stream as it was, which
-/// draws, is refused: pdfium made nothing of it, so it is not in the
-/// picture that took the page's place.
+/// A content stream of the original that is still on a redacted page keeps
+/// only the operators the picture is placed by ([`only_state_kept`]).
 /// A page whose content cannot be read keeps a copy of all its resources,
 /// and the copy is refused if they still reach a picture, a form or a
 /// tiling pattern that a redacted page could draw in the document it was
@@ -248,7 +277,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     };
     // Read first and compared after, so that a file replaced while it is
     // read is not taken for the one the areas were drawn on.
-    let original = Document::load(&asked.from).ok();
+    let original = read_file(&asked.from, None).ok();
     if crate::render::stamp_of(&asked.from) != asked.read {
         done.refused = Some("The document changed on disk. Check the areas and save again.".into());
         return;
@@ -259,6 +288,29 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     if original.get_pages().len() != asked.count || document.get_pages().len() != asked.count {
         return unsafe_copy(done);
     }
+    // A table rebuilt by scanning the file can give a number to another
+    // object than pdfium does, and the checks below go by numbers.
+    if original.xref_recovery == Some(lopdf::xref::XrefRecovery::Reconstructed) {
+        return unsafe_copy(done);
+    }
+    // An object left out could be what names a redacted page's picture.
+    if !read_whole(&original) {
+        return unsafe_copy(done);
+    }
+    // What the redacted pages name for their marked content, which can
+    // hold their words as alternate text.
+    let marked: Vec<Object> = {
+        let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
+        (asked.pages.iter())
+            .filter_map(|&at| crate::arrange::resources_of(&original, *pages.get(at)?))
+            .flat_map(|resources| properties_of(&original, resources))
+            .map(|mut named| {
+                // pdfium writes every generation as 0.
+                each_reference(&mut named, &mut |(_, generation)| *generation = 0);
+                named
+            })
+            .collect()
+    };
     let before: std::collections::HashSet<u32> = {
         let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
         let roots: Vec<Object> = (asked.pages.iter())
@@ -281,21 +333,20 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
             .collect()
     };
     // pdfium rewrites only the content streams it took page objects out
-    // of, so one it made nothing of, such as one it could not parse, stays
-    // on a redacted page as it was, only compressed. One that draws, or
-    // that cannot be read, is refused.
-    let untouched: std::collections::HashMap<ObjectId, Option<Vec<u8>>> = {
+    // of, so any other stays on a redacted page as it was, only compressed.
+    // By number alone, since pdfium writes every generation as 0, and page
+    // by page, since a number it no longer uses may go to a new stream.
+    let as_they_were: std::collections::HashMap<usize, Streams> = {
         let pages: Vec<ObjectId> = original.get_pages().into_values().collect();
         (asked.pages.iter())
-            .filter_map(|&at| pages.get(at))
-            .flat_map(|&page| original.get_page_contents(page))
-            .filter_map(|id| {
-                Some((
-                    id,
-                    content_of(original.get_object(id).ok()?.as_stream().ok()?),
-                ))
+            .filter_map(|&at| {
+                let streams = original.get_page_contents(*pages.get(at)?).into_iter();
+                let streams = streams.filter_map(|id| {
+                    let stream = original.get_object(id).ok()?.as_stream().ok()?;
+                    Some((id.0, content_of(stream)))
+                });
+                Some((at, streams.collect()))
             })
-            .filter(|(_, content)| content.as_ref().is_none_or(|content| draws(content)))
             .collect()
     };
     drop(original);
@@ -304,18 +355,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     let mut used = Vec::new();
     for (at, &page) in pages.iter().enumerate() {
         let redacted = asked.pages.contains(&at);
-        // A stream that cannot be read is taken to be as it was.
-        let kept_as_it_was = |id: ObjectId| {
-            let now = (document.get_object(id).ok())
-                .and_then(|stream| content_of(stream.as_stream().ok()?));
-            (untouched.get(&id)).is_some_and(|was| was.is_none() || now.is_none() || now == *was)
-        };
-        if redacted
-            && document
-                .get_page_contents(page)
-                .into_iter()
-                .any(kept_as_it_was)
-        {
+        if (as_they_were.get(&at)).is_some_and(|were| !only_state_kept(document, page, were)) {
             done.refused = Some(format!("Page {} could not be redacted safely.", at + 1));
             return;
         }
@@ -329,7 +369,17 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
                 return;
             }
             None => match crate::arrange::resources_of(document, page) {
-                Some(resources) => resources.clone(),
+                Some(resources) => {
+                    if properties_of(document, resources).any(|named| marked.contains(&named)) {
+                        done.refused = Some(
+                            "A page that could not be read still names marked content \
+                             from a redacted page, so the copy could not be made safely."
+                                .into(),
+                        );
+                        return;
+                    }
+                    resources.clone()
+                }
                 None => continue,
             },
         };
@@ -338,14 +388,7 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
             // A page's associated files and its actions can carry what was
             // on it as well as its thumbnail can.
             if redacted {
-                for key in [
-                    &b"Thumb"[..],
-                    b"Metadata",
-                    b"PieceInfo",
-                    b"StructParents",
-                    b"AF",
-                    b"AA",
-                ] {
+                for key in [&b"Thumb"[..], b"Metadata", b"StructParents", b"AF", b"AA"] {
                     page.remove(key);
                 }
             }
@@ -357,6 +400,14 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
         catalog.remove(b"StructTreeRoot");
         catalog.remove(b"MarkInfo");
         catalog.remove(b"Metadata");
+    }
+    // A bookmark's `/SE` and a PDF 2.0 action's `/SD` also lead into the
+    // structure tree, whose alternate text can repeat what was blacked out.
+    // A program's private data, such as Illustrator's, can hold every page
+    // as it was drawn, wherever it is kept, so it goes from the document,
+    // from every page and from every form.
+    for object in document.objects.values_mut() {
+        forget_structure(object);
     }
     // Every annotation's appearance is drawn too, and may draw a picture.
     for &page in &pages {
@@ -373,13 +424,146 @@ fn redacted(document: &mut Document, asked: &Redacted, done: &mut Done) {
     }
     let used = drawn_from(document, used);
     let kept = reached_from(document, document.trailer.iter().map(|(_, v)| v).collect());
+    let structure = |id: &ObjectId| {
+        document.get_dictionary(*id).is_ok_and(|dictionary| {
+            let kind = dictionary.get(b"Type").and_then(Object::as_name);
+            let element = dictionary.get(b"S").and_then(Object::as_name).is_ok()
+                && dictionary.get(b"P").and_then(Object::as_reference).is_ok();
+            matches!(kind, Ok(b"StructTreeRoot" | b"StructElem")) || (kind.is_err() && element)
+        })
+    };
+    if kept.iter().any(structure) {
+        done.refused = Some(
+            "Something in the document still leads to its tagged structure, \
+             so the copy could not be made safely."
+                .into(),
+        );
+        return;
+    }
     if (kept.iter()).any(|id| !used.contains(id) && before.contains(&id.0)) {
         done.refused = Some(
             "A page that could not be read still names a picture from a redacted page, \
              so the copy could not be made safely."
                 .into(),
         );
+        return;
     }
+    done.kept = kept_outside(document, &kept);
+}
+
+/// What a redacted copy still carries outside its pages' content, as it
+/// was, that can repeat what was blacked out, in words. The headings and
+/// the words of annotations are said by `redact::still_in`.
+fn kept_outside(document: &Document, kept: &std::collections::HashSet<ObjectId>) -> Vec<String> {
+    fn resolved<'a>(document: &'a Document, object: &'a Object) -> Option<&'a Object> {
+        document.dereference(object).ok().map(|(_, object)| object)
+    }
+    fn entry<'a>(
+        document: &'a Document,
+        dictionary: Option<&'a lopdf::Dictionary>,
+        key: &[u8],
+    ) -> Option<&'a Object> {
+        resolved(document, dictionary?.get(key).ok()?)
+    }
+    let mut said = Vec::new();
+    // Every detail but the dates and the program that wrote the file, which
+    // the copy's saving changes anyway. A custom key, such as Word's
+    // /Company, counts too.
+    let info = (document.trailer.get(b"Info").ok())
+        .and_then(|info| resolved(document, info))
+        .and_then(|info| info.as_dict().ok());
+    let written = |(key, value): (&Vec<u8>, &Object)| {
+        !matches!(
+            key.as_slice(),
+            b"Producer" | b"CreationDate" | b"ModDate" | b"Trapped"
+        ) && (resolved(document, value).and_then(|value| value.as_str().ok()))
+            .is_some_and(|value| !value.iter().all(|b| b.is_ascii_whitespace() || *b == 0))
+    };
+    if info.is_some_and(|info| info.iter().any(written)) {
+        said.push("its details, such as its title".to_string());
+    }
+    let catalog = document.catalog().ok();
+    let fields = entry(
+        document,
+        entry(document, catalog, b"AcroForm").and_then(|f| f.as_dict().ok()),
+        b"Fields",
+    );
+    if fields
+        .and_then(|fields| fields.as_array().ok())
+        .is_some_and(|f| !f.is_empty())
+    {
+        said.push("its form fields".to_string());
+    }
+    // An attached file or a script can be written straight into the
+    // dictionary that names it, with no number of its own.
+    let (mut carried, mut scripted) = (0, false);
+    for object in kept.iter().filter_map(|id| document.get_object(*id).ok()) {
+        each_dictionary(object, &mut |dictionary| {
+            carried += usize::from(dictionary.has(b"EF"));
+            let action = dictionary.get(b"S").and_then(Object::as_name);
+            scripted |= action.is_ok_and(|action| action == b"JavaScript");
+        });
+    }
+    match carried {
+        0 => {}
+        1 => said.push("1 attached file".to_string()),
+        carried => said.push(format!("{carried} attached files")),
+    }
+    let names = entry(document, catalog, b"Names").and_then(|names| names.as_dict().ok());
+    if scripted || entry(document, names, b"JavaScript").is_some() {
+        said.push("its scripts".to_string());
+    }
+    if entry(document, catalog, b"OCProperties").is_some() {
+        said.push("the names of its layers".to_string());
+    }
+    if entry(document, names, b"Dests").is_some() || entry(document, catalog, b"Dests").is_some() {
+        said.push("the names of places in it".to_string());
+    }
+    if entry(document, catalog, b"PageLabels").is_some() {
+        said.push("its page labels".to_string());
+    }
+    // Pages that no reader shows until a script adds them.
+    if entry(document, names, b"Templates").is_some() {
+        said.push("its hidden pages".to_string());
+    }
+    if entry(document, catalog, b"Threads").is_some() {
+        said.push("the titles of its articles".to_string());
+    }
+    said
+}
+
+/// The entries of the `/Properties` in `resources`, as they are written.
+fn properties_of<'a>(
+    document: &'a Document,
+    resources: &'a lopdf::Dictionary,
+) -> impl Iterator<Item = Object> + 'a {
+    (resources.get(b"Properties"))
+        .and_then(|entries| document.dereference(entries))
+        .and_then(|(_, entries)| entries.as_dict())
+        .into_iter()
+        .flat_map(|entries| entries.iter().map(|(_, value)| value.clone()))
+}
+
+/// `object` without what leads into the structure tree, a bookmark's
+/// `/SE` and an action's `/SD`, and without any program's private data. Only
+/// a dictionary with a `/Title` is taken for a bookmark, and only one that
+/// names its kind in `/S` for an action, since a font, a picture or a check
+/// box's state can be called `/SE` or `/SD` too.
+fn forget_structure(object: &mut Object) {
+    let dictionary = match object {
+        Object::Dictionary(dictionary) => dictionary,
+        Object::Stream(stream) => &mut stream.dict,
+        Object::Array(items) => return items.iter_mut().for_each(forget_structure),
+        _ => return,
+    };
+    if dictionary.has(b"Title") {
+        dictionary.remove(b"SE");
+    }
+    if matches!(dictionary.get(b"S"), Ok(Object::Name(_))) {
+        dictionary.remove(b"SD");
+    }
+    dictionary.remove(b"PieceInfo");
+    (dictionary.iter_mut()).for_each(|(_, value)| forget_structure(value));
 }
 
 /// Every object `roots` reach, with the resources of a form, a pattern, a
@@ -480,6 +664,71 @@ fn draws(content: &[u8]) -> bool {
                 | "b*"
         )
     })
+}
+
+/// The content streams of a page, by their numbers, with what each holds if
+/// that can be said.
+type Streams = std::collections::HashMap<u32, Option<Vec<u8>>>;
+
+/// Every content stream on `page` that is one of `as_they_were`, the
+/// streams its page had in the original, put in its place
+/// as a new stream with only the operators the page's picture is placed by
+/// (`q`, `Q` and `cm`). The rest can hold the words blacked out without
+/// drawing them: text whose operator begins the next stream, a marked
+/// content's `/ActualText`, or a comment. The new stream is one of the
+/// page's own, since another page may draw with the old one.
+///
+/// Answers whether it could be done. It cannot when a stream does not read
+/// to its end, or when it is as it was and draws: pdfium made nothing of
+/// it, so what it draws is not in the picture either.
+fn only_state_kept(document: &mut Document, page: ObjectId, as_they_were: &Streams) -> bool {
+    let mut contents: Vec<Object> = Vec::new();
+    for id in document.get_page_contents(page) {
+        let Some(was) = as_they_were.get(&id.0) else {
+            contents.push(id.into());
+            continue;
+        };
+        let now =
+            (document.get_object(id).ok()).and_then(|stream| content_of(stream.as_stream().ok()?));
+        let (Some(was), Some(now)) = (was, now) else {
+            return false;
+        };
+        if now == *was && draws(&now) {
+            return false;
+        }
+        let Some(state) = state_in(now) else {
+            return false;
+        };
+        let state = lopdf::Stream::new(lopdf::Dictionary::new(), state);
+        contents.push(document.add_object(state).into());
+    }
+    (document.get_dictionary_mut(page).map(|page| {
+        page.set("Contents", contents);
+    }))
+    .is_ok()
+}
+
+/// The `q`, `Q` and `cm` operators of page content, or `None` if lopdf does
+/// not read it to its end, which a marker added there shows.
+fn state_in(mut content: Vec<u8>) -> Option<Vec<u8>> {
+    content.extend_from_slice(b"\n/MoonowlEnd MP\n");
+    let mut content = lopdf::content::Content::decode(&content).ok()?;
+    let end = content.operations.pop()?;
+    if end.operator != "MP"
+        || end.operands.last().and_then(|o| o.as_name().ok()) != Some(b"MoonowlEnd")
+    {
+        return None;
+    }
+    let number = |operand: &Object| matches!(operand, Object::Integer(_) | Object::Real(_));
+    (content.operations).retain_mut(|operation| match operation.operator.as_str() {
+        "q" | "Q" => {
+            operation.operands.clear();
+            true
+        }
+        "cm" => operation.operands.len() == 6 && operation.operands.iter().all(number),
+        _ => false,
+    });
+    content.encode().ok()
 }
 
 fn is_type3(font: &lopdf::Dictionary) -> bool {
@@ -812,6 +1061,19 @@ pub enum Update {
     Other,
 }
 
+impl Update {
+    /// Whether a certification or a signature's lock allows this, by its
+    /// `/P`: 1 allows nothing, 2 only forms and signatures, 3 annotations
+    /// too. None allows anything else.
+    fn allowed_by(self, permission: i64) -> bool {
+        match self {
+            Update::Fields => permission >= 2,
+            Update::Annotations => permission >= 3,
+            Update::Other => false,
+        }
+    }
+}
+
 /// Why [`incremental`] did not make an update.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Unwritten {
@@ -820,6 +1082,8 @@ pub enum Unwritten {
     Certified,
     /// A signature locks a form field the change fills in.
     Locked,
+    /// A signature locks the whole document against such a change.
+    Closed,
     /// The update could not be made or did not check out.
     Failed,
     /// The other process that makes it took too long or ended partway.
@@ -922,6 +1186,7 @@ enum Answer {
     Declined,
     Certified,
     Locked,
+    Closed,
     /// An attachment that unpacks to more than [`ATTACHMENT_MOST`].
     TooLarge,
     /// An attachment lopdf read the document for and could not find or
@@ -1109,6 +1374,7 @@ fn apart_with(
                     | Answer::Declined
                     | Answer::Certified
                     | Answer::Locked
+                    | Answer::Closed
                     | Answer::TooLarge
                     | Answer::Missing
                     | Answer::Unwritten(_) => Vec::new(),
@@ -1191,6 +1457,7 @@ pub fn serve() -> std::io::Result<()> {
                 Ok(bytes) => (Answer::Updated, bytes),
                 Err(Unwritten::Certified) => (Answer::Certified, Vec::new()),
                 Err(Unwritten::Locked) => (Answer::Locked, Vec::new()),
+                Err(Unwritten::Closed) => (Answer::Closed, Vec::new()),
                 Err(Unwritten::Failed | Unwritten::Stopped) => (Answer::Declined, Vec::new()),
             }
         }
@@ -1283,7 +1550,7 @@ pub(crate) fn as_jpeg(picture: &image::DynamicImage) -> Option<Vec<u8>> {
 fn encrypt_here(bytes: &[u8], password: &str) -> Option<Vec<u8>> {
     use lopdf::encryption::crypt_filters::{Aes256CryptFilter, CryptFilter};
     use lopdf::{EncryptionState, EncryptionVersion, Permissions};
-    let mut document = Document::load_mem(bytes).ok()?;
+    let mut document = read_bytes(bytes).ok()?;
     // lopdf leaves out an object it cannot read, and the copy would be
     // written without it.
     if document.is_encrypted() || !read_whole(&document) {
@@ -1360,8 +1627,7 @@ fn reads_back(
     plain: &std::collections::BTreeMap<lopdf::ObjectId, Object>,
     was: &Shape,
 ) -> bool {
-    let options = lopdf::LoadOptions::with_password(password);
-    let Ok(read) = Document::load_mem_with_options(written, options) else {
+    let Ok(read) = Document::load_mem_with_options(written, bounded(Some(password))) else {
         return false;
     };
     read.xref_recovery.is_none()
@@ -1541,11 +1807,7 @@ pub const ATTACHMENT_MOST: usize = 1 << 30;
 /// file on a page is its annotation's `/FS`. The name must be the one pdfium
 /// gave, or nothing is written.
 fn attachment_here(asked: &Attachment) -> Answer {
-    let document = match &asked.password {
-        Some(password) => Document::load_with_password(&asked.from, password),
-        None => Document::load(&asked.from),
-    };
-    match document {
+    match read_file(&asked.from, asked.password.as_deref()) {
         Ok(document) => found_attachment(&document, asked).unwrap_or(Answer::Missing),
         // pdfium may read what lopdf cannot.
         Err(_) => Answer::Declined,
@@ -1685,7 +1947,7 @@ fn leaves<'a>(
 
 /// The most a stream is inflated to while two versions of it are compared.
 /// A stream larger than this is taken to have changed.
-const COMPARED: usize = 256 * 1024 * 1024;
+pub(crate) const COMPARED: usize = 256 * 1024 * 1024;
 
 /// `written`, which pdfium saved from the document that was `original`, as
 /// an incremental update of `original`: the original bytes unchanged, with
@@ -1709,6 +1971,7 @@ pub fn incremental(original: &[u8], written: &[u8], update: Update) -> Result<Ve
         Some(Some((Answer::Updated, bytes))) => Ok(bytes),
         Some(Some((Answer::Certified, _))) => Err(Unwritten::Certified),
         Some(Some((Answer::Locked, _))) => Err(Unwritten::Locked),
+        Some(Some((Answer::Closed, _))) => Err(Unwritten::Closed),
         Some(Some(_)) => Err(Unwritten::Failed),
         Some(None) => Err(Unwritten::Stopped),
         None => incremental_here(original, written, update),
@@ -1717,53 +1980,58 @@ pub fn incremental(original: &[u8], written: &[u8], update: Update) -> Result<Ve
 
 /// [`incremental`], done in this process.
 fn incremental_here(original: &[u8], written: &[u8], update: Update) -> Result<Vec<u8>, Unwritten> {
-    let old = Document::load_mem(original).map_err(|_| Unwritten::Failed)?;
+    let old = read_bytes(original).map_err(|_| Unwritten::Failed)?;
     if !certification_allows(&old, update) {
         return Err(Unwritten::Certified);
     }
-    let new = (Document::load_mem(written).ok())
+    let new = (read_bytes(written).ok())
         .filter(read_whole)
         .ok_or(Unwritten::Failed)?;
-    if update == Update::Fields && fills_a_locked_field(&old, &new) {
-        return Err(Unwritten::Locked);
+    // The `/P` of a signature's `/Lock` says what may change after it, as a
+    // certification's does.
+    let before = fields_of(&old).ok_or(Unwritten::Failed)?;
+    let closed = locks_of(&old, &before)
+        .filter_map(|lock| old.dereference(lock.get(b"P").ok()?).ok()?.1.as_i64().ok())
+        .any(|allowed| !update.allowed_by(allowed));
+    if update == Update::Fields {
+        let after = fields_of(&new).ok_or(Unwritten::Failed)?;
+        if closed || fills_a_locked_field(&old, &before, &after) {
+            return Err(Unwritten::Locked);
+        }
+    }
+    if closed {
+        return Err(Unwritten::Closed);
     }
     made_incremental(original, old, new).ok_or(Unwritten::Failed)
 }
 
-/// Whether `new` gives a form field another value than `old` gave it where
-/// a signature in `old` locks that field (its `/Lock`, which the
-/// specification calls FieldMDP). Filling it in would make the signature
-/// invalid.
-fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
-    let (before, after) = (fields_of(old), fields_of(new));
-    let mut locked = Vec::new();
-    for (_, field) in &before {
-        let signed =
-            field.get(b"FT").and_then(Object::as_name).ok() == Some(b"Sig") && field.has(b"V");
-        let Some(lock) = (field.get(b"Lock").ok())
-            .filter(|_| signed)
-            .and_then(|lock| old.dereference(lock).ok()?.1.as_dict().ok())
-        else {
-            continue;
-        };
-        let named: Vec<String> = (lock.get(b"Fields").and_then(Object::as_array).ok())
-            .into_iter()
-            .flatten()
-            .filter_map(|name| lopdf::decode_text_string(name).ok())
-            .collect();
-        match lock.get(b"Action").and_then(Object::as_name).ok() {
-            Some(b"Include") => locked.push(Locks::These(named)),
-            Some(b"Exclude") => locked.push(Locks::AllBut(named)),
-            _ => locked.push(Locks::AllBut(Vec::new())),
-        }
-    }
+/// Every form field that has a name, by its full name. See [`fields_of`].
+type Fields<'a> = Vec<(String, &'a lopdf::Dictionary)>;
+
+/// Whether `after`, the fields of a new version of `old`, gives one another
+/// value than `before`, the fields of `old`, where a signature in `old`
+/// locks that field (its `/Lock`, which the specification calls FieldMDP).
+/// Filling it in would make the signature invalid.
+fn fills_a_locked_field(old: &Document, before: &Fields, after: &Fields) -> bool {
+    let locked: Vec<Locks> = locks_of(old, before)
+        .map(|lock| {
+            let named = (array_in(old, lock, b"Fields").iter())
+                .filter_map(|name| lopdf::decode_text_string(old.dereference(name).ok()?.1).ok())
+                .collect();
+            match lock.get(b"Action").and_then(Object::as_name).ok() {
+                Some(b"Include") => Locks::These(named),
+                Some(b"Exclude") => Locks::AllBut(named),
+                _ => Locks::AllBut(Vec::new()),
+            }
+        })
+        .collect();
     fn value<'a>(fields: &[(String, &'a lopdf::Dictionary)], name: &str) -> Option<&'a Object> {
         (fields.iter())
             .find(|(other, _)| other == name)
             .and_then(|(_, field)| field.get(b"V").ok())
     }
     (after.iter()).any(|(name, field)| {
-        let changed = match (value(&before, name), field.get(b"V").ok()) {
+        let changed = match (value(before, name), field.get(b"V").ok()) {
             (Some(was), Some(is)) => !same(was, is),
             (was, is) => was.is_some() != is.is_some(),
         };
@@ -1775,6 +2043,33 @@ fn fills_a_locked_field(old: &Document, new: &Document) -> bool {
     })
 }
 
+/// The `/Lock` of every signature among `fields` that has been signed.
+fn locks_of<'a, 'b>(
+    document: &'a Document,
+    fields: &'b [(String, &'a lopdf::Dictionary)],
+) -> impl Iterator<Item = &'a lopdf::Dictionary> + use<'a, 'b> {
+    (fields.iter()).filter_map(move |(_, field)| {
+        let signature = field.get(b"FT").and_then(Object::as_name).ok() == Some(b"Sig");
+        let lock = field
+            .get(b"Lock")
+            .ok()
+            .filter(|_| signature && field.has(b"V"))?;
+        document.dereference(lock).ok()?.1.as_dict().ok()
+    })
+}
+
+/// The array at `key` in `dictionary`, written there or in an object of its
+/// own, or an empty one if there is none.
+fn array_in<'a>(
+    document: &'a Document,
+    dictionary: &'a lopdf::Dictionary,
+    key: &[u8],
+) -> &'a [Object] {
+    (dictionary.get(key).ok())
+        .and_then(|array| document.dereference(array).ok()?.1.as_array().ok())
+        .map_or(&[], |array| array.as_slice())
+}
+
 /// Which fields a signature's `/Lock` locks, by their full names.
 enum Locks {
     These(Vec<String>),
@@ -1782,52 +2077,58 @@ enum Locks {
 }
 
 /// Every form field of `document` that has a name, by its full name: the
-/// names of its parents and its own, joined by points. A tree deeper than
-/// 32 levels is taken to loop.
-fn fields_of(document: &Document) -> Vec<(String, &lopdf::Dictionary)> {
-    fn walk<'a>(
-        document: &'a Document,
-        node: &'a Object,
-        parent: &str,
-        depth: usize,
-        out: &mut Vec<(String, &'a lopdf::Dictionary)>,
-    ) {
-        let Some(field) = (depth < 32)
-            .then(|| document.dereference(node).ok())
-            .flatten()
-            .and_then(|(_, node)| node.as_dict().ok())
-        else {
-            return;
-        };
-        let own = field
-            .get(b"T")
-            .ok()
-            .and_then(|t| lopdf::decode_text_string(t).ok());
-        let name = match (&own, parent.is_empty()) {
-            (Some(own), true) => own.clone(),
-            (Some(own), false) => format!("{parent}.{own}"),
-            (None, _) => parent.to_string(),
-        };
-        if own.is_some() {
-            out.push((name.clone(), field));
-        }
-        if let Ok(Object::Array(kids)) = field.get(b"Kids") {
-            for kid in kids {
-                walk(document, kid, &name, depth + 1, out);
-            }
-        }
-    }
-    let mut out = Vec::new();
+/// names of its parents and its own, joined by points. A field is a child of
+/// one other, so one met again is not looked into: a tree that loops, or
+/// whose fields share their children, would otherwise be walked without end.
+///
+/// `None` if the names come to more than [`NAMES_MOST`]. Every name holds
+/// those of the fields above it, so a small file with fields nested
+/// thousands deep could fill the memory with them.
+fn fields_of(document: &Document) -> Option<Fields<'_>> {
     let form = (document.catalog().ok())
         .and_then(|catalog| catalog.get(b"AcroForm").ok())
         .and_then(|form| document.dereference(form).ok()?.1.as_dict().ok());
-    if let Some(Ok(Object::Array(fields))) = form.map(|form| form.get(b"Fields")) {
-        for field in fields {
-            walk(document, field, "", 0, &mut out);
+    let Some(form) = form else {
+        return Some(Vec::new());
+    };
+    let mut out = Vec::new();
+    let mut held = 0;
+    let mut seen = std::collections::HashSet::new();
+    // The first field is on top, and each one's children go above the next.
+    let mut waiting: Vec<(&Object, String)> = (array_in(document, form, b"Fields").iter().rev())
+        .map(|field| (field, String::new()))
+        .collect();
+    while let Some((node, parent)) = waiting.pop() {
+        let Ok((id, Object::Dictionary(field))) = document.dereference(node) else {
+            continue;
+        };
+        if id.is_some_and(|id| !seen.insert(id)) {
+            continue;
         }
+        let own = (field.get(b"T").ok())
+            .and_then(|t| lopdf::decode_text_string(document.dereference(t).ok()?.1).ok());
+        let name = match &own {
+            Some(own) if parent.is_empty() => own.clone(),
+            Some(own) => format!("{parent}.{own}"),
+            None => parent,
+        };
+        let kids = array_in(document, field, b"Kids");
+        // Counted before it is copied, for the field and each of its kids.
+        held += name.len() * (kids.len() + 1);
+        if held > NAMES_MOST {
+            return None;
+        }
+        if own.is_some() {
+            out.push((name.clone(), field));
+        }
+        waiting.extend(kids.iter().rev().map(|kid| (kid, name.clone())));
     }
-    out
+    Some(out)
 }
+
+/// The most bytes the full names of a form's fields may take. A form of ten
+/// thousand fields takes about one megabyte.
+const NAMES_MOST: usize = 64 << 20;
 
 /// The update itself, once the certification allows it.
 fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option<Vec<u8>> {
@@ -1860,7 +2161,7 @@ fn made_incremental(original: &[u8], old: Document, mut new: Document) -> Option
     }
     let mut bytes = Vec::new();
     update.save_to(&mut bytes).ok()?;
-    let read = Document::load_mem(&bytes).ok()?;
+    let read = read_bytes(&bytes).ok()?;
     if read.xref_recovery.is_some() {
         return None;
     }
@@ -1941,7 +2242,7 @@ fn rework_here(bytes: Vec<u8>, work: &Work, limit: usize) -> Result<(Vec<u8>, Do
     if bytes.len() > limit {
         return Err(bytes);
     }
-    match Document::load_mem(&bytes) {
+    match read_bytes(&bytes) {
         Ok(mut document) if !document.was_encrypted() && read_whole(&document) => {
             let was = Shape::of(&document);
             let mut done = Done::default();
@@ -2023,7 +2324,7 @@ fn smaller(
     {
         return Err(bytes);
     }
-    let Ok(read) = Document::load_mem(&written) else {
+    let Ok(read) = read_bytes(&written) else {
         return Err(bytes);
     };
     if read.xref_recovery.is_some() || !Shape::of(&read).holds(&was) {
@@ -2051,30 +2352,15 @@ fn generations(new: &mut Document, old: &Document) {
     if later.is_empty() {
         return;
     }
-    fn renumber(object: &mut Object, later: &std::collections::HashMap<u32, u16>) {
-        let entries = match object {
-            Object::Reference((number, generation)) => {
-                if *generation == 0 {
-                    *generation = later.get(number).copied().unwrap_or(0);
-                }
-                return;
-            }
-            Object::Array(items) => {
-                items.iter_mut().for_each(|item| renumber(item, later));
-                return;
-            }
-            Object::Dictionary(entries) => entries,
-            Object::Stream(stream) => &mut stream.dict,
-            _ => return,
-        };
-        entries
-            .iter_mut()
-            .for_each(|(_, value)| renumber(value, later));
-    }
+    let mut again = |(number, generation): &mut ObjectId| {
+        if *generation == 0 {
+            *generation = later.get(number).copied().unwrap_or(0);
+        }
+    };
     new.objects = std::mem::take(&mut new.objects)
         .into_iter()
         .map(|((number, generation), mut object)| {
-            renumber(&mut object, &later);
+            each_reference(&mut object, &mut again);
             let generation = match generation {
                 0 => later.get(&number).copied().unwrap_or(0),
                 given => given,
@@ -2082,7 +2368,7 @@ fn generations(new: &mut Document, old: &Document) {
             ((number, generation), object)
         })
         .collect();
-    (new.trailer.iter_mut()).for_each(|(_, value)| renumber(value, &later));
+    (new.trailer.iter_mut()).for_each(|(_, value)| each_reference(value, &mut again));
 }
 
 /// Whether lopdf read every object the file lists. Reading leniently, it
@@ -2100,10 +2386,9 @@ fn read_whole(document: &Document) -> bool {
 }
 
 /// Whether a document allows `update` to be added. A document that is not
-/// certified allows any update. A certification's `/P` says what may
-/// change: 1 nothing, 2 only forms and signatures, 3 annotations too. No
-/// certification allows other changes, such as page labels or the
-/// document's details. A certification that cannot be read allows nothing.
+/// certified allows any update, and a certification what its `/P` says
+/// ([`Update::allowed_by`]). A certification that cannot be read allows
+/// nothing.
 fn certification_allows(document: &Document, update: Update) -> bool {
     fn dictionary<'a>(document: &'a Document, object: &'a Object) -> Option<&'a lopdf::Dictionary> {
         document.dereference(object).ok()?.1.as_dict().ok()
@@ -2124,18 +2409,19 @@ fn certification_allows(document: &Document, update: Update) -> bool {
     let Some(signature) = deref(signature) else {
         return false;
     };
-    let allowed = (signature.get(b"Reference").and_then(Object::as_array).ok())
-        .into_iter()
-        .flatten()
+    let allowed = (array_in(document, signature, b"Reference").iter())
         .filter_map(deref)
         .filter_map(|reference| deref(reference.get(b"TransformParams").ok()?))
-        .find_map(|params| params.get(b"P").and_then(Object::as_i64).ok())
+        .find_map(|params| {
+            (document
+                .dereference(params.get(b"P").ok()?)
+                .ok()?
+                .1
+                .as_i64())
+            .ok()
+        })
         .unwrap_or(2);
-    match update {
-        Update::Fields => allowed >= 2,
-        Update::Annotations => allowed >= 3,
-        Update::Other => false,
-    }
+    update.allowed_by(allowed)
 }
 
 /// Whether an object is part of how the file is laid out rather than of the
@@ -2216,8 +2502,37 @@ fn reached_from<'a>(
     reached
 }
 
+/// `see` shown every dictionary written in `object`, itself included, and
+/// none that it refers to.
+fn each_dictionary(object: &Object, see: &mut impl FnMut(&lopdf::Dictionary)) {
+    let dictionary = match object {
+        Object::Dictionary(dictionary) => dictionary,
+        Object::Stream(stream) => &stream.dict,
+        Object::Array(items) => {
+            return (items.iter()).for_each(|item| each_dictionary(item, see));
+        }
+        _ => return,
+    };
+    see(dictionary);
+    (dictionary.iter()).for_each(|(_, value)| each_dictionary(value, see));
+}
+
+/// `change` done to every reference in `object`.
+fn each_reference(object: &mut Object, change: &mut impl FnMut(&mut ObjectId)) {
+    let entries = match object {
+        Object::Reference(id) => return change(id),
+        Object::Array(items) => {
+            return (items.iter_mut()).for_each(|item| each_reference(item, change));
+        }
+        Object::Dictionary(entries) => entries,
+        Object::Stream(stream) => &mut stream.dict,
+        _ => return,
+    };
+    (entries.iter_mut()).for_each(|(_, value)| each_reference(value, change));
+}
+
 /// What a stream holds once its filters are undone, if that can be said.
-fn content_of(stream: &lopdf::Stream) -> Option<Vec<u8>> {
+pub(crate) fn content_of(stream: &lopdf::Stream) -> Option<Vec<u8>> {
     match stream.dict.has(b"Filter") {
         true => stream.decompressed_content_with_limit(COMPARED).ok(),
         false => Some(stream.content.clone()),
@@ -2354,6 +2669,76 @@ fn jpeg_sized(
 mod tests {
     use super::*;
     use lopdf::{dictionary, Stream};
+
+    /// A stream of objects that unpacks to more than [`PACKED_MOST`] is not
+    /// unpacked, and what it held is noticed to be missing.
+    #[test]
+    fn a_stream_of_objects_that_unpacks_without_end_is_left_out() {
+        for (spaces, whole) in [(1 << 10, true), (PACKED_MOST, false)] {
+            let mut packed = b"9 0 (within)".to_vec();
+            packed.resize(packed.len() + spaces, b' ');
+            let mut packed = lopdf::Stream::new(lopdf::Dictionary::new(), packed);
+            packed.compress().unwrap();
+            let mut bytes = b"%PDF-1.7\n".to_vec();
+            let mut entries = vec![0u8; 7];
+            let mut add = |bytes: &mut Vec<u8>, number: u32, written: &[u8]| {
+                entries.push(1);
+                entries.extend((bytes.len() as u32).to_be_bytes());
+                entries.extend([0, 0]);
+                bytes.extend(format!("{number} 0 obj\n").into_bytes());
+                bytes.extend(written);
+                bytes.extend(b"\nendobj\n");
+                entries.clone()
+            };
+            add(&mut bytes, 1, b"<< /Type /Catalog /Pages 2 0 R >>");
+            add(&mut bytes, 2, b"<< /Type /Pages /Kids [] /Count 0 >>");
+            let mut written = format!(
+                "<< /Type /ObjStm /N 1 /First 4 /Filter /FlateDecode /Length {} >>\nstream\n",
+                packed.content.len()
+            )
+            .into_bytes();
+            written.extend(&packed.content);
+            written.extend(b"\nendstream");
+            let mut entries = add(&mut bytes, 3, &written);
+            // Object 9 is the first in object 3.
+            entries.extend([2, 0, 0, 0, 3, 0, 0]);
+            let table = bytes.len();
+            bytes.extend(
+                format!(
+                    "4 0 obj\n<< /Type /XRef /Size 10 /Root 1 0 R /W [1 4 2] /Index [0 4 9 1] \
+                     /Length {} >>\nstream\n",
+                    entries.len()
+                )
+                .into_bytes(),
+            );
+            bytes.extend(&entries);
+            bytes.extend(format!("\nendstream\nendobj\nstartxref\n{table}\n%%EOF\n").into_bytes());
+            let read = read_bytes(&bytes).unwrap();
+            assert_eq!(read.objects.contains_key(&(9, 0)), whole, "{spaces}");
+            assert_eq!(read_whole(&read), whole, "{spaces}");
+        }
+    }
+
+    /// A form's fields nested thousands deep are not read, since each full
+    /// name repeats the ones above it. Fields nested deeper than any real
+    /// form's, with names that come to little, are.
+    #[test]
+    fn field_names_that_would_fill_the_memory_are_not_read() {
+        for (deep, length, read) in [(100, 10, true), (1000, 2000, false)] {
+            let mut document = Document::with_version("1.7");
+            let name = document.add_object(Object::string_literal("n".repeat(length)));
+            let mut field = document.add_object(dictionary! { "T" => name });
+            for _ in 1..deep {
+                field =
+                    document.add_object(dictionary! { "T" => name, "Kids" => vec![field.into()] });
+            }
+            let form = document.add_object(dictionary! { "Fields" => vec![field.into()] });
+            let catalog = document.add_object(dictionary! { "AcroForm" => form });
+            document.trailer.set("Root", catalog);
+            let fields = fields_of(&document).map(|fields| fields.len());
+            assert_eq!(fields, read.then_some(deep));
+        }
+    }
 
     /// **A copy with a password is read back decrypted**, and refused when
     /// what it decrypts to is not the document. One byte of a stream's

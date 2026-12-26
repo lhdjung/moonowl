@@ -65,6 +65,26 @@ fn a_document_is_read_searched_and_described() {
             && heading["label"] == "3"));
 }
 
+/// **A page in columns is given as its heading and its columns, one after the
+/// other, and a scan as a picture with its place.**
+#[test]
+fn a_page_is_given_as_blocks() {
+    let columns = moonowl_core::fixture::columns_pdf();
+    let (told, code) = json(&["text", "--blocks", &columns, "1"]);
+    assert_eq!(code, 0, "{told}");
+    let page = &told["pages"][0];
+    let kinds: Vec<_> = (page["blocks"].as_array().unwrap().iter())
+        .map(|block| block["kind"].as_str().unwrap())
+        .collect();
+    assert_eq!(kinds, ["heading", "text", "text"], "{told}");
+    assert_eq!(page["blocks"][0]["area"].as_array().unwrap().len(), 4);
+    assert!(page["width"].as_f64().unwrap() > 0.0);
+
+    let scan = moonowl_core::fixture::scanned_pdf();
+    let plain = String::from_utf8(run(&["text", "--blocks", &scan, "1"]).stdout).unwrap();
+    assert!(plain.starts_with("[Picture on page 1, "), "{plain}");
+}
+
 /// **A page is saved as a picture, and nothing is written over.**
 #[test]
 fn a_page_is_saved_as_a_picture() {
@@ -205,6 +225,26 @@ fn info_gives_its_dates_in_rfc_3339() {
             "author": "A Writer", "creator": "TeX", "producer": "pdfTeX", "pdf_version": "1.7",
         })
     );
+}
+
+/// **A document locked with a password says when it was changed**: the
+/// date is read through pdfium, decrypted, and not out of the file's bytes.
+#[test]
+fn a_locked_document_says_when_it_was_changed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-cli-locked-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let locked = dir.join("locked.pdf").to_string_lossy().into_owned();
+    let dated = moonowl_core::render::open(&moonowl_core::fixture::dated_pdf()).unwrap();
+    moonowl_core::export::protected(
+        dated.as_ref(),
+        moonowl_core::fixture::LOCKED_PASSWORD,
+        &locked,
+    )
+    .expect("a locked copy");
+    let (info, code) = json(&["info", &locked, "--password-env", "MOONOWL_TEST_PASSWORD"]);
+    assert_eq!(code, 0, "{info}");
+    assert_eq!(info["changed"], "2024-01-01T12:00:00", "{info}");
 }
 
 /// **A link at the name to be written is a file there already**, even

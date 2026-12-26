@@ -27,7 +27,9 @@ use crate::render::{PageText, Rect};
 pub struct Spot {
     /// One-based, as every page number in this crate is.
     pub page: usize,
-    /// Into the page's own characters — which is also into its boxes.
+    /// Into the page's own characters — which is also into its boxes. In the
+    /// text view it is into [`crate::blocks::InOrder`]'s, so that what is
+    /// between two spots is what the reader sees between them.
     pub index: usize,
 }
 
@@ -395,6 +397,23 @@ pub fn paragraph_around(text: &PageText, caret: usize) -> (usize, usize) {
     (lines[first].0, lines[last].1)
 }
 
+/// Every paragraph on the page, in the page's own order. See
+/// [`paragraph_around`].
+pub fn paragraphs(text: &PageText) -> Vec<(usize, usize)> {
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut before = None;
+    for line in lines(text) {
+        match out.last_mut() {
+            Some(last) if before.is_some_and(|before| continues(text, before, line)) => {
+                last.1 = line.1;
+            }
+            _ => out.push(line),
+        }
+        before = Some(line);
+    }
+    out
+}
+
 /// The sentence the caret is in, as a range, inside its paragraph.
 ///
 /// A sentence ends at a full stop, a question or an exclamation mark — with
@@ -405,39 +424,16 @@ pub fn paragraph_around(text: &PageText, caret: usize) -> (usize, usize) {
 /// ponytail: "Dr. Smith" still ends a sentence at "Dr."; a list of
 /// abbreviations is the upgrade, if anyone clicks four times on one.
 pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
-    let (from, to) = paragraph_around(text, caret);
+    sentence_in(text, caret, paragraph_around(text, caret))
+}
+
+/// The same inside the paragraph from `from` to `to`.
+pub fn sentence_in(text: &PageText, caret: usize, (from, to): (usize, usize)) -> (usize, usize) {
     if from >= to {
         return (caret, caret);
     }
     let chars = &text.chars;
-    let closing = |c: char| {
-        matches!(
-            c,
-            ')' | ']' | '"' | '\'' | '\u{201d}' | '\u{2019}' | '\u{bb}'
-        )
-    };
-    // Where the sentence that a terminator at `at` belongs to stops: past the
-    // closers — or `None` when it does not end one.
-    let ends = |at: usize| -> Option<usize> {
-        if !matches!(chars[at], '.' | '!' | '?' | '\u{2026}') {
-            return None;
-        }
-        let mut end = at + 1;
-        while end < to && closing(chars[end]) {
-            end += 1;
-        }
-        if end == to {
-            return Some(end);
-        }
-        if !blank(chars[end]) {
-            return None;
-        }
-        let next = (end..to).map(|i| chars[i]).find(|&c| !blank(c));
-        match next {
-            Some(c) if c.is_lowercase() || c.is_ascii_digit() => None,
-            _ => Some(end),
-        }
-    };
+    let ends = |at: usize| sentence_ends(chars, at, to);
     let at = caret.clamp(from, to - 1);
     let start = (from..at)
         .rev()
@@ -448,9 +444,39 @@ pub fn sentence_around(text: &PageText, caret: usize) -> (usize, usize) {
     (start, end.max(start))
 }
 
+/// Where the sentence that a full stop or the like at `at` belongs to stops,
+/// which is past the closing quotes and brackets after it. `None` when it does
+/// not end one. `to` is where the paragraph ends.
+pub(crate) fn sentence_ends(chars: &[char], at: usize, to: usize) -> Option<usize> {
+    let closing = |c: char| {
+        matches!(
+            c,
+            ')' | ']' | '"' | '\'' | '\u{201d}' | '\u{2019}' | '\u{bb}'
+        )
+    };
+    if !matches!(chars[at], '.' | '!' | '?' | '\u{2026}') {
+        return None;
+    }
+    let mut end = at + 1;
+    while end < to && closing(chars[end]) {
+        end += 1;
+    }
+    if end == to {
+        return Some(end);
+    }
+    if !blank(chars[end]) {
+        return None;
+    }
+    let next = (end..to).map(|i| chars[i]).find(|&c| !blank(c));
+    match next {
+        Some(c) if c.is_lowercase() || c.is_ascii_digit() => None,
+        _ => Some(end),
+    }
+}
+
 /// Whether a character is blank to a sentence: a space, or one of
 /// [`boxless_char`].
-pub(crate) fn blank(c: char) -> bool {
+pub fn blank(c: char) -> bool {
     c.is_whitespace() || boxless_char(c)
 }
 
@@ -845,6 +871,12 @@ mod tests {
             said(&text, paragraph_around(&text, 100)),
             "After a gap, a third."
         );
+        // The whole page at once is the same paragraphs, each of them once.
+        let all: Vec<_> = (paragraphs(&text).into_iter())
+            .map(|range| (range, paragraph_around(&text, range.0)))
+            .collect();
+        assert_eq!(all.len(), 3);
+        assert!(all.iter().all(|(range, around)| range == around));
     }
 
     #[test]

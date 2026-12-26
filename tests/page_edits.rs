@@ -423,6 +423,31 @@ fn combined_files_bring_the_headings_of_each() {
     assert_eq!(contents(&to), expected(|page| Some(page + prose)));
 }
 
+/// Pages put into a document bring their headings, which go among the
+/// document's own by the page they lead to.
+#[test]
+fn inserted_pages_bring_their_headings() {
+    let dir = folder("headings-inserted");
+    let other = fixture::contents_pdf();
+    // Into a document with no headings, after its six pages.
+    let path = prose_in(&dir);
+    let mut sheets = keep(6, &[]);
+    sheets.extend((1..=12).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    assert_eq!(contents(&path), expected(|page| Some(page + 6)));
+    // Chapter One, on pages 3 to 7, put in before Chapter Two, on page 8,
+    // of a document that has headings of its own.
+    let path = path_of(&dir, "contents.pdf");
+    std::fs::copy(&other, &path).unwrap();
+    let mut sheets = keep(12, &[]);
+    sheets.splice(7..7, (3..=7).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    let mut want = expected(|page| (page < 8).then_some(page));
+    want.extend(expected(|page| (3..8).contains(&page).then_some(page + 5)));
+    want.extend(expected(|page| (page >= 8).then_some(page + 5)));
+    assert_eq!(contents(&path), want);
+}
+
 fn pages(path: &str) -> usize {
     render::open(path).unwrap().pages()
 }
@@ -1251,6 +1276,10 @@ fn a_redo_that_moves_pages_puts_the_areas_away() {
     assert_eq!(reader.state().pages, 5, "the removal is redone");
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink").is_none());
+    assert_eq!(
+        reader.state().notice,
+        "The pages moved, so the areas boxed to black out were put away."
+    );
 }
 
 #[test]
@@ -1859,4 +1888,43 @@ fn two_pages_to_a_sheet_are_read_left_then_right() {
     let sheet = made.size_of(0);
     assert_eq!((sheet.width, sheet.height), (2.0 * page.width, page.height));
     assert_eq!(words(&to)[0], format!("{} {}", all[0], all[1]));
+}
+
+/// Undoing a page edit moves the bookmarks back with their pages. One set
+/// since the edit stays, one taken off since does not come back, and one on
+/// a removed page does.
+#[test]
+fn undoing_a_page_edit_keeps_the_bookmarks_as_they_are_now() {
+    let dir = folder("marks-since");
+    let path = prose_in(&dir);
+    let mut reader = with_thumbnails(&path, Options::default());
+    from_thumb(&mut reader, 3, "number-from");
+    reader.press_chord("mod+a");
+    reader.type_text("A-1");
+    reader.press("Enter");
+    reader.settle();
+    reader.press_chord("mod+shift+b");
+    assert_eq!(marked_pages(&reader), [1]);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(marked_pages(&reader), [1], "set after the edit");
+    // Page 1 goes, with its bookmark, and the last page gets one.
+    organise(&mut reader);
+    pick(&mut reader, 0, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    save_into(&mut reader);
+    assert!(marked_pages(&reader).is_empty());
+    reader.press("End");
+    reader.press_chord("mod+shift+b");
+    assert_eq!(marked_pages(&reader), [5]);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(marked_pages(&reader), [1, 6], "each on its own page");
+    reader.press_chord("mod+shift+z");
+    reader.settle();
+    assert_eq!(
+        marked_pages(&reader),
+        [5],
+        "and redone, the first goes again"
+    );
 }

@@ -107,6 +107,8 @@ impl Viewer {
             organiser.click(page - 1, false, false);
             organiser.reveal(page - 1);
         }
+        // Areas boxed to black out, or a drawing the document refused.
+        self.drawing = None;
         self.organiser = Some(organiser);
     }
 
@@ -137,7 +139,7 @@ impl Viewer {
     /// asks first, and nothing happens if the reader keeps arranging. A
     /// draft being saved stays until it is, so that a failed save can still
     /// give it back.
-    fn discarding(&mut self, then: impl FnOnce(&mut Viewer) + 'static) {
+    pub(super) fn discarding(&mut self, then: impl FnOnce(&mut Viewer) + 'static) {
         let saving = (self.organiser.as_ref())
             .is_some_and(|o| o.busy || (o.own().is_some() && self.writing.is_some()));
         if saving {
@@ -160,32 +162,6 @@ impl Viewer {
                 then(viewer);
             }),
         });
-    }
-
-    /// Before the window goes, or the app: a draft with changes is asked
-    /// about first, and `then` is asked of the window once the reader
-    /// closes without saving. A draft being saved keeps the window until it
-    /// is. Answers whether the window stays for now.
-    pub(super) fn asks_before_closing(&mut self, then: Ask) -> bool {
-        // A Quit does not ask `writing_own`, so the words typed into a form
-        // are written here.
-        if self.keeps_typed_words() {
-            return true;
-        }
-        // A draft being saved is waited for, or a set of files would be
-        // left half written. Chapters being read are not: the cuts are then
-        // not made.
-        let saving = (self.organiser.as_ref())
-            .is_some_and(|o| o.busy || (o.own().is_some() && self.writing.is_some()));
-        if saving {
-            self.notice = self.why_busy().into();
-            return true;
-        }
-        if !self.organiser.as_ref().is_some_and(|o| o.changed()) {
-            return false;
-        }
-        self.discarding(move |viewer| viewer.frame.ask(then));
-        true
     }
 
     /// Escape in the organiser: a menu or field, then a drag, then the

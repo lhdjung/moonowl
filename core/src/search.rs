@@ -776,6 +776,104 @@ pub fn locate(page: &Fold, needle: &[char], number: usize, whole_words: bool) ->
     found
 }
 
+/// Where a quoted passage is, starting from the page `near` and working
+/// outwards, as its page and the rectangles of its characters, in the
+/// page's points from the top left. `text_of` answers a page's text by its
+/// index from nought, so that a caller looking for many quotes can read
+/// each page once. The reader uses it to put back highlights a rebuilt
+/// document lost, and `moonowl annotations add` to mark a list of findings.
+///
+/// Through [`fold`], which is what makes it work at all: a
+/// passage that moved has very often been re-typeset on the way, so its
+/// ligatures and soft hyphens are not the ones it had.
+///
+/// **Whole words first**: "the" is inside "other" long before it is itself,
+/// so the nearest occurrence standing on its own wins, and the nearest one
+/// inside a longer word is kept only in case there is none.
+pub fn find_quote<T: std::borrow::Borrow<PageText>>(
+    pages: usize,
+    text_of: impl Fn(usize) -> T,
+    near: usize,
+    quote: &str,
+) -> Option<(usize, Vec<Rect>)> {
+    let wanted = folded(quote);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut order: Vec<usize> = (1..=pages).collect();
+    order.sort_by_key(|page| page.abs_diff(near));
+    let mut inside_a_word = None;
+    for page in order {
+        let text = text_of(page - 1);
+        let text = text.borrow();
+        if text.chars.is_empty() {
+            continue;
+        }
+        let folded = fold(&text.chars, false);
+        // Whitespace is flattened on both sides, because a passage that
+        // moved has often been re-broken as well as re-set. Each character
+        // of the flattened text remembers where in the folded text it came
+        // from, so the answer is still a range of the page's own
+        // characters — the trick `fold` plays one level down.
+        let mut flat = String::with_capacity(folded.text.len());
+        let mut back = Vec::with_capacity(folded.text.len());
+        for (at, &character) in folded.text.iter().enumerate() {
+            if character.is_whitespace() {
+                if flat.ends_with(' ') || flat.is_empty() {
+                    continue;
+                }
+                flat.push(' ');
+            } else {
+                flat.push(character);
+            }
+            back.push(at);
+        }
+        let whole = |at: usize| {
+            let before = flat[..at].chars().next_back();
+            let after = flat[at + wanted.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        };
+        // Byte offset into character offset, which is what `back` — and
+        // through it `origin` — is indexed by.
+        let quads_at = |at: usize| {
+            let from = flat[..at].chars().count();
+            let to = from + wanted.chars().count();
+            let (start, end) = (
+                *folded.origin.get(*back.get(from)?)? as usize,
+                back.get(to)
+                    .and_then(|at| folded.origin.get(*at))
+                    .map(|&at| at as usize)
+                    .unwrap_or(text.chars.len()),
+            );
+            Some(text.quads(start, end)).filter(|quads| !quads.is_empty())
+        };
+        let mut found = flat.match_indices(&wanted).map(|(at, _)| at).peekable();
+        let Some(&first) = found.peek() else {
+            continue;
+        };
+        if let Some(quads) = found.find(|&at| whole(at)).and_then(quads_at) {
+            return Some((page, quads));
+        }
+        if inside_a_word.is_none() {
+            inside_a_word = quads_at(first).map(|quads| (page, quads));
+        }
+    }
+    inside_a_word
+}
+
+/// The same text, in the form a passage is looked up by: folded, with its
+/// whitespace made single spaces. See [`fold`].
+pub fn folded(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    fold(&chars, false)
+        .text
+        .into_iter()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

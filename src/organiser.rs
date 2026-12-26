@@ -12,7 +12,7 @@ use dioxus::html::geometry::WheelDelta;
 use dioxus::prelude::*;
 use dioxus_native::CustomWidgetAttr;
 
-use crate::app::{Icon, Viewer};
+use crate::app::{Icon, Tick, Viewer};
 use crate::arrange::Layout;
 use crate::layout::{Size, View};
 use crate::page::{Chosen, PageWidget};
@@ -1347,6 +1347,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
         div {
             class: "organiser",
             role: "dialog",
+            "aria-modal": "true",
             "aria-label": "Arrange pages",
             onmousedown: move |event| {
                 event.stop_propagation();
@@ -1357,6 +1358,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                 span { class: "organiser-count", "{counted}" }
                 div { class: "organiser-tools",
                     button {
+                        "aria-label": "Add files…",
                         class: "chip",
                         "data-item": "add-files",
                         onclick: move |_| viewer.write().add_files(),
@@ -1403,6 +1405,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Split",
                             class: if splitting { "chip on" } else { "chip" },
                             "data-item": "split",
                             disabled: empty.then_some("true"),
@@ -1459,6 +1462,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Select",
                             class: if selecting { "chip on" } else { "chip" },
                             "data-item": "select",
                             disabled: empty.then_some("true"),
@@ -1537,6 +1541,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Layout",
                             class: if laying { "chip on" } else { "chip" },
                             "data-item": "layout",
                             disabled: empty.then_some("true"),
@@ -1555,9 +1560,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         class: if layout == each { "menu-item on" } else { "menu-item" },
                                         "data-item": item,
                                         onclick: move |_| viewer.write().lay_out_sheets(each),
-                                        span { class: "menu-tick",
-                                            if layout == each { Icon { name: "check", stroke: ink.clone() } }
-                                        }
+                                        Tick { on: layout == each, stroke: ink.clone() }
                                         span { class: "menu-label", "{label}" }
                                     }
                                 }
@@ -1886,7 +1889,7 @@ fn Leaf(
                     style: "display: block; pointer-events: none; width: {width}px; height: {height}px;",
                 }
                 if picked {
-                    span { class: "thumb-tick", Icon { name: "check", stroke: on_accent } }
+                    span { class: "thumb-tick", "aria-label": "Chosen", Icon { name: "check", stroke: on_accent } }
                 }
             }
             span { class: "sheet-label", "{label}" }

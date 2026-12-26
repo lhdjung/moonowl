@@ -838,7 +838,6 @@ impl Viewer {
         let headings = self.headings_on(&edit);
         let labels = matches!(edit, Edit::Arrange(_)) && self.has_own_numbering();
         let them = "removed pages";
-        let marks = self.store.marks().to_vec();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.busy = true;
         }
@@ -861,7 +860,6 @@ impl Viewer {
         self.write_step_on(
             touched,
             self.store.journal().to_vec(),
-            Some(marks),
             Paging::Edit(edit),
             move |path| {
                 *writes.lock().unwrap() = writing.write_drafted(path, &drafted)?;
@@ -1015,17 +1013,27 @@ impl Viewer {
             })
             .collect();
         self.store.set_journal(journal);
-        let mut marks: Vec<crate::library::Mark> = (self.store.marks().iter())
-            .filter_map(|mark| {
-                let page = moved.page(mark.page as usize)?;
-                Some(crate::library::Mark {
+        self.store.set_marks(self.marks_moved(moved).0);
+    }
+
+    /// The bookmarks moved with the pages, in the order of the pages, and
+    /// the bookmarks on pages that go nowhere, as they are.
+    pub(super) fn marks_moved(
+        &self,
+        moved: &crate::arrange::Moved,
+    ) -> (Vec<crate::library::Mark>, Vec<crate::library::Mark>) {
+        let (mut kept, mut gone) = (Vec::new(), Vec::new());
+        for mark in self.store.marks().iter().cloned() {
+            match moved.page(mark.page as usize) {
+                Some(page) => kept.push(crate::library::Mark {
                     page: page as u32,
-                    ..mark.clone()
-                })
-            })
-            .collect();
-        marks.sort_by_key(|mark| mark.page);
-        self.store.set_marks(marks);
+                    ..mark
+                }),
+                None => gone.push(mark),
+            }
+        }
+        kept.sort_by_key(|mark| mark.page);
+        (kept, gone)
     }
 }
 

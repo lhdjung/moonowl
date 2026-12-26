@@ -250,6 +250,95 @@ fn a_dark_line_made_a_highlight_is_lightened() {
     );
 }
 
+/// **An underline made into a highlight has its lines meet**, as a new
+/// highlight's do, so the colour is not laid down twice between them.
+#[test]
+fn an_underline_made_a_highlight_has_its_lines_meet() {
+    let path = scratch("lines-meet");
+    let name = path.to_str().unwrap().to_string();
+    let run = |top| Rect {
+        left: 72.0,
+        top,
+        width: 200.0,
+        height: 14.0,
+    };
+    markup::add_noted(
+        &name,
+        &[(1, vec![run(100.0), run(110.0)])],
+        "#1c3d8f",
+        markup::Style::Underline,
+        "",
+        "",
+    )
+    .expect("written");
+    markup::restyle(&name, 1, 0, markup::Style::Highlight).expect("restyled");
+    let mark = render::open(&name).expect("reopened").markup()[0].clone();
+    assert_eq!(mark.style, markup::Style::Highlight);
+    let (upper, lower) = (mark.quads[0], mark.quads[1]);
+    assert!(
+        (upper.top + upper.height - lower.top).abs() < 0.01,
+        "the lines overlap or leave a gap: {upper:?}, {lower:?}"
+    );
+}
+
+/// **A highlight made into an underline gets its lines' whole runs back**,
+/// which the highlight had cut short where its lines met, or the line
+/// would be drawn too high.
+#[test]
+fn a_highlight_made_an_underline_has_its_whole_runs() {
+    use lopdf::dictionary;
+    let path = scratch("whole-runs");
+    let name = path.to_str().unwrap().to_string();
+    // Two lines set so tightly that their runs overlap.
+    let mut document = lopdf::Document::with_version("1.7");
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let content = document.add_object(lopdf::Stream::new(
+        dictionary! {},
+        b"BT /F1 18 Tf 72 700 Td (Typography gyp) Tj 0 -15 Td (Height Tall) Tj ET".to_vec(),
+    ));
+    let pages = document.new_object_id();
+    let page = document.add_object(dictionary! {
+        "Type" => "Page", "Parent" => pages, "Contents" => content,
+        "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+        "Resources" => dictionary! { "Font" => dictionary! { "F1" => font } },
+    });
+    document.objects.insert(
+        pages,
+        dictionary! { "Type" => "Pages", "Kids" => vec![page.into()], "Count" => 1 }.into(),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages });
+    document.trailer.set("Root", catalog);
+    document.save(&path).expect("written");
+
+    let text = render::open(&name).expect("opens").text_of(0);
+    let runs = text.quads(0, text.chars.len());
+    assert_eq!(runs.len(), 2, "{runs:?}");
+    assert!(
+        runs[0].top + runs[0].height > runs[1].top,
+        "the runs overlap: {runs:?}"
+    );
+    markup::add_noted(
+        &name,
+        &[(1, runs.clone())],
+        "#ffd400",
+        markup::Style::Highlight,
+        "",
+        "",
+    )
+    .expect("written");
+    markup::restyle(&name, 1, 0, markup::Style::Underline).expect("restyled");
+    let mark = render::open(&name).expect("reopened").markup()[0].clone();
+    assert_eq!(mark.style, markup::Style::Underline);
+    for (quad, run) in mark.quads.iter().zip(&runs) {
+        assert!(
+            (quad.top - run.top).abs() < 0.01 && (quad.height - run.height).abs() < 0.01,
+            "{quad:?} is not {run:?}"
+        );
+    }
+}
+
 /* ------------------------------------------------------------ the gesture */
 
 use moonowl::harness::{Options, Reader};
@@ -3481,8 +3570,11 @@ fn closing_writes_the_comment_being_typed_first() {
             false => reader.press_chord("mod+w"),
             true => reader.close_asked(true),
         }
-        assert!(reader.asks().is_empty(), "{quit}: {:?}", reader.asks());
         reader.settle();
+        // A Quit goes by itself once the comment is in, and a close is
+        // asked for again.
+        let gone: &[Ask] = if quit { &[Ask::QuitAnswered] } else { &[] };
+        assert_eq!(reader.asks(), gone);
         let notes: Vec<_> = (render::open(&path).expect("reopens").markup())
             .into_iter()
             .map(|mark| mark.note)
@@ -3491,7 +3583,7 @@ fn closing_writes_the_comment_being_typed_first() {
     }
     reader.press_chord("mod+w");
     reader.settle();
-    assert_eq!(reader.asks(), [Ask::Close]);
+    assert_eq!(reader.asks().last(), Some(&Ask::Close));
 }
 
 /// The subtypes of the annotations on the first page, as the file has them.
@@ -3826,5 +3918,204 @@ fn the_swatches_offer_a_line_its_own_colour() {
         (marks[0].style, marks[0].color.as_str()),
         (markup::Style::Underline, "#1c3d8f")
     );
+
+    // The pen is offered the colour as it is, and the colour last marked in
+    // is still chosen. The highlighter is offered it made lighter, and
+    // switching to it keeps the same colour of the palette.
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    let chosen = |reader: &Reader| reader.attribute_all(".draw-swatch.on", "data-colour");
+    assert_eq!(
+        chosen(&reader),
+        ["#1c3d8f"],
+        "the pen draws in the colour as it is"
+    );
+    reader.click(".draw-nib[data-nib='Highlighter']");
+    let lighter = chosen(&reader);
+    assert_eq!(lighter.len(), 1, "one swatch is chosen: {lighter:?}");
+    assert_ne!(
+        lighter[0], "#1c3d8f",
+        "the highlighter draws in it made lighter"
+    );
+    reader.click(".draw-nib[data-nib='Pen']");
+    assert_eq!(chosen(&reader), ["#1c3d8f"]);
     let _ = std::fs::remove_dir_all(&config);
+}
+
+/// A write refused because another program had changed the document brings
+/// that program's draft in, so no step of undo is left that would put the
+/// file from before it back.
+#[test]
+fn undo_after_a_refused_write_keeps_the_other_programs_mark() {
+    let path = readable("refused-undo");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+    markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("theirs is written");
+    reader.sweep_page(1, (0.10, LINE), (0.35, LINE));
+    reader.click(".markup-swatch");
+    assert_eq!(reader.state().notice, markup::CHANGED);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Nothing to undo.");
+    let pages: Vec<usize> = (render::open(&path).unwrap().markup().iter())
+        .map(|mark| mark.page)
+        .collect();
+    assert_eq!(pages, [1, 2]);
+}
+
+/// A highlight made into an underline is an underline in the journal too,
+/// and comes back as one after a recompile.
+#[test]
+fn a_restyled_mark_is_put_back_in_its_new_style() {
+    let path = readable("restyled");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-style[data-style='underline']");
+    let style = |path: &str| render::open(path).unwrap().markup()[0].style;
+    assert_eq!(style(&path), markup::Style::Underline);
+    std::fs::copy(moonowl::fixture::prose_pdf(), &path).expect("recompiled");
+    reader.document_changed(&path);
+    reader.press_chord("mod+b");
+    reader.click("[data-tab=\"contents\"]");
+    reader.click(".markup-restore");
+    reader.settle();
+    assert_eq!(style(&path), markup::Style::Underline);
+}
+
+/// Quitting while a change is being written waits for it, and then goes by
+/// itself.
+#[test]
+fn quitting_during_a_write_goes_once_it_is_written() {
+    use moonowl::app::Ask;
+    let path = readable("quit-writing");
+    let mut reader = open(&path);
+    reader.while_writing(|reader| {
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-swatch");
+        reader.close_asked(true);
+        assert!(reader.asks().is_empty(), "{:?}", reader.asks());
+        assert_eq!(
+            reader.state().notice,
+            "Moonowl quits once the last change is written."
+        );
+    });
+    assert_eq!(reader.asks(), [Ask::QuitAnswered]);
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
+}
+
+/// A comment whose write is refused comes back to the window, so quitting a
+/// second time while it is being written does not take the window.
+#[test]
+fn quitting_twice_keeps_a_comment_that_was_refused() {
+    let path = readable("quit-twice");
+    let mut reader = open(&path);
+    reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+    reader.click(".markup-swatch");
+    reader.click_on_page(1, (0.30, LINE));
+    reader.click(".mark-comment");
+    reader.type_text("Worth a second look");
+    let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+    markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("theirs is written");
+    reader.while_writing(|reader| {
+        reader.close_asked(true);
+        reader.close_asked(true);
+    });
+    assert!(reader.asks().is_empty(), "{:?}", reader.asks());
+    let state = reader.state();
+    assert!(
+        state.notice.starts_with(markup::CHANGED),
+        "{}",
+        state.notice
+    );
+    assert_eq!(reader.field(".note-card-field"), "Worth a second look");
+}
+
+/// **Words typed while another document opens are written first**, and it
+/// takes this one's place once they are. If they are refused, this document
+/// stays, and so do the words.
+#[test]
+fn a_comment_typed_while_another_document_opens_is_written() {
+    use moonowl::app::Ask;
+    for refused in [false, true] {
+        let path = readable(&format!("typed-opening-{refused}"));
+        let other = path.replace(".pdf", "-other.pdf");
+        std::fs::copy(&path, &other).expect("a second document");
+        let mut reader = open(&path);
+        reader.while_opening(|reader| {
+            reader.hand_over(&other);
+            reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+            reader.click(".markup-comment");
+            reader.type_text("Worth a second look");
+            if refused {
+                let (line, _) = first_line(&render::open(&path).expect("opens"), 2);
+                markup::add(&path, &[(2, line)], "#74c0fc", "Zotero").expect("written");
+            }
+        });
+        let shown = (reader.asks().iter()).any(|ask| matches!(ask, Ask::Showing { .. }));
+        assert_eq!(shown, !refused, "{:?}", reader.asks());
+        let notes: Vec<String> = (render::open(&path).unwrap().markup().into_iter())
+            .map(|mark| mark.note)
+            .collect();
+        match refused {
+            false => assert_eq!(notes, ["Worth a second look"]),
+            true => {
+                let notice = reader.state().notice;
+                moonowl::store::flush();
+                let library = moonowl::library::load(&reader.config);
+                let kept = (library.files.iter())
+                    .flat_map(|file| &file.highlights)
+                    .any(|mark| mark.note == "Worth a second look");
+                assert!(kept, "{notice}");
+                assert!(
+                    notice.ends_with("The other document was not opened."),
+                    "{notice}"
+                );
+            }
+        }
+    }
+}
+
+/// A comment being typed is left as it is when the document that was
+/// opening turns out not to open: nothing takes this one's place.
+#[test]
+fn a_document_that_does_not_open_leaves_the_comment_being_typed() {
+    let path = readable("typed-broken");
+    let broken = path.replace(".pdf", "-broken.pdf");
+    std::fs::write(&broken, "not a document").expect("a broken file");
+    let mut reader = open(&path);
+    reader.while_opening(|reader| {
+        reader.hand_over(&broken);
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-comment");
+        reader.type_text("Worth a sec");
+    });
+    assert_eq!(reader.field(".note-card-field"), "Worth a sec");
+}
+
+/// A Quit that waits for a write still goes when another document finishes
+/// opening in the meantime.
+#[test]
+fn quitting_during_a_write_goes_though_another_document_opens() {
+    use moonowl::app::Ask;
+    let path = readable("quit-opening");
+    let other = path.replace(".pdf", "-other.pdf");
+    std::fs::copy(&path, &other).expect("a second document");
+    let mut reader = open(&path);
+    reader.while_writing(|reader| {
+        reader.hand_over(&other);
+        reader.sweep_page(1, (0.10, LINE), (0.55, LINE));
+        reader.click(".markup-swatch");
+        reader.close_asked(true);
+        assert_eq!(
+            reader.state().notice,
+            "Moonowl quits once the last change is written."
+        );
+    });
+    let asks = reader.asks();
+    assert_eq!(asks.last(), Some(&Ask::QuitAnswered), "{asks:?}");
+    assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
 }

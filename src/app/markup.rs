@@ -260,7 +260,6 @@ impl Viewer {
         self.write_step_on(
             None,
             self.store.journal().to_vec(),
-            None,
             Paging::Same,
             move |path| {
                 let document = crate::render::open_with(path, password.as_deref())
@@ -278,7 +277,12 @@ impl Viewer {
                             (page, crate::markup::unflat(&held.quads, height))
                         })
                     } else {
-                        find_quote(&*document, page, &held.quote)
+                        crate::search::find_quote(
+                            document.pages(),
+                            |index| document.text_of(index),
+                            page,
+                            &held.quote,
+                        )
                     };
                     match place {
                         Some((page, quads)) => {
@@ -700,6 +704,7 @@ impl Viewer {
             );
             return;
         }
+        let on = self.back_to_pages_at(page, on);
         let at = self.layout.unplace_on(page.saturating_sub(1), on.0, on.1);
         let stamp = self.document.stamp();
         self.choose
@@ -926,12 +931,10 @@ impl Viewer {
         } else if self.markup_at.is_some() && !note.is_empty() {
             // The last colour only if the palette still has it: another
             // palette chosen since names the colours new marks are made in.
-            let colours = self.markup_colors(self.marking_style());
-            let colour = self
-                .last_colour
-                .clone()
-                .filter(|last| colours.contains(last))
-                .or_else(|| colours.into_iter().next());
+            let style = self.marking_style();
+            let colour = (self.last_colour.as_deref())
+                .and_then(|last| self.offered_as(last, style))
+                .or_else(|| self.markup_colors(style).into_iter().next());
             self.mark_noted(colour.as_deref().unwrap_or("#ffd60a"), &note);
         }
         true
@@ -1140,7 +1143,7 @@ impl Viewer {
         let Some(index) = page.checked_sub(1) else {
             return;
         };
-        if !self.save_comment() {
+        if self.only_on_pages("Boxing an area") || !self.save_comment() {
             return;
         }
         let (x, y) = self.layout.unplace_on(index, on.0, on.1);
@@ -1510,6 +1513,21 @@ impl Viewer {
             .collect()
     }
 
+    /// `colour`, as one kind of mark is offered it, as a mark in `style` is
+    /// offered the same colour of the palette. A dark colour is offered
+    /// lighter for a highlight than for a line, and here the two are one
+    /// colour. Nothing if the palette does not have it.
+    pub fn offered_as(&self, colour: &str, style: crate::markup::Style) -> Option<String> {
+        use crate::markup::Style;
+        let at = [Style::Highlight, Style::Underline]
+            .into_iter()
+            .find_map(|kind| {
+                (self.markup_colors(kind).iter())
+                    .position(|offered| offered.eq_ignore_ascii_case(colour))
+            })?;
+        self.markup_colors(style).get(at).cloned()
+    }
+
     /// What the swatches mark now: the boxed area, while its colours are
     /// up, else the selection in the chosen style. See
     /// [`Viewer::mark_selection`].
@@ -1585,7 +1603,7 @@ impl Viewer {
             let runs: Vec<(usize, Vec<Rect>)> = sweep
                 .pages()
                 .filter_map(|page| {
-                    let text = self.text_on(page);
+                    let text = self.swept_text(page);
                     let (from, to) = sweep.range_on(page, text.chars.len())?;
                     let quads = text.quads(from, to);
                     (!quads.is_empty()).then_some((page, quads))
@@ -1709,7 +1727,7 @@ impl Viewer {
         self.did(Step {
             journal,
             file: None,
-            marks: None,
+            marks: Vec::new(),
             moved: None,
         });
         self.store.keep_markup(kept);
@@ -1768,7 +1786,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 // Nothing said: the mark going from the page is the answer.
@@ -1874,7 +1892,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 self.store.set_journal(changed);
@@ -1959,7 +1977,7 @@ impl Viewer {
                 self.did(Step {
                     journal,
                     file: None,
-                    marks: None,
+                    marks: Vec::new(),
                     moved: None,
                 });
                 self.store.set_journal(changed);
@@ -2080,7 +2098,7 @@ impl Viewer {
             return self.did(Step {
                 journal,
                 file: None,
-                marks: None,
+                marks: Vec::new(),
                 moved: None,
             });
         }
@@ -2174,13 +2192,18 @@ impl Viewer {
         // What the step put back, to keep it if the write is refused.
         let (journal, step_marks) = (step.journal.clone(), step.marks.clone());
         self.store.set_journal(step.journal);
-        // A page edit put its bookmarks back with the file, and the ones
-        // there now go to the other side of the step.
-        let marks = step.marks.map(|marks| {
-            let now = self.store.marks().to_vec();
-            self.store.set_marks(marks);
-            now
-        });
+        // A page edit put back moves the bookmarks with the pages. The ones
+        // on pages it takes out go to the other side of the step, and the
+        // ones that side holds come back with their pages.
+        let marks_now = self.store.marks().to_vec();
+        let mut marks = Vec::new();
+        if let Some(moved) = &step.moved {
+            let (mut kept, gone) = self.marks_moved(moved);
+            kept.extend(step.marks);
+            kept.sort_by_key(|mark| mark.page);
+            self.store.set_marks(kept);
+            marks = gone;
+        }
         let Some(before) = step.file else {
             return self.opposite(redoing, now, None, marks, None);
         };
@@ -2214,8 +2237,8 @@ impl Viewer {
                 }
                 Err(refused) => {
                     viewer.store.set_journal(now);
-                    if let Some(marks) = marks {
-                        viewer.store.set_marks(marks);
+                    if moved.is_some() {
+                        viewer.store.set_marks(marks_now);
                     }
                     // A document that changed on disk can never take the
                     // step, and neither can a copy that has gone. Any other
@@ -2254,7 +2277,7 @@ impl Viewer {
         redoing: bool,
         journal: Vec<crate::library::Highlight>,
         file: Option<crate::markup::Before>,
-        marks: Option<Vec<crate::library::Mark>>,
+        marks: Vec<crate::library::Mark>,
         moved: Option<crate::arrange::Moved>,
     ) {
         let other = if redoing {

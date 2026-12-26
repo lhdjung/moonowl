@@ -5,10 +5,14 @@
 //! looking at. It is a plain struct with no renderer, no widget and no window
 //! in it, so `cargo test` can ask it every question without opening a window.
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::flow::Flow;
 use crate::render::Rect;
 
 /// A page's size, in PDF points.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Size {
     pub width: f64,
     pub height: f64,
@@ -121,6 +125,12 @@ impl View {
 pub const PAD_X: f64 = 20.0;
 pub const PAD_Y: f64 = 20.0;
 
+/// The margin around the text of a page in the text view, on all four sides of
+/// its sheet, at a zoom of 1. See [`Layout::sheet`]. The number of the page stands in the left one. A page's box is
+/// its text alone, and `.as-text .page` in the app's `styles.rs` draws the
+/// sheet around it, by this number.
+pub const SHEET: f64 = 64.0;
+
 /// How much beyond the viewport is kept in the document, as a fraction of a
 /// screen either way. Blitz paints every widget in the document every frame,
 /// whether or not it is on screen, so a page that is not near the viewport must
@@ -190,7 +200,67 @@ fn between(anchor: Anchor, from: Option<Crop>, to: Option<Crop>) -> Anchor {
     }
 }
 
+/// The text view: one column of text, as wide as the reader chose, in place
+/// of the pages. The spread, the paged mode, the turn and the trimmed margins
+/// are left as they are and count for nothing while there is one.
+#[derive(Clone, Debug)]
+pub struct Column {
+    /// How wide it is at a zoom of 1.
+    pub width: f64,
+    /// How large the text is shown. The lines are the same at every zoom.
+    pub zoom: f64,
+    /// The pages that have been set, near the window, at this zoom.
+    pub pages: HashMap<usize, Arc<Flow>>,
+    /// How tall each page is at a zoom of 1, for every page set since the
+    /// column last changed, or 0.
+    heights: Vec<f32>,
+}
+
+impl Column {
+    pub fn new(width: f64, zoom: f64, pages: usize) -> Column {
+        Column {
+            width,
+            zoom,
+            pages: HashMap::new(),
+            heights: vec![0.0; pages],
+        }
+    }
+
+    /// Page `index` has been set, and is this tall at a zoom of 1. Answers
+    /// whether that is news. `flow` is the page at the zoom in force.
+    pub fn set(&mut self, index: usize, tall: f64, flow: Arc<Flow>) -> bool {
+        let Some(height) = self.heights.get_mut(index) else {
+            return false;
+        };
+        let news = *height != tall as f32;
+        *height = tall as f32;
+        self.pages.insert(index, flow);
+        news
+    }
+
+    /// How tall page `index` is, or probably is: as tall as the pages that
+    /// have been set are on average, or as a page of prose is. The same as
+    /// [`Flow::scaled`] makes it.
+    fn height(&self, index: usize, guess: f64) -> f64 {
+        let height = match self.heights[index] {
+            0.0 => guess,
+            known => f64::from(known),
+        };
+        (height * self.zoom).round()
+    }
+
+    fn guess(&self) -> f64 {
+        let known = || self.heights.iter().filter(|height| **height > 0.0);
+        match known().count() {
+            0 => (900_000.0 / self.width.max(1.0)).round(),
+            count => (known().map(|&h| f64::from(h)).sum::<f64>() / count as f64).round(),
+        }
+    }
+}
+
 pub struct Layout {
+    /// The text view's column, while the document is shown as text.
+    pub column: Option<Column>,
     sizes: Vec<Size>,
     /// Where every page is — and `None` for a page that is not laid out at
     /// all, which is every page but one in paged mode.
@@ -245,12 +315,16 @@ impl Layout {
     /// The zoom a page is drawn at, as the stepper says it: the interface's
     /// scale taken back out. See [`Layout::ui`].
     pub fn zoom_of(&self, index: usize) -> Option<f64> {
+        if let Some(column) = &self.column {
+            return Some(column.zoom);
+        }
         self.box_of(index)
             .map(|page| page.scale * self.ui / PDF_TO_CSS_UNITS)
     }
 
     pub fn new(sizes: Vec<Size>) -> Self {
         let mut layout = Layout {
+            column: None,
             sizes,
             boxes: Vec::new(),
             fit: Fit::Width,
@@ -277,6 +351,56 @@ impl Layout {
         self.sizes.len()
     }
 
+    /// Page `index` as text, if the document is shown as text and the page
+    /// has been set.
+    pub fn flow(&self, index: usize) -> Option<&Arc<Flow>> {
+        self.column.as_ref()?.pages.get(&index)
+    }
+
+    /// How pages stand side by side as they are shown: they do not, as text.
+    pub fn spread_now(&self) -> Spread {
+        match self.column {
+            Some(_) => Spread::Single,
+            None => self.spread,
+        }
+    }
+
+    /// How the document is paged as it is shown: it scrolls, as text.
+    pub fn mode_now(&self) -> Mode {
+        match self.column {
+            Some(_) => Mode::Continuous,
+            None => self.mode,
+        }
+    }
+
+    /// The crop as pages are shown, which text has not.
+    fn crop_now(&self) -> Option<Crop> {
+        self.crop.filter(|_| self.column.is_none())
+    }
+
+    /// The margin around the text of a page in the text view, as large as it
+    /// is shown. Pages have none.
+    pub fn sheet(&self) -> f64 {
+        (self.column.as_ref()).map_or(0.0, |column| (SHEET * column.zoom).round())
+    }
+
+    /// How wide the text view's column is at a zoom of 1: as wide as the reader chose, or
+    /// what a narrower window has room for between the margins.
+    pub fn text_width(&self) -> f64 {
+        let wanted = self.column.as_ref().map_or(0.0, |column| column.width);
+        wanted
+            .min(self.viewport.width - SHEET * 2.0)
+            .max(120.0)
+            .round()
+    }
+
+    fn rotation_now(&self) -> u32 {
+        match self.column {
+            Some(_) => 0,
+            None => self.rotation,
+        }
+    }
+
     /// The same layout over a different document.
     ///
     /// What a recompile leaves behind: the paper has been rewritten and every
@@ -292,6 +416,11 @@ impl Layout {
     pub fn replace_sizes(&mut self, sizes: Vec<Size>) {
         self.sizes = sizes;
         self.current = self.current.clamp(1, self.sizes.len().max(1));
+        if let Some(column) = &mut self.column {
+            if column.heights.len() != self.sizes.len() {
+                *column = Column::new(column.width, column.zoom, self.sizes.len());
+            }
+        }
         self.relayout();
     }
 
@@ -307,7 +436,7 @@ impl Layout {
     /// being shown of it.
     pub fn whole_size_of(&self, index: usize) -> Size {
         let size = self.sizes[index];
-        if self.rotation.is_multiple_of(180) {
+        if self.rotation_now().is_multiple_of(180) {
             size
         } else {
             Size {
@@ -323,6 +452,9 @@ impl Layout {
     /// rounding.
     pub fn unrounded(&self, index: usize) -> Option<(f64, f64)> {
         let page = self.box_of(index)?;
+        if self.column.is_some() {
+            return Some((page.width, page.height));
+        }
         let size = self.effective(index);
         Some((size.width * page.scale, size.height * page.scale))
     }
@@ -331,7 +463,7 @@ impl Layout {
     /// of it the crop keeps.
     fn effective(&self, index: usize) -> Size {
         let turned = self.whole_size_of(index);
-        match self.crop {
+        match self.crop_now() {
             None => turned,
             Some(crop) => Size {
                 width: turned.width * crop.width,
@@ -344,8 +476,8 @@ impl Layout {
     /// agrees on. See [`View`].
     pub fn view(&self) -> View {
         View {
-            rotation: self.rotation,
-            crop: self.crop,
+            rotation: self.rotation_now(),
+            crop: self.crop_now(),
         }
     }
 
@@ -395,12 +527,12 @@ impl Layout {
     /// wants.
     pub fn rows(&self) -> Vec<Vec<usize>> {
         let count = self.sizes.len();
-        if self.spread == Spread::Single {
+        if self.spread_now() == Spread::Single {
             return (0..count).map(|index| vec![index]).collect();
         }
         let mut rows = Vec::new();
         let mut index = 0;
-        if self.spread == Spread::Cover && count > 0 {
+        if self.spread_now() == Spread::Cover && count > 0 {
             rows.push(vec![0]);
             index = 1;
         }
@@ -418,7 +550,7 @@ impl Layout {
     /// The row a page is standing in, and the pages standing with it.
     pub fn row_of(&self, index: usize) -> Vec<usize> {
         let count = self.sizes.len();
-        match self.spread {
+        match self.spread_now() {
             Spread::Single => vec![index],
             Spread::Cover => {
                 if index == 0 {
@@ -451,6 +583,35 @@ impl Layout {
             self.content_height = 0.0;
             return;
         }
+        if let Some(column) = &self.column {
+            let width = (self.text_width() * column.zoom).round();
+            let sheet = self.sheet();
+            self.content_width = self.viewport.width.max(width + 2.0 * sheet);
+            let left = ((self.content_width - width) / 2.0).round();
+            let guess = column.guess();
+            // Each page is a sheet as tall as its text, with the space
+            // between two of them that pages have.
+            let mut above = PAD_Y + sheet;
+            let mut top = above;
+            self.boxes = (0..self.sizes.len())
+                .map(|index| {
+                    let height = column.height(index, guess);
+                    let page = PageBox {
+                        top,
+                        left,
+                        width,
+                        height,
+                        scale: 1.0,
+                        above,
+                    };
+                    above = self.gap + sheet;
+                    top += height + sheet + above;
+                    Some(page)
+                })
+                .collect();
+            self.content_height = top - above + PAD_Y;
+            return;
+        }
 
         let pad_x = if self.fit == Fit::Width { 0.0 } else { PAD_X };
         let available_width = (self.viewport.width - pad_x * 2.0).max(120.0);
@@ -459,7 +620,7 @@ impl Layout {
         // One row in paged mode: the row the reader is on, and nothing else
         // laid out at all. Everything downstream works in rows already, so
         // this is the whole of the difference between the two modes.
-        let rows = match self.mode {
+        let rows = match self.mode_now() {
             Mode::Continuous => self.rows(),
             Mode::Paged => vec![self.row_of(self.current.clamp(1, self.sizes.len()) - 1)],
         };
@@ -619,7 +780,7 @@ impl Layout {
         }
         // One page is laid out and the rest of `boxes` is empty, so there is
         // nothing to search for.
-        if self.mode == Mode::Paged {
+        if self.mode_now() == Mode::Paged {
             let index = self.current.clamp(1, self.sizes.len()) - 1;
             return self
                 .row_of(index)
@@ -676,7 +837,7 @@ impl Layout {
         // In paged mode nothing is derived from the scroll offset: the page
         // the reader is on is the page that is laid out, and it changes by
         // being turned.
-        if self.mode == Mode::Paged {
+        if self.mode_now() == Mode::Paged {
             return self.row_of(self.current.clamp(1, self.sizes.len()) - 1)[0] + 1;
         }
         // **The end of the document is on its last page**, however short the
@@ -686,7 +847,16 @@ impl Layout {
         if max >= 1.0 && scroll_top >= max - 1.0 {
             return self.row_of(self.sizes.len() - 1)[0] + 1;
         }
-        let probe = scroll_top + self.viewport.height * 0.35;
+        let probe = match self.column {
+            // A page as text may be a few lines, so the first in the window
+            // counts, unless only its last line is left. The margins of a
+            // sheet zoomed far in are taller than the window.
+            Some(_) => {
+                let margins = self.gap + self.sheet() * 2.0 + PAD_Y;
+                scroll_top + margins.min(self.viewport.height * 0.5)
+            }
+            None => scroll_top + self.viewport.height * 0.35,
+        };
         self.row_of(self.last_box_starting_above(probe))[0] + 1
     }
 
@@ -698,7 +868,7 @@ impl Layout {
                 offset: 0.0,
             };
         }
-        let index = match self.mode {
+        let index = match self.mode_now() {
             Mode::Paged => self.current.clamp(1, self.sizes.len()) - 1,
             // The tallest page of the row, so the offset is a fraction of
             // something the scroll position is actually inside: beside a
@@ -743,9 +913,12 @@ impl Layout {
         let offset = if (scroll_top - (page.top - page.above)).abs() < 0.5 {
             0.0
         } else {
-            match (scroll_top - page.top) / page.height.max(1.0) {
+            // The margins of a sheet of text can be taller than its text.
+            let height = page.height.max(1.0);
+            let (first, last) = (-page.above.max(height), height + self.sheet());
+            match (scroll_top - page.top).clamp(first, last) / height {
                 0.0 => f64::EPSILON,
-                raw => raw.clamp(-1.0, 1.0),
+                offset => offset,
             }
         };
         Anchor {
@@ -795,16 +968,49 @@ impl Layout {
     /// unturned points, which is what the renderer answered in, and they stay
     /// good through a turn and a trim because nothing wrote the turn into
     /// them.
+    ///
+    /// In the text view it is the rectangle around everything
+    /// [`Layout::places_on`] answers, or a place with no width beside the
+    /// text if that is nothing.
     pub fn place_on(&self, index: usize, rect: Rect) -> Rect {
         let Some(page) = self.box_of(index) else {
             return rect;
         };
+        if self.column.is_some() {
+            let places = self.places_on(index, rect);
+            let around = places.iter().copied().reduce(|a, b| {
+                let (left, top) = (a.left.min(b.left), a.top.min(b.top));
+                Rect {
+                    left,
+                    top,
+                    width: (a.left + a.width).max(b.left + b.width) - left,
+                    height: (a.top + a.height).max(b.top + b.height) - top,
+                }
+            });
+            return around.unwrap_or_else(|| Rect {
+                left: 0.0,
+                top: self.flow(index).map_or(0.0, |flow| flow.down(rect.top)),
+                width: 0.0,
+                height: 0.0,
+            });
+        }
         let shown = self.shown_points(index, rect);
         Rect {
             left: shown.left * page.scale,
             top: shown.top * page.scale,
             width: shown.width * page.scale,
             height: shown.height * page.scale,
+        }
+    }
+
+    /// Every part of the screen a rectangle on a page lands on, as
+    /// [`Layout::place_on`] says it: one for a page, and in the text view one
+    /// for each line its letters are on, or none if they are not shown.
+    pub fn places_on(&self, index: usize, rect: Rect) -> Vec<Rect> {
+        match (&self.column, self.flow(index)) {
+            (None, _) => vec![self.place_on(index, rect)],
+            (Some(_), None) => Vec::new(),
+            (Some(_), Some(flow)) => flow.places(rect),
         }
     }
 
@@ -845,7 +1051,7 @@ impl Layout {
         // Moved by however much of the turned page the crop took off its top
         // and its left.
         let size = self.whole_size_of(index);
-        let (offset_x, offset_y) = match self.crop {
+        let (offset_x, offset_y) = match self.crop_now() {
             Some(crop) => (crop.x * size.width, crop.y * size.height),
             None => (0.0, 0.0),
         };
@@ -868,7 +1074,7 @@ impl Layout {
         } = rect;
         // A quarter clockwise takes the left edge to the top, which is the
         // same rotation `Crop::turned` does in fractions.
-        match self.rotation {
+        match self.rotation_now() {
             90 => Rect {
                 left: whole.height - top - height,
                 top: left,
@@ -897,6 +1103,15 @@ impl Layout {
     /// would put the reader a margin's height away from where they were
     /// reading.
     pub fn recropped(&self, anchor: Anchor, crop: Option<Crop>) -> Anchor {
+        match self.column {
+            Some(_) => anchor,
+            None => self.page_recropped(anchor, crop),
+        }
+    }
+
+    /// The same for a place on a page as it is printed, also while the text
+    /// view is on.
+    pub fn page_recropped(&self, anchor: Anchor, crop: Option<Crop>) -> Anchor {
         between(anchor, self.crop, crop)
     }
 
@@ -908,7 +1123,26 @@ impl Layout {
     ///
     /// A quarter turn puts the page's height across the screen, so a place
     /// down a page turned on its side is kept as the page's top.
+    ///
+    /// In the text view it is where the line at that place is printed.
     pub fn kept(&self, anchor: Anchor) -> Anchor {
+        if self.column.is_some() {
+            let index = anchor.page.saturating_sub(1);
+            let printed = (self.flow(index).filter(|_| anchor.offset != 0.0)).and_then(|flow| {
+                let (_, y) = flow.unplace(0.0, anchor.offset * flow.height)?;
+                Some(y / self.sizes[index].height.max(1.0))
+            });
+            return Anchor {
+                offset: printed.unwrap_or(0.0),
+                ..anchor
+            };
+        }
+        self.page_kept(anchor)
+    }
+
+    /// The same for a place on a page as it is printed, also while the text
+    /// view is on.
+    pub fn page_kept(&self, anchor: Anchor) -> Anchor {
         let whole = between(anchor, self.crop, None);
         Anchor {
             offset: upright(whole.offset, self.rotation),
@@ -918,6 +1152,15 @@ impl Layout {
 
     /// [`Layout::kept`] backwards: a kept place, said of this layout.
     pub fn from_kept(&self, anchor: Anchor) -> Anchor {
+        if self.column.is_some() {
+            let offset = self.flowed(anchor.page.saturating_sub(1), anchor.offset);
+            return Anchor { offset, ..anchor };
+        }
+        self.page_from_kept(anchor)
+    }
+
+    /// [`Layout::page_kept`] backwards.
+    pub fn page_from_kept(&self, anchor: Anchor) -> Anchor {
         let turned = Anchor {
             offset: upright(anchor.offset, self.rotation),
             ..anchor
@@ -931,24 +1174,40 @@ impl Layout {
     /// trimmed. Applied as it comes, a heading 12% down a page with 9% trimmed
     /// off its top would land above the window.
     ///
+    /// In the text view it is the fraction of the page as text, which is why
+    /// it takes the page, one-based.
+    ///
     /// A quarter turn puts the page's height across the screen, and a
     /// destination says nothing about where across it lands, so that is the
     /// top of the page. Nought stays nought: landing on the space above a
     /// page is what [`Layout::scroll_target`] does with it.
-    pub fn shown_down(&self, down: f64) -> f64 {
+    pub fn shown_down(&self, page: usize, down: f64) -> f64 {
         if down == 0.0 {
             return 0.0;
         }
-        let turned = match self.rotation {
+        if self.column.is_some() {
+            return self.flowed(page.saturating_sub(1), down);
+        }
+        let turned = match self.rotation_now() {
             0 => down,
             180 => 1.0 - down,
             _ => return 0.0,
         };
-        let shown = match self.crop {
+        let shown = match self.crop_now() {
             Some(crop) => (turned - crop.y) / crop.height.max(0.01),
             None => turned,
         };
         shown.clamp(0.0, 0.95)
+    }
+
+    /// A fraction of a page's height as it is printed, as the fraction of its
+    /// height as text where the line printed there is. The page's top is its
+    /// top, and so is everything on a page that has not been set yet.
+    fn flowed(&self, index: usize, down: f64) -> f64 {
+        match self.flow(index).filter(|_| down != 0.0) {
+            Some(flow) => flow.down(down * self.sizes[index].height) / flow.height.max(1.0),
+            None => 0.0,
+        }
     }
 
     /// [`Layout::place_on`] backwards: a point on the screen, in CSS pixels
@@ -970,9 +1229,14 @@ impl Layout {
         let Some(page) = self.box_of(index) else {
             return (x, y);
         };
+        if self.column.is_some() {
+            return (self.flow(index))
+                .and_then(|flow| flow.unplace(x, y))
+                .unwrap_or_default();
+        }
         // Out of the crop first, because it was applied last.
         let size = self.whole_size_of(index);
-        let (offset_x, offset_y) = match self.crop {
+        let (offset_x, offset_y) = match self.crop_now() {
             Some(crop) => (crop.x * size.width, crop.y * size.height),
             None => (0.0, 0.0),
         };
@@ -981,7 +1245,7 @@ impl Layout {
         let turned_y = y / scale + offset_y;
         // And then back the other way round the turn.
         let whole = self.sizes[index];
-        match self.rotation {
+        match self.rotation_now() {
             90 => (turned_y, whole.height - turned_x),
             180 => (whole.width - turned_x, whole.height - turned_y),
             270 => (whole.width - turned_y, turned_x),
@@ -1040,6 +1304,71 @@ impl Layout {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The text view lays out what has been set, guesses the rest, and
+    /// changes none of the reader's settings for pages.
+    #[test]
+    fn a_document_as_text_is_one_column() {
+        let mut layout = reader(10);
+        layout.spread = Spread::Two;
+        layout.mode = Mode::Paged;
+        layout.rotation = 90;
+        layout.crop = Some(Crop {
+            x: 0.1,
+            y: 0.1,
+            width: 0.8,
+            height: 0.8,
+        });
+        layout.relayout();
+        layout.column = Some(Column::new(600.0, 1.0, 10));
+        let small = crate::flow::tests::small();
+        assert!((layout.column.as_mut().unwrap()).set(3, 200.0, Arc::new(small)));
+        layout.relayout();
+        assert!(layout.boxes().iter().all(|page| page.is_some()));
+        let page = layout.box_of(3).unwrap();
+        assert_eq!((page.left, page.width, page.height), (150.0, 600.0, 200.0));
+        // The others are taken to be as tall as the one that has been set.
+        let sheet = 200.0 + 2.0 * SHEET + layout.gap;
+        assert_eq!(layout.box_of(9).unwrap().top, PAD_Y + SHEET + 9.0 * sheet);
+        // A place in the margin under the text is that place, also when the
+        // pages before it have found their sizes.
+        let under = layout.box_of(3).unwrap().top + 230.0;
+        assert_eq!(layout.scroll_target(layout.anchor(under)), under);
+        // The second line of text is printed on the first line of the page,
+        // and what is printed there is on the first of its lines.
+        let kept = layout.kept(Anchor {
+            page: 4,
+            offset: 0.2,
+        });
+        assert!((kept.offset - 205.0 / 792.0).abs() < 0.01, "{kept:?}");
+        assert_eq!(layout.shown_down(4, 298.0 / 792.0), 0.5);
+        // A page that has not been set has no place for a rectangle.
+        let rect = Rect {
+            left: 0.0,
+            top: 0.0,
+            width: 600.0,
+            height: 700.0,
+        };
+        assert!(layout.places_on(2, rect).is_empty());
+        assert_eq!(layout.places_on(3, rect).len(), 4);
+
+        // Zoomed, everything on a sheet is as much larger, and a sheet wider
+        // than the window can be moved across under it.
+        let small = crate::flow::tests::small().scaled(2.0);
+        let column = layout.column.as_mut().unwrap();
+        column.zoom = 2.0;
+        assert!(!column.set(3, 200.0, Arc::new(small)));
+        layout.relayout();
+        let page = layout.box_of(3).unwrap();
+        assert_eq!((page.width, page.height), (1200.0, 400.0));
+        assert_eq!(page.left, 2.0 * SHEET);
+        assert_eq!(layout.max_scroll_x(), 1200.0 + 4.0 * SHEET - 900.0);
+        assert_eq!(layout.shown_down(4, 298.0 / 792.0), 0.5);
+
+        layout.column = None;
+        assert_eq!(layout.spread_now(), Spread::Two);
+        assert_eq!(layout.view().rotation, 90);
+    }
 
     fn letter(count: usize) -> Vec<Size> {
         (0..count)
@@ -1246,19 +1575,19 @@ mod tests {
     #[test]
     fn a_destination_is_placed_on_the_page_as_it_is_shown() {
         let mut layout = reader(3);
-        assert_eq!(layout.shown_down(0.3), 0.3);
+        assert_eq!(layout.shown_down(1, 0.3), 0.3);
         layout.crop = Some(Crop {
             x: 0.1,
             y: 0.1,
             width: 0.8,
             height: 0.8,
         });
-        assert!((layout.shown_down(0.3) - 0.25).abs() < 1e-9);
-        assert_eq!(layout.shown_down(0.05), 0.0, "in the trimmed margin");
-        assert_eq!(layout.shown_down(0.0), 0.0);
+        assert!((layout.shown_down(1, 0.3) - 0.25).abs() < 1e-9);
+        assert_eq!(layout.shown_down(1, 0.05), 0.0, "in the trimmed margin");
+        assert_eq!(layout.shown_down(1, 0.0), 0.0);
         layout.crop = None;
         layout.rotation = 180;
-        assert!((layout.shown_down(0.3) - 0.7).abs() < 1e-9);
+        assert!((layout.shown_down(1, 0.3) - 0.7).abs() < 1e-9);
     }
 
     /// Trimming keeps the line the reader was on, not the fraction of the box.

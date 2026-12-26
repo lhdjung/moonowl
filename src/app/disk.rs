@@ -145,30 +145,59 @@ impl Viewer {
         None
     }
 
-    /// Whether a write is still in flight, said if so. One at a time: the
-    /// second would be editing a file the first is about to replace.
-    /// Whether a write of the reader's own is still going into this document —
-    /// which, unlike a reload, cannot be let go of: what it lands as is the
-    /// only thing that keeps the highlight when the write is refused, and it
-    /// keeps it in this document's entry. So the document stays until then.
-    fn writing_own(&mut self) -> bool {
-        if self.keeps_typed_words() {
+    /// **Whether the document may be put down**, for whatever `going` says.
+    /// Closing the window or the file, quitting, and opening another
+    /// document all ask here, so that none of them loses what another keeps.
+    /// If it may not go yet, the notice or a question says why.
+    ///
+    /// - Words typed and not yet written, and a drawing, are written first.
+    /// - A write under way is waited for. If it is refused, it gives the
+    ///   words back to this window, and a window that has gone keeps
+    ///   nothing.
+    /// - Pages arranged and not saved are asked about, and `going` is done
+    ///   once the reader closes them without saving. Files being combined
+    ///   are not the document's, so only closing the window asks about them.
+    ///
+    /// A reload does not ask, since the draft on screen has gone from the
+    /// disk already. [`Viewer::adopt`] keeps what it can of the same things.
+    pub(super) fn may_put_down(&mut self, going: Going) -> bool {
+        // Another document that has opened is no change of mind about a Quit
+        // the reader was promised.
+        if !matches!(going, Going::Opened) {
+            self.quits_after = None;
+        }
+        let typed = self.keeps_typed_words();
+        if typed || (self.writing.is_some() && !self.reloading) {
+            if !typed {
+                self.notice = Self::WRITING.into();
+            }
+            // Nobody should have to quit twice because a highlight, or the
+            // words just typed, were still being written. See `landed`.
+            if let Going::Leave(quit @ (Ask::Quit | Ask::QuitAnswered)) = going {
+                if self.writing.is_some() {
+                    self.notice = Self::QUITS.into();
+                    self.quits_after = Some(quit);
+                }
+            }
+            return false;
+        }
+        let leaving = matches!(going, Going::Leave(_));
+        let Some(organiser) =
+            (self.organiser.as_ref()).filter(|organiser| leaving || organiser.own().is_some())
+        else {
             return true;
+        };
+        // A draft being saved is waited for, or a set of files would be
+        // left half written. Chapters being read are not: the cuts are then
+        // not made.
+        if organiser.busy || organiser.changed() {
+            self.discarding(move |viewer| going.go(viewer));
+            return false;
         }
-        let writing = self.writing.is_some() && !self.reloading;
-        if writing {
-            self.notice = Self::WRITING.into();
+        if !leaving {
+            self.organiser = None;
         }
-        writing
-    }
-
-    /// Whether the window or tab may go. Not while a write of its own is
-    /// going into the document: a write that is refused keeps the highlight
-    /// in this window's journal, and a window that has gone keeps nothing.
-    /// Pages arranged and not saved are asked about first, and the window
-    /// goes if the reader closes without saving.
-    pub fn may_close(&mut self) -> bool {
-        !self.writing_own() && !self.asks_before_closing(Ask::Close)
+        true
     }
 
     pub(super) fn busy(&mut self) -> bool {
@@ -215,20 +244,18 @@ impl Viewer {
         done: impl FnOnce(&mut Viewer, Result<(), String>) + 'static,
     ) {
         let touched = self.marked_pages(std::iter::empty());
-        self.write_step_on(Some(touched), journal, None, Paging::Same, work, done);
+        self.write_step_on(Some(touched), journal, Paging::Same, work, done);
     }
 
     /// [`Viewer::write_step`] naming the pages the reopen reads marks off,
     /// or `None` for all of them: a passage put back lands wherever it is
     /// found.
     ///
-    /// `marks` are the bookmarks as they were before a page edit, for undo to
-    /// put back; `paging` is what the write does to the pages.
+    /// `paging` is what the write does to the pages.
     pub(super) fn write_step_on(
         &mut self,
         touched: Option<Vec<usize>>,
         journal: Vec<crate::library::Highlight>,
-        marks: Option<Vec<crate::library::Mark>>,
         paging: Paging,
         work: impl FnOnce(&str) -> Result<(), String> + Send + 'static,
         done: impl FnOnce(&mut Viewer, Result<(), String>) + 'static,
@@ -237,9 +264,10 @@ impl Viewer {
         let keeping = before.keeper();
         // Undo takes a page edit back: each page goes back to where it was.
         let edited = match &paging {
-            Paging::Edit(edit) => Some((edit.clone(), self.document.pages())),
+            Paging::Edit(edit) => Some(edit.moved(self.document.pages())),
             _ => None,
         };
+        let marks = (edited.as_ref()).map_or(Vec::new(), |moved| self.marks_moved(moved).1);
         self.write_file(
             touched,
             paging,
@@ -254,7 +282,7 @@ impl Viewer {
                         journal,
                         file: Some(before),
                         marks,
-                        moved: edited.map(|(edit, was)| edit.moved(was).inverse(pages)),
+                        moved: edited.map(|moved| moved.inverse(pages)),
                     });
                 } else {
                     // A removal empties the journal before it writes. When
@@ -463,7 +491,7 @@ impl Viewer {
         let (landing, _) = self.writing.as_ref()?;
         let (written, left, reopened, markup, paged) = landing.take()?;
         let (_, done) = self.writing.take()?;
-        self.left = reopened.is_err().then_some(left).flatten();
+        self.left = left.filter(|_| reopened.is_err());
         // A document that did not reopen after a write of the reader's own
         // is read again, as one changed on disk is. Until it is, the
         // highlights listed and the pages' sizes are the old file's, and a
@@ -473,19 +501,35 @@ impl Viewer {
         if unread && !self.reloading {
             self.reload_owed = true;
         }
+        let wrote = written.is_ok();
+        // Whether the document read again is another program's draft, and
+        // not the one this window wrote, or had before a write that failed.
+        let had = if wrote { left } else { self.document.stamp() };
+        let theirs = reopened.as_ref().is_ok_and(|now| now.stamp() != had);
+        // A write refused because of that draft brought it in, as a reload
+        // does, and what is a place in the draft before it goes as well.
+        self.reloading |= theirs && !wrote;
+        let earlier = std::mem::take(&mut self.notice);
         let restarted = self.adopt(reopened, markup, paged);
         // The page keeps it in its texture until the new draft is drawn.
         self.marking.clear();
-        let wrote = written.is_ok();
-        let said = std::mem::take(&mut self.notice);
+        let adopted = std::mem::take(&mut self.notice);
         done(self, written.map_err(plainly));
+        // Undo puts a whole file back, which would take their draft away.
+        // After `done`, which adds the step of a write that went in.
+        if theirs {
+            self.forget_steps();
+        }
         // The reload that follows forgets every step, so what the write
         // says, which may offer undo, gives way to why it is reloaded.
         if (unread && wrote) || self.notice.is_empty() {
-            self.notice = said;
-        }
-        if self.opening.is_some() {
-            self.opened();
+            self.notice = match adopted.is_empty() {
+                true => earlier,
+                false => adopted,
+            };
+        } else if theirs && !adopted.is_empty() {
+            // What went with the draft before is said beside the refusal.
+            self.notice = format!("{} {adopted}", self.notice);
         }
         if std::mem::take(&mut self.reload_owed) {
             let path = self.document.path().to_string();
@@ -499,10 +543,35 @@ impl Viewer {
         for (page, spot) in std::mem::take(&mut self.clicks_owed) {
             self.fill_field(page, spot, crate::forms::Fill::Click);
         }
+        // After everything owed has begun, so that it is waited for too. A
+        // refusal leaves the reader's words in this document, or only in
+        // the notice, so the other document does not take its place.
+        if self.opening.is_some() {
+            match wrote {
+                true => self.opened(),
+                false => self.gives_up_opening(),
+            }
+        }
         if self.forward_owed.take().is_some() {
             self.take_forward();
         }
+        // The reader quit while this was being written. If it was refused, the
+        // window stays, and says why.
+        match wrote {
+            true => self.quits_now(),
+            false => self.quits_after = None,
+        }
         restarted
+    }
+
+    /// The Quit that waited for a write goes, if there is one and nothing
+    /// else keeps the document.
+    fn quits_now(&mut self) {
+        if let Some(quit) = self.quits_after.take() {
+            if self.may_put_down(Going::Leave(quit.clone())) {
+                self.frame.ask(quit);
+            }
+        }
     }
 
     /// The second half of a reopen, for a document [`Viewer::offload`]'s
@@ -520,6 +589,8 @@ impl Viewer {
             .filter(|&(_, page)| page == shown)
             .map(|(at, _)| at);
         let mut at = owed.unwrap_or_else(|| self.layout.anchor(self.scroll_top));
+        // Where that is printed, while the pages are still in their places.
+        let mut printed = self.layout.kept(at);
         // The reader stays on the page they were reading, wherever it went;
         // on a page that went, they land at the top of the page after it.
         if let Some(moved) = paged.moved() {
@@ -527,7 +598,7 @@ impl Viewer {
                 Some(page) => at.page = page,
                 None => {
                     at.page = moved.landing(at.page);
-                    at.offset = 0.0;
+                    (at.offset, printed.offset) = (0.0, 0.0);
                 }
             }
         }
@@ -724,11 +795,14 @@ impl Viewer {
         // A redo of a page edit moves the pages under them as well.
         if (self.reloading && !unchanged) || paged.moved().is_some() {
             if let Some(drawing) = (self.drawing).take_if(|drawing| !drawing.strokes.is_empty()) {
+                let why = match self.reloading && !unchanged {
+                    true => "The document changed on disk",
+                    false => "The pages moved",
+                };
                 self.notice = match drawing.redact {
-                    true => "The document changed on disk, so the areas boxed to black out were put away.",
-                    false => "The document changed on disk, so what was drawn and not yet written was put away.",
-                }
-                .into();
+                    true => format!("{why}, so the areas boxed to black out were put away."),
+                    false => format!("{why}, so what was drawn and not yet written was put away."),
+                };
             }
         }
         // Words typed into a field outlive a change that moved no page, if
@@ -765,12 +839,16 @@ impl Viewer {
         match paged.moved() {
             None if matches!(paged, Paged::Same) && !self.reloading => {}
             Some(moved) => {
-                let follow = |places: &mut Vec<Anchor>| {
+                let follow = |places: &mut Vec<Been>| {
                     places.retain_mut(|place| {
-                        moved
-                            .page(place.page)
-                            .map(|page| place.page = page)
-                            .is_some()
+                        let Some(page) = moved.page(place.on_pages.page) else {
+                            return false;
+                        };
+                        place.on_pages.page = page;
+                        if let Some(at) = &mut place.in_text {
+                            at.page = page;
+                        }
+                        true
                     })
                 };
                 follow(&mut self.past);
@@ -785,7 +863,9 @@ impl Viewer {
         let sizes = (0..self.document.pages())
             .map(|index| self.document.size_of(index))
             .collect();
+        let same_pages = paged.moved().is_none() && self.layout.pages() == self.document.pages();
         self.layout.replace_sizes(sizes);
+        self.leaves_changed(same_pages);
         // The thumbnail column is laid out from those sizes, and a draft of a
         // different length leaves it a page short or a page long. `resize`
         // rebuilds it for a window that changed, and the window did not.
@@ -802,7 +882,10 @@ impl Viewer {
         self.look_up_again(paged.moved());
         // Clamped by `go_to`, so a draft that lost its last chapter lands on
         // the end of what is left rather than nowhere.
-        self.go_to(at);
+        match self.unset(at.page) {
+            true => self.land_later(at.page, text::Landing::Down(printed.offset)),
+            false => self.go_to(at),
+        }
         // A new draft under the reader is not the reader scrolling.
         self.relaid_at = self.scroll_top;
         // Forgotten whether or not the bar is up: a menu puts the bar away
@@ -853,9 +936,6 @@ impl Viewer {
     /// which takes seconds on a large scanned volume. [`Viewer::opened`] is
     /// the second half.
     pub(super) fn open_here_with(&mut self, path: &str, password: Option<&str>) {
-        if self.writing_own() {
-            return;
-        }
         // The picker, a drop and a handover all arrive here; the command line
         // and the socket were made absolute at the door. See `config::absolute`.
         let path = &crate::config::absolute(path);
@@ -875,6 +955,10 @@ impl Viewer {
             if self.empty() && self.locked.is_none() && self.tabs.get() {
                 self.frame.ask(Ask::Close);
             }
+            return;
+        }
+        let going = Going::Open(path.clone(), password.map(str::to_string));
+        if !self.may_put_down(going) {
             return;
         }
         let landing = Landing::new();
@@ -912,12 +996,6 @@ impl Viewer {
         let Some(landing) = self.opening.take() else {
             return;
         };
-        // A write of the reader's own began while it was opening. The
-        // document is taken up when the write lands, in `landed`.
-        if self.writing.is_some() && !self.reloading {
-            self.opening = Some(landing);
-            return;
-        }
         let Some(Opened {
             path,
             with_password,
@@ -971,6 +1049,33 @@ impl Viewer {
                 return;
             }
         };
+        // The reader went on in this document while the other was opening.
+        // What they typed or changed is written first, and the other
+        // document is taken up when the write lands, in `landed`. Asked only
+        // now that the other one is sure to take this one's place: one that
+        // is still opening, or did not open, is no reason to put down what
+        // the reader is doing here.
+        if !self.may_put_down(Going::Opened) {
+            landing.put_back(Opened {
+                path: path.clone(),
+                with_password,
+                opened: Ok(opened),
+            });
+            self.opening = Some(landing);
+            match self.writing.is_some() {
+                true => {
+                    self.notice = match self.quits_after {
+                        Some(_) => Self::QUITS,
+                        None => "The other document opens once the last change is written.",
+                    }
+                    .into();
+                }
+                // Nothing will land to go on with it: the document is busy,
+                // and the notice says with what.
+                false => self.gives_up_opening(),
+            }
+            return;
+        }
         // Another document opened instead of the one that asked for its
         // password: an editor's request for that one is not taken up.
         if let Some(locked) = self.locked.take().filter(|locked| locked.path != *path) {
@@ -980,9 +1085,7 @@ impl Viewer {
         // the store stops pointing at it. `remember` hands it to the scribe,
         // which keeps one place per document — so this cannot be skipped on
         // the grounds that the scroll has not moved since the last one.
-        let at = self.layout.anchor(self.scroll_top);
-        self.store
-            .remember(self.layout.kept(at), self.label(at.page));
+        self.write_place();
         let declared = opened.title();
         if self.document.path() != path.as_str() {
             self.forget_forward();
@@ -1007,6 +1110,22 @@ impl Viewer {
         });
         self.take_forward();
         self.swapped(path);
+        // A reload the Quit waited for was forgotten with the document put
+        // down, so it never lands.
+        self.quits_now();
+    }
+
+    /// A document being opened is let go of, and this one stays, because
+    /// something of the reader's could not be written into it.
+    fn gives_up_opening(&mut self) {
+        if let Some(Opened { path, .. }) = self.opening.take().and_then(|landing| landing.take()) {
+            crate::synctex::forget_for(&path);
+        }
+        // What was to be said or done once the file opened is not when it
+        // opens later.
+        self.said_once_open = None;
+        self.swapping = None;
+        self.notice.push_str(" The other document was not opened.");
     }
 
     /// The document is put down and this window is showing none.
@@ -1022,15 +1141,13 @@ impl Viewer {
     /// Everything [`Viewer::open_here`] clears is cleared, and what takes the
     /// document's place is [`crate::render::Nothing`].
     pub fn close_document(&mut self) {
-        if self.empty() || self.writing_own() {
+        if self.empty() || !self.may_put_down(Going::CloseFile) {
             return;
         }
         // Where they got to, written while the store still points at the file
         // it is about. Exactly as `open_here` does it, and for the same
         // reason: this is the last moment either half is true.
-        let at = self.layout.anchor(self.scroll_top);
-        self.store
-            .remember(self.layout.kept(at), self.label(at.page));
+        self.write_place();
         // **Written now rather than eventually**, which is the one place in
         // this reader that waits for the scribe: the screen about to go up
         // says, on its first row, where the reader stopped in the document
@@ -1135,7 +1252,7 @@ impl Viewer {
     fn take_up(&mut self, place: Option<crate::layout::Anchor>) {
         // A reload still in flight was of the document put down, and what it
         // lands as is nothing this one wants. A write of our own never gets
-        // here: see [`Viewer::writing_own`].
+        // here: see [`Viewer::may_put_down`].
         self.writing = None;
         self.marking.clear();
         // A drawing just written was on the pages of the document put down.
@@ -1207,7 +1324,10 @@ impl Viewer {
         let sizes = (0..self.document.pages())
             .map(|index| self.document.size_of(index))
             .collect();
+        self.layout.column = None;
         self.layout.replace_sizes(sizes);
+        // Each document is opened as it was last read, as text or as pages.
+        self.begin_text(self.store.as_text().is_some() && !self.empty());
         if self.trimming {
             self.measure_crop();
         }
@@ -1221,13 +1341,10 @@ impl Viewer {
         // The place is kept as a fraction of the whole upright page, and
         // this window may be turned, or have the margins the document was
         // last trimmed by in already.
-        self.go_to(
-            self.layout
-                .from_kept(place.unwrap_or(crate::layout::Anchor {
-                    page: 1,
-                    offset: 0.0,
-                })),
-        );
+        self.go_to_kept(place.unwrap_or(crate::layout::Anchor {
+            page: 1,
+            offset: 0.0,
+        }));
         self.relaid_at = self.scroll_top;
         self.relay_column();
         self.revealed = false;
@@ -1256,6 +1373,8 @@ impl Viewer {
     /// Said when a change is being written into the document.
     pub(super) const WRITING: &str =
         "Still writing the last change into the document. Try again in a moment.";
+    /// Said when the reader quits during such a write.
+    const QUITS: &str = "Moonowl quits once the last change is written.";
     /// Said when the document is being reloaded.
     pub(super) const RELOADING: &str = "The document is being reloaded. Try again in a moment.";
 

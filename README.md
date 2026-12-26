@@ -6,24 +6,44 @@ Calm and spacious reading experience. Tidy interface, rich color themes,
 and flexible options. Respect for user experience and preferences.
 No cluttered UI, no paywall. Written in Rust.
 
-![example-light](./images/example-screenshot-light.png)
-![example-dark](./images/example-screenshot-dark.png)
+![A paper in the default light theme](./site/static/images/themes/moonowl-light.webp)
+![The same page in the default dark theme, with its chart in its own colors](./site/static/images/themes/moonowl-dark.webp)
 
 Moonowl is free and open-source forever, so it won't let you down
 for basic features until you upgrade to some paid version. It was
 designed by a user, for users – not by a company.
 
-Features include:
+For reading:
 
-- Choose between many color themes
-- Create your own themes
-- Rotate pages easily
+- Choose between 21 color themes, or create your own. They color the page
+  itself, and pictures and charts keep their colors
+- Pick up where you left off, in every document
+- Search the whole document, and preview where a link leads
 - Hide the menu bar for undistracted reading
-- Use keybinds for fast navigation (optional)
+- Reflow a document into one column, in your own font and size
+- Use the keyboard for everything (optional), and change any shortcut
+- Have a document read aloud
+- See a LaTeX document reload as you compile it, with SyncTeX both ways
 
-See [everything Moonowl can do](plans/ABOUT.md).
+For working with a document:
 
-Moonowl is fast and lean: Rust throughout, with pdfium rendering the pages. The app is just ~22 MB, PDF engine included.
+- Highlight, comment, and draw. Your marks go into the PDF itself, so other
+  readers show them too
+- Fill in forms and sign
+- Remove, rotate, and reorder pages, and combine or split files
+- Compare two versions word by word
+- Make scanned pages searchable
+- Black out parts of a copy, so that the words are gone and not just covered
+
+All of this happens on your computer. The app never connects to the internet
+on its own. There is also a
+[command-line tool](site/content/docs/command-line.md)
+for scripts and AI agents.
+
+The [documentation](site/content/docs) explains each
+feature, and [this overview](plans/ABOUT.md) says what Moonowl does not do.
+
+Moonowl is fast and lean: Rust throughout, with pdfium rendering the pages. The app is just ~27 MB, PDF engine included.
 Respect for computer resources as well as for user experience.
 
 ## Installation
@@ -35,6 +55,7 @@ Download and run:
 | **macOS** | [Apple silicon](../../releases/latest/download/Moonowl-macos-arm64.dmg) / [Intel](../../releases/latest/download/Moonowl-macos-x64.dmg) |
 | **Linux** | [AppImage](../../releases/latest/download/Moonowl-linux-x86_64.AppImage) / [.deb](../../releases/latest/download/Moonowl-linux-amd64.deb) / [.rpm](../../releases/latest/download/Moonowl-linux-x86_64.rpm) |
 | **Windows** | [Installer](../../releases/latest/download/Moonowl-windows-setup.exe) / [.msi](../../releases/latest/download/Moonowl-windows.msi) |
+| **Command line** | [macOS, Apple silicon](../../releases/latest/download/moonowl-cli-macos-arm64.tar.gz) / [macOS, Intel](../../releases/latest/download/moonowl-cli-macos-x64.tar.gz) / [Linux](../../releases/latest/download/moonowl-cli-linux-x86_64.tar.gz) / [Windows](../../releases/latest/download/moonowl-cli-windows-x64.zip) |
 
 Those links always point at the newest build; [every release](../../releases)
 is listed if you want a particular one.
@@ -42,12 +63,16 @@ is listed if you want a particular one.
 > **macOS first launch:** macOS blocks the app because it is not signed. After
 > the warning, open *System Settings → Privacy & Security*, scroll to the
 > *Security* section, click *Open Anyway*, and confirm. Do the same again when
-opening a PDF with Moonowl for the first time.
+> opening a PDF with Moonowl for the first time.
 
 > **Windows first launch:** SmartScreen blocks it. Click *More info* on the
 > warning, then *Run anyway*. The installer needs no administrator rights: it
 > installs for the current user alone. The `.msi` installs for every user of
 > the machine and does need them.
+
+> **Not yet tried on a real Windows computer:** printing, text recognition,
+> and reading aloud. If you use one of them there, please
+> [say how it went](../../issues).
 
 ## Developer build
 
@@ -81,7 +106,7 @@ then the usual `cargo run`, `cargo run -- FILE` and `cargo test`.
 [pdfium-binaries]: https://github.com/bblanchon/pdfium-binaries
 
 ## AI usage
-The code was written by Claude (Opus 5.0, Opus 5.5, and Fable 5.1), but I had a strong vision
+The code was written by Claude (mostly Opus 5.5, with other Opus, Fable, and Sonnet models), but I had a strong vision
 for the UI and kept complaining to Claude until I liked the result.
 
 ## Naming

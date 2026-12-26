@@ -341,6 +341,59 @@ fn a_box_drawn_during_the_save_stays() {
     );
 }
 
+/// **An area boxed on a page the reader has turned and trimmed** blacks
+/// out what was under it as it was seen, and nothing beside it.
+#[test]
+fn an_area_boxed_on_a_turned_and_trimmed_view_is_redacted_where_it_was_seen() {
+    let dir = scratch("turned-view");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let from = from.to_str().unwrap().to_string();
+    let to = dir.join("redacted.pdf").to_str().unwrap().to_string();
+    let document = render::open(&from).expect("opens");
+    let size = document.size_of(0);
+    let crop = moonowl::crop::measure(&document).expect("margins to trim");
+    let mut reader = Reader::open_with(
+        &from,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.press_chord("mod+,");
+    reader.click(".switch");
+    reader.press("Escape");
+    reader.press_action(moonowl::keymap::Action::RotateRight);
+    reader.settle();
+
+    // "needle" as a fraction of the page upright, then turned a quarter to
+    // the right, as the crop is, and then within the crop.
+    let word = box_of(&from, 1, "needle");
+    let (x, y, w, h) = (
+        word.left / size.width,
+        word.top / size.height,
+        word.width / size.width,
+        word.height / size.height,
+    );
+    let (x, y, w, h) = (1.0 - y - h, x, h, w);
+    let (cx, cy, cw, ch) = (1.0 - crop.y - crop.height, crop.x, crop.height, crop.width);
+    let seen = |fx: f64, fy: f64| (((fx - cx) / cw) as f32, ((fy - cy) / ch) as f32);
+    let pad = 0.002;
+    reader.right_click_on_page(1, seen(0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, seen(x - pad, y - pad), seen(x + w + pad, y + h + pad));
+    reader.click(".draw-redact");
+    reader.settle();
+    let page: String = render::open(&to)
+        .unwrap_or_else(|_| panic!("{}", reader.state().notice))
+        .text_of(0)
+        .chars
+        .iter()
+        .collect();
+    assert!(!page.contains("needle"), "{page:?}");
+    assert!(page.contains("first page"), "{page:?}");
+}
+
 /// Areas boxed and not saved do not keep the window: closing it puts them
 /// away, as Escape does.
 #[test]
@@ -361,6 +414,28 @@ fn boxed_areas_do_not_keep_the_window() {
         "{}",
         reader.state().notice
     );
+}
+
+/// Choosing Draw while areas are boxed keeps the areas, and says why
+/// nothing is drawn.
+#[test]
+fn draw_keeps_the_areas_boxed() {
+    let dir = scratch("draw");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let mut reader = Reader::open(from.to_str().unwrap());
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    assert!(
+        reader.harness.query(".ink .redaction").is_some(),
+        "the areas stay"
+    );
+    assert!(reader.harness.query(".draw-redact").is_some());
+    let notice = reader.state().notice;
+    assert!(notice.contains("redacted copy"), "{notice}");
 }
 
 /// The picture in `shared_pdf`, as its stream holds it.
@@ -501,6 +576,61 @@ fn a_page_that_cannot_be_read_refuses_the_copy() {
     assert!(!to.exists());
 }
 
+/// A page whose resources cannot be slimmed, which names the marked
+/// content of the redacted page, refuses the copy: its alternate text can
+/// hold the words blacked out.
+#[test]
+fn a_page_that_cannot_be_read_naming_marked_content_refuses_the_copy() {
+    let dir = scratch("marked");
+    use lopdf::dictionary;
+    let from = shared_changed(&dir, |document| {
+        let marked = document.add_object(dictionary! {
+            "ActualText" => lopdf::Object::string_literal("markedsecret"),
+        });
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let shared = (document.get_dictionary(pages[1]).unwrap())
+            .get(b"Resources")
+            .and_then(|r| r.as_reference())
+            .unwrap();
+        let fonts = (document.get_dictionary(shared).unwrap())
+            .get(b"Font")
+            .unwrap()
+            .clone();
+        (document.get_dictionary_mut(shared).unwrap())
+            .set("Properties", dictionary! { "MC0" => marked });
+        // A form with no resources of its own, on a page of its own
+        // resources, which name the same marked content.
+        let form = document.add_object(lopdf::Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            },
+            b"BT /F1 12 Tf 72 500 Td (Form) Tj ET".to_vec(),
+        ));
+        let content = document.add_object(lopdf::Stream::new(dictionary! {}, b"/Fm1 Do".to_vec()));
+        let page = document.get_dictionary_mut(pages[2]).unwrap();
+        page.set("Contents", content);
+        page.set(
+            "Resources",
+            dictionary! {
+                "Font" => fonts,
+                "XObject" => dictionary! { "Fm1" => form },
+                "Properties" => dictionary! { "MC0" => marked },
+            },
+        );
+    });
+    let to = dir.join("redacted.pdf");
+    let refused = moonowl::redact::copy(
+        &from,
+        render::stamp_of(&from),
+        &[(2, CORNER)],
+        to.to_str().unwrap(),
+    )
+    .expect_err("refused");
+    assert!(refused.contains("marked content"), "{refused}");
+    assert!(!to.exists());
+}
+
 /// A file that changed on disk after the areas were drawn is not copied:
 /// the areas would fall on other words.
 #[test]
@@ -633,6 +763,18 @@ fn text_that_cannot_be_seen_is_not_written_back() {
     for gone in ["scan", "box", "White"] {
         assert!(!page.contains(gone), "{gone} is not written back: {page:?}");
     }
+
+    // Text that cannot be seen inside the areas was meant to go, and is not
+    // said to be left out.
+    let areas: Vec<(usize, Rect)> = ["Under the scan", "Under a box", "White on white"]
+        .iter()
+        .map(|word| (1, box_of(&from, 1, word)))
+        .collect();
+    let to = dir.join("inside.pdf");
+    let redacted =
+        moonowl::redact::copy(&from, render::stamp_of(&from), &areas, to.to_str().unwrap())
+            .expect("redacted");
+    assert!(!redacted.hidden, "{redacted:?}");
 }
 
 /// **The copy says what it keeps outside its pages**, any of which can
@@ -664,6 +806,97 @@ fn a_redacted_copy_says_what_it_keeps() {
         !redacted.kept.contains(&"its headings".to_string()),
         "{redacted:?}"
     );
+
+    // What only lopdf can see: a custom detail, a form with no widgets
+    // left, a script, layers, named places and page labels.
+    use lopdf::dictionary;
+    let from = shared_changed(&dir, |document| {
+        let info = document.add_object(dictionary! {
+            "Company" => lopdf::Object::string_literal("Secret Ltd"),
+        });
+        document.trailer.set("Info", info);
+        let field = document.add_object(dictionary! {
+            "FT" => "Tx", "T" => lopdf::Object::string_literal("name"),
+            "V" => lopdf::Object::string_literal("value"),
+        });
+        let script = document.add_object(dictionary! {
+            "S" => "JavaScript", "JS" => lopdf::Object::string_literal("app.alert(1)"),
+        });
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set("AcroForm", dictionary! { "Fields" => vec![field.into()] });
+        catalog.set("OpenAction", script);
+        catalog.set(
+            "OCProperties",
+            dictionary! { "OCGs" => Vec::<lopdf::Object>::new() },
+        );
+        catalog.set(
+            "PageLabels",
+            dictionary! { "Nums" => vec![0.into(), dictionary! { "S" => "r" }.into()] },
+        );
+    });
+    let to = dir.join("details.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to)
+        .expect("redacted");
+    for said in [
+        "its details, such as its title",
+        "its form fields",
+        "its scripts",
+        "the names of its layers",
+        "its page labels",
+    ] {
+        assert!(
+            redacted.kept.contains(&said.to_string()),
+            "{said}: {redacted:?}"
+        );
+    }
+}
+
+/// So it does where they are written straight into the dictionary that
+/// names them, with no object of their own, and for the places few files
+/// use: pages kept as templates, and articles.
+#[test]
+fn a_redacted_copy_says_what_it_keeps_inline() {
+    use lopdf::{dictionary, Object};
+    let dir = scratch("kept-inline");
+    let from = shared_changed(&dir, |document| {
+        let file = document.add_object(lopdf::Stream::new(dictionary! {}, b"words".to_vec()));
+        let attached = dictionary! {
+            "Type" => "Filespec", "F" => Object::string_literal("a.txt"),
+            "EF" => dictionary! { "F" => file },
+        };
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set(
+            "Names",
+            dictionary! {
+                "EmbeddedFiles" => dictionary! {
+                    "Names" => vec![Object::string_literal("a.txt"), attached.into()],
+                },
+                "Templates" => dictionary! { "Names" => Vec::<Object>::new() },
+            },
+        );
+        catalog.set(
+            "OpenAction",
+            dictionary! { "S" => "JavaScript", "JS" => Object::string_literal("app.alert(1)") },
+        );
+        let titled = dictionary! { "Title" => Object::string_literal("An article") };
+        catalog.set("Threads", vec![dictionary! { "I" => titled }.into()]);
+    });
+    let to = dir.join("inline.pdf");
+    let to = to.to_str().unwrap();
+    let redacted = moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to)
+        .expect("redacted");
+    for said in [
+        "1 attached file",
+        "its scripts",
+        "its hidden pages",
+        "the titles of its articles",
+    ] {
+        assert!(
+            redacted.kept.contains(&said.to_string()),
+            "{said}: {redacted:?}"
+        );
+    }
 }
 
 /// A redacted page loses its associated files and actions, and the
@@ -687,7 +920,17 @@ fn what_tells_of_a_redacted_page_goes() {
             dictionary! { "Type" => "Metadata", "Subtype" => "XML" },
             b"<x:xmpmeta>pagemetasecret</x:xmpmeta>".to_vec(),
         ));
+        // Private data on the document and on a page left as it was can
+        // hold the redacted page too.
+        document.catalog_mut().unwrap().set(
+            "PieceInfo",
+            dictionary! { "App" => dictionary! { "Private" => lopdf::Object::string_literal("catalogpiece") } },
+        );
         let pages: Vec<_> = document.get_pages().into_values().collect();
+        (document.get_dictionary_mut(pages[0]).unwrap()).set(
+            "PieceInfo",
+            dictionary! { "App" => dictionary! { "Private" => lopdf::Object::string_literal("otherpiece") } },
+        );
         let page = document.get_dictionary_mut(pages[1]).unwrap();
         page.set("Thumb", thumb);
         page.set("Metadata", own);
@@ -711,7 +954,9 @@ fn what_tells_of_a_redacted_page_goes() {
         "aasecret",
         "tsec",
         "pagemetasecret",
-        "piecesecret"
+        "piecesecret",
+        "catalogpiece",
+        "otherpiece"
     ]
     .iter()
     .all(|told| bytes.contains(told)));
@@ -726,9 +971,56 @@ fn what_tells_of_a_redacted_page_goes() {
         "tsec",
         "pagemetasecret",
         "piecesecret",
+        "catalogpiece",
+        "otherpiece",
     ] {
         assert!(!bytes.contains(gone), "{gone}");
     }
+}
+
+/// The structure tree goes even where a bookmark or an action leads into
+/// it, since its alternate text can repeat the words blacked out.
+#[test]
+fn a_structure_tree_a_bookmark_leads_into_goes() {
+    use lopdf::dictionary;
+    let dir = scratch("structure");
+    let from = shared_changed(&dir, |document| {
+        let pages: Vec<_> = document.get_pages().into_values().collect();
+        let root = document.new_object_id();
+        let element = document.add_object(dictionary! {
+            "Type" => "StructElem", "S" => "P", "P" => root, "Pg" => pages[1],
+            "ActualText" => lopdf::Object::string_literal("structsecret"),
+        });
+        document.objects.insert(
+            root,
+            dictionary! { "Type" => "StructTreeRoot", "K" => element }.into(),
+        );
+        let outlines = document.new_object_id();
+        let item = document.add_object(dictionary! {
+            "Title" => lopdf::Object::string_literal("Section"), "Parent" => outlines,
+            "SE" => element,
+            "A" => dictionary! {
+                "S" => "GoTo", "SD" => vec![element.into()],
+                "D" => vec![pages[1].into(), "Fit".into()],
+            },
+        });
+        document.objects.insert(
+            outlines,
+            dictionary! { "Type" => "Outlines", "First" => item, "Last" => item, "Count" => 1 }
+                .into(),
+        );
+        let catalog = document.catalog_mut().unwrap();
+        catalog.set("StructTreeRoot", root);
+        catalog.set("MarkInfo", dictionary! { "Marked" => true });
+        catalog.set("Outlines", outlines);
+    });
+    assert!(every_byte(&from).contains("structsecret"));
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, CORNER)], to).expect("redacted");
+    let bytes = every_byte(to);
+    assert!(!bytes.contains("structsecret"));
+    assert!(bytes.contains("section"), "the bookmark stays");
 }
 
 /// A page whose `/Type` is wrong is a page to pdfium and not to lopdf,
@@ -964,4 +1256,180 @@ fn a_signed_document_is_refused() {
     .expect_err("refused");
     assert!(refused.contains("signed"), "{refused}");
     assert!(!to.exists());
+}
+
+/// A document of two pages, whose first page has `streams` as its content,
+/// in that order. Its second page names its font `/SD`.
+fn written_in(dir: &std::path::Path, streams: &[&str]) -> String {
+    use lopdf::{dictionary, Object, Stream};
+    let mut document = lopdf::Document::with_version("1.7");
+    let tree = document.new_object_id();
+    let font = document.add_object(dictionary! {
+        "Type" => "Font", "Subtype" => "Type1", "BaseFont" => "Helvetica",
+    });
+    let mut page = |streams: &[&str], font_name: &str| -> Object {
+        let contents: Vec<Object> = (streams.iter())
+            .map(|content| {
+                let stream = Stream::new(dictionary! {}, content.as_bytes().to_vec());
+                document.add_object(stream).into()
+            })
+            .collect();
+        let page = dictionary! {
+            "Type" => "Page", "Parent" => tree, "Contents" => contents,
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! { "Font" => dictionary! { font_name => font } },
+        };
+        document.add_object(page).into()
+    };
+    let pages = vec![
+        page(streams, "F1"),
+        page(&["BT /SD 14 Tf 72 700 Td (Second page) Tj ET"], "SD"),
+    ];
+    document.objects.insert(
+        tree,
+        dictionary! { "Type" => "Pages", "Kids" => pages, "Count" => 2 }.into(),
+    );
+    let catalog = document.add_object(dictionary! { "Type" => "Catalog", "Pages" => tree });
+    document.trailer.set("Root", catalog);
+    let path = dir.join("written.pdf");
+    document.save(&path).expect("written");
+    path.to_str().unwrap().to_string()
+}
+
+/// **A content stream that names the words without drawing them is not left
+/// on the page.** pdfium rewrites only the streams it took something out of,
+/// and a page's content can be split between any two tokens: a word can sit
+/// in one stream and the operator that shows it in the next.
+#[test]
+fn words_in_a_stream_that_draws_nothing_go_too() {
+    let dir = scratch("split");
+    let rest = "BT /F1 12 Tf 72 600 Td (Visible) Tj ET";
+    let whole = format!("BT /F1 12 Tf 72 700 Td (secretword) Tj ET {rest}");
+    let shown_next = format!("Tj ET {rest}");
+    for (name, streams) in [
+        ("whole", vec![whole.as_str()]),
+        (
+            "shown by the next stream",
+            vec!["BT /F1 12 Tf 72 700 Td (secretword)", &shown_next],
+        ),
+        (
+            "alternate text",
+            vec![
+                "/Span << /ActualText (secretword) >> BDC",
+                "BT /F1 12 Tf 72 700 Td (secretword) Tj ET EMC",
+                rest,
+            ],
+        ),
+        ("a comment", vec!["% secretword\nq", &whole, "Q"]),
+    ] {
+        let from = written_in(&dir, &streams);
+        let area = box_of(&from, 1, "secretword");
+        let was = box_of(&from, 1, "Visible");
+        let to = dir.join(format!("{name}.pdf"));
+        let to = to.to_str().unwrap();
+        moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect(name);
+        assert!(!holds(&every_byte(to), "secretword"), "{name}");
+        let now = box_of(to, 1, "Visible");
+        assert!((now.left - was.left).abs() < 1.0, "{name}: {was:?} {now:?}");
+    }
+}
+
+/// The page's picture is placed by the operators a stream of the original
+/// leaves behind, so those stay, and the picture is where the page was.
+#[test]
+fn a_page_scaled_by_a_stream_of_its_own_keeps_its_place() {
+    let dir = scratch("scaled");
+    let words = "BT /F1 40 Tf 144 1400 Td (secretword) Tj 0 -400 Td (Visible) Tj ET Q";
+    let from = written_in(&dir, &["q 0.5 0 0 0.5 0 0 cm (secretword)", words]);
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert!(!holds(&every_byte(to), "secretword"));
+    // The black box is where the word was, and nothing else is black.
+    let copy = render::open(to).expect("opens");
+    let drawn = copy
+        .render_owned(0, 612, 792, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    let at = |x: f64, y: f64| drawn.bgra[(y as usize * 612 + x as usize) * 4];
+    let (x, y) = (area.left + area.width / 2.0, area.top + area.height / 2.0);
+    assert!(at(x, y) < 40, "the area is black");
+    assert!(at(x, y + 60.0) > 200, "and what is under it is not");
+}
+
+/// The same stream, numbered with a generation other than 0, which pdfium
+/// does not keep when it saves.
+#[test]
+fn a_stream_of_a_later_generation_is_not_left_either() {
+    let dir = scratch("generation");
+    let from = written_in(
+        &dir,
+        &[
+            "/Span << /ActualText (secretword) >> BDC",
+            "BT /F1 12 Tf 72 700 Td (secretword) Tj ET",
+            "EMC",
+        ],
+    );
+    let mut document = lopdf::Document::load(&from).unwrap();
+    let page = document.get_pages()[&1];
+    let first = document.get_page_contents(page)[0];
+    let stream = document.objects.remove(&first).unwrap();
+    let later = (first.0, 1);
+    document.objects.insert(later, stream);
+    let contents = document.get_dictionary_mut(page).unwrap();
+    let contents = contents.get_mut(b"Contents").unwrap().as_array_mut();
+    contents.unwrap()[0] = later.into();
+    document.save(&from).expect("written");
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    assert!(!holds(&every_byte(to), "secretword"));
+}
+
+/// A font called `/SD` on a page left as it was is kept. An action has an
+/// `/SD` too, which leads into the structure tree, and that one goes.
+#[test]
+fn a_font_named_as_a_structure_key_stays() {
+    let dir = scratch("named");
+    let from = written_in(&dir, &["BT /F1 12 Tf 72 700 Td (secretword) Tj ET"]);
+    let area = box_of(&from, 1, "secretword");
+    let to = dir.join("redacted.pdf");
+    let to = to.to_str().unwrap();
+    moonowl::redact::copy(&from, render::stamp_of(&from), &[(1, area)], to).expect("redacted");
+    let copy = lopdf::Document::load(to).unwrap();
+    let page = copy.get_dictionary(copy.get_pages()[&2]).unwrap();
+    let resources = page.get(b"Resources").unwrap().as_dict().unwrap();
+    let fonts = resources.get(b"Font").unwrap().as_dict().unwrap();
+    assert!(fonts.has(b"SD"), "{fonts:?}");
+}
+
+/// **A document that does not open puts nothing away.** The areas boxed on
+/// this one stay when the other needs a password or cannot be read, whether
+/// they were boxed before it was opened or while it was opening.
+#[test]
+fn a_document_that_does_not_open_leaves_the_areas_boxed() {
+    let dir = scratch("other-refused");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let broken = dir.join("broken.pdf");
+    std::fs::write(&broken, "not a document").unwrap();
+    let broken = broken.to_str().unwrap().to_string();
+    for (other, asks) in [(moonowl::fixture::locked_pdf(), true), (broken, false)] {
+        let mut reader = Reader::open(from.to_str().unwrap());
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click(".menu.context [data-item='redact']");
+        reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+        reader.while_opening(|reader| {
+            reader.hand_over(&other);
+            reader.sweep_page(1, (0.05, 0.3), (0.6, 0.35));
+        });
+        assert_eq!(reader.harness.query(".ask-window").is_some(), asks);
+        assert_eq!(
+            reader.harness.query_all(".ink .redaction").len(),
+            2,
+            "{}",
+            reader.state().notice
+        );
+    }
 }
