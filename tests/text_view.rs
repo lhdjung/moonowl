@@ -889,6 +889,23 @@ fn a_ligature_of_three_letters_is_text() {
     assert_eq!(said, ["This coefficient is difficult."]);
 }
 
+/// The menu behind the zoom scrolls in a window that is not as tall as it.
+#[test]
+fn the_menu_behind_the_zoom_ends_in_a_short_window() {
+    let height = 320;
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            height,
+            ..Default::default()
+        },
+    );
+    switch(&mut reader);
+    reader.click(".chip.fit");
+    let (_, top, _, tall) = reader.box_of(".menu.view").expect("the menu");
+    assert!(top + tall <= height as f32, "{top} and {tall} in {height}");
+}
+
 /// Also one that was never scrolled.
 #[test]
 fn a_document_left_as_text_at_its_top_opens_as_text() {

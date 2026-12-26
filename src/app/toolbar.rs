@@ -935,6 +935,7 @@ pub(super) fn Toolbar(
                         }
                         if let (Some(style), Some(Menu::View)) = (&as_text, menu) {
                             div { class: "menu view text-view", style: "{menu_vars}", role: "menu", "aria-label": "Reflow",
+                                style: "max-height: {menu_reach}px;",
                                 onmousedown: move |event| event.stop_propagation(),
                                 // The sheet as it is, larger or smaller.
                                 // Below it is what sets the lines anew.
