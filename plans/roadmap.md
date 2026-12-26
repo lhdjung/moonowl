@@ -43,15 +43,6 @@ names of the functions are the safer guide.
 
 ### What does the wrong thing
 
-9. **Placing a line or a signature on a form field also opens the field**
-   (seen). `src/app.rs:10849`: the press places it, and the click that follows
-   goes to the field. Read only: over a check box the box is ticked, a ⇧⌘-click
-   for the LaTeX source (`:10876`) on a link follows the link too, and the
-   clicks on `.note-spot` and `.note-line` do not ask `pressed_to_dismiss`
-   either. Fix: remember that the press was used, where the root's
-   `onmousedown` sets `pressed_to_dismiss`, which overwrites it on every press.
-   Test: press Today in the Sign window, place it on the first field of
-   `fixture::form_pdf()`, and expect one signature and no `.form-field`.
 10. **Words that can never be written keep their field open** (seen).
     `save_field` (`src/app/forms.rs:243`). An emoji typed after "Add text
     here…" is refused because no font has it, and Escape and a press elsewhere

@@ -1072,7 +1072,9 @@ on the widget lets the click reach the button around it.
 **A click goes to whatever is under the release.** Blitz does not ask where
 the press was, so a drag that ends on a button would press it. The root's
 `onmouseup` prevents the click when `Viewer::let_go` says something was
-dragged. A new kind of drag has to be counted there.
+dragged. A new kind of drag has to be counted there. A press that did
+something of its own on the page, such as placing a signature, sets
+`Viewer::press_used`, and its release is not a click either.
 
 **Blitz hit-testing.** A z-indexed child is only hit-tested inside its stacking
 context's union, and `z-index: 0` is not a layer. The union is measured before the

@@ -2205,6 +2205,10 @@ pub struct Viewer {
     fit_before_pair: Option<Fit>,
     /// Whether the last press put a menu away, which is all it did.
     pub pressed_to_dismiss: bool,
+    /// Whether the press under way did something of its own on the page,
+    /// such as placing a signature, so that its release is not a click on
+    /// what is under it. See [`Viewer::let_go`].
+    press_used: bool,
     /// The panel's tab before a search took it over. See [`Viewer::show_results_tab`].
     tab_before_results: Option<Tab>,
     /// The page pill: whether it is up, and which flash put it there.
@@ -2987,6 +2991,7 @@ impl Viewer {
             last_pair: Spread::Cover,
             fit_before_pair: None,
             pressed_to_dismiss: false,
+            press_used: false,
             tab_before_results: None,
             offered_results: false,
             note_open: None,
@@ -6542,7 +6547,8 @@ impl Viewer {
     /// a selection that ended on a link would follow it, and one that ended on
     /// "Close file" would close the document.
     pub fn let_go(&mut self) -> bool {
-        let mut dragged = self.dragging_bar()
+        let mut dragged = std::mem::take(&mut self.press_used)
+            || self.dragging_bar()
             || self.pen_running()
             || self.resize_from.is_some()
             || self.organiser.as_ref().is_some_and(|o| o.drag.is_some())
@@ -9416,7 +9422,7 @@ pub fn Reader(
                     viewer.write().steer_still((at.x, at.y));
                     return;
                 }
-                let (resizing, sweeping, drawing, on_bar, carrying, boxing, inking) = {
+                let (resizing, sweeping, drawing, on_bar, carrying, boxing, inking, used) = {
                     let held = viewer.read();
                     (
                         held.resize_from.is_some(),
@@ -9426,6 +9432,7 @@ pub fn Reader(
                         held.pressed_on_sheet(),
                         held.boxing(),
                         held.pen_running(),
+                        held.press_used,
                     )
                 };
                 // **A drag with no button down is a release nobody heard.**
@@ -9433,7 +9440,7 @@ pub fn Reader(
                 // over nothing, and Blitz gives that to `<html>`, above this
                 // handler — so the thumb, the sweep or the pen would follow the
                 // pointer for ever after.
-                if (resizing || sweeping || drawing || on_bar || carrying || boxing || inking)
+                if (resizing || sweeping || drawing || on_bar || carrying || boxing || inking || used)
                     && event.held_buttons().is_empty()
                 {
                     let mut held = viewer.write();
@@ -10881,7 +10888,9 @@ fn Page(
                 // asked about: a sweep begun here would put the selection down
                 // over the very page the reader is aiming at.
                 if viewer.read().placing.is_some() {
-                    viewer.write().sign_at(index + 1, on);
+                    let mut held = viewer.write();
+                    held.press_used = true;
+                    held.sign_at(index + 1, on);
                     return;
                 }
                 // So does the pen, while it is out. See
@@ -10903,7 +10912,9 @@ fn Page(
                 let modifiers = event.modifiers();
                 if crate::keymap::command(modifiers) || modifiers.ctrl() {
                     if modifiers.shift() {
-                        viewer.write().source_at(index + 1, on);
+                        let mut held = viewer.write();
+                        held.press_used = true;
+                        held.source_at(index + 1, on);
                         return;
                     }
                     if viewer.write().follow_reference(index + 1, on) {
@@ -11244,8 +11255,9 @@ fn Page(
                             style: "position: absolute; top: {area.top}px; left: {area.left}px; width: {area.width}px; height: {area.height}px;",
                             onclick: move |_| {
                                 // A stroke of the pen over a note draws, and
-                                // opens nothing.
-                                if viewer.read().drawing.is_some() {
+                                // opens nothing. Nor does a press that put a
+                                // menu away.
+                                if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                     return;
                                 }
                                 viewer.write().open_note(index + 1, opening.clone());
@@ -11272,7 +11284,7 @@ fn Page(
                             "aria-label": "Comment: {note.text}",
                             style: "position: absolute; top: {line.top + line.height - 4.0}px; left: {line.left}px; width: {line.width}px; border-bottom-color: {shade};",
                             onclick: move |event| {
-                                if viewer.read().drawing.is_some() {
+                                if viewer.read().pressed_to_dismiss || viewer.read().drawing.is_some() {
                                     return;
                                 }
                                 let at = event.client_coordinates();

@@ -1202,3 +1202,48 @@ fn a_list_low_in_the_window_opens_above_its_field() {
     let list = reader.harness.layout_rect(".form-list");
     assert!(list.y + list.height < field, "{list:?} over {field}");
 }
+
+/// The Sign window's line with today's date, waiting for a press on a page.
+fn placing_today(path: &str) -> Reader {
+    let mut reader = Reader::open(path);
+    reader.resize(1280, 800);
+    reader.click(".chip.title");
+    reader.click("[data-item='sign']");
+    reader.click(".sign-today");
+    reader.click(".sign-place-text");
+    reader
+}
+
+/// **A line placed on a form field does not open the field**, tick a box or
+/// open a note: the press that places it is not a click on what is under it.
+#[test]
+fn a_press_that_places_a_line_is_not_a_click_as_well() {
+    let path = form_in("placed");
+    for (at, on) in [NAME, AGREE].into_iter().enumerate() {
+        let mut reader = placing_today(&path);
+        reader.click_on_page(1, on);
+        reader.settle();
+        assert!(reader.harness.query(".form-field").is_none());
+        let document = render::open(&path).unwrap();
+        assert_eq!(document.signatures().len(), at + 1);
+        assert_eq!(document.fields_of(0)[2].kind, FieldKind::Check(false));
+        // The next click is one again.
+        reader.click_on_page(1, NOTES);
+        assert!(reader.harness.query(".form-field").is_some());
+    }
+
+    let path = form_in("placed-note");
+    std::fs::copy(fixture::notes_pdf(), &path).unwrap();
+    let mut reader = placing_today(&path);
+    reader.click(".note-spot");
+    reader.settle();
+    assert_eq!(render::open(&path).unwrap().signatures().len(), 1);
+    assert!(reader.harness.query(".note-card.read").is_none());
+
+    // Nor is the press that puts a menu away.
+    reader.right_click_on_page(1, (0.2, 0.5));
+    assert!(reader.harness.query(".menu.context").is_some());
+    reader.click(".note-spot");
+    assert!(reader.harness.query(".menu.context").is_none());
+    assert!(reader.harness.query(".note-card.read").is_none());
+}
