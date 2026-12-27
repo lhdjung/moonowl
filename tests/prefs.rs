@@ -1921,3 +1921,16 @@ fn the_editor_note_names_the_app_by_its_path() {
     let pane = reader.harness.layout_rect(".window-pane");
     assert!(note.x + note.width <= pane.x + pane.width, "{note:?}");
 }
+
+/// **The search in Settings shows what it is.** An empty field alone says
+/// nothing, since Blitz draws no placeholder.
+#[test]
+fn the_search_in_settings_has_a_symbol() {
+    let mut reader = book();
+    reader.press_chord("mod+,");
+    assert!(reader.harness.query(".window-find svg").is_some());
+    assert!(reader
+        .harness
+        .query(".window-find .window-search")
+        .is_some());
+}

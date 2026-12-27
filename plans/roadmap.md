@@ -43,13 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-20. **Four fields look empty and say nothing**, since Blitz draws no
-    `placeholder` (seen for Settings): the search in Settings
-    (`src/prefs.rs:252`), the two fields for a password
-    (`src/app/dialogs.rs:805`), and Pages in the organiser's Select menu
-    (`src/organiser.rs:1499`). Fix: a label beside each, or draw the
-    placeholder in the Blitz fork. The search for fonts has a symbol, which
-    this one could have too.
 21. **A highlight chosen in the sidebar can be off the screen** (seen).
     `src/sidebar.rs:878` goes to the top of its page. Fix: for a mark in the
     file, `show_on` (`src/app/search.rs:703`) with its lines from `mark_seen`

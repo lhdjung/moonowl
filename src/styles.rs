@@ -473,6 +473,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 .chip.action.menu-pages-save, .chip.action.menu-export-format {
   height: 26px; line-height: 24px; padding: 0 10px; font-size: 12.5px; }
+/* How the pages are typed, under the field for them. */
+.menu-pages-hint { padding: 0 10px 6px; font-size: 13px; color: var(--note); }
 /* "Export highlights as", with the three formats in a line under it. */
 .menu-export-label { display: flex; align-items: center; gap: 10px; }
 /* A row with a note under its label keeps its symbol on the label's line. */
@@ -1864,6 +1866,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   height: 48px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line);
 }
 .window-title { flex: 1 1 auto; font-size: 16px; font-weight: 600; }
+.window-find { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .window-search { flex: 0 0 auto; width: 200px; }
 /* While Settings is searched, every page is shown with its title and its
    matches and nothing else, and a page with no matches is hidden. A heading
@@ -1888,6 +1891,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    ink, the caret is given a colour of its own so that it is still there, and
    the bullets are a span over the top. See the field in `app.rs` for why it is
    this way round and not the obvious one. */
+.ask-label { display: block; margin-bottom: 4px; font-size: 13.5px; color: var(--quiet); }
 .ask-field-wrap { position: relative; display: block; }
 .ask-field {
   width: 100%; height: 32px; color: transparent; caret-color: var(--text);

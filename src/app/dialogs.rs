@@ -719,6 +719,9 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
     // `rsx!` cannot hold a string literal of its own.
     let shown = "\u{2022}".repeat(typed.chars().count());
     rsx! {
+        div {
+        // Blitz draws no placeholder, so the label is beside the field.
+        span { class: "ask-label", "{label}" }
         span { class: "ask-field-wrap",
             input {
                 class: "text-field ask-field",
@@ -760,6 +763,7 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
                 },
             }
             span { class: "ask-bullets", "{shown}" }
+        }
         }
     }
 }

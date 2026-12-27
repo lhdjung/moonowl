@@ -1105,6 +1105,17 @@ fn keep_only_beside_the_pages_typed_keeps_them() {
     assert_eq!(words(&path), all[1..3]);
 }
 
+/// **The Select menu says how pages are typed**, in words that are on the
+/// screen.
+#[test]
+fn the_select_menu_says_how_pages_are_typed() {
+    let dir = folder("select-hint");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    reader.click("[data-item=select]");
+    let said = reader.harness.text_content(".organiser-split-menu");
+    assert!(said.contains("For example 3, 5-8"), "{said}");
+}
 #[test]
 fn the_select_menu_picks_odd_even_and_typed_pages() {
     let dir = folder("select");

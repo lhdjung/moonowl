@@ -244,22 +244,26 @@ fn SettingsWindow(viewer: Signal<Viewer>, frame: crate::app::Frame) -> Element {
                     span { class: "window-title", "Settings" }
                     // Keyed on the presses of ⌘F, so that each press makes a
                     // new field, which takes the focus as it is mounted.
-                    for asked in [asked] {
-                        input {
-                            key: "{asked}",
-                            class: "window-search",
-                            r#type: "text",
-                            placeholder: "Search all settings",
-                            "aria-label": "Search all settings",
-                            value: "{typed}",
-                            onmounted: move |event| {
-                                if asked > opened_with {
-                                    let task = event.data().set_focus(true);
-                                    spawn(async move { let _ = task.await; });
-                                }
-                            },
-                            oninput: move |event| typed.set(event.value()),
-                            onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
+                    div { class: "window-find",
+                        // Blitz draws no placeholder, so the symbol says what
+                        // the field is.
+                        Icon { name: "search", stroke: ink.clone() }
+                        for asked in [asked] {
+                            input {
+                                key: "{asked}",
+                                class: "window-search",
+                                r#type: "text",
+                                "aria-label": "Search all settings",
+                                value: "{typed}",
+                                onmounted: move |event| {
+                                    if asked > opened_with {
+                                        let task = event.data().set_focus(true);
+                                        spawn(async move { let _ = task.await; });
+                                    }
+                                },
+                                oninput: move |event| typed.set(event.value()),
+                                onkeydown: move |event: KeyboardEvent| search_key(&event, typed, root),
+                            }
                         }
                     }
                     button {

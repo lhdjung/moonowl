@@ -1504,7 +1504,6 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         class: "menu-pages-field organiser-typed",
                                         r#type: "text",
                                         value: "{typed}",
-                                        placeholder: "3, 5-8, 10-",
                                         "aria-label": "Pages to select",
                                         "data-keyboard": "pages",
                                         onmounted: move |event| {
@@ -1543,6 +1542,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         "Keep only"
                                     }
                                 }
+                                div { class: "menu-pages-hint", "For example 3, 5-8, 10-" }
                             }
                         }
                     }
