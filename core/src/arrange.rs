@@ -1219,6 +1219,7 @@ fn assemble_with(
     let mut entries = Vec::new();
     let mut links = Vec::new();
     let mut forms = Vec::new();
+    let mut labels = vec![String::new(); sheets.len()];
     let mut lost = false;
     let mut at = vec![0; sheets.len()];
     // Closed only once the new file is saved. See `Arranged::sources`.
@@ -1276,6 +1277,12 @@ fn assemble_with(
             }
             let (headings, _) = crate::pdfium::read_outline(&source);
             entries.extend(crate::outline::entries(&headings, place));
+            let had = crate::pdfium::own_labels(pdfium, &source);
+            for &index in &mine {
+                if let Some(label) = had.get(sheets[index].page.wrapping_sub(1)) {
+                    labels[index].clone_from(label);
+                }
+            }
             sources.push(source);
         }
         let _held = crate::pdfium::library();
@@ -1297,7 +1304,7 @@ fn assemble_with(
     let written = reorder(written, &at)?;
     let entries = crate::outline::in_page_order(entries);
     if layout == Layout::One {
-        let (written, mut left) = slim_with(written, sheets.len(), &entries, &links, &forms);
+        let (written, mut left) = slim_with(written, &labels, &entries, &links, &forms);
         write(std::path::Path::new(to), &written)?;
         left.links |= lost;
         return Ok(left);
@@ -1307,7 +1314,7 @@ fn assemble_with(
     // filled in is drawn into its page. The pages are
     // slimmed first, since a page drawn onto a sheet takes its resources
     // with it.
-    let (written, _) = slim_with(written, sheets.len(), &[], &[], &[]);
+    let (written, _) = slim_with(written, &labels, &[], &[], &[]);
     let work = crate::objects::Work {
         merge: true,
         ..Default::default()
@@ -1454,19 +1461,21 @@ fn lay_out(bytes: Vec<u8>, layout: Layout) -> Result<Vec<u8>, String> {
     laid
 }
 
-/// A new file of `count` pages, every page slimmed, with `entries` written
-/// as its outline, `links` pointed at their pages again, and the fields of
-/// `forms`. Answers which of these could not be written.
+/// A new file, every page slimmed and with its label in `labels`, with
+/// `entries` written as its outline, `links` pointed at their pages again,
+/// and the fields of `forms`. Answers which of the links and fields could
+/// not be written.
 fn slim_with(
     bytes: Vec<u8>,
-    count: usize,
+    labels: &[String],
     entries: &[crate::outline::Entry],
     links: &[crate::outline::Relink],
     forms: &[crate::forms::Copied],
 ) -> (Vec<u8>, Lost) {
     let work = crate::objects::Work {
-        slim: (0..count).collect(),
-        unnamed: (0..count).collect(),
+        slim: (0..labels.len()).collect(),
+        unnamed: (0..labels.len()).collect(),
+        labels: labels.to_vec(),
         outline: entries.to_vec(),
         relink: links.to_vec(),
         forms: forms.to_vec(),

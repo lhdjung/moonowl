@@ -569,9 +569,6 @@ impl Document {
                 height: side(size.map_or(0.0, |size| size.height().value), 792.0),
             })
             .collect();
-        let labels = (0..pages)
-            .map(|index| label_of(pdfium, &document, index))
-            .collect();
         let (outline, spots) = read_outline(&document);
         // Only the names are read here, because pdfium can tell a file's
         // size only by decoding the whole file.
@@ -618,7 +615,7 @@ impl Document {
             document.permissions().security_handler_revision(),
             Ok(PdfSecurityHandlerRevision::Unprotected)
         );
-        let labels = own_numbering(labels);
+        let labels = own_labels(pdfium, &document);
         let labels = if labels.is_empty() {
             printed_numbering(&document, sizes.len())
         } else {
@@ -2341,7 +2338,10 @@ fn agreed_first_number(samples: &[(usize, Vec<usize>)], pages: usize) -> Option<
 /// said exactly what the position already said, and a list of those is a list
 /// every lookup above would run for no reason. A document with no labels at
 /// all comes back from pdfium as a list of empty strings and is the same case.
-fn own_numbering(labels: Vec<String>) -> Vec<String> {
+pub(crate) fn own_labels(pdfium: &Pdfium, document: &PdfDocument) -> Vec<String> {
+    let labels: Vec<String> = (0..document.pages().len() as usize)
+        .map(|index| label_of(pdfium, document, index))
+        .collect();
     let says_nothing = labels
         .iter()
         .enumerate()

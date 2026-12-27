@@ -45,7 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-37. A new file made from a document has none of its page labels.
 38. The tabs of a narrow sidebar have no name for a screen reader once their
     labels are gone (`src/sidebar.rs:639`). Give them an `aria-label`.
 39. "Number pages from here…" cannot be reached with the keyboard

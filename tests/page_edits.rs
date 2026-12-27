@@ -2031,3 +2031,30 @@ fn undoing_a_page_edit_keeps_the_bookmarks_as_they_are_now() {
         "and redone, the first goes again"
     );
 }
+
+/// **A new file's pages keep the labels they had**, whichever file each came
+/// from. A page that had none is numbered on from the page before it.
+#[test]
+fn a_new_file_keeps_the_labels_of_its_pages() {
+    let dir = folder("labels-new");
+    let labelled = path_of(&dir, "links.pdf");
+    std::fs::copy(fixture::links_pdf(), &labelled).unwrap();
+    let to = path_of(&dir, "new.pdf");
+    save_pages(&labelled, None, &[2, 3, 5], &to).unwrap();
+    assert_eq!(labels_of(&to), ["ii", "iii", "2"]);
+
+    let other = path_of(&dir, "draft.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let sheets = [
+        sheet(None, 2, 0),
+        sheet(Some(&other), 1, 0),
+        sheet(None, 6, 0),
+    ];
+    arrange::assemble(Some((&labelled, None)), &sheets, arrange::Layout::One, &to).unwrap();
+    assert_eq!(labels_of(&to), ["ii", "iii", "3"]);
+
+    // With no labels in any of the files, the new one says nothing either.
+    arrange::assemble(None, &sheets[1..2], arrange::Layout::One, &to).unwrap();
+    let written = lopdf::Document::load(&to).unwrap();
+    assert!(written.catalog().unwrap().get(b"PageLabels").is_err());
+}

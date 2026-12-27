@@ -99,6 +99,9 @@ pub struct Work {
     /// (`labels::follow`). The number is how many pages the document had
     /// before it, which an arrangement does not say for itself.
     pub follow: Option<(crate::arrange::Edit, usize)>,
+    /// The label of each page of a new file, empty for a page that had none
+    /// in the file it came from (`labels::give`).
+    pub labels: Vec<String>,
     /// What led to removed pages is taken out (`outline::forget_gone`).
     pub forget: bool,
     /// These headings are written as the outline (`outline::write`).
@@ -216,6 +219,7 @@ impl Work {
         if let Some((edit, had)) = &self.follow {
             changed |= crate::labels::follow(document, &edit.moved(*had));
         }
+        changed |= crate::labels::give(document, &self.labels);
         // Before `forget`, which takes links off pages and so moves the
         // links after them, while `relink` finds a link by its place.
         let written = crate::outline::relink(document, &self.relink, &self.unnamed);

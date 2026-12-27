@@ -394,6 +394,32 @@ pub fn follow(document: &mut Document, moved: &Moved) -> bool {
     true
 }
 
+/// Give the pages of a new file `labels`, those they had in the files they
+/// came from. A page whose label is empty is numbered on from the one before
+/// it, as [`follow`] does. If no page had one, the file says nothing about
+/// labels. Answers whether they were written.
+pub fn give(document: &mut Document, labels: &[String]) -> bool {
+    if labels.iter().all(String::is_empty) || labels.len() != document.get_pages().len() {
+        return false;
+    }
+    let mut from: Option<(usize, Range)> = None;
+    let now: Vec<String> = (labels.iter().enumerate())
+        .map(|(at, label)| {
+            if !label.is_empty() {
+                let range = reading(label);
+                from = range.style.is_some().then_some((at, range));
+                return label.clone();
+            }
+            match &from {
+                Some((before, range)) => range.label(at - before),
+                None => (at + 1).to_string(),
+            }
+        })
+        .collect();
+    write(document, &ranges(&now));
+    true
+}
+
 /// Number the pages from `page` (zero-based) on as `typed` begins: "iv"
 /// numbers them iv, v, vi, and "A-1" numbers them A-1, A-2. The numbering
 /// runs until the next page the document starts a new range on. Pages

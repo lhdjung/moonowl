@@ -102,3 +102,5 @@ open the Pages tab in the sidebar, right-click the page where the numbering
 should start and choose "Number pages from here…". Type what that page is
 called, such as `1`, `iv` or `A-1`, and press Enter. The pages after it count
 on from there.
+
+If you save some of these pages as a new file, they keep their numbers in it.

@@ -889,7 +889,9 @@ are written as usual.
   and the fields the boxes belong to. A name the document has already is
   numbered, and a signature's field stays behind.
   `labels.rs` gives every page the label it had (a page from another file
-  is numbered on from the labelled page before it), and "Number pages from here…" in the thumbnail menu numbers
+  is numbered on from the labelled page before it), in a new file too
+  (`labels::give`), unless every file it was made from labels its pages 1
+  to n or not at all, and "Number pages from here…" in the thumbnail menu numbers
   the pages as a typed first label begins ("iv", "A-1") up to the next
   range. Where lopdf cannot read the file, labels stay with the places,
   and the notice says so.
