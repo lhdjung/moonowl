@@ -863,3 +863,17 @@ fn a_narrow_sidebar_keeps_the_names_of_its_tabs() {
         ["Contents", "Pages"]
     );
 }
+
+/// The button that takes a bookmark away names the page as the document
+/// does, not by its place in the file.
+#[test]
+fn removing_a_bookmark_names_the_page_by_its_label() {
+    let mut reader = Reader::open(&moonowl::fixture::links_pdf());
+    reader.press_action(moonowl::keymap::Action::Mark);
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='contents']");
+    assert_eq!(
+        reader.attribute_all(".marks .mark-drop", "aria-label"),
+        ["Remove the bookmark on page i"]
+    );
+}

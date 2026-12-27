@@ -318,7 +318,8 @@ struct Panel {
     faint: String,
     danger: String,
     headings: Outline,
-    marks: Vec<(usize, String)>,
+    /// The pages with a bookmark, as (page, its label, the bookmark's name).
+    marks: Vec<(usize, String, String)>,
     markup: Vec<crate::app::MarkRow>,
     markup_labels: Vec<String>,
     marked_up: bool,
@@ -419,19 +420,20 @@ impl Panel {
         } else {
             Outline::default()
         };
-        let marks: Vec<(usize, String)> = held
+        let marks: Vec<(usize, String, String)> = held
             .store
             .marks()
             .iter()
             .filter(|_| contents)
             .map(|mark| {
                 let page = mark.page as usize;
+                let label = held.label(page);
                 let title = if mark.title.is_empty() {
-                    format!("Page {}", held.label(page))
+                    format!("Page {label}")
                 } else {
                     mark.title.clone()
                 };
-                (page, title)
+                (page, label, title)
             })
             .collect();
         // Every mark in the document, and whatever the journal is holding beside
@@ -819,7 +821,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     if !marks.is_empty() {
                         div { class: "marks",
                             p { class: "marks-title", "Bookmarks" }
-                            for (marked, title) in marks {
+                            for (marked, label, title) in marks {
                                 div { class: "mark",
                                     button {
                                         class: "mark-go",
@@ -828,7 +830,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                     }
                                     button {
                                         class: "mark-drop",
-                                        "aria-label": "Remove the bookmark on page {marked}",
+                                        "aria-label": "Remove the bookmark on page {label}",
                                         onclick: move |_| { viewer.write().mark_page(marked); },
                                         Icon { name: "close", stroke: faint.clone(), class: "rest" }
                                         Icon { name: "close", stroke: danger.clone(), class: "hot" }

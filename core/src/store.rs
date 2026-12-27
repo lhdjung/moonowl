@@ -1009,9 +1009,10 @@ impl Store {
             return None;
         }
         Some(format!(
-            "{} names {} the renderer cannot read — colours are #abc, #abcd, #aabbcc or #aabbccdd",
+            "The {} {} of the theme {} cannot be read. Write colours like #1a2b3c.",
+            bad.join(" and ").replace('_', " "),
+            if bad.len() == 1 { "colour" } else { "colours" },
             theme.name,
-            bad.join(" and "),
         ))
     }
 

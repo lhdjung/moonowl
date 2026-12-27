@@ -1853,6 +1853,10 @@ fn an_unreadable_colour_is_shown_and_a_refused_save_does_not_keep_the_window() {
             ..Options::default()
         },
     );
+    assert_eq!(
+        reader.state().notice,
+        "The accent colour of the theme Fake Horse cannot be read. Write colours like #1a2b3c."
+    );
     appearance(&mut reader);
     reader.wheel_over(".window-pane", 600.0);
     reader.click_nth(".pane-actions button", 1);
