@@ -380,6 +380,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    is set on the element, from the window's. */
 .menu.document, .menu.open, .menu.view, .menu.settings {
   overflow: scroll; scrollbar-width: thin; }
+/* The right-click menu on a page, whose rows are in a box of their own. See
+   `.scroll-clip`. */
+.menu.context { display: flex; flex-direction: column; }
+.context-rows { flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
 /* In the theme menu only the list of themes scrolls, so the switches above it
    and the actions below it are always in view. The list gives up height
    first; everything else keeps its own. */

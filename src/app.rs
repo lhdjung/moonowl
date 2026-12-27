@@ -9544,7 +9544,9 @@ pub fn Reader(
             // Blitz makes the click after this handler has run, and makes none
             // if the default action is prevented.
             onmouseup: move |event| {
-                if viewer.write().let_go() {
+                // Letting go of a ⌃-click is not a click either: the menu it
+                // opened may have come up under the pointer.
+                if viewer.write().let_go() || asks_for_context(&event) {
                     event.prevent_default();
                 }
             },

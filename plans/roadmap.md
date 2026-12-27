@@ -41,19 +41,8 @@ names of the functions are the safer guide.
 - **Read** means that it was only found in the code. Write a failing test for
   it before anything else.
 
-### What does the wrong thing
-
-
 ### What is hard to use
 
-19. **The right-click menu runs past the bottom of the window** (seen, by 24px
-    in a window 800 high and by 137px in one of 500), and does not scroll.
-    `src/app/menus.rs:1062` counts fewer rows and rules than the menu has: a
-    page has 15 and 4, a link 17 and 5. Fix: count them from the rows, and give
-    the menu a greatest height and a scroll, as the Reflow menu got in
-    `3a095fb9`. `CopyMenu` (`:505`) is placed in the same way. Read only: near
-    the right edge, letting go of a ⌃-click on macOS can press the row that has
-    come up under the pointer.
 20. **Four fields look empty and say nothing**, since Blitz draws no
     `placeholder` (seen for Settings): the search in Settings
     (`src/prefs.rs:252`), the two fields for a password

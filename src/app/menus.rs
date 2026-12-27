@@ -56,6 +56,14 @@ impl DocumentFacts {
     }
 }
 
+/// How many rows and rules [`document_items`] has on a page's right-click
+/// menu, for [`context_menu`] to place the menu by. `on` is whether the click
+/// was on the page itself, and `figure` whether it was on a picture.
+fn items_on_a_page(on: bool, figure: bool) -> (f64, f64) {
+    let rows = 11 + 3 * u8::from(on) + 2 * u8::from(figure);
+    (f64::from(rows), 3.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn document_items(
     mut viewer: Signal<Viewer>,
@@ -1061,14 +1069,16 @@ pub(super) fn context_menu(
     // `.body`'s space, which starts under the chrome.
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
-        Over::Link(_) => (
-            16.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
-            3.0,
-        ),
-        Over::Page => (
-            14.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
-            2.0,
-        ),
+        Over::Link(_) | Over::Page => {
+            let (rows, rules) = items_on_a_page(on.is_some(), figure.is_some());
+            // "Full screen", the menu bar, and the rule under them, with the
+            // link's two rows and their rule above.
+            let link = f64::from(u8::from(matches!(over, Over::Link(_))));
+            (
+                rows + 1.0 + f64::from(u8::from(bar_away)) + 2.0 * link,
+                rules + 1.0 + link,
+            )
+        }
     };
     let tall = rows * MENU_ROW + rules * MENU_RULE + 14.0;
     let (wide, high) = (held.window_width, held.layout.viewport.height);
@@ -1083,6 +1093,8 @@ pub(super) fn context_menu(
     } else {
         y
     };
+    // In a window that is not as tall as the menu, the menu scrolls.
+    let room = (high - top - 8.0).max(MENU_ROW);
     let doing = {
         let (frame, clip, pick, printer) =
             (frame.clone(), clip.clone(), pick.clone(), printer.clone());
@@ -1229,8 +1241,10 @@ pub(super) fn context_menu(
     rsx! {
         div { class: "menu context", role: "menu", "aria-label": "Actions",
             onmousedown: move |event| event.stop_propagation(),
-            style: "top: {top}px; left: {left}px;",
-            {items}
+            style: "top: {top}px; left: {left}px; max-height: {room}px;",
+            onwheel: move |event| if tall > room { keep_wheel(viewer, &event) },
+            // See `.scroll-clip` in `styles.rs`.
+            div { class: "context-rows", {items} }
         }
     }
 }
