@@ -1046,7 +1046,8 @@ Every key is an **action** with a name; a chord is a lookup, never an ordered
   shell answers the rest before the document hears the key
   (`app::keys_on_controls`): Enter or Space on a focused button is a press
   and release over its middle, and ↑/↓ move through an open menu. The
-  harness asks the same function, so tests see what the window does. The
+  harness asks the same function, so tests see what the window does. On a
+  thumbnail, the menu key, Shift+F10 and ⌃Enter open its menu. The
   outline is `button:focus`: Blitz never matches `:focus-visible`.
 - A plain key typed in a text field is also a shortcut unless the field stops
   it: the page, find and password fields' `onkeydown` handles its own Enter

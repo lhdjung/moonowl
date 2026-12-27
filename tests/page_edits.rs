@@ -2058,3 +2058,42 @@ fn a_new_file_keeps_the_labels_of_its_pages() {
     let written = lopdf::Document::load(&to).unwrap();
     assert!(written.catalog().unwrap().get(b"PageLabels").is_err());
 }
+
+/// The menu of a page in the thumbnails opens with the keyboard too, beside
+/// the thumbnail that has the focus.
+#[test]
+fn a_thumbnails_menu_opens_from_the_keyboard() {
+    let dir = folder("menu-key");
+    let mut reader = with_thumbnails(&prose_in(&dir), Options::default());
+    for chord in ["shift+F10", "ContextMenu", "ctrl+Enter"] {
+        for _ in 0..60 {
+            if focused_thumb(&reader).as_deref() == Some("2") {
+                break;
+            }
+            reader.press("Tab");
+        }
+        assert_eq!(focused_thumb(&reader).as_deref(), Some("2"));
+        let (key, with) = match chord.split_once('+') {
+            Some(("shift", key)) => (key, Modifiers::SHIFT),
+            Some((_, key)) => (key, Modifiers::CONTROL),
+            None => (chord, Modifiers::empty()),
+        };
+        reader.press_with(key, with);
+        let menu = reader.box_of(".pages-menu").expect(chord);
+        let picture = reader.box_of(".thumb[data-thumb='2']").unwrap();
+        assert!(
+            menu.0 >= picture.0 && menu.0 < picture.0 + picture.2,
+            "{chord}: {menu:?} is not beside {picture:?}"
+        );
+        assert!(menu.1 >= picture.1 && menu.1 < picture.1 + picture.3);
+        reader.press("Escape");
+    }
+}
+
+/// The page of the thumbnail that has the focus.
+fn focused_thumb(reader: &Reader) -> Option<String> {
+    let focused = reader.focused()?;
+    (reader.harness.query_all(".thumb").into_iter())
+        .position(|thumb| thumb == focused)
+        .map(|at| reader.attribute_all(".thumb", "data-thumb")[at].clone())
+}

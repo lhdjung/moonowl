@@ -37,6 +37,9 @@ These are not in `keys.toml`, so you can't change them.
 Tab moves from button to button, and Enter or Space presses the one you are
 on. In an open menu, ↑ and ↓ move through the entries, and Escape closes it.
 
+In the Pages tab of the sidebar, Shift+F10 or the menu key (Control+Enter on a
+Mac) opens the menu of the page you are on, as a right-click does.
+
 In the [page organizer](@/docs/arranging-pages.md), the arrow keys move the
 selection, and with Shift they extend it. Enter is the same as "Save as…".
 

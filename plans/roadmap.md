@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-39. "Number pages from here…" cannot be reached with the keyboard
-    (`src/sidebar.rs:1163`).
 40. "Trim the margins" switched on with no document open reports on one
     (`set_trim`, `src/app.rs:7304`).
 41. The notice about a theme's colour that cannot be read has jargon in it and
