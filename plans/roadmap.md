@@ -45,10 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-32. Another document keeps the last one's place from side to side, the page
-    number being typed and the menu that is open. `take_up`
-    (`src/app/disk.rs:1252`) should reset `across` and call `cancel_page` and
-    `close_menu`.
 33. In a spread shown a page at a time, going to the right-hand page that is on
     the screen already adds a step to Back (`note_jump`, `src/app.rs:4723`).
     Compare rows.

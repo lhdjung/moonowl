@@ -1311,6 +1311,9 @@ impl Viewer {
         self.mark_open = None;
         self.close_comment();
         self.comment_menu = false;
+        self.close_menu();
+        self.cancel_page();
+        self.across = 0.5;
         self.arming = None;
         self.signing = None;
         self.sign_here = None;
