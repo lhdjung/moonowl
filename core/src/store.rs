@@ -1807,6 +1807,9 @@ mod tests {
             };
             assert_eq!(store.theme().id, theme::DEFAULT_DARK, "it is dark");
 
+            // The write of the theme is refused first. It could otherwise read
+            // the file while it is empty, halfway through being put right.
+            flush();
             std::fs::write(&file, chosen).expect("put right");
             store.set(vec![("sidebar_width".into(), json!(300.0))]);
             flush();
