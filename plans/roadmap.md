@@ -43,10 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-22. **Results says "No matches." before anything is searched** (seen,
-    `src/sidebar.rs:758`), and for a scan too, where the find bar says "No text
-    to search" (`find_count`, `src/app/search.rs:474`). Fix: say nothing before
-    a search, and use the bar's words for a scan.
 23. **"Go to page" does nothing while presenting, and does not say so** (seen).
     `open_page_field` (`src/app.rs:7035`). Fix: add `Action::GoToPage` to the
     arm for the sidebar and the toolbar in `src/app/actions.rs:88`.

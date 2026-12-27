@@ -338,7 +338,9 @@ struct Panel {
     result_labels: Vec<String>,
     result_at: Option<usize>,
     result_total: usize,
-    scanning: bool,
+    /// What the find bar says of a search with no matches, which the
+    /// Results tab says too.
+    nothing: String,
     rows: Vec<(usize, f64, f64, String)>,
     /// The other version's name, how many changes there are, the rows the
     /// Differences tab lists, and the change gone to last, in full.
@@ -508,7 +510,10 @@ impl Panel {
         let result_at = held.search.state().at;
         let result_total = held.search.state().total;
 
-        let scanning = held.search.state().scanning;
+        let nothing = match held.find_count() {
+            said if said.is_empty() || said.ends_with('…') => said,
+            said => format!("{said}."),
+        };
         // A thumbnail is numbered as the toolbar numbers the page: "iii" in a
         // book that calls its third page that.
         let rows: Vec<(usize, f64, f64, String)> = mounted
@@ -548,7 +553,7 @@ impl Panel {
             result_labels,
             result_at,
             result_total,
-            scanning,
+            nothing,
             rows,
             comparing,
         }
@@ -595,7 +600,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
         result_labels,
         result_at,
         result_total,
-        scanning,
+        nothing,
         rows,
         comparing,
     } = panel.read().clone();
@@ -754,9 +759,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     // found it, and the list with it.
                     onmousedown: move |event| event.stop_propagation(),
                     if results.is_empty() {
-                        p { class: "sidebar-empty",
-                            if scanning { "Searching…" } else { "No matches." }
-                        }
+                        p { class: "sidebar-empty", "{nothing}" }
                     } else {
                         // The count is above the list rather than in it,
                         // because a list that is longer than it says is a

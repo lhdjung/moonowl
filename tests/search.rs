@@ -670,6 +670,26 @@ fn a_search_that_finds_nothing_opens_no_panel() {
     assert_eq!(reader.state().sidebar, None);
 }
 
+/// **The Results tab says what the find bar says**: nothing before a search,
+/// and that a document with no text has none to search.
+#[test]
+fn the_results_tab_says_what_the_find_bar_says() {
+    let said = |reader: &Reader| reader.text_all(".results .sidebar-empty");
+    let mut reader = searching();
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='results']");
+    assert_eq!(said(&reader), [""], "nothing has been searched");
+    look_for(&mut reader, "zzzzz");
+    assert_eq!(said(&reader), ["No matches."]);
+
+    let mut reader = Reader::open(&moonowl::fixture::wordless_pdf());
+    reader.press_chord("mod+f");
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='results']");
+    look_for(&mut reader, "needle");
+    assert_eq!(said(&reader), ["No text to search."]);
+}
+
 /// And a panel the reader shuts stays shut, for as long as that search does.
 /// The panel is opened once per search and not on every slice of the scan —
 /// see `Viewer::show_the_matches`.
