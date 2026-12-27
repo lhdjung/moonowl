@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-30. Today in the Sign window is the date in UTC (`core/src/sign.rs:503`), so it
-    is wrong for some hours of every day. Use the local date.
 31. `details_refused` (`src/app.rs:6052`) can say that the details of a
     document cannot change while its highlights are still being read.
 32. Another document keeps the last one's place from side to side, the page
