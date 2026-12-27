@@ -1571,3 +1571,31 @@ fn every_shipped_theme_tells_the_current_match_from_the_others() {
     let contrast = moonowl::palette::contrast_ratio(palette.selection_text, palette.selection_area);
     assert!(contrast >= 4.5, "{contrast:.1}:1");
 }
+
+/// **A Document menu with no room for all of its rows fades out at the
+/// bottom**, which shows that there are more, and scrolls to the last one. A
+/// menu with the room has neither the fade nor the empty space under it.
+#[test]
+fn a_document_menu_cut_off_fades_out() {
+    for (height, cut) in [(640, true), (1000, false)] {
+        let mut reader = Reader::open_with(
+            &moonowl::fixture::prose_pdf(),
+            Options {
+                height,
+                ..Options::default()
+            },
+        );
+        reader.click(".chip.title");
+        assert_eq!(reader.harness.query(".menu-rows.cut").is_some(), cut);
+        let menu = reader.box_of(".menu.document").unwrap();
+        assert!(menu.1 + menu.3 <= height as f32);
+        reader.wheel_over(".menu.document", 2000.0);
+        let last = reader.box_of(".menu.document [data-item=information]");
+        let under = menu.1 + menu.3 - (last.unwrap().1 + last.unwrap().3);
+        let fade = if cut { 48.0 } else { 0.0 };
+        assert!(
+            (fade..fade + 10.0).contains(&under),
+            "{height}: {under}px are under the last row"
+        );
+    }
+}

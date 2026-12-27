@@ -45,9 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-42. Seen in screenshots: the bottom left corner of the Settings window is
-    square, and in a window 640 high the Document menu is cut off exactly at a
-    rule, so nothing shows that there are more rows below.
 43. A press on one button that is let go of on another presses the second one.
     Blitz sends a click to whatever is under the release and never compares it
     with the press (`handle_pointerup`, `blitz-dom/src/events/pointer.rs`). The

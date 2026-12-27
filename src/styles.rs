@@ -378,12 +378,18 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* Every menu here is taller than a short window — the theme list, the
    settings — and rows past the window's bottom cannot be reached. The height
    is set on the element, from the window's. */
-.menu.document, .menu.open, .menu.view, .menu.settings {
+.menu.open, .menu.view, .menu.settings {
   overflow: scroll; scrollbar-width: thin; }
-/* The right-click menu on a page, whose rows are in a box of their own. See
-   `.scroll-clip`. */
+/* The Document menu and the right-click menu on a page, whose rows are in a
+   box of their own. See `.scroll-clip`. Where they do not all fit, they fade
+   out at the bottom. The fade reaches the words of the last row in view even
+   where a rule under it is what the menu is cut off at, which shows that there
+   are more. At the end of the list, only empty space is under the fade, as in
+   `.settings-pane`. */
 .menu.context { display: flex; flex-direction: column; }
-.context-rows { flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+.menu-rows { flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+.menu-rows.cut { mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent); }
+.menu-rows-end { height: 42px; }
 /* In the theme menu only the list of themes scrolls, so the switches above it
    and the actions below it are always in view. The list gives up height
    first; everything else keeps its own. */
@@ -2044,6 +2050,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .window-nav {
   flex: 0 0 186px; display: flex; flex-direction: column; gap: 2px;
   padding: 10px 8px; border-right: 1px solid var(--line); background: var(--sunk);
+  /* The window's own corner, inside its border. */
+  border-bottom-left-radius: 13px;
 }
 /* `justify-content` beside `text-align` for the reason `.chip.title` names:
    Blitz's user-agent sheet centres a button's flex items as well as its text,

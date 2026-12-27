@@ -569,6 +569,15 @@ pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
 /// out, for keeping the right-click menu inside the window.
 pub(super) const MENU_ROW: f64 = 35.0;
 const MENU_RULE: f64 = 11.0;
+
+/// About how tall the Document menu is. In a window with less room for it,
+/// its rows fade out at the bottom, which shows that there are more.
+pub(super) fn document_menu_height(facts: &DocumentFacts) -> f64 {
+    // An encrypted document has one more kind of copy, on a line of its own.
+    let unlocked = if facts.encrypted { 32.0 } else { 0.0 };
+    let unmark = if facts.highlighted { MENU_ROW } else { 0.0 };
+    698.0 + unlocked + unmark
+}
 /// As wide as the right-click menu is allowed to come out, which is what it
 /// is kept clear of the window's right edge by.
 const CONTEXT_WIDTH: f64 = 280.0;
@@ -1260,7 +1269,12 @@ pub(super) fn context_menu(
             style: "top: {top}px; left: {left}px; max-height: {room}px;",
             onwheel: move |event| if tall > room { keep_wheel(viewer, &event) },
             // See `.scroll-clip` in `styles.rs`.
-            div { class: "context-rows", {items} }
+            div { class: if tall > room { "menu-rows cut" } else { "menu-rows" },
+                {items}
+                if tall > room {
+                    div { class: "menu-rows-end" }
+                }
+            }
         }
     }
 }

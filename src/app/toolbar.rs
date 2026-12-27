@@ -704,10 +704,17 @@ pub(super) fn Toolbar(
                     }
                     if menu == Some(Menu::Document) {
                         div { class: "menu document", style: "{menu_vars}", role: "menu", "aria-label": "Document",
-                            style: "max-height: {menu_reach}px;",
                             onmousedown: move |event| event.stop_propagation(),
                             if let Some(facts) = &document {
-                                {document_items(viewer, &reveal, &printer, &clip, &ink, &key_mark, &key_print, None, facts)}
+                                div {
+                                    class: if menu_reach < menus::document_menu_height(facts) { "menu-rows cut" } else { "menu-rows" },
+                                    // Less the menu's own padding and border.
+                                    style: "max-height: {menu_reach - 14.0}px;",
+                                    {document_items(viewer, &reveal, &printer, &clip, &ink, &key_mark, &key_print, None, facts)}
+                                    if menu_reach < menus::document_menu_height(facts) {
+                                        div { class: "menu-rows-end" }
+                                    }
+                                }
                             }
                         }
                     }
