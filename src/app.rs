@@ -8927,13 +8927,13 @@ pub fn Reader(
         )
     });
     let pen_colours: Vec<(String, String)> = match pen {
-        Some((nib, ..)) => (colours_for(nib.offered_as()).iter())
+        Some((nib, ..)) => (held.nib_colours(nib).into_iter())
             .map(|colour| {
                 let highlighter = nib == crate::markup::Nib::Highlighter;
-                let shown = crate::palette::read_colour(colour)
+                let shown = crate::palette::read_colour(&colour)
                     .map(|rgb| crate::palette::hex(wearing.style_on_page(rgb, highlighter)))
                     .unwrap_or_else(|| colour.clone());
-                (colour.clone(), shown)
+                (colour, shown)
             })
             .collect(),
         None => Vec::new(),
@@ -9815,6 +9815,7 @@ pub fn Reader(
                     if let Some(menu) = mark_menu {
                         {
                             let colours = match menu.lines {
+                                _ if !menu.inks.is_empty() => &menu.inks.clone(),
                                 true => &line_colours,
                                 false => &markup_colours,
                             };

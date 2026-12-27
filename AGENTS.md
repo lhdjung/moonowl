@@ -532,8 +532,8 @@ square is a review comment, not one of the reader's marks.
 
 "Draw" in the Document menu and a page's right-click takes out the pen
 (`Viewer::begin_drawing`): while it is out, a drag on a page draws, and a
-bar along the bottom offers the pen, the highlighter, the palette's colours,
-Undo and Done. Nothing is written until Done or Escape, which writes the
+bar along the bottom offers the pen, the highlighter, the palette's colours
+(for the pen, three dark inks before them: `markup::PEN_INKS`), Undo and Done. Nothing is written until Done or Escape, which writes the
 strokes on a page with one colour and nib as one `/Ink` (`markup::add_drawing`), whose
 `/NM` begins `moonowl-ink-pen` or `moonowl-ink-highlighter`; other ink is
 a signature. Its appearance is drawn by us with round ends and corners, and

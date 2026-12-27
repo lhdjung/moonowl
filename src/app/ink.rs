@@ -562,11 +562,7 @@ impl Viewer {
         self.mark_open = None;
         self.area = None;
         self.placing = None;
-        let style = self.last_nib.offered_as();
-        let colour = (self.last_colour.as_deref())
-            .and_then(|last| self.offered_as(last, style))
-            .or_else(|| self.markup_colors(style).into_iter().next())
-            .unwrap_or_else(|| crate::sign::INK.to_string());
+        let colour = self.colour_for(self.last_nib);
         self.back_to_pages();
         self.drawing = Some(Drawing {
             nib: self.last_nib,
@@ -803,18 +799,46 @@ impl Viewer {
         drawing.strokes.pop().is_some()
     }
 
+    /// The colours the bar offers for `nib`: the pen's dark inks, and those
+    /// of the palette in use.
+    pub fn nib_colours(&self, nib: crate::markup::Nib) -> Vec<String> {
+        use crate::markup::{Nib, PEN_INKS};
+        let mut offered = match nib {
+            Nib::Pen => PEN_INKS.map(String::from).to_vec(),
+            Nib::Highlighter => Vec::new(),
+        };
+        for colour in self.markup_colors(nib.offered_as()) {
+            if !offered.iter().any(|had| had.eq_ignore_ascii_case(&colour)) {
+                offered.push(colour);
+            }
+        }
+        offered
+    }
+
+    /// The colour `nib` draws in until another is chosen: the last one used,
+    /// as this nib is offered it, or else the first it is offered.
+    fn colour_for(&self, nib: crate::markup::Nib) -> String {
+        let offered = self.nib_colours(nib);
+        (self.last_colour.as_deref())
+            .and_then(|last| {
+                (offered
+                    .iter()
+                    .find(|colour| colour.eq_ignore_ascii_case(last))
+                    .cloned())
+                .or_else(|| self.offered_as(last, nib.offered_as()))
+            })
+            .or_else(|| offered.into_iter().next())
+            .unwrap_or_else(|| crate::sign::INK.to_string())
+    }
+
     /// Draw the next strokes with the pen or the highlighter. Remembered for
     /// the next drawing while the window is open.
     pub fn choose_nib(&mut self, nib: crate::markup::Nib) {
         self.last_nib = nib;
-        // The same colour of the palette, as the other nib is offered it.
-        let colour = (self.drawing.as_ref())
-            .and_then(|drawing| self.offered_as(&drawing.colour, nib.offered_as()));
+        let colour = self.colour_for(nib);
         if let Some(drawing) = self.drawing.as_mut() {
             drawing.nib = nib;
-            if let Some(colour) = colour {
-                drawing.colour = colour;
-            }
+            drawing.colour = colour;
         }
     }
 
@@ -1022,7 +1046,7 @@ pub(super) fn polyline(points: &[(f64, f64)]) -> String {
 }
 
 /// **The pen's bar**, along the bottom of the document while the pen is
-/// out: the pen and the highlighter, the six colours, Undo while there is a
+/// out: the pen and the highlighter, their colours, Undo while there is a
 /// stroke to take back, and Done, which writes the drawing. Escape is Done
 /// too.
 #[component]

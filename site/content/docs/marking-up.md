@@ -55,8 +55,9 @@ or remove it.
 
 Choose Draw in the Document menu, or right-click a page and choose Draw. A
 bar along the bottom of the window offers a pen and a highlighter, the
-colors, and Undo. Drag on a page to draw. Nothing is written into the file
-until you click Done or press Escape.
+colors, and Undo. The pen has three dark inks (blue, black and red) as well
+as the highlight colors. Drag on a page to draw. Nothing is written into the
+file until you click Done or press Escape.
 
 ## Undoing
 

@@ -493,7 +493,7 @@ fn escape_puts_the_pen_away() {
     assert_eq!(render::open(&path).expect("reopens").markup().len(), 1);
 }
 
-/// A drawing clicked on opens its menu, which offers its colours but no
+/// A drawing clicked on opens its menu, which offers the pen's colours but no
 /// other kinds of mark, and a click on the paper beside it opens nothing.
 #[test]
 fn a_drawing_opens_its_menu_only_near_its_strokes() {
@@ -510,7 +510,7 @@ fn a_drawing_opens_its_menu_only_near_its_strokes() {
     reader.click_on_page(1, (0.4, 0.5));
     assert!(reader.harness.query(".mark-popover").is_some());
     assert!(reader.harness.query(".mark-styles").is_none());
-    assert_eq!(reader.harness.query_all(".mark-swatch").len(), 6);
+    assert_eq!(reader.harness.query_all(".mark-swatch").len(), 9);
 }
 
 /// Strokes drawn while another document opens were drawn on the one put
@@ -639,4 +639,40 @@ fn a_refused_second_drawing_lets_the_first_go() {
         1,
         "only the drawing not yet written is shown over the page"
     );
+}
+
+/// **The pen has dark inks to write with** before the palette's colours, and
+/// starts in the first of them. The highlighter, whose strokes lie over the
+/// words, has only the palette's.
+#[test]
+fn the_pen_has_dark_inks() {
+    let path = readable("inks");
+    let mut reader = Reader::open(&path);
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    let offered = |reader: &Reader| reader.attribute_all(".draw-swatch", "data-colour");
+    let chosen = |reader: &Reader| reader.attribute_all(".draw-swatch.on", "data-colour");
+    assert_eq!(offered(&reader).len(), 9);
+    assert_eq!(offered(&reader)[..3], markup::PEN_INKS);
+    assert_eq!(chosen(&reader), [markup::PEN_INKS[0]]);
+    reader.click_nth(".draw-swatch", 2);
+    reader.click(".draw-nib[data-nib='Highlighter']");
+    assert_eq!(offered(&reader).len(), 6);
+    assert_eq!(chosen(&reader), offered(&reader)[..1]);
+    reader.click(".draw-nib[data-nib='Pen']");
+    assert_eq!(
+        chosen(&reader),
+        [markup::PEN_INKS[2]],
+        "the pen keeps its ink"
+    );
+    reader.sweep_page(1, (0.2, 0.3), (0.6, 0.35));
+    reader.click(".draw-done");
+    reader.settle();
+    let marks = render::open(&path).expect("reopens").markup();
+    assert_eq!(marks[0].color, markup::PEN_INKS[2]);
+
+    // Its own menu offers them too, so that one ink can become another.
+    reader.click_on_page(1, (0.4, 0.325));
+    let swatches = reader.attribute_all(".mark-popover .mark-swatch", "data-colour");
+    assert_eq!(swatches[..3], markup::PEN_INKS);
 }

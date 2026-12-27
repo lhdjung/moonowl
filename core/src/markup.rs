@@ -746,6 +746,11 @@ pub enum Nib {
     Highlighter,
 }
 
+/// The dark inks the pen is offered before the palette's colours, which are
+/// made for words to be read through and are too pale to write with. The blue
+/// is that of a signature. The pen starts in the first of them.
+pub const PEN_INKS: [&str; 3] = [crate::sign::INK, "#1f1f1f", "#c0282d"];
+
 impl Nib {
     /// How wide the stroke is, in points. The pen is as wide as an area's
     /// border, and the highlighter as tall as a line of ordinary type.

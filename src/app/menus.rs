@@ -611,6 +611,9 @@ pub(super) struct MarkMenu {
     /// colours as they are rather than made light enough to read words
     /// through.
     pub(super) lines: bool,
+    /// The colours a drawing made with the pen is offered, its dark inks
+    /// among them. Empty for any other mark.
+    pub(super) inks: Vec<String>,
 }
 
 impl MarkMenu {
@@ -648,6 +651,12 @@ impl MarkMenu {
             crate::markup::Style::Ink => nib != Some(crate::markup::Nib::Highlighter),
             _ => true,
         });
+        let inks = match kind {
+            Some((crate::markup::Style::Ink, _)) if lines => {
+                held.nib_colours(crate::markup::Nib::Pen)
+            }
+            _ => Vec::new(),
+        };
         let kind = kind.map(|(kind, _)| kind);
         // A box and a drawing are not marks on a passage, so they have no
         // other kinds to become.
@@ -692,12 +701,17 @@ impl MarkMenu {
         } else {
             below
         };
+        // The pen's colours are more than the others, and need more room.
+        let broad = match inks.is_empty() {
+            true => CONTEXT_WIDTH,
+            false => CONTEXT_WIDTH + 20.0,
+        };
         // On whole pixels, so the ring round a swatch is as thick on every
         // side: a two-pixel border begun a third of the way into a pixel is
         // two different-looking edges.
         MarkMenu {
             top: top.round(),
-            left: x.min(wide - CONTEXT_WIDTH - 8.0).max(8.0).round(),
+            left: x.min(wide - broad - 8.0).max(8.0).round(),
             key: key.clone(),
             colour: colour.to_string(),
             note,
@@ -708,6 +722,7 @@ impl MarkMenu {
             commentable,
             style,
             lines,
+            inks,
         }
     }
 }
@@ -736,6 +751,7 @@ pub(super) fn mark_menu_rows(
         commentable,
         style,
         lines,
+        ..
     } = menu;
     let on_page = move |colour: &String| {
         crate::palette::read_colour(colour)

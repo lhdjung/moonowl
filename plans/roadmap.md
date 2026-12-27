@@ -41,12 +41,6 @@ names of the functions are the safer guide.
 - **Read** means that it was only found in the code. Write a failing test for
   it before anything else.
 
-### What is hard to use
-
-27. **The pen has only the six pale highlight colours** (seen,
-    `src/app/ink.rs:566`), and no dark ink to write with. Which colours to add
-    is for Lukas to decide.
-
 ### Smaller ones
 
 All read only, except where it says otherwise.
