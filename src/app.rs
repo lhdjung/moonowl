@@ -6556,10 +6556,8 @@ impl Viewer {
     }
 
     /// The button came up: whatever was being dragged is put down. `true` if
-    /// something was, and then the release is not a click on whatever is
-    /// under the pointer. Blitz makes a click there wherever the press was, so
-    /// a selection that ended on a link would follow it, and one that ended on
-    /// "Close file" would close the document.
+    /// something was, and then the release is not a click. A drag that began
+    /// and ended on the same page would otherwise be a click on that page.
     pub fn let_go(&mut self) -> bool {
         let mut dragged = std::mem::take(&mut self.press_used)
             || self.dragging_bar()

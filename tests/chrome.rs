@@ -1599,3 +1599,26 @@ fn a_document_menu_cut_off_fades_out() {
         );
     }
 }
+
+/// **A press on one button that is let go of on another presses neither**,
+/// and one let go of anywhere on its own button presses it. Blitz sends the
+/// click to the nearest element that holds both, in our fork.
+#[test]
+fn a_press_let_go_of_on_another_button_presses_neither() {
+    let mut reader = book();
+    let search = reader.harness.center_of(".chip.find");
+    let settings = reader.harness.layout_rect(".chip.settings");
+    let (left, right) = (settings.x + 3.0, settings.x + settings.width - 3.0);
+    let middle = settings.y + settings.height / 2.0;
+
+    reader.harness.mouse_down_at(search.0, search.1);
+    reader.harness.mouse_up_at(right, middle);
+    reader.settle();
+    assert_eq!(reader.state().menu, None);
+    assert_eq!(reader.state().find, None);
+
+    reader.harness.mouse_down_at(left, middle);
+    reader.harness.mouse_up_at(right, middle);
+    reader.settle();
+    assert!(reader.harness.query(".menu.settings").is_some());
+}

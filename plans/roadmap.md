@@ -21,36 +21,10 @@ whether to read EPUB (`epub-assessment.md`).
 The test for each feature is whether it is the reader's own work, whether
 the stack can do it well, and what it costs the binary.
 
-This file lists what is not built, and the bugs that are known and not yet
-fixed, which come first. What has been built is described in AGENTS.md and the
-code. The plan as it stood before it was split, with the
+This file lists what is not built. What has been built is described in
+AGENTS.md and the code. The plan as it stood before it was split, with the
 reasoning behind each built feature, is `plans/page-edits.md` at commit
 `f30fdef` (`git show f30fdef:plans/page-edits.md`).
-
-## Known bugs, not yet fixed
-
-From a review of the whole project at commit `284e7ce9`, on 26 December 2026.
-What could lose work or write a wrong file was fixed right after it, in the
-commits up to `aa11e1c4`. The rest is here, for whoever goes on. Take an entry
-out when it is fixed, in a commit of its own with its test.
-
-Line numbers are those of `284e7ce9`: `git show 284e7ce9:src/app.rs`. The
-names of the functions are the safer guide.
-
-- **Seen** means that a test or a run of the program showed the bug.
-- **Read** means that it was only found in the code. Write a failing test for
-  it before anything else.
-
-### Smaller ones
-
-All read only, except where it says otherwise.
-
-43. A press on one button that is let go of on another presses the second one.
-    Blitz sends a click to whatever is under the release and never compares it
-    with the press (`handle_pointerup`, `blitz-dom/src/events/pointer.rs`). The
-    drags of Moonowl's own are covered (`Viewer::let_go`), and a drag out of the
-    colour picker (`src/prefs.rs:2228`) is not. The place to fix it is our fork
-    of Blitz: send the click to the nearest element that holds both.
 
 ## Next
 

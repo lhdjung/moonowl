@@ -814,6 +814,21 @@ fn the_picker_fits_the_window_and_lines_up() {
     assert_eq!(square.2, grid.2);
 }
 
+/// **A drag in the picker that ends on a button does not press it.** Letting
+/// go over the window's Close would otherwise close it.
+#[test]
+fn a_drag_out_of_the_picker_presses_nothing() {
+    let mut reader = book();
+    editing(&mut reader);
+    reader.click_nth(".color-swatch", 0);
+    let (x, y) = reader.harness.center_of(".color-square");
+    let close = reader.harness.center_of(".window-close");
+    reader.harness.mouse_down_at(x, y);
+    reader.harness.mouse_up_at(close.0, close.1);
+    reader.settle();
+    assert!(reader.harness.query(".color-square").is_some());
+}
+
 /// **A hex field holds what is typed, and complains rather than correcting.**
 /// If it showed the theme's colour and passed on only what parsed, every
 /// keystroke that was not yet a colour would be rewritten under the caret: a

@@ -67,7 +67,7 @@ dioxus-core = "0.7"
 # a field's selection is painted in the colours the page names, not a fixed
 # blue, and an attribute Dioxus sets matches `[data-…]` selectors again.
 # AGENTS.md lists the rest.
-dioxus-native = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", default-features = false, features = ["system-fonts", "html", "svg"] }
+dioxus-native = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2", default-features = false, features = ["system-fonts", "html", "svg"] }
 # `clipboard` is arboard, and it is here for one key: ⌘C. `file-dialog` is
 # `rfd`, and it is here for ⌘O — the picker was the one door in the assessment's
 # table that had no implementation on either side. Both trait methods are on
@@ -75,11 +75,11 @@ dioxus-native = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d
 # feature, and without it every copy silently returns `Err` and every Open
 # silently chooses nothing. `accessibility` is what a screen reader hears
 # from: without it the window says nothing to one.
-blitz-shell = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", default-features = false, features = ["accessibility", "custom-widget", "clipboard", "file-dialog"] }
-blitz-traits = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9" }
-blitz-dom = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", default-features = false, features = ["custom-widget", "system-fonts", "svg"] }
-blitz-html = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9" }
-blitz-paint = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", default-features = false, features = ["custom-widget"] }
+blitz-shell = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2", default-features = false, features = ["accessibility", "custom-widget", "clipboard", "file-dialog"] }
+blitz-traits = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2" }
+blitz-dom = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2", default-features = false, features = ["custom-widget", "system-fonts", "svg"] }
+blitz-html = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2" }
+blitz-paint = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2", default-features = false, features = ["custom-widget"] }
 anyrender = "0.13"
 # Already in the tree under Blitz; named to set the lines of the text view.
 parley = { git = "https://github.com/linebender/parley", rev = "e52cf10bf96f10b1fdccb77199f38d57dd075a19" }
@@ -109,7 +109,7 @@ toml = "0.8"
 chrono = "0.4"
 
 # The harness's own, optional. See the `harness` feature above.
-blitz-test-harness = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9", optional = true }
+blitz-test-harness = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2", optional = true }
 anyrender_vello_cpu = { version = "0.17", optional = true }
 keyboard-types = { version = "0.7", optional = true }
 
@@ -158,7 +158,7 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg"]
 moonowl = { path = ".", features = ["harness"] }
 # Named again here so that a test can reach them directly, which only
 # `tests/upstream.rs` does — a minimal reproduction owes nothing to this crate.
-blitz-test-harness = { git = "https://github.com/lhdjung/blitz", rev = "60b209cc6f99d46bf608a04c74373acd0e756be9" }
+blitz-test-harness = { git = "https://github.com/lhdjung/blitz", rev = "96a31629847ca297953d7485b21185d39d082cf2" }
 dioxus = { version = "0.7", default-features = false, features = ["macro", "signals", "hooks", "html"] }
 
 # The Dock menu, which is AppKit and nothing else: neither winit nor Tauri

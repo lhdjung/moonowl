@@ -68,7 +68,7 @@ dependencies = [
 [[package]]
 name = "accesskit_xplat"
 version = "0.2.0"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "accesskit",
  "accesskit_macos",
@@ -407,7 +407,7 @@ dependencies = [
 [[package]]
 name = "blitz-dom"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "accesskit",
  "anyrender",
@@ -418,7 +418,7 @@ dependencies = [
  "color",
  "cssparser",
  "cursor-icon",
- "debug_timer 0.1.3 (git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9)",
+ "debug_timer 0.1.3 (git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2)",
  "euclid",
  "html-escape",
  "image",
@@ -451,7 +451,7 @@ dependencies = [
 [[package]]
 name = "blitz-html"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "blitz-dom",
  "blitz-traits",
@@ -462,7 +462,7 @@ dependencies = [
 [[package]]
 name = "blitz-paint"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "anyrender",
  "anyrender_svg",
@@ -484,7 +484,7 @@ dependencies = [
 [[package]]
 name = "blitz-shell"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "accesskit",
  "accesskit_xplat",
@@ -507,7 +507,7 @@ dependencies = [
 [[package]]
 name = "blitz-test-harness"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "blitz-dom",
  "blitz-html",
@@ -521,7 +521,7 @@ dependencies = [
 [[package]]
 name = "blitz-traits"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "atomic_refcell",
  "bitflags",
@@ -1095,7 +1095,7 @@ checksum = "da220af51a1a335e9a930beaaef53d261e41ea9eecfb3d973a3ddae1a7284b9c"
 [[package]]
 name = "debug_timer"
 version = "0.1.3"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 
 [[package]]
 name = "derive_more"
@@ -1315,7 +1315,7 @@ dependencies = [
 [[package]]
 name = "dioxus-native"
 version = "0.7.0"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "android-activity",
  "anyrender",
@@ -1348,7 +1348,7 @@ dependencies = [
 [[package]]
 name = "dioxus-native-dom"
 version = "0.7.0"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "blitz-dom",
  "blitz-traits",
@@ -4512,7 +4512,7 @@ dependencies = [
 [[package]]
 name = "stylo_taffy"
 version = "0.3.0-beta.2"
-source = "git+https://github.com/lhdjung/blitz?rev=60b209cc6f99d46bf608a04c74373acd0e756be9#60b209cc6f99d46bf608a04c74373acd0e756be9"
+source = "git+https://github.com/lhdjung/blitz?rev=96a31629847ca297953d7485b21185d39d082cf2#96a31629847ca297953d7485b21185d39d082cf2"
 dependencies = [
  "bitflags",
  "stylo",

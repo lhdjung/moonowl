@@ -80,7 +80,8 @@ started one over `auto`; an attribute Dioxus sets is in no namespace, or no
 `[data-…]` selector matches it; a textarea starts from its `value`; measuring
 text leaves the lines it is painted in as they were; a cursor style that
 changes under a still pointer reaches the window; hit testing skips a node
-removed since the last layout; the AccessKit tree has names, places and
+removed since the last layout; a click goes to the nearest element that holds
+both the press and the release; the AccessKit tree has names, places and
 states, and a press asked for by a screen reader is made — see "Screen
 readers"). Bumping a
 pin means rebasing the branch and moving the rev; the older `moonowl`
@@ -1072,10 +1073,11 @@ a `use_hook` (`Cell`/`RefCell`) beside it. `tests/settle.rs` asserts
 delivers the press to the `object` and makes no `click`. `pointer-events: none`
 on the widget lets the click reach the button around it.
 
-**A click goes to whatever is under the release.** Blitz does not ask where
-the press was, so a drag that ends on a button would press it. The root's
-`onmouseup` prevents the click when `Viewer::let_go` says something was
-dragged. A new kind of drag has to be counted there. A press that did
+**A click goes to the nearest element that holds both the press and the
+release**, in our fork; upstream sends it to whatever is under the release. A
+drag that stays inside one element, such as a page, is still a click on it, so
+the root's `onmouseup` prevents the click when `Viewer::let_go` says something
+was dragged. A new kind of drag has to be counted there. A press that did
 something of its own on the page, such as placing a signature, sets
 `Viewer::press_used`, and its release is not a click either.
 
