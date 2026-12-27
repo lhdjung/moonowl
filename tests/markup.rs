@@ -632,7 +632,9 @@ fn a_highlight_chosen_in_the_panel_is_in_view() {
     reader.press_chord("mod+b");
     reader.click("[data-tab=\"contents\"]");
     reader.click(".markup-row .mark-go");
-    let (_, y) = reader.point_on(3, (0.2, 0.91));
+    // The row in the sidebar names its page in the same way as the page does.
+    let page = reader.box_of(".page[data-page='3']").expect("the page");
+    let y = page.1 + page.3 * 0.91;
     assert!((60.0..400.0).contains(&y), "the highlight is at {y}");
     reader.press_chord("mod+[");
     assert_eq!(reader.state().page, 1, "Back goes to where it was");
