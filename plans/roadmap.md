@@ -43,10 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-26. **A redacted copy cannot replace a file**, although the system's dialog
-    has asked and been told "Replace" (read). `core/src/redact.rs:175` uses
-    `atomic_write_new`. The clean copy had the same bug until `0162da1d`. Find
-    out first whether this one was meant.
 27. **The pen has only the six pale highlight colours** (seen,
     `src/app/ink.rs:566`), and no dark ink to write with. Which colours to add
     is for Lukas to decide.

@@ -60,7 +60,8 @@ pub struct Redacted {
 /// `areas` blacked out: a page (one-based) and a box on it in the page's
 /// own points, from the top left of the page as it is drawn. `read` is the
 /// stamp of the file the areas were drawn on, and a file that has changed
-/// since is refused, as is a signed one. `to` is never written over.
+/// since is refused, as is a signed one. A file at `to` is replaced, since
+/// the save dialog has asked about it.
 pub fn copy(
     from: &str,
     read: Option<crate::render::Stamp>,
@@ -172,7 +173,7 @@ pub fn copy(
         return Err(format!("{refused} No copy was saved."));
     }
     check(&bytes, areas)?;
-    crate::config::atomic_write_new(std::path::Path::new(to), &bytes)?;
+    crate::atomic_write(std::path::Path::new(to), &bytes)?;
     Ok(Redacted {
         pages: pages.len(),
         hidden,

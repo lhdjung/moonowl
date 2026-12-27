@@ -220,20 +220,17 @@ fn a_page_with_content_pdfium_does_not_draw_refuses_the_copy() {
     moonowl::redact::copy(&from, render::stamp_of(&from), &[(2, area)], to).expect("redacted");
 }
 
+/// A copy that is refused leaves the file it would have replaced.
 #[test]
-fn a_copy_is_never_written_over_a_file() {
+fn a_refused_copy_leaves_the_file_that_is_there() {
     let dir = scratch("over");
     let to = dir.join("there.pdf");
     std::fs::write(&to, b"keep me").unwrap();
     let from = moonowl::fixture::prose_pdf();
     let area = box_of(&from, 2, "look");
-    assert!(moonowl::redact::copy(
-        &from,
-        render::stamp_of(&from),
-        &[(2, area)],
-        to.to_str().unwrap()
-    )
-    .is_err());
+    let another = render::stamp_of(&moonowl::fixture::notes_pdf());
+    let refused = moonowl::redact::copy(&from, another, &[(2, area)], to.to_str().unwrap());
+    assert!(refused.is_err());
     assert_eq!(std::fs::read(&to).unwrap(), b"keep me");
 }
 
@@ -305,6 +302,38 @@ fn redact_boxes_areas_and_saves_a_copy() {
     reader.press("Escape");
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink").is_none());
+}
+
+/// **A redacted copy replaces a file the save dialog asked about**, as every
+/// other copy does. The copy that was there is gone.
+#[test]
+fn a_redacted_copy_replaces_a_file() {
+    let dir = scratch("replaces");
+    let from = dir.join("prose.pdf");
+    std::fs::copy(moonowl::fixture::prose_pdf(), &from).expect("a copy");
+    let to = dir.join("prose-redacted.pdf");
+    std::fs::write(&to, b"an earlier copy").expect("written");
+    let to = to.to_str().unwrap().to_string();
+    let mut reader = Reader::open_with(
+        from.to_str().unwrap(),
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='redact']");
+    reader.sweep_page(1, (0.05, 0.09), (0.6, 0.13));
+    reader.while_answering(|reader| {
+        reader.click(".draw-redact");
+        assert_eq!(reader.state().notice, "Saving prose-redacted.pdf…");
+    });
+    assert!(
+        reader.state().notice.starts_with("Saved a copy"),
+        "{}",
+        reader.state().notice
+    );
+    assert!(render::open(&to).is_ok(), "the copy is there");
 }
 
 /// A box drawn while the copy is being written was not in it, so it stays

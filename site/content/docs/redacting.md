@@ -14,7 +14,7 @@ Moonowl's redaction takes the words out of the file.
 2. Drag over each part you want to remove. Undo takes back the last box.
 3. Click "Save redacted copy…" and choose a name.
 
-Your original stays as it was, and the redacted version is always a new file.
+Your original stays as it was, and the redacted version is a file of its own.
 Open that one and look through it before you send it to anyone.
 
 ## What to check before you send it
