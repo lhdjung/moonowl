@@ -138,6 +138,15 @@ impl Viewer {
         (self.comparing.as_ref()).is_some_and(|comparing| key(&comparing.other.path) == key(path))
     }
 
+    /// Whether the two files compared are still as they were compared.
+    fn comparison_holds(&self) -> bool {
+        let same = |path: &str, stamp| crate::render::stamp_of(path) == stamp;
+        (self.comparing.as_ref()).is_some_and(|comparing| {
+            same(&comparing.other.path, comparing.other.stamp)
+                && same(self.document.path(), self.document.stamp())
+        })
+    }
+
     /// "Compare with…" in the Document menu: opens the comparison window,
     /// with the document as B and A still to be chosen.
     pub fn compare_with(&mut self) {
@@ -219,8 +228,9 @@ impl Viewer {
             return;
         };
         self.report_options = None;
-        // The two already compared are not compared again.
-        if !self.compared_with(&other.path) {
+        // The two already compared are not compared again, unless one of
+        // them has changed since.
+        if !self.compared_with(&other.path) || !self.comparison_holds() {
             self.compare_going(other.path, other.password, None);
         }
     }
@@ -555,7 +565,8 @@ impl Viewer {
     }
 
     /// Whether "Show differences" in the comparison window would show
-    /// nothing new: the two files are those already compared here.
+    /// nothing new: the two files are those already compared here, and
+    /// neither has changed since.
     pub fn report_files_shown(&self) -> bool {
         let (Some(options), Some(compared)) = (&self.report_options, self.compared_files()) else {
             return false;
@@ -567,7 +578,7 @@ impl Viewer {
         let mut compared: Vec<String> = compared.iter().map(|file| key(&file.path)).collect();
         chosen.sort();
         compared.sort();
-        chosen == compared
+        chosen == compared && self.comparison_holds()
     }
 
     /// "Swap" in the report window.

@@ -75,7 +75,7 @@ impl File {
         match stamp == self.stamp {
             true => Ok(()),
             false => Err(format!(
-                "{} changed on disk after it was compared. Compare again, then save the report.",
+                "{} changed on disk after it was compared. Compare the files again, then save the report.",
                 self.name()
             )),
         }

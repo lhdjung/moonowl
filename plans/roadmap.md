@@ -45,9 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-34. After one of two compared files has changed, the reader is told to press
-    "Compare again", and the button is not there: `report_files_shown`
-    (`src/app/compare.rs:542`) compares only the paths. Compare the stamps too.
 35. "Add files…" and "Combine or split files…" ask for files, and only then
     refuse them because something else is being done
     (`src/app/organise.rs:117`). Ask `refuses_job` first.

@@ -646,7 +646,7 @@ fn a_report_is_not_saved_once_the_other_file_changed() {
     );
     assert_eq!(
         reader.state().notice,
-        "earlier.pdf changed on disk after it was compared. Compare again, then save the report."
+        "earlier.pdf changed on disk after it was compared. Compare the files again, then save the report."
     );
     assert!(!std::path::Path::new(&to).exists());
     drop(reader);
@@ -725,7 +725,7 @@ fn a_report_is_not_saved_once_the_document_changed() {
     );
     assert_eq!(
         reader.state().notice,
-        "later.pdf changed on disk after it was compared. Compare again, then save the report."
+        "later.pdf changed on disk after it was compared. Compare the files again, then save the report."
     );
     assert!(!std::path::Path::new(&to).exists());
     drop(reader);
@@ -1441,5 +1441,31 @@ fn pages_without_text_are_not_said_to_be_the_same() {
         let last = said.split_once(". ").unwrap().1;
         assert!(text.contains(last), "{text}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// **Once the other file has changed, "Show differences" is offered again**
+/// and compares the new version, as the notice says it does.
+#[test]
+fn a_changed_file_can_be_compared_again() {
+    let (earlier, later) = fixture::compared_pdfs();
+    let dir = std::env::temp_dir().join(format!("moonowl-compare-again-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let other = dir.join("earlier.pdf");
+    std::fs::copy(&earlier, &other).unwrap();
+    let mut reader = comparing_with(&later, other.to_string_lossy().into_owned());
+    let rows = reader.harness.query_all(".change-row").len();
+    assert!(rows > 0);
+    reader.click(".changes-report");
+    assert!(reader.harness.query(".report-show").is_none());
+    reader.press("Escape");
+    std::fs::copy(&later, &other).unwrap();
+    reader.click(".changes-report");
+    assert_eq!(reader.text_all(".report-show"), ["Show differences"]);
+    reader.click(".report-show");
+    reader.settle();
+    assert_eq!(reader.harness.query_all(".change-row").len(), 0);
+    drop(reader);
     let _ = std::fs::remove_dir_all(&dir);
 }
