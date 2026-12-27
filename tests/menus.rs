@@ -887,3 +887,19 @@ fn a_scrolled_list_of_themes_leaves_the_switches_their_clicks() {
     reader.click_at(left + 60.0, top - 30.0);
     assert_eq!(reader.text_all(".theme-list .on"), worn);
 }
+
+/// While a document's highlights are still being read, the Information
+/// window does not say that its details can never be changed.
+#[test]
+fn the_details_can_be_changed_once_the_document_has_been_read() {
+    let mut reader = Reader::empty(Options::default());
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&fixture::titled_pdf("A title"));
+        reader.click(".chip.title");
+        reader.click("[data-item='information']");
+        let says = reader.harness.text_content(".details-window");
+        assert!(!says.contains("cannot be changed"), "{says}");
+        assert!(says.contains("still being read"), "{says}");
+    });
+    assert!(reader.harness.query(".details-field").is_some());
+}

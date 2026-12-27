@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-31. `details_refused` (`src/app.rs:6052`) can say that the details of a
-    document cannot change while its highlights are still being read.
 32. Another document keeps the last one's place from side to side, the page
     number being typed and the menu that is open. `take_up`
     (`src/app/disk.rs:1252`) should reset `across` and call `cancel_page` and

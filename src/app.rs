@@ -6077,6 +6077,15 @@ impl Viewer {
     /// Why the document's details cannot be changed, in a sentence, or
     /// `None` when they can. No certification allows them to change.
     pub fn details_refused(&self) -> Option<String> {
+        // Until the highlights are read, nothing is known about whether the
+        // document can be changed.
+        if !self.standing.into_file && self.markup_reading.is_some() {
+            return Some(
+                "This document is still being read. After that, its details can be changed \
+                 here if the document allows it."
+                    .into(),
+            );
+        }
         let why = if !self.standing.into_file {
             self.standing.refused.clone()
         } else if self.document.certified().is_some() {
