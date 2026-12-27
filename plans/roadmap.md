@@ -43,10 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-25. **Nothing says that a copy is being made** (read). "Save as…", the
-    redacted copy and the copies under Export (`src/app/pages.rs:340`, `:435`,
-    `:487`, `:517`) can take several seconds. Fix: "Saving …" as a notice when
-    the thread begins.
 26. **A redacted copy cannot replace a file**, although the system's dialog
     has asked and been told "Replace" (read). `core/src/redact.rs:175` uses
     `atomic_write_new`. The clean copy had the same bug until `0162da1d`. Find

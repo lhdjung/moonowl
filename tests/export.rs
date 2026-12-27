@@ -2,6 +2,7 @@
 //! a page as a picture, and its text.
 
 use moonowl::app::{highlights_as, Choosing, HighlightFormat, MarkKey, MarkRow};
+use moonowl::emit::{Event, News};
 use moonowl::harness::{Options, Reader};
 use moonowl::markup;
 use moonowl::objects::Carried;
@@ -1730,6 +1731,33 @@ fn a_signed_document_refuses_a_copy_before_asking() {
     }
     assert!(reader.harness.query(".ask-window").is_none());
     assert!(reader.dialogs().is_empty());
+}
+
+/// **A copy being made says so**, since a long document takes a while.
+#[test]
+fn a_copy_being_made_says_so() {
+    let dir = std::env::temp_dir().join(format!("moonowl-saving-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let to = dir.join("copy.pdf").to_string_lossy().into_owned();
+    let mut reader = Reader::open(&moonowl::fixture::prose_pdf());
+    for choosing in [
+        Choosing::SaveSmaller,
+        Choosing::SaveClean,
+        Choosing::SaveFlattened,
+        Choosing::SaveText,
+        Choosing::SaveProtected(moonowl::emit::Password("sesame".into())),
+    ] {
+        let named = format!("{choosing:?}");
+        reader.while_answering(|reader| {
+            reader.deliver(News {
+                event: Event::Chosen(choosing, vec![to.clone()]),
+                target: None,
+            });
+            assert_eq!(reader.state().notice, "Saving copy.pdf…", "{named}");
+        });
+        assert_ne!(reader.state().notice, "Saving copy.pdf…", "{named}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 /// **Escape closes the window for a copy with a password**, also when the

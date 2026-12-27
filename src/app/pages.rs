@@ -46,6 +46,27 @@ impl Viewer {
                 .into();
             return;
         }
+        // A long document takes a while to be written, so the start is said
+        // too. A job that says something of its own keeps its words.
+        let name = crate::store::file_name(&first);
+        let saving = match choosing {
+            Choosing::SaveParts => format!("Saving the files into {name}…"),
+            _ => format!("Saving {name}…"),
+        };
+        let writes = writes || matches!(choosing, Choosing::SaveParts);
+        let starts = writes && self.making.is_none();
+        let before = std::mem::take(&mut self.notice);
+        self.make(choosing, first, paths);
+        if self.notice.is_empty() {
+            self.notice = match starts && self.making.is_some() {
+                true => saving,
+                false => before,
+            };
+        }
+    }
+
+    /// What was asked for with [`Self::chosen`]'s file.
+    fn make(&mut self, choosing: Choosing, first: String, paths: Vec<String>) {
         match choosing {
             Choosing::ExportHighlights => self.write_highlights(first),
             Choosing::SavePicture(page) => self.write_picture(page, first),
