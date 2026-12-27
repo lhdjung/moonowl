@@ -561,7 +561,8 @@ pub fn set_pinned(
         let annotations = page.annotations();
         let same = |at: usize| {
             matches!(annotations.get(at), Ok(ref found @ PdfPageAnnotation::Text(_))
-            if space.drawn(found).is_some_and(|rect| {
+            if {
+                let rect = note_place(&space, found);
                 [
                     rect.left - note.rect.left,
                     rect.top - note.rect.top,
@@ -570,7 +571,7 @@ pub fn set_pinned(
                 ]
                 .iter()
                 .all(|d| d.abs() < 0.5)
-            }))
+            })
         };
         // `Note::text` is the note's `/Contents`, trimmed, as read.
         let words = |at: usize| {
@@ -600,6 +601,24 @@ pub fn set_pinned(
         Ok(())
     })?;
     Ok(replies)
+}
+
+/// Where a note is on the page as drawn, for listing it and for finding it
+/// again. A note with no size is at its corner, as large as a note's icon,
+/// since a copy without notes takes it out too.
+pub(crate) fn note_place(space: &Space, note: &PdfPageAnnotation) -> Rect {
+    match space.drawn(note) {
+        Some(rect) if rect.width > 0.0 && rect.height > 0.0 => rect,
+        found => {
+            let (left, top) = found.map_or((0.0, 0.0), |rect| (rect.left, rect.top));
+            Rect {
+                left,
+                top,
+                width: NOTE_SIDE,
+                height: NOTE_SIDE,
+            }
+        }
+    }
 }
 
 /// The style of mark `annotation` is, if it is one of the marks this reader

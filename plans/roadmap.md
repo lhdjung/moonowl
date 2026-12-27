@@ -45,9 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-29. A sticky note whose rectangle has no size cannot be edited or removed:
-    `core/src/markup.rs:562` and `core/src/pdfium.rs:886` work out its place in
-    two ways. One function for both.
 30. Today in the Sign window is the date in UTC (`core/src/sign.rs:503`), so it
     is wrong for some hours of every day. Use the local date.
 31. `details_refused` (`src/app.rs:6052`) can say that the details of a

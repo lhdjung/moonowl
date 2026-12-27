@@ -1413,3 +1413,37 @@ fn words_refused_during_a_click_stay_in_the_card() {
         "{notice}"
     );
 }
+
+/// **A sticky note whose rectangle has no size is edited and removed like
+/// any other.** It is listed at its corner, as large as a note's icon, and
+/// is found there again.
+#[test]
+fn a_note_with_no_size_is_edited_and_removed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-no-size", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let note = document.add_object(lopdf::Dictionary::from_iter([
+        ("Type", "Annot".into()),
+        ("Subtype", "Text".into()),
+        (
+            "Rect",
+            vec![100.into(), 600.into(), 100.into(), 600.into()].into(),
+        ),
+        ("Contents", lopdf::text_string("Look here")),
+    ]));
+    let page = document.get_pages()[&1];
+    (document
+        .get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap())
+    .set("Annots", vec![note.into()]);
+    document.save(&path).unwrap();
+    let listed = || moonowl::render::open(&path).unwrap().notes_of(0);
+    moonowl::markup::set_pinned(&path, 1, &listed()[0], "Changed", "").unwrap();
+    assert_eq!(listed()[0].text, "Changed");
+    moonowl::markup::set_pinned(&path, 1, &listed()[0], "", "").unwrap();
+    assert!(listed().is_empty());
+}

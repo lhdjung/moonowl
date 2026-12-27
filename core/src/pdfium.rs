@@ -889,19 +889,11 @@ impl PageSource for Document {
             if text.is_empty() && !crate::markup::is_note(&annotation) {
                 continue;
             }
-            // A note with no size is listed at its corner, as big as a
-            // note's icon, since a copy without notes takes it out too.
             let rect = match space.drawn(&annotation) {
-                Some(rect) if rect.width > 0.0 && rect.height > 0.0 => rect,
-                found if crate::markup::is_note(&annotation) => {
-                    let (left, top) = found.map_or((0.0, 0.0), |rect| (rect.left, rect.top));
-                    crate::render::Rect {
-                        left,
-                        top,
-                        width: crate::markup::NOTE_SIDE,
-                        height: crate::markup::NOTE_SIDE,
-                    }
+                _ if crate::markup::is_note(&annotation) => {
+                    crate::markup::note_place(&space, &annotation)
                 }
+                Some(rect) if rect.width > 0.0 && rect.height > 0.0 => rect,
                 _ => continue,
             };
             notes.push(crate::render::Note {
