@@ -51,14 +51,6 @@ All read only, except where it says otherwise.
     drags of Moonowl's own are covered (`Viewer::let_go`), and a drag out of the
     colour picker (`src/prefs.rs:2228`) is not. The place to fix it is our fork
     of Blitz: send the click to the nearest element that holds both.
-44. The popup of a copied comment names something else as its comment (seen).
-    pdfium leaves its `/Parent` as the number it had in the file it came from,
-    as it did for form fields. With `fixture::notes_pdf()` put after another
-    file, the number was a font in a new file, and a page in a document that
-    was edited. When that page is removed later, `forget_replies`
-    (`core/src/outline.rs`) takes the popup out with it. Fix, through
-    `objects::Work`: give every popup on a copied page the annotation whose
-    `/Popup` names it. Test: that annotation is a `/Highlight` in both.
 
 ## Next
 

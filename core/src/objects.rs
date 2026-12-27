@@ -210,6 +210,7 @@ impl Work {
         if !self.slim.is_empty() {
             crate::arrange::slim_pages(document, &self.slim);
             changed |= crate::arrange::own_annotations(document);
+            changed |= crate::arrange::own_popups(document, &self.slim);
         }
         // By the places of the annotations too, as `relink` is.
         if !self.forms.is_empty() {

@@ -1569,6 +1569,58 @@ pub(crate) fn own_annotations(document: &mut lopdf::Document) -> bool {
     copied
 }
 
+/// The popup of every comment on the pages at `indices`, which were copied
+/// from another file, names that comment as its own. pdfium leaves the
+/// number the comment had in the file it came from, which is something else
+/// in this one. A popup that no comment names loses the number. Answers
+/// whether anything was changed.
+pub(crate) fn own_popups(document: &mut lopdf::Document, indices: &[usize]) -> bool {
+    use lopdf::{Object, ObjectId};
+    let pages: Vec<ObjectId> = document.get_pages().into_values().collect();
+    let mut parents: Vec<(ObjectId, Option<ObjectId>)> = Vec::new();
+    for &page in indices.iter().filter_map(|&index| pages.get(index)) {
+        let listed = (document.get_dictionary(page))
+            .and_then(|page| page.get(b"Annots"))
+            .and_then(|annots| document.dereference(annots))
+            .and_then(|(_, annots)| annots.as_array());
+        let Ok(listed) = listed else {
+            continue;
+        };
+        let ids = listed.iter().filter_map(|entry| entry.as_reference().ok());
+        let (mut popups, mut named) = (Vec::new(), std::collections::HashMap::new());
+        for id in ids {
+            let Ok(entries) = document.get_dictionary(id) else {
+                continue;
+            };
+            if let Ok(popup) = entries.get(b"Popup").and_then(Object::as_reference) {
+                named.insert(popup, id);
+            }
+            if (entries.get(b"Subtype").and_then(Object::as_name)).is_ok_and(|s| s == b"Popup") {
+                popups.push(id);
+            }
+        }
+        parents.extend(popups.iter().map(|id| (*id, named.remove(id))));
+        // A popup the page does not list is still the comment's.
+        parents.extend(named.into_iter().map(|(popup, id)| (popup, Some(id))));
+    }
+    let mut changed = false;
+    for (popup, parent) in parents {
+        let Ok(entries) = document.get_object_mut(popup).and_then(Object::as_dict_mut) else {
+            continue;
+        };
+        let had = entries.get(b"Parent").and_then(Object::as_reference).ok();
+        if had == parent {
+            continue;
+        }
+        match parent {
+            Some(parent) => entries.set("Parent", parent),
+            None => drop(entries.remove(b"Parent")),
+        }
+        changed = true;
+    }
+    changed
+}
+
 /// The pages put in `order`, where `order[at]` is the page (zero-based)
 /// that goes at `at`. Every page is put straight under the root of the
 /// page tree, with the resources, boxes and turn it took from the nodes

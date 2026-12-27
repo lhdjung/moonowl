@@ -2059,6 +2059,48 @@ fn a_new_file_keeps_the_labels_of_its_pages() {
     assert!(written.catalog().unwrap().get(b"PageLabels").is_err());
 }
 
+/// The subtype of the annotation that each popup in the document at `path`
+/// names as its own.
+fn popups_belong_to(path: &str) -> Vec<String> {
+    let document = lopdf::Document::load(path).unwrap();
+    let subtype = |of: &lopdf::Dictionary| {
+        String::from_utf8_lossy(
+            of.get(b"Subtype")
+                .and_then(|s| s.as_name())
+                .unwrap_or(b"none"),
+        )
+        .into_owned()
+    };
+    let popups = (document.objects.values())
+        .filter_map(|object| object.as_dict().ok())
+        .filter(|entries| subtype(entries) == "Popup");
+    popups
+        .map(|popup| {
+            let parent = popup.get(b"Parent").and_then(|p| p.as_reference());
+            (parent.and_then(|id| document.get_dictionary(id))).map_or("gone".into(), subtype)
+        })
+        .collect()
+}
+
+/// **The popup of a copied comment names that comment**, in a new file and
+/// in a document the page is put into. pdfium leaves the number the comment
+/// had in the file it came from.
+#[test]
+fn a_copied_comments_popup_belongs_to_it() {
+    let dir = folder("popup");
+    let notes = fixture::notes_pdf();
+    let path = prose_in(&dir);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(None, 1, 0), sheet(Some(&notes), 1, 0)];
+    arrange::assemble(Some((&path, None)), &sheets, arrange::Layout::One, &to).unwrap();
+    assert_eq!(popups_belong_to(&to), ["Highlight"]);
+
+    let mut sheets = keep(6, &[]);
+    sheets.push(sheet(Some(&notes), 1, 0));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    assert_eq!(popups_belong_to(&path), ["Highlight"]);
+}
+
 /// The menu of a page in the thumbnails opens with the keyboard too, beside
 /// the thumbnail that has the focus.
 #[test]
