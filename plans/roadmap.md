@@ -43,10 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-21. **A highlight chosen in the sidebar can be off the screen** (seen).
-    `src/sidebar.rs:878` goes to the top of its page. Fix: for a mark in the
-    file, `show_on` (`src/app/search.rs:703`) with its lines from `mark_seen`
-    (`src/app/markup.rs:1067`).
 22. **Results says "No matches." before anything is searched** (seen,
     `src/sidebar.rs:758`), and for a scan too, where the find bar says "No text
     to search" (`find_count`, `src/app/search.rs:474`). Fix: say nothing before

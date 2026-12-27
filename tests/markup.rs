@@ -609,6 +609,35 @@ fn the_panel_lists_the_passage_and_the_words_in_it() {
     );
 }
 
+/// **A highlight chosen in the sidebar is brought into view**, and Back goes
+/// to where the reader was. Going to the top of its page could leave it
+/// below the window.
+#[test]
+fn a_highlight_chosen_in_the_panel_is_in_view() {
+    let path = readable("in-view");
+    let size = render::open(&path).expect("opens").size_of(2);
+    let low = Rect {
+        left: 72.0,
+        top: size.height * 0.9,
+        width: 200.0,
+        height: 14.0,
+    };
+    markup::add(&path, &[(3, vec![low])], "#74c0fc", "").expect("written");
+    let options = Options {
+        height: 400,
+        settings: vec![("fit_mode".into(), "width".into())],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&path, options);
+    reader.press_chord("mod+b");
+    reader.click("[data-tab=\"contents\"]");
+    reader.click(".markup-row .mark-go");
+    let (_, y) = reader.point_on(3, (0.2, 0.91));
+    assert!((60.0..400.0).contains(&y), "the highlight is at {y}");
+    reader.press_chord("mod+[");
+    assert_eq!(reader.state().page, 1, "Back goes to where it was");
+}
+
 #[test]
 fn a_mark_is_still_there_the_next_time_the_document_is_opened() {
     // A second reader over the same file, which is what "in the document"

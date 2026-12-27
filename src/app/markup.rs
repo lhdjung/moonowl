@@ -1070,6 +1070,33 @@ impl Viewer {
             .map(|mark| (mark.quads.clone(), mark.style, mark.color.clone()))
     }
 
+    /// A mark's row in the sidebar was chosen: the reader goes to its first
+    /// line, and Back goes to where they were. A mark whose place is not
+    /// known, or not in the text view, has the top of its page instead.
+    pub fn go_to_mark(&mut self, page: usize, key: &MarkKey) {
+        let lines = match key {
+            MarkKey::InFile(page, index) => self.mark_seen(*page, *index).map(|seen| seen.0),
+            // One that a new draft lost has the place it had in the old one.
+            MarkKey::Beside(id) => (self.markup_adrift().into_iter())
+                .find(|held| held.id == *id && !held.lost)
+                .map(|held| {
+                    let height = self.document.size_of(page - 1).height;
+                    crate::markup::unflat(&held.quads, height)
+                }),
+        };
+        let Some(line) = lines.and_then(|lines| lines.first().copied()) else {
+            return self.go_to_page(page);
+        };
+        let band = move |viewer: &Self| viewer.layout.places_on(page - 1, line).first().copied();
+        let known = !self.unset(page) && self.layout.box_of(page - 1).is_some();
+        if known && band(self).is_none() {
+            return self.go_to_page(page);
+        }
+        let from = self.layout.anchor(self.scroll_top);
+        self.show_on(page, band, 0.8, REVEAL);
+        self.note_jump(from);
+    }
+
     /// `open` with the index of its mark as it is now. A mark made again or
     /// taken out moves every mark after it in the page's list, so the mark
     /// is found by its lines and its style (`seen`). Of two marks over the

@@ -860,6 +860,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                     };
                                     let beside = matches!(row.key, crate::app::MarkKey::Beside(_));
                                     let key = row.key.clone();
+                                    let going = row.key.clone();
                                     let armed = arming == Some(crate::app::Arming::Mark(key.clone()));
                                     // Through the parser: a row held beside the
                                     // document is whatever `library.toml` says.
@@ -875,7 +876,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                             button {
                                                 class: "mark-go",
                                                 "data-page": "{page}",
-                                                onclick: move |_| viewer.write().go_to_page(page),
+                                                onclick: move |_| viewer.write().go_to_mark(page, &going),
                                                 "{quote}"
                                                 if !row.note.is_empty() {
                                                     span { class: "markup-note", "{row.note}" }
