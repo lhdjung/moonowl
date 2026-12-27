@@ -1951,3 +1951,37 @@ fn chapters_joined_again_have_no_page_twice() {
         assert_eq!(reader.harness.query_all(".sheet").len(), 6);
     }
 }
+
+/// Files are not asked for while another file is being made, since they
+/// would be refused once chosen.
+#[test]
+fn files_are_not_asked_for_while_another_is_being_made() {
+    let dir = folder("busy-add");
+    let path = prose_in(&dir);
+    let to = path_of(&dir, "text.txt");
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to]],
+            ..Options::default()
+        },
+    );
+    reader.while_answering(|reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=save-text]");
+        reader.settle();
+        let asked = reader.dialogs().len();
+        reader.click(".chip.open");
+        reader.click("[data-item=combine]");
+        assert_eq!(reader.dialogs().len(), asked);
+        assert!(reader.harness.query(".organiser").is_none());
+        assert!(
+            (reader.state().notice).starts_with("Moonowl is still busy"),
+            "{}",
+            reader.state().notice
+        );
+        arrange(reader);
+        reader.click("[data-item=add-files]");
+        assert_eq!(reader.dialogs().len(), asked);
+    });
+}

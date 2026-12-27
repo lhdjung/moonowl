@@ -45,9 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-35. "Add files…" and "Combine or split files…" ask for files, and only then
-    refuse them because something else is being done
-    (`src/app/organise.rs:117`). Ask `refuses_job` first.
 36. Files dropped on the window while "Remove 12 pages?" is up are lost
     (`src/app/listen.rs:222`). Refuse them with a notice.
 37. A new file made from a document has none of its page labels.

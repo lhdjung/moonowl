@@ -116,6 +116,10 @@ impl Viewer {
     /// asked for at once.
     pub fn combine_files(&mut self) {
         self.close_menu();
+        // The files would be refused once they were chosen.
+        if self.refuses_job(super::Reads::Nothing) {
+            return;
+        }
         let (width, height) = self.organiser_room();
         self.organiser = Some(Organiser::new(
             Vec::new(),
@@ -127,6 +131,9 @@ impl Viewer {
     }
 
     pub fn add_files(&mut self) {
+        if self.refuses_job(super::Reads::Nothing) {
+            return;
+        }
         self.choose.ask(Choosing::AddFiles, None);
     }
 
