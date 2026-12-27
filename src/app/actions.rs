@@ -85,7 +85,7 @@ pub(super) fn perform(
                 viewer.write().notice = said;
             }
         }
-        Action::Sidebar | Action::Toolbar if viewer.read().presenting => {
+        Action::Sidebar | Action::Toolbar | Action::GoToPage if viewer.read().presenting => {
             let said = viewer.read().presenting_notice();
             viewer.write().notice = said;
         }

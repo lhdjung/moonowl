@@ -43,9 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-23. **"Go to page" does nothing while presenting, and does not say so** (seen).
-    `open_page_field` (`src/app.rs:7035`). Fix: add `Action::GoToPage` to the
-    arm for the sidebar and the toolbar in `src/app/actions.rs:88`.
 24. **The organiser with no pages offers "Save as 0 files…"** (seen,
     `src/organiser.rs:1334`). "New file here" and "Split" (`:1402`, `:1413`)
     share a symbol, so they look the same once their labels are folded away.

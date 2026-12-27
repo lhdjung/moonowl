@@ -709,7 +709,8 @@ fn presenting_does_not_come_back_on_the_start_screen() {
 }
 
 /// **The sidebar and toolbar keys change nothing while presenting**, since
-/// neither can be shown then. They say how to stop presenting instead.
+/// neither can be shown then, and neither can the page field. They say how to
+/// stop presenting instead.
 #[test]
 fn the_sidebar_and_toolbar_keys_wait_for_presenting_to_stop() {
     let mut reader = reader_with(
@@ -717,7 +718,9 @@ fn the_sidebar_and_toolbar_keys_wait_for_presenting_to_stop() {
         vec![("show_sidebar".into(), serde_json::json!(true))],
     );
     reader.press_chord("mod+shift+p");
-    for chord in ["mod+b", "mod+shift+m"] {
+    for chord in ["mod+b", "mod+shift+m", "p"] {
+        reader.later(60.0);
+        assert_eq!(reader.state().notice, "", "before {chord}");
         reader.press_chord(chord);
         let state = reader.state();
         assert!(state.presenting, "{state:?}");

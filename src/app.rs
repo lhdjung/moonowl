@@ -3728,9 +3728,9 @@ impl Viewer {
         on || self.full_screen
     }
 
-    /// The line that says how to stop presenting. The sidebar and toolbar
-    /// keys show it too, because neither can be shown while presenting, and
-    /// so neither key changes its setting.
+    /// The line that says how to stop presenting. The keys for the sidebar,
+    /// the toolbar and the page field show it too, because none of the three
+    /// can be shown while presenting, and so no key changes its setting.
     pub fn presenting_notice(&self) -> String {
         match self.chord_for(crate::keymap::Action::Dismiss) {
             chord if chord.is_empty() => "You are presenting.".to_string(),
