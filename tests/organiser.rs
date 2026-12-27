@@ -1985,3 +1985,27 @@ fn files_are_not_asked_for_while_another_is_being_made() {
         assert_eq!(reader.dialogs().len(), asked);
     });
 }
+
+/// Files dropped on the window while a question is up are refused, and
+/// the notice says so. The question stays.
+#[test]
+fn files_dropped_during_a_question_are_refused() {
+    let dir = folder("asked-drop");
+    let path = prose_in(&dir);
+    let other = path_of(&dir, "draft.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    reader.click("[data-item=turn-right]");
+    reader.press("Escape");
+    reader.press("Escape");
+    assert!(reader.harness.query(".ask-window").is_some());
+    let sheets = reader.text_all(".sheet-label").len();
+    reader.drop_documents(&[&other]);
+    assert!(reader.harness.query(".ask-window").is_some());
+    assert_eq!(reader.text_all(".sheet-label").len(), sheets);
+    assert_eq!(
+        reader.state().notice,
+        "Answer the question first, and then drop the files again."
+    );
+}

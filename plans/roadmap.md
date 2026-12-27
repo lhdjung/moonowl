@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-36. Files dropped on the window while "Remove 12 pages?" is up are lost
-    (`src/app/listen.rs:222`). Refuse them with a notice.
 37. A new file made from a document has none of its page labels.
 38. The tabs of a narrow sidebar have no name for a screen reader once their
     labels are gone (`src/sidebar.rs:639`). Give them an `aria-label`.

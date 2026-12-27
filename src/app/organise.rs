@@ -483,6 +483,11 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
+        // The answer could put the draft away, and the files with it.
+        if self.asking.is_some() {
+            self.notice = "Answer the question first, and then drop the files again.".into();
+            return;
+        }
         if self.organiser.is_none() {
             if self.empty() {
                 let (width, height) = self.organiser_room();
