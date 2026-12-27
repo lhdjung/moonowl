@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-40. "Trim the margins" switched on with no document open reports on one
-    (`set_trim`, `src/app.rs:7304`).
 41. The notice about a theme's colour that cannot be read has jargon in it and
     no full stop (`core/src/store.rs:1001`). The button that removes a bookmark
     names the page by its position and not by its label

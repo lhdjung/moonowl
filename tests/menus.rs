@@ -903,3 +903,20 @@ fn the_details_can_be_changed_once_the_document_has_been_read() {
     });
     assert!(reader.harness.query(".details-field").is_some());
 }
+
+/// "Trim the margins" switched on with no document open changes the setting
+/// and says nothing about a document.
+#[test]
+fn trimming_with_no_document_says_nothing() {
+    let mut reader = Reader::empty(Options::default());
+    reader.press_chord("mod+,");
+    let flips = reader.text_all(".field-label.flips");
+    let at = (flips.iter().position(|label| label == "Trim the margins")).expect("the switch");
+    reader.click_nth(".field-label.flips", at);
+    assert_eq!(reader.state().notice, "");
+    reader.flush();
+    assert_eq!(
+        moonowl::settings::load(&reader.config).get("trim_margins"),
+        Some(&serde_json::json!(true))
+    );
+}

@@ -7351,6 +7351,10 @@ impl Viewer {
     pub fn set_trim(&mut self, on: bool) {
         self.trimming = on;
         self.store.set(vec![("trim_margins".into(), json!(on))]);
+        // With no document open, there is nothing to measure or to say.
+        if self.empty() {
+            return;
+        }
         if !on {
             self.set_crop(None);
             self.notice = "Margins put back.".into();
