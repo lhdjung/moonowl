@@ -639,6 +639,8 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                 button {
                     class: if tab == Tab::Contents { "tab on" } else { "tab" },
                     "data-tab": "contents",
+                    // Said even when the tabs are too narrow for their labels.
+                    "aria-label": "Contents",
                     onclick: move |_| viewer.write().show_tab(Tab::Contents),
                     Icon { name: "contents", stroke: if tab == Tab::Contents { ink_on.clone() } else { ink.clone() } }
                     if labelled { span { class: "tab-label", "Contents" } }
@@ -646,6 +648,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                 button {
                     class: if tab == Tab::Pages { "tab on" } else { "tab" },
                     "data-tab": "pages",
+                    "aria-label": "Pages",
                     onclick: move |_| viewer.write().show_tab(Tab::Pages),
                     Icon { name: "pages", stroke: if tab == Tab::Pages { ink_on.clone() } else { ink.clone() } }
                     if labelled { span { class: "tab-label", "Pages" } }
@@ -654,6 +657,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     button {
                         class: if tab == Tab::Results { "tab on" } else { "tab" },
                         "data-tab": "results",
+                        "aria-label": "Results",
                         // A press here does not reach the root's `onmousedown`
                         // in `app.rs`, which closes the find bar. This tab and
                         // the panel under it show the search at a larger size,
@@ -668,6 +672,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     button {
                         class: if tab == Tab::Changes { "tab on" } else { "tab" },
                         "data-tab": "changes",
+                        "aria-label": "Differences",
                         onclick: move |_| viewer.write().show_tab(Tab::Changes),
                         Icon { name: "edit", stroke: if tab == Tab::Changes { ink_on.clone() } else { ink.clone() } }
                         if labelled { span { class: "tab-label", "Differences" } }
