@@ -43,9 +43,6 @@ names of the functions are the safer guide.
 
 ### What is hard to use
 
-24. **The organiser with no pages offers "Save as 0 files…"** (seen,
-    `src/organiser.rs:1334`). "New file here" and "Split" (`:1402`, `:1413`)
-    share a symbol, so they look the same once their labels are folded away.
 25. **Nothing says that a copy is being made** (read). "Save as…", the
     redacted copy and the copies under Export (`src/app/pages.rs:340`, `:435`,
     `:487`, `:517`) can take several seconds. Fix: "Saving …" as a notice when

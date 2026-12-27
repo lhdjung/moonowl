@@ -1338,7 +1338,8 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
     let empty = count == 0;
     let total = grid.total;
     let save_label = match parts {
-        1 => "Save as…".to_string(),
+        // None is a draft with no pages left, which cannot be saved.
+        0 | 1 => "Save as…".to_string(),
         n => format!("Save as {n} files…"),
     };
     let none = picked == 0;
@@ -1418,7 +1419,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             "data-item": "split",
                             disabled: empty.then_some("true"),
                             onclick: move |_| viewer.write().toggle_popup(Popup::Split),
-                            Icon { name: "pages", stroke: ink.clone() }
+                            Icon { name: "split", stroke: ink.clone() }
                             span { class: "chip-label", "Split" }
                         }
                         if splitting {

@@ -1116,6 +1116,25 @@ fn the_select_menu_says_how_pages_are_typed() {
     let said = reader.harness.text_content(".organiser-split-menu");
     assert!(said.contains("For example 3, 5-8"), "{said}");
 }
+
+/// **A draft with no pages offers no number of files**, and the buttons that
+/// are only symbols in a narrow window have different ones.
+#[test]
+fn a_draft_with_no_pages_offers_no_number_of_files() {
+    let dir = folder("no-pages");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    let symbol = |reader: &Reader, item: &str| {
+        let shapes = format!("[data-item={item}] svg path, [data-item={item}] svg rect");
+        reader.attribute_all(&shapes, "d")
+    };
+    assert_ne!(symbol(&reader, "cut"), symbol(&reader, "split"));
+    reader.press_chord("mod+a");
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as…"]);
+}
+
 #[test]
 fn the_select_menu_picks_odd_even_and_typed_pages() {
     let dir = folder("select");

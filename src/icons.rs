@@ -116,6 +116,10 @@ pub fn path(name: &str) -> Option<&'static str> {
         "windows" => {
             r#"<path d="M7.5 8.5V5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-2"/><rect x="3.5" y="8.5" width="13" height="12" rx="2"/><path d="M3.5 12.3h13"/>"#
         }
+        // A page cut across the middle, with its halves apart.
+        "split" => {
+            r#"<path d="M5.5 8.8V5.5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v3.3M5.5 15.2v3.3a2 2 0 0 0 2 2h9a2 2 0 0 0 2-2v-3.3"/><path d="M3 12h3M9 12h6M18 12h3"/>"#
+        }
         // Two arrows, one above the other, pointing opposite ways: two things
         // trading places.
         "swap" => r#"<path d="M5 8.5h14M15.5 5l3.5 3.5-3.5 3.5M19 15.5H5M8.5 12L5 15.5 8.5 19"/>"#,
