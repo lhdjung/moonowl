@@ -45,9 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-33. In a spread shown a page at a time, going to the right-hand page that is on
-    the screen already adds a step to Back (`note_jump`, `src/app.rs:4723`).
-    Compare rows.
 34. After one of two compared files has changed, the reader is told to press
     "Compare again", and the button is not there: `report_files_shown`
     (`src/app/compare.rs:542`) compares only the paths. Compare the stamps too.

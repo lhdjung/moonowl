@@ -234,3 +234,30 @@ fn the_mode_is_a_setting_and_nothing_else_can_reach_it() {
         );
     }
 }
+
+/// In a spread shown a page at a time, both pages are on the screen, so
+/// going to the one on the right goes nowhere, and Back has nowhere to go
+/// back to but where the reader was before.
+#[test]
+fn the_other_page_of_the_spread_is_no_step_for_back() {
+    let mut reader = Reader::open_with(
+        &Reader::book(),
+        Options {
+            settings: vec![
+                ("scroll_mode".into(), json!("paged")),
+                ("spread_mode".into(), json!("two")),
+            ],
+            ..Options::default()
+        },
+    );
+    let go = |reader: &mut Reader, page: &str| {
+        reader.press("p");
+        reader.type_text(page);
+        reader.press("Enter");
+    };
+    go(&mut reader, "5");
+    go(&mut reader, "6");
+    assert!(reader.state().mounted.contains(&5));
+    reader.press_action(moonowl::keymap::Action::Back);
+    assert_eq!(reader.state().page, 1);
+}

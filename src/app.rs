@@ -4728,10 +4728,12 @@ impl Viewer {
     /// The reader was at `from` and a jump has moved them: file `from` away
     /// to come back to. Answers whether it did. A jump that lands where the
     /// reader already was is not one — without that test, Home twice files
-    /// the first page away as somewhere worth returning to.
+    /// the first page away as somewhere worth returning to. The two pages of
+    /// a spread are one place, since both are on the screen.
     fn note_jump(&mut self, from: Anchor) -> bool {
         let to = self.layout.anchor(self.scroll_top);
-        if to.page == from.page && (to.offset - from.offset).abs() < 0.01 {
+        let row = |at: Anchor| self.layout.row_of(at.page.saturating_sub(1));
+        if row(to) == row(from) && (to.offset - from.offset).abs() < 0.01 {
             return false;
         }
         self.past.push(self.been(from));
