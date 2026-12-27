@@ -220,7 +220,7 @@ fn a_radio_button_clicked_turns_the_other_off() {
     );
 }
 
-use moonowl::harness::Reader;
+use moonowl::harness::{Options, Reader};
 
 /// The middle of the name field, the check box and the two radio buttons,
 /// as fractions of page 1.
@@ -1267,4 +1267,23 @@ fn a_press_that_places_a_line_is_not_a_click_as_well() {
     reader.click(".note-spot");
     assert!(reader.harness.query(".menu.context").is_none());
     assert!(reader.harness.query(".note-card.read").is_none());
+}
+
+/// **Words typed into a field before the document's highlights have been
+/// read are not lost** if the document then turns out not to take them: the
+/// notice has them.
+#[test]
+fn words_typed_before_a_form_is_refused_are_said() {
+    let path = certified_in("typed-early", 1);
+    let mut reader = Reader::empty(Options::default());
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&path);
+        reader.click_on_page(1, (0.2, 180.0 / 792.0));
+        assert!(reader.harness.query(".form-field").is_some());
+        reader.type_text("Grace Hopper");
+        reader.press("Enter");
+    });
+    let notice = reader.state().notice;
+    assert!(notice.contains("Grace Hopper"), "{notice}");
+    assert!(notice.contains("cannot be filled in here"), "{notice}");
 }

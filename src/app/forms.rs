@@ -519,8 +519,13 @@ impl Viewer {
         typed: Option<Filling>,
         whole_field: bool,
     ) {
-        // `busy` says so while the highlights are still being read.
+        // `busy` says so while the highlights are still being read. Words
+        // typed meanwhile were kept, and are said here if the document turns
+        // out not to take them.
         if self.refuses_fields() {
+            if let Some(typed) = typed {
+                self.say_unwritten(&typed.draft);
+            }
             return;
         }
         // pdfium draws the box, so it shows its old state until the click

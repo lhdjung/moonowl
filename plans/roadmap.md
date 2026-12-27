@@ -45,8 +45,6 @@ names of the functions are the safer guide.
 
 All read only, except where it says otherwise.
 
-28. Words typed into a form before its highlights have been read are dropped
-    if the document then turns out not to take them (`src/app/forms.rs:526`).
 29. A sticky note whose rectangle has no size cannot be edited or removed:
     `core/src/markup.rs:562` and `core/src/pdfium.rs:886` work out its place in
     two ways. One function for both.
