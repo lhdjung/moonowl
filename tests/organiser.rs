@@ -613,6 +613,28 @@ fn every_few_pages_after_a_chapter_split_keeps_the_selection_on_its_page() {
     assert!(!wide(&mut reader, 4), "and the page before it is not");
 }
 
+/// "Every 50 pages" of six is no split. It says so, and the files there are
+/// stay as they were.
+#[test]
+fn a_split_into_more_pages_than_there_are_is_refused() {
+    let dir = folder("split-too-many");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    click_sheet(&mut reader, 2, Modifiers::empty());
+    reader.click("[data-item=cut]");
+    reader.click("[data-item=split]");
+    reader.click(".organiser-every");
+    reader.press_chord("mod+a");
+    reader.type_text("50");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "There are only 6 pages here. Type a smaller number."
+    );
+    assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
+}
+
 #[test]
 fn a_document_without_chapters_offers_no_split_at_chapters() {
     let dir = folder("no-split");

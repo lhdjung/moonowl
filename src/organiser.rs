@@ -1222,6 +1222,12 @@ impl Organiser {
         self.relayout(self.grid.size);
     }
 
+    /// How many pages the draft has, with one that ends a chapter and begins
+    /// the next counted once.
+    pub fn pages(&self) -> usize {
+        self.sheets.iter().filter(|sheet| !sheet.shared).count()
+    }
+
     /// A new file every `every` pages, in place of the files there were.
     /// The first file keeps its name.
     pub fn split_every(&mut self, every: usize) {

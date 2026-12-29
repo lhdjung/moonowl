@@ -673,6 +673,13 @@ impl Viewer {
             return;
         };
         match organiser.every.trim().parse::<usize>() {
+            // The files there are would become one again, which is no split.
+            Ok(every) if every >= organiser.pages() => {
+                self.notice = match organiser.pages() {
+                    1 => "There is only 1 page here.".into(),
+                    n => format!("There are only {n} pages here. Type a smaller number."),
+                };
+            }
             Ok(every) if every > 0 => {
                 organiser.popup = None;
                 organiser.split_every(every);
