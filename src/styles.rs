@@ -1413,6 +1413,10 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .page-number {
   text-align: right; color: var(--faint); white-space: nowrap; pointer-events: none;
 }
+/* A box around words and a drawing on them, which are in other lines here. */
+.boxed-words { box-sizing: border-box; border: 2px solid; border-radius: 3px; pointer-events: none; }
+.drawn-beside { cursor: pointer; }
+.drawn-bar { width: 3px; height: 100%; border-radius: 2px; pointer-events: none; }
 .cut { cursor: pointer; }
 .fonts { display: flex; flex-direction: column; gap: 6px; width: 240px; }
 .font-find { display: flex; align-items: center; gap: 8px; }

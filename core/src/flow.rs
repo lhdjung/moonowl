@@ -94,11 +94,9 @@ impl Flow {
         }
     }
 
-    /// Where the letters and the pictures inside `rect`, a rectangle in the
-    /// page's points, are in the column: one rectangle for each stretch of a
-    /// line, from the top. None, if the text view does not show what is
-    /// there, such as a running head.
-    pub fn places(&self, rect: Rect) -> Vec<Rect> {
+    /// Where the letters inside `rect`, a rectangle in the page's points, are
+    /// in the column: one rectangle for each stretch of a line.
+    pub fn words(&self, rect: Rect) -> Vec<Rect> {
         let inside = |cell: &Cell| {
             let (x, y) = (
                 f64::from(cell.left + cell.width / 2.0),
@@ -132,6 +130,14 @@ impl Flow {
             }
             close(&mut open);
         }
+        out
+    }
+
+    /// Where the letters and the pictures inside `rect` are, from the top.
+    /// None, if the text view does not show what is there, such as a running
+    /// head.
+    pub fn places(&self, rect: Rect) -> Vec<Rect> {
+        let mut out = self.words(rect);
         for picture in self.pictures.iter().filter(|picture| !picture.inline) {
             let area = picture.area;
             let (left, top) = (area.left.max(rect.left), area.top.max(rect.top));

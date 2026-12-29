@@ -47,6 +47,10 @@ they do on the page. A highlight that you make in the text is written into the
 PDF where the words are printed. Selecting takes the words in the order you
 see them, without the running heads.
 
+A box that you drew around words on the page is a box around their lines here.
+A drawing has a bar beside the lines it is on. Click the bar to change or
+remove the drawing.
+
 Figures, tables and displayed equations are pictures of that part of the
 page, and so are the filled-in fields of a form, and words, pictures and
 signatures that were put on the page. Click one to see it on the page. Moonowl also shows a picture where it is

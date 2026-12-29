@@ -6719,7 +6719,14 @@ impl Viewer {
             .iter()
             .filter(|mark| mark.page == page)
             .filter_map(|mark| {
-                let colour = Some(crate::page::Inked::read(mark.style, &mark.color)?);
+                // A highlighter's strokes are over words as a highlight is.
+                let style = match mark.nib {
+                    Some(crate::markup::Nib::Highlighter) if self.as_text() => {
+                        crate::markup::Style::Highlight
+                    }
+                    _ => mark.style,
+                };
+                let colour = Some(crate::page::Inked::read(style, &mark.color)?);
                 Some((self.painted_on(index, mark), colour, colour))
             });
         let going = self
@@ -6747,9 +6754,8 @@ impl Viewer {
     }
 
     /// Where a mark puts its colour on page `index`, placed as the page is.
-    /// In the text view a line under words is under them where they are now,
-    /// and a box or a drawing is only shown on a picture, which has it on it
-    /// already.
+    /// In the text view a line under words is under them where they are now. A
+    /// box or a drawing by the pen is shown by [`Viewer::marked_around`].
     fn painted_on(&self, index: usize, mark: &crate::markup::Mark) -> Vec<Rect> {
         use crate::markup::{painted, Style};
         let place = |quads: Vec<Rect>| -> Vec<Rect> {
@@ -6759,9 +6765,74 @@ impl Viewer {
         };
         match (self.as_text(), mark.style) {
             (false, _) => place(painted(mark.style, &mark.quads)),
+            (true, Style::Ink) if mark.nib == Some(crate::markup::Nib::Highlighter) => {
+                place(mark.quads.clone())
+            }
             (true, Style::Area | Style::Ink) => Vec::new(),
             (true, _) => painted(mark.style, &place(mark.quads.clone())),
         }
+    }
+
+    /// The boxes and the pen's drawings on page `page` (one-based) that are
+    /// over words, for the text view, where those words are in other lines: a
+    /// box goes around their lines and a drawing gets a bar beside them. One on
+    /// a picture alone is a part of the picture, and one on blank paper gets a
+    /// bar at the line that is nearest to it.
+    fn marked_around(&self, page: usize) -> Vec<Around> {
+        use crate::markup::{Nib, Style};
+        let index = page.saturating_sub(1);
+        let Some(flow) = self.layout.flow(index) else {
+            return Vec::new();
+        };
+        (self.markup.iter())
+            .filter(|mark| mark.page == page && mark.nib != Some(Nib::Highlighter))
+            .filter(|mark| matches!(mark.style, Style::Area | Style::Ink))
+            .filter_map(|mark| {
+                let on = mark.quads.iter().copied().reduce(around)?;
+                // A line beside a paragraph or under it has no words on it.
+                let beside = Rect {
+                    left: on.left - 40.0,
+                    top: on.top - 6.0,
+                    width: on.width + 80.0,
+                    height: on.height + 6.0,
+                };
+                let on_words = flow.words(on).into_iter().reduce(around);
+                if on_words.is_none() && !flow.places(on).is_empty() {
+                    return None;
+                }
+                let lines = on_words
+                    .or_else(|| flow.words(beside).into_iter().reduce(around))
+                    .or_else(|| {
+                        let down = flow.down(on.top);
+                        let away = |line: &Rect| (line.top - down).abs();
+                        (flow.text_lines().map(|(_, line)| line))
+                            .min_by(|a, b| away(a).total_cmp(&away(b)))
+                    })?;
+                Some(Around {
+                    lines,
+                    boxed: on_words.is_some() && mark.style == Style::Area,
+                    key: MarkKey::InFile(mark.page, mark.index),
+                    colour: mark.color.clone(),
+                })
+            })
+            .collect()
+    }
+
+    /// Open the mark that a bar beside the lines stands for, at the bar.
+    fn open_around(&mut self, page: usize, around: Around, at: (f64, f64)) {
+        let Some(placed) = self.layout.box_of(page.saturating_sub(1)) else {
+            return;
+        };
+        if self.pressed_to_dismiss || !self.save_comment() {
+            return;
+        }
+        let area = Rect {
+            left: at.0 - self.panel_width() + self.scroll_left(),
+            top: placed.top + around.lines.top,
+            width: 0.0,
+            height: at.1 - self.chrome() + self.scroll_top - placed.top - around.lines.top,
+        };
+        self.open_mark(page, area, around.key, around.colour);
     }
 
     /// Where the selection lies on page `page` (one-based), placed as the
@@ -8279,6 +8350,8 @@ struct Placed {
     /// Its size as printed, and what it is called.
     paper: Size,
     number: String,
+    /// See [`Viewer::marked_around`].
+    around: Vec<Around>,
     top: f64,
     left: f64,
     width: f64,
@@ -8340,6 +8413,29 @@ struct Placed {
     unseen: bool,
 }
 
+/// A box or a drawing as the text view shows it. See
+/// [`Viewer::marked_around`].
+#[derive(Clone, PartialEq)]
+struct Around {
+    /// The lines it is on, in the page's box.
+    lines: Rect,
+    /// A box, rather than a drawing by the pen.
+    boxed: bool,
+    key: MarkKey,
+    colour: String,
+}
+
+/// The smallest rectangle that both are in.
+fn around(a: Rect, b: Rect) -> Rect {
+    let (left, top) = (a.left.min(b.left), a.top.min(b.top));
+    Rect {
+        left,
+        top,
+        width: (a.left + a.width).max(b.left + b.width) - left,
+        height: (a.top + a.height).max(b.top + b.height) - top,
+    }
+}
+
 /// What a page is given to show its words as text.
 #[derive(Clone, PartialEq)]
 struct AsText {
@@ -8352,6 +8448,8 @@ struct AsText {
     zoom: f64,
     /// The margin of its sheet. See [`Layout::sheet`].
     margin: f64,
+    /// The boxes and the drawings on its words.
+    around: Vec<Around>,
 }
 
 impl AsText {
@@ -9118,6 +9216,7 @@ pub fn Reader(
                 leaf: held.leaf_on(index),
                 paper: held.layout.size_of(index),
                 number: held.label(index + 1),
+                around: held.marked_around(index + 1),
                 unrounded: held
                     .layout
                     .unrounded(index)
@@ -9824,6 +9923,7 @@ pub fn Reader(
                                 number: placed.number,
                                 zoom: text_zoom,
                                 margin: sheet,
+                                around: placed.around,
                             }),
                             top: placed.top - scroll_top,
                             left: placed.left - scroll_left,
@@ -11084,6 +11184,32 @@ fn Page(
                     class: "page-number",
                     style: "position: absolute; top: {text.number_top()}px; left: {-text.margin}px; width: {text.number_width()}px; height: {20.0 * text.zoom}px; line-height: {20.0 * text.zoom}px; font-size: {12.5 * text.zoom}px;",
                     "{text.number}"
+                }
+                for (at, mark) in text.around.iter().cloned().enumerate() {
+                    if mark.boxed {
+                        div {
+                            key: "b{at}",
+                            class: "boxed-words",
+                            style: "position: absolute; top: {mark.lines.top - 4.0}px; left: {mark.lines.left - 8.0}px; width: {mark.lines.width.min(width - mark.lines.left) + 16.0}px; height: {mark.lines.height + 8.0}px; border-color: {line_on_page(&mark.colour)};",
+                        }
+                    } else {
+                        div {
+                            key: "b{at}",
+                            class: "drawn-beside",
+                            role: "button",
+                            "aria-label": "Mark on the page",
+                            title: "There is a drawing or a box here on the page",
+                            style: "position: absolute; top: {mark.lines.top}px; left: {width + 14.0}px; width: 12px; height: {mark.lines.height}px;",
+                            onclick: {
+                                let mark = mark.clone();
+                                move |event: MouseEvent| {
+                                    let at = event.client_coordinates();
+                                    viewer.write().open_around(index + 1, mark.clone(), (at.x, at.y));
+                                }
+                            },
+                            div { class: "drawn-bar", style: "background: {line_on_page(&mark.colour)};" }
+                        }
+                    }
                 }
                 // A click on a picture goes to it on the page.
                 for (at, (place, area)) in text.pictures().into_iter().enumerate() {

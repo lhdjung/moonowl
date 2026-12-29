@@ -316,6 +316,54 @@ fn a_picture_is_turned_with_the_pages() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A box and a drawing are shown on words too, which are in other lines, and
+/// a drawing's bar opens it. What the highlighter went over is highlighted.
+#[test]
+fn boxes_and_drawings_on_words_are_shown_in_the_text() {
+    let (dir, path) = scratch("around", &fixture::long_prose_pdf());
+    let mut reader = Reader::open(&path);
+    // Around two lines, by the pen across two, by the highlighter over one,
+    // and around nothing.
+    reader.box_page(1, (0.1, 0.22), (0.6, 0.29));
+    reader.click(".markup-swatch");
+    reader.settle();
+    reader.box_page(1, (0.1, 0.16), (0.6, 0.2));
+    reader.click(".markup-swatch");
+    reader.settle();
+    reader.right_click_on_page(1, (0.5, 0.5));
+    reader.click(".menu.context [data-item='draw']");
+    reader.sweep_page(1, (0.15, 0.3), (0.5, 0.33));
+    reader.click(".draw-nib[data-nib='Highlighter']");
+    reader.sweep_page(1, (0.15, 0.43), (0.5, 0.43));
+    reader.click(".draw-done");
+    reader.settle();
+    let marks = render::open(&path).expect("opens").markup();
+    assert_eq!(marks.len(), 4);
+
+    switch(&mut reader);
+    let (left, top, width, height) = reader.box_of(".page").expect("a page");
+    let boxed = reader.box_of(".boxed-words").expect("the box");
+    assert!(boxed.0 >= left - 10.0 && boxed.2 <= width + 20.0);
+    assert!(boxed.1 > top - 10.0 && boxed.3 < 0.5 * height, "{boxed:?}");
+    assert_eq!(reader.harness.query_all(".drawn-beside").len(), 2);
+    let shot = reader.screenshot();
+    let coloured = |y: u32| {
+        (left as u32..(left + width) as u32).any(|x| {
+            let [r, _, b, _] = shot.at(x, y);
+            r.abs_diff(b) > 40
+        })
+    };
+    // Under the box and over the end of the text.
+    let lines = (boxed.1 + boxed.3 + 4.0) as u32..(top + height) as u32;
+    assert!(lines.into_iter().any(coloured), "what is highlighted");
+    let bar = middle(&reader, ".drawn-beside");
+    assert!(bar.0 > left + width, "beside the lines");
+    reader.click_at(bar.0, bar.1);
+    reader.settle();
+    assert!(reader.harness.query(".mark-popover").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn what_only_pages_have_goes_back_to_them() {
     let mut reader = open(&fixture::prose_pdf());

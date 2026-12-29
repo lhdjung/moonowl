@@ -521,6 +521,10 @@ sets it with Parley, and `leaf.rs` draws the letters.
 - **A turn of the pages turns the pictures**, and the lines stay upright
   (`Style::turned`, `flow::Picture::turned`). A page that is all pictures, as
   a scan is, is turned as one.
+- **A box or a drawing by the pen is shown on words as well**
+  (`Viewer::marked_around`), which are in other lines here: a frame around the
+  lines of a box, and a bar in the right margin beside those of a drawing. What
+  the highlighter went over is a highlight.
 - What needs the page, such as the pen, goes back to it (`back_to_pages`).
 - The harness sets the text in its one font through `typeset::PINNED`.
 
