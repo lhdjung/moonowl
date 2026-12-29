@@ -49,7 +49,7 @@ use serde_json::json;
 
 use crate::emit::Event;
 use crate::keymap::{Action, Keymap, Press};
-use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread};
+use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread, PAD_X};
 use crate::page::{Chosen, PageWidget};
 use crate::palette::Palette;
 use crate::render::{Heading, Link, PageSource, PageText, Pin, Rect, Target};
@@ -7378,7 +7378,12 @@ impl Viewer {
             self.panel_width() + self.layout.viewport.width / 2.0,
             self.chrome() + self.layout.viewport.height / 2.0,
         );
+        // Lines nobody has moved sideways are still shown from their beginning.
+        let unmoved = self.as_text() && self.across == 0.5;
         let written = self.zoom_around(next, Some(middle));
+        if unmoved {
+            self.across = 0.5;
+        }
         self.store.set(written);
     }
 
@@ -7803,6 +7808,14 @@ impl Viewer {
         let room = self.layout.max_scroll_x();
         if room <= 0.0 {
             return 0.0;
+        }
+        // Until the reader moves it, the middle of a page is shown, and the
+        // beginning of lines that are longer than the window is wide.
+        let text = (self.layout.boxes().first().copied().flatten()).filter(|_| self.as_text());
+        if let Some(text) = text.filter(|text| {
+            self.across == 0.5 && text.width + 2.0 * PAD_X > self.layout.viewport.width
+        }) {
+            return (text.left - PAD_X).clamp(0.0, room);
         }
         (self.across * self.layout.content_width() - self.layout.viewport.width / 2.0)
             .clamp(0.0, room)

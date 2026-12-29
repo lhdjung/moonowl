@@ -502,7 +502,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
   set once, at a zoom of 1 (`Kept::set`), and `Leaf::scaled` makes the leaf
   and its `Flow` as large as they are shown, so everything that asks a `Flow`
   for a place gets one on the screen. A sheet wider than the window scrolls
-  sideways.
+  sideways, and shows the beginning of its lines until the reader moves it
+  (`Viewer::scroll_left`).
 - **A justified line is not pulled apart without limit**
   (`typeset::LOOSEST`): one with few words ends short of the edge.
 - **Each page is a sheet on the surround**, as tall as its text, with the

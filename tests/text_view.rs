@@ -153,6 +153,30 @@ fn zooming_the_text_leaves_its_lines_as_they_are() {
     assert_eq!(moved.0 + moved.2, window, "its right edge");
 }
 
+/// Lines that are longer than the window is wide are shown from where they
+/// begin, and not from their middle.
+#[test]
+fn zoomed_lines_are_shown_from_where_they_begin() {
+    let mut reader = Reader::open_with(
+        &fixture::long_prose_pdf(),
+        Options {
+            width: 640,
+            ..Default::default()
+        },
+    );
+    switch(&mut reader);
+    let (left, _, width, _) = reader.box_of(".page").expect("a page");
+    assert_eq!((left, width), (36.0, 568.0), "small margins");
+    for _ in 0..3 {
+        reader.press_chord("mod+=");
+    }
+    let (left, _, width, _) = reader.box_of(".page").expect("a page");
+    assert_eq!((left, width), (20.0, 852.0));
+    // They go on where the reader moves them.
+    reader.wheel_across(100.0);
+    assert_eq!(reader.box_of(".page").expect("a page").0, -80.0);
+}
+
 /// The size of the text is what sets the lines anew, and the zoom stays.
 #[test]
 fn a_new_text_size_moves_words_from_line_to_line() {

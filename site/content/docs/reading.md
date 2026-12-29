@@ -29,8 +29,8 @@ sentence both ways, and Moonowl remembers for each document how you last read
 it. The file isn't changed.
 
 The − and + in the menu bar make the sheets larger or smaller, and every line
-keeps its words. A sheet that is wider than the window can be moved sideways,
-as a page can. This zoom doesn't change the zoom of the pages.
+keeps its words. A sheet that is wider than the window begins at the left edge
+of its lines and can be moved sideways, as a page can. This zoom doesn't change the zoom of the pages.
 
 Click the percentage between them to change how the text is set: "Text size",
 "Line spacing", "Column width" and the font, which can be any on your
