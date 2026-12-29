@@ -1819,7 +1819,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .organiser-name { width: 280px; height: 28px; }
 /* A page's menu sits under the pointer, in the window; the Select field
    is wide enough for a list of ranges. */
-.organiser .menu.sheet-menu { position: absolute; z-index: 3; width: 280px; }
+.organiser .menu.sheet-menu { position: absolute; z-index: 3; width: 304px; }
 .organiser-typed { width: 130px; }
 .menu-item[disabled] { opacity: 0.45; }
 .sheet {

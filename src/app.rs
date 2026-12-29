@@ -11719,7 +11719,7 @@ use dialogs::{DetailsWindow, PasswordWindow, ProtectWindow, ReportWindow, SignWi
 use disk::{Reads, Stoppable};
 pub use markup::{highlights_as, HighlightFormat};
 pub use menus::note_selection;
-pub(crate) use menus::{asks_for_context, window_menu};
+pub(crate) use menus::{asks_for_context, keep_wheel, window_menu};
 use menus::{
     context_menu, copy_selection, document_items, mark_menu_rows, pages_menu, title_menu, CopyMenu,
     MarkMenu, QUOTED,

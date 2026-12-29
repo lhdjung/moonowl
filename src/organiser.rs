@@ -1448,12 +1448,13 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
             // Nine items, the "Move to page" row, the rule, and the menu's
             // own padding and border.
             let tall = 9.0 * 35.0 + 44.0 + 11.0 + 14.0;
-            let left = (x + 2.0).min(organiser.width - 280.0 - 8.0).max(8.0);
+            let room = organiser.height - 16.0;
+            let left = (x + 2.0).min(organiser.width - 304.0 - 8.0).max(8.0);
             let top = match y + 2.0 + tall > organiser.height + BAR - 8.0 {
                 true => (y - tall - 4.0).max(BAR + 8.0),
                 false => y + 2.0,
             };
-            Some((at, left, top))
+            Some((at, left, top, room, tall > room))
         }
         _ => None,
     };
@@ -1866,111 +1867,118 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     }
                 }
             }
-            if let Some((at, left, top)) = sheet_menu {
+            if let Some((at, left, top, room, cut)) = sheet_menu {
                 div { class: "menu context sheet-menu", role: "menu", "aria-label": "Page",
                     onmousedown: move |event| event.stop_propagation(),
-                    style: "top: {top}px; left: {left}px;",
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-turn-left",
-                        onclick: move |_| viewer.write().turn_sheets(-1),
-                        Icon { name: "rotateLeft", stroke: ink.clone() }
-                        span { class: "menu-label", "Turn left" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-turn-right",
-                        onclick: move |_| viewer.write().turn_sheets(1),
-                        Icon { name: "rotateRight", stroke: ink.clone() }
-                        span { class: "menu-label", "Turn right" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "duplicate",
-                        onclick: move |_| viewer.write().duplicate_sheets(),
-                        Icon { name: "copy", stroke: ink.clone() }
-                        span { class: "menu-label", "Duplicate" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "blank",
-                        onclick: move |_| viewer.write().add_blank(at),
-                        Icon { name: "document", stroke: ink.clone() }
-                        span { class: "menu-label", "Add a blank page after" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "reverse",
-                        disabled: (!can_reverse).then_some("true"),
-                        onclick: move |_| viewer.write().reverse_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if picked > 1 { "Reverse these pages" } else { "Reverse all pages" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "interleave",
-                        disabled: (!can_reverse).then_some("true"),
-                        onclick: move |_| viewer.write().interleave_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if can_keep { "Interleave with the other pages" } else { "Interleave the two halves" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-cut",
-                        disabled: uncut.then_some("true"),
-                        onclick: move |_| viewer.write().cut_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if joins { "Join with the file above" } else { "New file here" } }
-                    }
-                    // For a long document, where dragging across hundreds
-                    // of pages is slow.
-                    div { class: "menu-row menu-pages",
-                        span { class: "menu-row-label", "Move to page" }
-                        input {
-                            class: "menu-pages-field organiser-move",
-                            r#type: "text",
-                            value: "{moving_to}",
-                            "aria-label": "Page to move to",
-                            "data-keyboard": "pages",
-                            oninput: move |event| {
-                                if let Some(organiser) = viewer.write().organiser.as_mut() {
-                                    organiser.moving_to = event.value();
-                                }
-                            },
-                            onkeydown: move |event| match event.key() {
-                                Key::Enter => {
-                                    event.stop_propagation();
-                                    viewer.write().move_typed_sheets();
-                                }
-                                Key::Escape => {
-                                    event.stop_propagation();
-                                    viewer.write().close_popup();
-                                }
-                                _ => crate::app::field_keeps(&event),
-                            },
+                    style: "top: {top}px; left: {left}px; max-height: {room}px;",
+                    onwheel: move |event| if cut { crate::app::keep_wheel(viewer, &event) },
+                    // In a window too short for all of it, the menu scrolls.
+                    div { class: if cut { "menu-rows cut" } else { "menu-rows" },
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-turn-left",
+                            onclick: move |_| viewer.write().turn_sheets(-1),
+                            Icon { name: "rotateLeft", stroke: ink.clone() }
+                            span { class: "menu-label", "Turn left" }
                         }
                         button {
-                            class: "chip action menu-pages-save",
-                            "data-item": "move-typed",
-                            onclick: move |_| viewer.write().move_typed_sheets(),
-                            "Move"
+                            class: "menu-item",
+                            "data-item": "menu-turn-right",
+                            onclick: move |_| viewer.write().turn_sheets(1),
+                            Icon { name: "rotateRight", stroke: ink.clone() }
+                            span { class: "menu-label", "Turn right" }
                         }
-                    }
-                    div { class: "menu-rule" }
-                    button {
-                        class: "menu-item",
-                        "data-item": "keep-only",
-                        disabled: (!can_keep).then_some("true"),
-                        onclick: move |_| viewer.write().keep_sheets(),
-                        Icon { name: "check", stroke: ink.clone() }
-                        span { class: "menu-label", if picked > 1 { "Keep only these pages" } else { "Keep only this page" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-remove",
-                        onclick: move |_| viewer.write().remove_sheets(),
-                        Icon { name: "trash", stroke: danger.clone() }
-                        span { class: "menu-label", "Remove" }
+                        button {
+                            class: "menu-item",
+                            "data-item": "duplicate",
+                            onclick: move |_| viewer.write().duplicate_sheets(),
+                            Icon { name: "copy", stroke: ink.clone() }
+                            span { class: "menu-label", "Duplicate" }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "blank",
+                            onclick: move |_| viewer.write().add_blank(at),
+                            Icon { name: "document", stroke: ink.clone() }
+                            span { class: "menu-label", "Add a blank page after" }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "reverse",
+                            disabled: (!can_reverse).then_some("true"),
+                            onclick: move |_| viewer.write().reverse_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if picked > 1 { "Reverse these pages" } else { "Reverse all pages" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "interleave",
+                            disabled: (!can_reverse).then_some("true"),
+                            onclick: move |_| viewer.write().interleave_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if can_keep { "Interleave with the other pages" } else { "Interleave the two halves" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-cut",
+                            disabled: uncut.then_some("true"),
+                            onclick: move |_| viewer.write().cut_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if joins { "Join with the file above" } else { "New file here" } }
+                        }
+                        // For a long document, where dragging across hundreds
+                        // of pages is slow.
+                        div { class: "menu-row menu-pages",
+                            span { class: "menu-row-label", "Move to page" }
+                            input {
+                                class: "menu-pages-field organiser-move",
+                                r#type: "text",
+                                value: "{moving_to}",
+                                "aria-label": "Page to move to",
+                                "data-keyboard": "pages",
+                                oninput: move |event| {
+                                    if let Some(organiser) = viewer.write().organiser.as_mut() {
+                                        organiser.moving_to = event.value();
+                                    }
+                                },
+                                onkeydown: move |event| match event.key() {
+                                    Key::Enter => {
+                                        event.stop_propagation();
+                                        viewer.write().move_typed_sheets();
+                                    }
+                                    Key::Escape => {
+                                        event.stop_propagation();
+                                        viewer.write().close_popup();
+                                    }
+                                    _ => crate::app::field_keeps(&event),
+                                },
+                            }
+                            button {
+                                class: "chip action menu-pages-save",
+                                "data-item": "move-typed",
+                                onclick: move |_| viewer.write().move_typed_sheets(),
+                                "Move"
+                            }
+                        }
+                        div { class: "menu-rule" }
+                        button {
+                            class: "menu-item",
+                            "data-item": "keep-only",
+                            disabled: (!can_keep).then_some("true"),
+                            onclick: move |_| viewer.write().keep_sheets(),
+                            Icon { name: "check", stroke: ink.clone() }
+                            span { class: "menu-label", if picked > 1 { "Keep only these pages" } else { "Keep only this page" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-remove",
+                            onclick: move |_| viewer.write().remove_sheets(),
+                            Icon { name: "trash", stroke: danger.clone() }
+                            span { class: "menu-label", "Remove" }
+                        }
+                        if cut {
+                            div { class: "menu-rows-end" }
+                        }
                     }
                 }
             }

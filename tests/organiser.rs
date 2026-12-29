@@ -1018,6 +1018,26 @@ fn the_page_menu_stays_inside_the_window() {
         menu.y + menu.height
     );
     assert!(menu.y < y, "it opened above the pointer at {y}");
+    // With no room for all of it, it scrolls to its last row.
+    reader.press("Escape");
+    reader.resize(900, 420);
+    reader.settle();
+    let (x, y) = sheet(&mut reader, 0);
+    reader.right_click_at(x, y);
+    assert!(reader.harness.query(".menu-rows.cut").is_some());
+    let bottom = |reader: &Reader, of: &str| {
+        let (_, y, _, height) = reader.box_of(of).unwrap();
+        y + height
+    };
+    assert!(bottom(&reader, ".sheet-menu") <= 420.0);
+    // The scrollbar's room does not cut the longest row off.
+    let right = |of: &str| reader.box_of(of).map(|(x, _, w, _)| x + w).unwrap();
+    assert!(right("[data-item=interleave] .menu-label") <= right("[data-item=interleave]"));
+    reader.wheel_over(".sheet-menu", 2000.0);
+    assert!(bottom(&reader, "[data-item=menu-remove]") < bottom(&reader, ".sheet-menu") - 40.0);
+    reader.click("[data-item=menu-remove]");
+    reader.settle();
+    assert_eq!(reader.text_all(".sheet-label").len(), 5);
 }
 
 #[test]
