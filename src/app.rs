@@ -7609,7 +7609,7 @@ impl Viewer {
     pub fn rotate(&mut self, quarter_turns: i32) {
         // On the start screen there is nothing to turn, and a turn kept by the
         // window would open the next document sideways.
-        if self.empty() || self.only_on_pages("Turning") {
+        if self.empty() {
             return;
         }
         // The places Back and Forward go to are fractions of the page as it
@@ -7623,9 +7623,14 @@ impl Viewer {
         for place in self.past.iter_mut().chain(&mut self.future) {
             place.on_pages = self.layout.from_kept(place.on_pages);
         }
+        let what = match self.as_text() {
+            true => "pictures",
+            false => "pages",
+        };
+        self.set_text_anew();
         self.notice = match self.layout.rotation {
-            0 => "The pages are upright.".into(),
-            degrees => format!("The pages are turned {degrees}°."),
+            0 => format!("The {what} are upright."),
+            degrees => format!("The {what} are turned {degrees}°."),
         };
     }
 

@@ -293,12 +293,32 @@ fn a_page_with_no_text_is_a_picture_of_itself() {
     assert!(!as_text(&reader));
 }
 
+/// A scan that lies on its side is turned here as well, with the marks on it.
+#[test]
+fn a_picture_is_turned_with_the_pages() {
+    let (dir, path) = scratch("turned", &fixture::scanned_pdf());
+    let mut reader = Reader::open(&path);
+    reader.box_page(1, (0.02, 0.02), (0.5, 0.3));
+    reader.click(".markup-swatch");
+    reader.settle();
+    switch(&mut reader);
+    assert!(reader.harness.query_all(".cut").len() > 1);
+    reader.press_chord("mod+r");
+    reader.settle();
+    assert_eq!(reader.state().notice, "The pictures are turned 90°.");
+    // As a whole, or its lines would be apart and in the wrong order.
+    let (left, top, wide, tall) = reader.box_of(".cut").expect("a figure");
+    // What was at the top left of the page is at the top right.
+    reader.click_at(left + wide * 0.9, top + tall * 0.25);
+    reader.settle();
+    assert!(as_text(&reader));
+    assert!(reader.harness.query(".mark-popover").is_some());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn what_only_pages_have_goes_back_to_them() {
     let mut reader = open(&fixture::prose_pdf());
-    reader.press_chord("mod+r");
-    assert!(reader.state().notice.contains("is for pages"));
-    assert!(as_text(&reader));
     reader.click(".chip.title");
     reader.click("[data-item=draw]");
     reader.settle();

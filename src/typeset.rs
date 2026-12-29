@@ -37,6 +37,9 @@ pub struct Style {
     pub width: f64,
     /// Whether every line but a paragraph's last is as wide as the column.
     pub justified: bool,
+    /// How far the reader has turned the pages, in degrees. Pictures are
+    /// turned with them, and lines stay upright.
+    pub turned: u32,
 }
 
 /// Glyphs of one font and size on one line.
@@ -240,15 +243,32 @@ impl Typesetter {
         let scale = style.size / page.body.clamp(7.0, 14.0);
         let mut top = 0.0;
         let mut after = None;
-        for block in &page.blocks {
+        // The parts of a scan are in order from the top of the page as it is
+        // printed. Turned, that is one of its sides, so it is turned as a whole.
+        let scan = page.blocks.iter().all(|block| block.kind == Kind::Picture);
+        let whole = (page.blocks.iter().map(|block| block.area))
+            .reduce(around)
+            .filter(|_| scan && style.turned != 0)
+            .map(|area| Block {
+                area,
+                ..page.blocks[0].clone()
+            });
+        for block in whole
+            .as_ref()
+            .map_or(&page.blocks[..], std::slice::from_ref)
+        {
             // The first one stands at the margin of its sheet.
             if after.is_some() {
                 top += above(block.kind, after) * style.size;
             }
             after = Some(block.kind);
             if block.kind == Kind::Picture {
-                let scale = scale.min(style.width / block.area.width.max(1.0));
-                let (width, height) = (block.area.width * scale, block.area.height * scale);
+                let (across, down) = match style.turned % 180 {
+                    0 => (block.area.width, block.area.height),
+                    _ => (block.area.height, block.area.width),
+                };
+                let scale = scale.min(style.width / across.max(1.0));
+                let (width, height) = (across * scale, down * scale);
                 flow.pictures.push(Picture {
                     area: block.area,
                     place: Rect {
@@ -258,6 +278,7 @@ impl Typesetter {
                         height,
                     },
                     inline: false,
+                    turned: style.turned,
                 });
                 top += height;
             } else {
@@ -405,6 +426,7 @@ impl Typesetter {
                                 height: f64::from(held.height),
                             },
                             inline: true,
+                            turned: 0,
                         });
                         flow.letters.push(Placed {
                             at: letter.at,
@@ -620,6 +642,7 @@ mod tests {
             spacing: 1.5,
             width,
             justified,
+            turned: 0,
         }
     }
 

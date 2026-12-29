@@ -75,7 +75,7 @@ impl LeafWidget {
         };
         // At the size of the picture that is shown largest.
         let scale = (flow.pictures.iter())
-            .map(|picture| picture.place.width / picture.area.width.max(0.1))
+            .map(Picture::scale)
             .fold(0.0, f64::max);
         let paper = self.shown.borrow().paper;
         self.view.set(View {
@@ -106,7 +106,7 @@ impl LeafWidget {
                 (shared.width() > 0.5 && shared.height() > 0.5).then(|| {
                     let (x0, y0) = picture.point(shared.x0, shared.y0);
                     let (x1, y1) = picture.point(shared.x1, shared.y1);
-                    let part = within(Rect::new(x0, y0, x1, y1));
+                    let part = within(Rect::new(x0, y0, x1, y1).abs());
                     [part.x0, part.y0, part.x1, part.y1].map(|side| side as f32)
                 })
             };
@@ -125,6 +125,7 @@ impl LeafWidget {
             .map(|picture| Cut {
                 from: within(corners(picture.area)),
                 to: corners(picture.place).scale_from_origin(density),
+                turned: picture.turned,
             })
             .collect();
         let drawn = |side: f64| (side * scale * density).round().max(1.0) as u32;

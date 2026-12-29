@@ -518,6 +518,9 @@ sets it with Parley, and `leaf.rs` draws the letters.
   setting comes back at every launch. A family whose files do not say which
   of them is italic is told by the angle of the letters
   (`Typesetter::family`).
+- **A turn of the pages turns the pictures**, and the lines stay upright
+  (`Style::turned`, `flow::Picture::turned`). A page that is all pictures, as
+  a scan is, is turned as one.
 - What needs the page, such as the pen, goes back to it (`back_to_pages`).
 - The harness sets the text in its one font through `typeset::PINNED`.
 

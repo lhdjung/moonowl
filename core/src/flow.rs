@@ -48,6 +48,8 @@ pub struct Picture {
     pub place: Rect,
     /// Whether it stands in a line of text. It is a letter of that line too.
     pub inline: bool,
+    /// How far it is turned to the right, in degrees.
+    pub turned: u32,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -137,13 +139,13 @@ impl Flow {
             let bottom = (area.top + area.height).min(rect.top + rect.height);
             // A line above a figure may reach into its edge.
             if right > left && bottom - top >= 0.5 * area.height.min(rect.height) {
-                let (across, down) = picture.scale();
-                out.push(Rect {
-                    left: picture.place.left + (left - area.left) * across,
-                    top: picture.place.top + (top - area.top) * down,
-                    width: (right - left) * across,
-                    height: (bottom - top) * down,
-                });
+                let part = Rect {
+                    left,
+                    top,
+                    width: right - left,
+                    height: bottom - top,
+                };
+                out.push(picture.place_of(part));
             }
         }
         out.sort_by(|a, b| a.top.total_cmp(&b.top));
@@ -307,21 +309,52 @@ impl Flow {
 }
 
 impl Picture {
-    /// CSS pixels to a point, across and down.
-    fn scale(&self) -> (f64, f64) {
-        (
-            self.place.width / self.area.width.max(0.1),
-            self.place.height / self.area.height.max(0.1),
-        )
+    /// CSS pixels to a point.
+    pub fn scale(&self) -> f64 {
+        let across = match self.turned % 180 {
+            0 => self.area.width,
+            _ => self.area.height,
+        };
+        self.place.width / across.max(0.1)
+    }
+
+    /// Where `part` of the page, which is inside of the picture, is in the
+    /// column.
+    fn place_of(&self, part: Rect) -> Rect {
+        let (area, scale) = (self.area, self.scale());
+        let left = part.left - area.left;
+        let top = part.top - area.top;
+        let right = area.left + area.width - part.left - part.width;
+        let bottom = area.top + area.height - part.top - part.height;
+        let (left, top, width, height) = match self.turned {
+            90 => (bottom, left, part.height, part.width),
+            180 => (right, bottom, part.width, part.height),
+            270 => (top, right, part.height, part.width),
+            _ => (left, top, part.width, part.height),
+        };
+        Rect {
+            left: self.place.left + left * scale,
+            top: self.place.top + top * scale,
+            width: width * scale,
+            height: height * scale,
+        }
     }
 
     /// The place on the page of a point in the column, which is moved into
     /// the picture if it is beside it.
     pub fn point(&self, x: f64, y: f64) -> (f64, f64) {
-        let (across, down) = self.scale();
+        let Rect { width, height, .. } = self.area;
+        let scale = self.scale().max(0.01);
+        let (across, down) = ((x - self.place.left) / scale, (y - self.place.top) / scale);
+        let (left, top) = match self.turned {
+            90 => (down, height - across),
+            180 => (width - across, height - down),
+            270 => (width - down, across),
+            _ => (across, down),
+        };
         (
-            self.area.left + ((x - self.place.left) / across.max(0.01)).clamp(0.0, self.area.width),
-            self.area.top + ((y - self.place.top) / down.max(0.01)).clamp(0.0, self.area.height),
+            self.area.left + left.clamp(0.0, width),
+            self.area.top + top.clamp(0.0, height),
         )
     }
 }
@@ -385,6 +418,7 @@ pub(crate) mod tests {
                     height: 80.0,
                 },
                 inline: false,
+                turned: 0,
             }],
         }
     }
@@ -420,6 +454,41 @@ pub(crate) mod tests {
                 height: 10.0
             })
             .is_empty());
+    }
+
+    /// A turned picture stands on its side in the column, and a place in it is
+    /// still the place on the page.
+    #[test]
+    fn a_place_in_a_turned_picture_is_on_the_page() {
+        let mut picture = small().pictures[0];
+        // Its top left corner on the page is that corner of the column.
+        for (turned, corner) in [
+            (90, (90.0, 100.0)),
+            (180, (110.0, 180.0)),
+            (270, (10.0, 200.0)),
+        ] {
+            picture.turned = turned;
+            if turned % 180 == 90 {
+                (picture.place.width, picture.place.height) = (80.0, 100.0);
+            } else {
+                (picture.place.width, picture.place.height) = (100.0, 80.0);
+            }
+            assert_eq!(picture.scale(), 2.0);
+            assert_eq!(picture.point(corner.0, corner.1), (100.0, 300.0));
+            let part = Rect {
+                left: 110.0,
+                top: 325.0,
+                width: 20.0,
+                height: 10.0,
+            };
+            let place = picture.place_of(part);
+            let middle = picture.point(
+                place.left + place.width / 2.0,
+                place.top + place.height / 2.0,
+            );
+            assert_eq!(middle, (120.0, 330.0), "{turned}");
+            assert_eq!(place.width > place.height, turned == 180);
+        }
     }
 
     #[test]

@@ -1462,6 +1462,8 @@ fn same_links(a: &[[f32; 4]], b: &[[f32; 4]]) -> bool {
 pub struct Cut {
     pub from: Rect,
     pub to: Rect,
+    /// How far it is turned to the right there, in degrees.
+    pub turned: u32,
 }
 
 /// Paint `fill`, which draws the whole page into a box `width`×`height`
@@ -1478,14 +1480,22 @@ fn cut_out(
     };
     let (width, height) = (f64::from(width), f64::from(height));
     for cut in cuts {
-        let across = cut.to.width() / (cut.from.width() * width).max(0.01);
-        let down = cut.to.height() / (cut.from.height() * height).max(0.01);
+        // Its middle goes to the middle of its place, and is turned there.
+        let from = Affine::scale_non_uniform(width, height).transform_rect_bbox(cut.from);
+        let (wide, tall) = match cut.turned % 180 {
+            0 => (cut.to.width(), cut.to.height()),
+            _ => (cut.to.height(), cut.to.width()),
+        };
         scene.push_clip_layer(Affine::IDENTITY, &cut.to);
         fill(
             scene,
-            Affine::translate(cut.to.origin().to_vec2())
-                * Affine::scale_non_uniform(across, down)
-                * Affine::translate((-cut.from.x0 * width, -cut.from.y0 * height)),
+            Affine::translate(cut.to.center().to_vec2())
+                * Affine::rotate(f64::from(cut.turned).to_radians())
+                * Affine::scale_non_uniform(
+                    wide / from.width().max(0.01),
+                    tall / from.height().max(0.01),
+                )
+                * Affine::translate(-from.center().to_vec2()),
         );
         scene.pop_layer();
     }

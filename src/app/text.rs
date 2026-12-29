@@ -294,6 +294,7 @@ impl Viewer {
             spacing: (self.store.number("text_spacing")).clamp(TEXT_SPACINGS.0, TEXT_SPACINGS.1),
             width: self.layout.text_width(),
             justified: self.store.flag("text_justified"),
+            turned: self.layout.rotation,
         }
     }
 

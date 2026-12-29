@@ -56,6 +56,9 @@ from right to left. Words that are struck out are pictures too, with the line
 through them. A scan is all pictures until you
 [recognize its text](@/docs/scanned-pages.md).
 
+If a table or a scan lies on its side, turn it with ⌘R (Ctrl+R on Windows and
+Linux). The pictures turn, and the text stays upright.
+
 Text that the page itself doesn't show, such as white words on white paper, is
 left out, and so are the line numbers in the margin of a manuscript.
 
