@@ -652,14 +652,20 @@ pub fn swapped_pdfs() -> (String, String) {
     (earlier, later)
 }
 
-/// A document with what each of `streams` draws on a page of its own, in
-/// Helvetica as `/F1`, named after `name`.
+/// A document with what each of `streams` draws on a page of its own, named
+/// after `name`. The fonts are Helvetica as `/F1`, Courier as `/F2` and
+/// Helvetica's italic as `/F3`.
 pub fn drawn_pdf(name: &str, streams: &[&str]) -> String {
     written(&format!("moonowl-fixture-drawn-{name}.pdf"), || {
         let mut pdf = Pdf::new();
         let catalog = pdf.reserve();
         let tree = pdf.reserve();
-        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let fonts = ["Helvetica", "Courier", "Helvetica-Oblique"].map(|name| {
+            pdf.add(format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{name} >>"
+            ))
+        });
+        let [plain, code, italic] = fonts;
         let kids: Vec<String> = (streams.iter())
             .map(|stream| {
                 let content = pdf.add(format!(
@@ -668,7 +674,8 @@ pub fn drawn_pdf(name: &str, streams: &[&str]) -> String {
                 ));
                 let id = pdf.add(format!(
                     "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
-                     /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+                     /Resources << /Font << /F1 {plain} 0 R /F2 {code} 0 R /F3 {italic} 0 R >> >> \
+                     /Contents {content} 0 R >>"
                 ));
                 format!("{id} 0 R")
             })

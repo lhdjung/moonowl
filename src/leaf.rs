@@ -248,8 +248,10 @@ impl Widget for LeafWidget {
                 true => Vec2::new(0.02 * size, 0.015 * size),
                 false => Vec2::ZERO,
             };
+            // A font with no italic is slanted to the right. Down is positive
+            // here, so the top of a letter has to move the other way.
             let lean =
-                (set.skew).map(|angle| Affine::skew(f64::from(angle).to_radians().tan(), 0.0));
+                (set.skew).map(|angle| Affine::skew(-f64::from(angle).to_radians().tan(), 0.0));
             // On a whole pixel, as Blitz sets the interface's lines.
             let base = (baseline * density).round() as f32;
             let mut rest = set.glyphs.as_slice();

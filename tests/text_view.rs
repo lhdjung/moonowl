@@ -1263,3 +1263,32 @@ fn a_match_in_a_running_head_is_said_to_be_on_the_page() {
         .collect();
     assert_eq!(told, [true, true, false, true, true]);
 }
+
+/// **Italics lean to the right in a font that has none**, as the harness's
+/// own is one.
+#[test]
+fn italics_lean_to_the_right() {
+    let path = fixture::drawn_pdf(
+        "italic",
+        &["BT /F3 12 Tf 72 700 Td (lily will fill it.) Tj ET"],
+    );
+    let settings = vec![("text_size".into(), 40.0.into())];
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            settings,
+            ..Options::default()
+        },
+    );
+    switch(&mut reader);
+    let (left, top, _, _) = reader.box_of(".page").expect("a page");
+    let shot = reader.screenshot();
+    // The first "l", which is one straight stroke.
+    let begins = |from: f32, to: f32| {
+        let (x, y) = (left as u32 - 12, |down: f32| (top + down) as u32);
+        shot.leftmost_ink((x, y(from), x + 40, y(to)))
+            .expect("the letter")
+    };
+    let (head, foot) = (begins(16.0, 20.0), begins(36.0, 40.0));
+    assert!(head > foot + 2, "its head is at {head}, its foot at {foot}");
+}
