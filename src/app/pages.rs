@@ -822,6 +822,10 @@ impl Viewer {
         let standing = &self.standing;
         let why = if self.document.certified().is_some() {
             crate::markup::CERTIFIED_BY
+        } else if self.markup_reading.is_some() && standing.refused.is_empty() {
+            // Until the highlights are read, nothing is known about whether
+            // the document can be changed, and [`Viewer::busy`] asks to wait.
+            return None;
         } else if !standing.into_file || standing.large || self.document.encrypted() {
             &standing.refused
         } else {

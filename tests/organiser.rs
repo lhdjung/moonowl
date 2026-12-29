@@ -2426,3 +2426,32 @@ fn files_dropped_during_a_question_are_refused() {
         "Answer the question first, and then drop the files again."
     );
 }
+
+/// Until a document's highlights are read, nothing is known about whether it
+/// can be changed. Save is not said to be refused then, but to wait.
+#[test]
+fn save_waits_until_the_highlights_are_read() {
+    let dir = folder("marks-read");
+    let path = prose_in(&dir);
+    let mut reader = Reader::empty(Options::default());
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&path);
+        arrange(reader);
+        reader.click("[data-item=turn-right]");
+        assert!(reader.harness.query("[data-item=save-into].off").is_none());
+        reader.click("[data-item=save-into]");
+        assert_eq!(
+            reader.state().notice,
+            "Still reading this document's highlights. Try again in a moment."
+        );
+    });
+    let tall = |path: &str| {
+        let size = render::open(path).unwrap().size_of(0);
+        size.height > size.width
+    };
+    assert!(tall(&path));
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert!(!tall(&path));
+    let _ = std::fs::remove_dir_all(&dir);
+}
