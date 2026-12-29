@@ -2212,6 +2212,11 @@ pub struct Viewer {
     /// up on its own goes away on its own, so one Escape takes the bar down and the panel with
     /// it — but only when the panel was shut to begin with.
     results_borrowed: bool,
+    /// Where the reader was before a comparison brought up the Differences
+    /// tab: the tab, and whether the panel was shut, so that it is shut again
+    /// once the comparison is put away. A panel the reader takes hold of
+    /// meanwhile stays open, as with `results_borrowed`.
+    before_changes: Option<(Tab, bool)>,
     /// The one removal waiting for its second press, if any.
     pub arming: Option<Arming>,
     /// The two-page arrangement the spread key goes back to.
@@ -2997,6 +3002,7 @@ impl Viewer {
             pointer: Default::default(),
             sidebar_open: false,
             results_borrowed: false,
+            before_changes: None,
             arming: None,
             last_pair: Spread::Cover,
             fit_before_pair: None,
@@ -3431,6 +3437,7 @@ impl Viewer {
         // it: closing the find bar must not take away something that was
         // asked for in between. See `results_borrowed`.
         self.results_borrowed = false;
+        self.keep_changes_panel();
         self.set_sidebar(!self.sidebar_open, true);
     }
 
@@ -4454,9 +4461,16 @@ impl Viewer {
     /// reach for one of its other tabs: that is asking for the sidebar, and
     /// the press that closes the find bar must not take it down with it.
     pub fn adopt_sidebar(&mut self) {
-        if std::mem::take(&mut self.results_borrowed) {
+        let borrowed = std::mem::take(&mut self.results_borrowed);
+        if self.keep_changes_panel() || borrowed {
             self.store.set(vec![("show_sidebar".into(), json!(true))]);
         }
+    }
+
+    /// The panel stays open once the comparison is put away. Answers whether
+    /// it would have been shut.
+    fn keep_changes_panel(&mut self) -> bool {
+        (self.before_changes.as_mut()).is_some_and(|(_, shut)| std::mem::take(shut))
     }
 
     pub fn show_tab(&mut self, tab: Tab) {

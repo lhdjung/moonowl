@@ -372,6 +372,15 @@ impl Viewer {
             rows: Rc::new(rows),
             on_page,
         });
+        // A panel the search brought up is this comparison's to shut now.
+        let shut = !self.sidebar_open || std::mem::take(&mut self.results_borrowed);
+        if self.tab != Tab::Changes {
+            let tab = match self.tab {
+                Tab::Results => self.tab_before_results.unwrap_or(self.opening_tab()),
+                tab => tab,
+            };
+            self.before_changes = Some((tab, shut));
+        }
         self.set_sidebar(true, false);
         self.tab = Tab::Changes;
     }
@@ -380,12 +389,20 @@ impl Viewer {
     pub fn stop_comparing(&mut self) {
         self.comparing = None;
         self.report_options = None;
+        let before = self.before_changes.take();
         if self.tab == Tab::Changes {
-            self.tab = if self.headings.is_empty() {
-                Tab::Pages
-            } else {
-                Tab::Contents
+            self.tab = match before {
+                // The document may have no contents by now.
+                Some((tab, _)) if tab != Tab::Contents => tab,
+                _ => self.opening_tab(),
             };
+        }
+        if before.is_some_and(|(_, shut)| shut) {
+            // Results on screen are the search's to shut.
+            match self.tab == Tab::Results {
+                true => self.results_borrowed = true,
+                false => self.set_sidebar(false, false),
+            }
         }
     }
 

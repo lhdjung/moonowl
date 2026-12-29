@@ -230,6 +230,38 @@ fn the_changes_tab_lists_them_and_the_pages_show_them() {
     assert!(reader.harness.query_all(".change").is_empty());
 }
 
+/// The tab the sidebar shows, or nothing when it is shut.
+fn tab_shown(reader: &mut Reader) -> Option<String> {
+    reader.attribute_all(".tab.on", "data-tab").pop()
+}
+
+/// The sidebar goes back to how it was once the comparison is put away,
+/// unless the reader has used another of its tabs meanwhile.
+#[test]
+fn the_sidebar_is_shut_again_after_a_comparison() {
+    let mut reader = comparing();
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("changes"));
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader), None);
+
+    let mut reader = comparing();
+    reader.click("[data-tab='pages']");
+    reader.click("[data-tab='changes']");
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("pages"));
+
+    // One that was open stays open, on the tab it had.
+    let (earlier, later) = fixture::compared_pdfs();
+    let mut reader = Reader::open(&later);
+    reader.click("[aria-label='Sidebar']");
+    reader.click("[data-tab='pages']");
+    compare_with(&mut reader, earlier);
+    reader.settle();
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("changes"));
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("pages"));
+}
+
 /// A scan with no words, compared with a version that has some, is one
 /// change at the top of its first page, and going to it goes there.
 #[test]
