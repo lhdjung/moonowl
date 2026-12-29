@@ -2628,7 +2628,7 @@ pub fn blocks(
             }
         }
     }
-    let mut out = joined(text, &words, out);
+    let mut out = joined(text, &words, &pieces, out);
     out.extend(notes);
     // A word that the page's end broke keeps its hyphen, since its other half
     // is somewhere else.
@@ -2724,7 +2724,7 @@ fn size_of(set: &[Set], block: &Block) -> f64 {
 
 /// A paragraph that stops in the middle of a sentence goes on in the next one
 /// of its own kind: over a column's end, or on the other side of a figure.
-fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
+fn joined(text: &PageText, words: &Words, pieces: &[Piece], blocks: Vec<Block>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     // The last paragraph, and whether only what floats has come since.
     let mut last: Option<usize> = None;
@@ -2752,7 +2752,14 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
                 return is(over, Kind::Caption) && !is(nth.wrapping_sub(2), Kind::Picture)
                     || is(under, Kind::Caption) && !is(nth + 2, Kind::Picture);
             }
-            named(kinds[..nth].iter(), true) || named(kinds[nth..].iter(), false)
+            // One with no words in it is no equation and no table.
+            let area = Area::of(block.area);
+            let mut inside = pieces
+                .iter()
+                .filter(|piece| piece.area.inside(&area) > 0.35);
+            block.runs.is_empty() && inside.next().is_none()
+                || named(kinds[..nth].iter(), true)
+                || named(kinds[nth..].iter(), false)
         })
         .collect();
     for (nth, block) in blocks.into_iter().enumerate() {
@@ -3654,6 +3661,24 @@ mod tests {
         ));
         assert!(!goes_on("See http://www.stata.com/", "and the others."));
         assert!(!goes_on("It ends here.", "R-project.org/package is next."));
+    }
+
+    /// A figure with no caption does not end the sentence it stands in, but
+    /// one with words may be a table that the sentence is about.
+    #[test]
+    fn a_sentence_goes_on_after_a_figure_with_no_caption() {
+        let first = "This sentence is cut in two by a figure that has nothing to do with";
+        let rest = "the words around it, and then it ends.";
+        let figure = "0.5 w 150 500 200 130 re S 150 500 m 350 630 l S\n";
+        for (name, words, parts) in [("bare-figure", None, 1), ("worded-figure", Some("One"), 2)] {
+            let mut lines = vec![("F1", first, 72.0, 700.0), ("F1", rest, 72.0, 430.0)];
+            lines.extend(words.map(|word| ("F1", word, 240.0, 600.0)));
+            let blocks = drawn(name, &(lines_at(&lines) + figure));
+            let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+            assert!(kinds.contains(&Kind::Picture), "{name}");
+            let text = kinds.iter().filter(|kind| **kind == Kind::Text);
+            assert_eq!(text.count(), parts, "{name}");
+        }
     }
 
     /// An equation stays inside its sentence, also right over a figure with
