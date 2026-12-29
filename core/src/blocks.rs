@@ -2397,6 +2397,25 @@ pub fn blocks(
         }
     }
     let text = &spelled;
+    // The exponent or the index of a letter that is shown as it is printed is
+    // in the same picture, or a line could end between the two.
+    let drawn: Vec<usize> = (0..text.chars.len())
+        .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+        .collect();
+    let mut index = false;
+    for two in drawn.windows(2) {
+        let (before, at) = (two[0], two[1]);
+        let (one, two) = (text.glyph(before), text.glyph(at));
+        let gap = two.left - one.left - one.width;
+        let small = set[at].size < 0.88 * set[before].size;
+        let off = (set[at].base - set[before].base).abs() > 0.06 * set[before].size;
+        // The rest of an index is as small and as low as its first letter.
+        let same = (set[at].size - set[before].size).abs() < 0.1 && !off;
+        index = odd[before]
+            && (small && off || index && same)
+            && gap.abs() < 0.15 * set[before].size as f64;
+        odd[at] |= index;
+    }
     let mut pieces = pieces(text, &level, furniture, &odd);
     // A small sign drawn in a line of text, as "⊥⊥" often is, is shown with
     // the character it covers, or with the one nearest to it.
@@ -3023,6 +3042,28 @@ fn block(
     }
 }
 
+/// Whether the space at `at` is one that pdfium has put in, and the letters
+/// on both sides of it are next to each other on the page. It does so around
+/// an exponent, since that is not on the line.
+fn no_space(text: &PageText, set: &[Set], piece: &Piece, at: usize) -> bool {
+    let drawn = |at: &usize| text.boxes[*at].width > 0.0 && !text.chars[*at].is_whitespace();
+    let (before, after) = (
+        (piece.from..at).rev().find(drawn),
+        (at..piece.to).find(drawn),
+    );
+    let (Some(before), Some(after)) = (before, after) else {
+        return false;
+    };
+    let gap = text.glyph(after).left - text.glyph(before).left - text.glyph(before).width;
+    // The letters of a slanted word may reach into the space after it.
+    let level = (set[before].base - set[after].base).abs() < 0.5;
+    let words = [before, after].map(|at| text.chars[at].is_alphanumeric()) == [true; 2];
+    // One that is in the file has the size of its font.
+    !(level && words)
+        && (before + 1..after).all(|at| set[at].size <= 1.0)
+        && gap.abs() < 0.13 * piece.size
+}
+
 /// A piece's characters as letters.
 #[allow(clippy::too_many_arguments)]
 fn spell(
@@ -3086,6 +3127,9 @@ fn spell(
             })
         };
         if c.is_whitespace() {
+            if no_space(text, set, piece, at) {
+                continue;
+            }
             if !matches!(out.last(), Some(letter) if letter.c == ' ') {
                 out.push(Letter {
                     c: ' ',
@@ -3496,6 +3540,19 @@ mod tests {
         );
         let kinds: Vec<Kind> = blocks[1..].iter().map(|block| block.kind).collect();
         assert_eq!(kinds, [Kind::Caption, Kind::Picture]);
+    }
+
+    /// pdfium puts spaces around what is not on the line. An exponent has none
+    /// on the page, and a word after it does.
+    #[test]
+    fn an_exponent_touches_its_letter() {
+        let stream = "BT 72 700 Td /F1 10 Tf (The variance is called s) Tj /F1 7 Tf 4 Ts (2) Tj \
+                      0 Ts /F1 10 Tf (, and s) Tj /F1 7 Tf 4 Ts (2) Tj 0 Ts /F1 10 Tf \
+                      ( is what the rest of it is about.) Tj ET";
+        assert_eq!(
+            drawn("exponent", stream)[0].text(),
+            "The variance is called s2, and s2 is what the rest of it is about."
+        );
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
