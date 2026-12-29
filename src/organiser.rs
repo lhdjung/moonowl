@@ -270,9 +270,14 @@ impl Grid {
     /// Where the line that shows a landing ([`Self::landing`]) is drawn:
     /// its left, top and height, in the grid. Pages that end a file have
     /// the line after that file's last page, not before the next file's
-    /// first.
-    pub fn line(&self, before: usize, leads: bool) -> Option<(f64, f64, f64)> {
-        let ends = !leads && before > 0 && self.heads.iter().any(|head| head.first == before);
+    /// first, and so do pages let go of at the end of a row: `y` is where
+    /// the pointer is in the grid, and the line is in the row under it.
+    pub fn line(&self, before: usize, leads: bool, y: f64) -> Option<(f64, f64, f64)> {
+        let under = (self.rows.iter()).rfind(|row| y >= row.top - ROW_GAP);
+        let ends = !leads
+            && before > 0
+            && (self.heads.iter().any(|head| head.first == before)
+                || under.is_some_and(|row| row.pages.end == before));
         let row = match ends {
             true => None,
             false => self.rows.iter().find(|row| row.pages.contains(&before)),
@@ -1428,9 +1433,10 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
         })
         .collect();
     let chosen: Vec<Chosen> = organiser.sources.iter().map(|s| s.chosen.clone()).collect();
-    let line = (organiser.drag.as_ref())
-        .and_then(|drag| drag.landing)
-        .and_then(|(before, leads)| grid.line(before, leads));
+    let line = (organiser.drag.as_ref()).and_then(|drag| {
+        let (before, leads) = drag.landing?;
+        grid.line(before, leads, drag.at.1 - BAR + scroll)
+    });
     let lifted = (organiser.drag.as_ref()).map(|drag| (drag.at, picked.max(1)));
     let into = organiser.fits_document();
     let popup = organiser.popup.clone();
@@ -2686,6 +2692,13 @@ mod tests {
         );
         // Past the last page of the first row: before the first of the next.
         assert_eq!(grid.landing(1000.0, one.y + 10.0), (3, false));
+        // The line is at the end of the row the pointer is in, or before the
+        // first page of the next row with the pointer there.
+        let (end, start) = (one.y + 10.0, grid.places[3].y + 10.0);
+        let (x, top, _) = grid.line(3, false, end).expect("a line");
+        assert!(x > grid.places[2].x && top == grid.rows[0].top);
+        let (x, top, _) = grid.line(3, false, start).expect("a line");
+        assert!(x < grid.places[3].x && top == grid.rows[1].top);
         let last = grid.places[4];
         assert_eq!(grid.landing(1000.0, last.y + 10.0), (5, false));
     }
@@ -2697,12 +2710,12 @@ mod tests {
         let (one, two) = (grid.places[1], grid.places[2]);
         let end_of_first = grid.landing(1000.0, one.y + 10.0);
         assert_eq!(end_of_first, (2, false));
-        let (x, top, _) = grid.line(2, false).expect("a line");
+        let (x, top, _) = grid.line(2, false, one.y + 10.0).expect("a line");
         assert!(
             x > one.x + one.width && top < two.y,
             "after page 2: {x}, {top}"
         );
-        let (x, top, _) = grid.line(2, true).expect("a line");
+        let (x, top, _) = grid.line(2, true, one.y + 10.0).expect("a line");
         assert!(x < two.x && top > one.y, "before page 3: {x}, {top}");
     }
 
