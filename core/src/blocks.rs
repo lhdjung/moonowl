@@ -1724,6 +1724,46 @@ fn regions(
             break;
         }
     }
+    // A table's lines may leave out what its rows are called: short pieces
+    // beside it, each level with a row of two cells or more.
+    for region in &mut found {
+        let within = |piece: &&Piece| !piece.turned && piece.area.inside(region) > 0.6;
+        let cells: Vec<&Piece> = pieces.iter().filter(within).collect();
+        let level = |a: &Piece, b: &Piece| (a.base - b.base).abs() < 0.3 * body;
+        let is_row = |piece: &Piece| cells.iter().filter(|cell| level(cell, piece)).count() >= 2;
+        let middle = (region.left + region.right) / 2.0;
+        for left in [true, false] {
+            let beside = |reach: Area| -> Vec<usize> {
+                (0..pieces.len())
+                    .filter(|&at| {
+                        let area = &pieces[at].area;
+                        area.meets(&reach)
+                            && area.inside(region) <= 0.35
+                            && left == ((area.left + area.right) / 2.0 < middle)
+                    })
+                    .collect()
+            };
+            // The longest of them is near to the table, and the others are
+            // over or under it.
+            let mut reach = *region;
+            match left {
+                true => reach.left -= 1.5 * body,
+                false => reach.right += 1.5 * body,
+            }
+            for at in beside(reach) {
+                let area = pieces[at].area;
+                (reach.left, reach.right) =
+                    (reach.left.min(area.left), reach.right.max(area.right));
+            }
+            let beside = beside(reach);
+            let names = |&at: &usize| {
+                !running[at] && !captions[at] && pieces[at].letters < 30 && is_row(&pieces[at])
+            };
+            if beside.len() >= 2 && beside.iter().all(names) {
+                *region = (beside.iter()).fold(*region, |all, &at| all.with(pieces[at].area));
+            }
+        }
+    }
     // What stands on an equation's own line, and the limits over and under
     // its signs.
     for _ in 0..4 {
@@ -3341,6 +3381,37 @@ mod tests {
         for text in [&blocks[0], &blocks[2]] {
             assert!(!Area::of(text.area).meets(&area), "{text:?} and {area:?}");
         }
+    }
+
+    /// A table whose lines leave out the names of its rows is one picture
+    /// with them, and the sentence that it stands in goes on after it.
+    #[test]
+    fn a_table_has_the_names_of_its_rows() {
+        let lines = [
+            (
+                "F1",
+                "The results of the studies can be put in tables, given by",
+                72.0,
+                700.0,
+            ),
+            ("F1", "Treated", 180.0, 665.0),
+            ("F1", "ai", 240.0, 665.0),
+            ("F1", "bi", 280.0, 665.0),
+            ("F1", "Control", 180.0, 645.0),
+            ("F1", "ci", 240.0, 645.0),
+            ("F1", "di", 280.0, 645.0),
+            (
+                "F1",
+                "for which one of the outcome measures is calculated here.",
+                72.0,
+                610.0,
+            ),
+        ];
+        let grid = "0.5 w 228 638 80 40 re S 228 658 m 308 658 l S 268 638 m 268 678 l S\n";
+        let blocks = drawn("named-rows", &(lines_at(&lines) + grid));
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Text, Kind::Picture, Kind::Text]);
+        assert!(blocks[1].area.left < 180.0, "{:?}", blocks[1].area);
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
