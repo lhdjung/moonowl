@@ -334,8 +334,10 @@ pub struct Organiser {
     pub popup: Option<Popup>,
     /// What is typed in "Every … pages".
     pub every: String,
-    /// What is typed in the Select menu's field, or as a file's name.
+    /// What is typed in the Select menu's field.
     pub typed: String,
+    /// What is typed as a file's name.
+    pub naming: String,
     /// What is typed in a page's menu as the page to move the selection to.
     pub moving_to: String,
     /// The files are being written: the draft does not change until they
@@ -407,6 +409,7 @@ impl Organiser {
             popup: None,
             every: String::new(),
             typed: String::new(),
+            naming: String::new(),
             moving_to: String::new(),
             busy: false,
             reading: false,
@@ -1364,6 +1367,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
     };
     let every = organiser.every.clone();
     let typed = organiser.typed.clone();
+    let named = organiser.naming.clone();
     let moving_to = organiser.moving_to.clone();
     let can_keep = picked > 0 && picked < count;
     let can_reverse = count > 1;
@@ -1684,7 +1688,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                 input {
                                     class: "menu-pages-field organiser-name",
                                     r#type: "text",
-                                    value: "{typed}",
+                                    value: "{named}",
                                     "aria-label": "Name of this file",
                                     "data-keyboard": "name",
                                     onmounted: move |event| {
@@ -1694,7 +1698,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                     onmousedown: move |event| event.stop_propagation(),
                                     oninput: move |event| {
                                         if let Some(organiser) = viewer.write().organiser.as_mut() {
-                                            organiser.typed = event.value();
+                                            organiser.naming = event.value();
                                         }
                                     },
                                     onkeydown: move |event| match event.key() {

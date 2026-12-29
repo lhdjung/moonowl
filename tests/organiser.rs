@@ -1966,6 +1966,28 @@ fn a_file_name_typed_is_kept_without_enter() {
     );
 }
 
+/// A file's name is not what the Select menu then offers to select.
+#[test]
+fn a_file_name_typed_is_not_in_the_select_menu() {
+    let dir = folder("name-then-select");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    click_sheet(&mut reader, 3, Modifiers::empty());
+    reader.click("[data-item=cut]");
+    reader.settle();
+    reader.click_nth("[data-item=name]", 1);
+    reader.type_text("Appendix");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".organiser-head-name"),
+        ["File 1 · 3 pages", "Appendix · 3 pages"]
+    );
+    reader.click("[data-item=select]");
+    reader.settle();
+    assert_eq!(reader.field(".organiser-typed"), "");
+}
+
 /// **Chapters joined again have each page once**: the page two chapters
 /// share is in the draft twice while they are apart.
 #[test]

@@ -417,7 +417,7 @@ impl Viewer {
     pub fn open_name_field(&mut self, first: usize) {
         self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
-            organiser.typed = (organiser.sheets.get(first))
+            organiser.naming = (organiser.sheets.get(first))
                 .and_then(|sheet| sheet.begins.clone())
                 .unwrap_or_default();
             organiser.popup = Some(Popup::Name(first));
@@ -431,8 +431,8 @@ impl Viewer {
         }
         if let Some(organiser) = self.organiser.as_mut() {
             if let Some(Popup::Name(first)) = organiser.popup.take() {
-                let typed = organiser.typed.clone();
-                organiser.name(first, &typed);
+                let name = organiser.naming.clone();
+                organiser.name(first, &name);
             }
         }
     }
