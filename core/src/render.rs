@@ -204,6 +204,19 @@ pub struct Rect {
     pub height: f64,
 }
 
+impl Rect {
+    /// The smallest rectangle that both are in.
+    pub fn around(self, other: Rect) -> Rect {
+        let (left, top) = (self.left.min(other.left), self.top.min(other.top));
+        Rect {
+            left,
+            top,
+            width: (self.left + self.width).max(other.left + other.width) - left,
+            height: (self.top + self.height).max(other.top + other.height) - top,
+        }
+    }
+}
+
 /// Where one of the document's own links goes.
 ///
 /// Two cases and no third, because opening a link is either a thing

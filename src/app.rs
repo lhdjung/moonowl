@@ -6788,7 +6788,7 @@ impl Viewer {
             .filter(|mark| mark.page == page && mark.nib != Some(Nib::Highlighter))
             .filter(|mark| matches!(mark.style, Style::Area | Style::Ink))
             .filter_map(|mark| {
-                let on = mark.quads.iter().copied().reduce(around)?;
+                let on = mark.quads.iter().copied().reduce(Rect::around)?;
                 // A line beside a paragraph or under it has no words on it.
                 let beside = Rect {
                     left: on.left - 40.0,
@@ -6796,12 +6796,12 @@ impl Viewer {
                     width: on.width + 80.0,
                     height: on.height + 6.0,
                 };
-                let on_words = flow.words(on).into_iter().reduce(around);
+                let on_words = flow.words(on).into_iter().reduce(Rect::around);
                 if on_words.is_none() && !flow.places(on).is_empty() {
                     return None;
                 }
                 let lines = on_words
-                    .or_else(|| flow.words(beside).into_iter().reduce(around))
+                    .or_else(|| flow.words(beside).into_iter().reduce(Rect::around))
                     .or_else(|| {
                         let down = flow.down(on.top);
                         let away = |line: &Rect| (line.top - down).abs();
@@ -8423,17 +8423,6 @@ struct Around {
     boxed: bool,
     key: MarkKey,
     colour: String,
-}
-
-/// The smallest rectangle that both are in.
-fn around(a: Rect, b: Rect) -> Rect {
-    let (left, top) = (a.left.min(b.left), a.top.min(b.top));
-    Rect {
-        left,
-        top,
-        width: (a.left + a.width).max(b.left + b.width) - left,
-        height: (a.top + a.height).max(b.top + b.height) - top,
-    }
 }
 
 /// What a page is given to show its words as text.

@@ -247,7 +247,7 @@ impl Typesetter {
         // printed. Turned, that is one of its sides, so it is turned as a whole.
         let scan = page.blocks.iter().all(|block| block.kind == Kind::Picture);
         let whole = (page.blocks.iter().map(|block| block.area))
-            .reduce(around)
+            .reduce(Rect::around)
             .filter(|_| scan && style.turned != 0)
             .map(|area| Block {
                 area,
@@ -492,7 +492,7 @@ impl Typesetter {
             let Some(from) = (flow.letters[held.clone()].iter())
                 .filter(|letter| letter.cell.height > 0.0)
                 .map(|letter| Rect::from(letter.cell))
-                .reduce(around)
+                .reduce(Rect::around)
             else {
                 continue;
             };
@@ -535,16 +535,6 @@ fn spread_words(layout: &mut parley::Layout<()>, text: &str, column: f32, looses
     }
     lines.break_remaining(column);
     layout.align(Alignment::Justify, AlignmentOptions::default());
-}
-
-fn around(a: Rect, b: Rect) -> Rect {
-    let (left, top) = (a.left.min(b.left), a.top.min(b.top));
-    Rect {
-        left,
-        top,
-        width: (a.left + a.width).max(b.left + b.width) - left,
-        height: (a.top + a.height).max(b.top + b.height) - top,
-    }
 }
 
 #[cfg(test)]
