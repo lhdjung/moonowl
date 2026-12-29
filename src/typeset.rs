@@ -378,7 +378,7 @@ impl Typesetter {
         }
         // A heading is short, and its words would be far apart.
         if style.justified && !matches!(block.kind, Kind::Heading(_)) {
-            layout.align(Alignment::Justify, AlignmentOptions::default());
+            spread_words(&mut layout, &text, style.width as f32, LOOSEST * size as f32);
         }
 
         for line in layout.lines() {
@@ -482,6 +482,35 @@ impl Typesetter {
     }
 }
 
+/// How much wider a space may get in a justified line, in sizes of its type.
+const LOOSEST: f32 = 0.5;
+
+/// Set the words of every line but a paragraph's last apart until the line is
+/// as wide as the column. A line that would have holes in it, as one with few
+/// words before a long address, keeps its spaces and ends where it ends.
+fn spread_words(layout: &mut parley::Layout<()>, text: &str, column: f32, loosest: f32) {
+    let widths: Vec<f32> = (layout.lines())
+        .map(|line| {
+            let metrics = line.metrics();
+            let spaces = text[line.text_range()].trim_end().matches(' ').count();
+            // A pixel more than the line takes, so that it is broken there again.
+            let own = metrics.advance - metrics.hanging_advance + 1.0;
+            match own + loosest * spaces as f32 >= column {
+                true => column,
+                false => own,
+            }
+        })
+        .collect();
+    let mut lines = layout.break_lines();
+    lines.state_mut().set_layout_max_advance(column);
+    for width in widths {
+        lines.state_mut().set_line_max_advance(width);
+        lines.break_next();
+    }
+    lines.break_remaining(column);
+    layout.align(Alignment::Justify, AlignmentOptions::default());
+}
+
 fn around(a: Rect, b: Rect) -> Rect {
     let (left, top) = (a.left.min(b.left), a.top.min(b.top));
     Rect {
@@ -543,10 +572,8 @@ mod tests {
         assert_eq!(typesetter(Vec::new()).family("Twins"), None);
     }
 
-    /// A letter that no font has is a small picture of the page in its line.
-    #[test]
-    fn a_letter_the_fonts_do_not_have_is_shown_as_it_is_printed() {
-        let said = "one 字 two";
+    /// A page with one paragraph, whose letters are printed in one line.
+    fn page_of(said: &str) -> Page {
         let mut page = Page {
             body: 10.0,
             ..Page::default()
@@ -578,13 +605,60 @@ mod tests {
             printed: Vec::new(),
             runs: vec![(0, said.chars().count())],
         });
-        let style = Style {
+        page
+    }
+
+    fn style(width: f64, justified: bool) -> Style {
+        Style {
             font: "Twins".into(),
             size: 20.0,
             spacing: 1.5,
-            width: 600.0,
-            justified: false,
+            width,
+            justified,
+        }
+    }
+
+    /// The words of a justified line go apart until it is as wide as the
+    /// column, unless there would be holes in it. The lines hold the words that
+    /// they hold without it.
+    #[test]
+    fn a_line_with_few_words_is_not_pulled_apart() {
+        let long = "an_address_as_long_as_this_one";
+        let page = page_of(&format!(
+            "Some of the lines in here are full of small words, so \
+             that it is easy for them to end where the column ends. a b {long} and more."
+        ));
+        let mut fonts = typesetter(vec![FONT.to_vec()]);
+        let [ragged, justified] =
+            [false, true].map(|justified| fonts.set(&page, &style(420.0, justified)).flow);
+        let held = |flow: &Flow| -> Vec<_> {
+            flow.lines.iter().map(|line| line.letters.clone()).collect()
         };
+        assert_eq!(held(&ragged), held(&justified));
+        let space = |flow: &Flow, nth: usize| {
+            (flow.letters[flow.lines[nth].letters.clone()].iter())
+                .filter(|letter| page.text.chars[letter.at as usize] == ' ')
+                .map(|letter| letter.width)
+                .next()
+                .expect("a space")
+        };
+        let ends: Vec<f64> = (justified.text_lines())
+            .map(|(_, line)| line.left + line.width)
+            .collect();
+        assert!(ends[0] > 415.0, "{ends:?}");
+        let loose = (0..ends.len() - 1)
+            .find(|&nth| ends[nth] < 400.0)
+            .expect("the line before the address");
+        let wider = space(&justified, loose) - space(&ragged, loose);
+        assert!(wider < 0.5, "{wider}");
+    }
+
+    /// A letter that no font has is a small picture of the page in its line.
+    #[test]
+    fn a_letter_the_fonts_do_not_have_is_shown_as_it_is_printed() {
+        let said = "one 字 two";
+        let page = page_of(said);
+        let style = style(600.0, false);
         let leaf = typesetter(vec![FONT.to_vec()]).set(&page, &style);
         let flow = &leaf.flow;
         assert_eq!(flow.letters.len(), said.chars().count());

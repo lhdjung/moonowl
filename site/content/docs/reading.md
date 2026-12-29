@@ -37,8 +37,9 @@ Click the percentage between them to change how the text is set: "Text size",
 computer. The words then move from line to line to fit. These four are in
 Settings too, under Reading.
 
-The lines all end at the same edge, as in most books. If you prefer the same
-space between all words, turn off "Justify text" in the same menu.
+The lines all end at the same edge, as in most books, except where that would
+leave wide gaps between the words. If you prefer the same space between all
+words, turn off "Justify text" in the same menu.
 
 The numbers in the margin are those of the printed pages, so you can still
 cite a page or go to one. Searching, highlights, comments and links work as

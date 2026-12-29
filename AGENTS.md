@@ -503,6 +503,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
   and its `Flow` as large as they are shown, so everything that asks a `Flow`
   for a place gets one on the screen. A sheet wider than the window scrolls
   sideways.
+- **A justified line is not pulled apart without limit**
+  (`typeset::LOOSEST`): one with few words ends short of the edge.
 - **Each page is a sheet on the surround**, as tall as its text, with the
   space between pages that Settings gives. The box of a page in `Layout` is
   its text alone, and the sheet is an element of its own under it (`.text-sheet`),
