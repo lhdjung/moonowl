@@ -1614,11 +1614,25 @@ fn in_word(character: char) -> bool {
 /// same, so each stands for itself in a key.
 const OVER: [char; 3] = ['\u{af}', '\u{2d9}', '\u{2dc}'];
 
+/// The slash through a symbol that turns its meaning round. The search drops
+/// it with the accents, and "≠" and "∉" would be compared as "=" and "∈".
+const STRUCK: char = '\u{338}';
+
+/// Whether a character has such a slash through it.
+fn struck(character: char) -> bool {
+    let mut found = false;
+    unicode_normalization::char::decompose_canonical(character, |piece| found |= piece == STRUCK);
+    found
+}
+
 /// What is compared of a word or of punctuation: folded as the search folds
 /// it, without hyphens or dashes, and with every shape of apostrophe and of
 /// quotation mark one shape. A dash on its own, of any length, is "-".
 fn key_of(chars: &[char]) -> String {
     let mut key = String::new();
+    if chars.iter().any(|&c| struck(c)) {
+        key.push(STRUCK);
+    }
     for part in chars.split_inclusive(|c| OVER.contains(c)) {
         let (text, over) = match part.split_last() {
             Some((&last, text)) if OVER.contains(&last) => (text, Some(last)),
@@ -2152,6 +2166,14 @@ mod tests {
         assert_ne!(dot, keys("so x\u{af} is"));
         assert_ne!(dot, keys("so x\u{2dc} is"));
         assert_ne!(dot, keys("so x - is"));
+    }
+
+    /// A slash through a symbol is no accent: "≠" is not "=".
+    #[test]
+    fn a_symbol_with_a_slash_through_it_is_another_symbol() {
+        assert_ne!(keys("so a \u{2260} b is"), keys("so a = b is"));
+        assert_ne!(keys("so x \u{2209} S is"), keys("so x \u{2208} S is"));
+        assert_ne!(keys("so a\u{226e}b is"), keys("so a<b is"));
     }
 
     /// A web address broken after a full stop at the end of a line is the
