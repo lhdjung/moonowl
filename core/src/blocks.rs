@@ -1849,6 +1849,10 @@ impl Unit {
     }
 }
 
+/// How many times a page is taken apart into columns, at most. A newspaper's
+/// page with three articles and a column beside them takes about ten.
+const DEEPEST: usize = 20;
+
 /// **The columns of a part of the page, left to right, and what stands above
 /// and below them**, taken apart again and again until each part is one
 /// column.
@@ -1932,14 +1936,53 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
         }
         left.min(right)
     };
+    let crosses = |unit: &Unit, at: f64| unit.area.left < at && at < unit.area.right;
+    // A heading or a picture over some of the columns, under a clear space
+    // across the page that ends other columns, begins another article. The one
+    // above it is read to its end first.
+    let begins = |nth: &usize| {
+        let (area, band) = &bands[*nth];
+        area.top - bands[nth - 1].0.bottom > 0.8 * body
+            && tried.iter().any(|&at| {
+                let above = bands[..*nth].iter().filter_map(|(_, band)| sides(band, at));
+                (band.iter())
+                    .filter(|unit| {
+                        unit.is_photo() || unit.piece.is_some() && unit.area.height() > 1.4 * body
+                    })
+                    .any(|unit| crosses(unit, at))
+                    && above.map(|(left, right)| left.min(right)).sum::<usize>() >= 80
+            })
+    };
+    if let Some(nth) = (1..bands.len()).find(begins).filter(|_| depth < DEEPEST) {
+        let below: Vec<Unit> = (bands.drain(nth..)).flat_map(|(_, band)| band).collect();
+        let above: Vec<Unit> = bands.into_iter().flat_map(|(_, band)| band).collect();
+        columns(above, body, depth + 1, out);
+        columns(below, body, depth + 1, out);
+        return;
+    }
+    // How many letters are beside something that is across a gutter, such as a
+    // title over some of the columns. To part the page there would end the
+    // columns those are in.
+    let torn = |at: f64| -> usize {
+        (bands.iter())
+            .filter(|(_, band)| band.iter().any(|unit| crosses(unit, at)))
+            .flat_map(|(_, band)| band.iter().filter(|unit| !crosses(unit, at)))
+            .map(|unit| unit.letters)
+            .sum()
+    };
     let best = (tried.into_iter())
         .filter(|at| {
             let least = (0.13 * whole.width()).max(5.0 * body);
             at - whole.left > least && whole.right - at > least
         })
         .map(|at| (score(at), at))
+        .filter(|(score, _)| *score >= 80 && depth < DEEPEST)
+        // A date in the running head may be beside what is across. That is
+        // no column.
+        .map(|(score, at)| (torn(at), score, at))
+        .map(|(torn, score, at)| ((torn < 40, score as isize - torn as isize), at))
         .max_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
-    let Some((_, gutter)) = best.filter(|(score, _)| *score >= 80 && depth < 8) else {
+    let Some((_, gutter)) = best else {
         out.push(units);
         return;
     };
@@ -3711,6 +3754,61 @@ mod tests {
             .map(Block::text)
             .collect();
         assert_eq!(text, said.map(|said| said.trim_end().to_string()));
+    }
+
+    /// A title over two of three columns. The column beside it is read whole,
+    /// and is not cut off at the title. If the title is under a clear space
+    /// that ends the columns over it, it begins another article, and they are
+    /// read before it.
+    #[test]
+    fn a_title_does_not_cut_the_column_beside_it() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let title = |left: f64, row: usize| {
+            let up = up(row);
+            format!("BT /F1 26 Tf {left} {up} Td (A title over both columns) Tj ET\n")
+        };
+        let column = |part: &str, left: f64, rows: std::ops::Range<usize>| -> String {
+            let words = ["amber", "birch", "cedar", "delta", "ember"];
+            let line = |row: usize| {
+                let (one, two) = (words[row % 5], words[row / 5 % 5]);
+                lines_at(&[("F1", &format!("{part} {one} {two} goes on"), left, up(row))])
+            };
+            rows.map(line).collect()
+        };
+        // The columns and the title in the order they are read in.
+        let order = |name: &str, stream: &str| -> Vec<String> {
+            let parts = ["one", "two", "three", "A", "four", "five", "six"];
+            let text: Vec<String> = drawn(name, stream).iter().map(Block::text).collect();
+            let mut said: Vec<String> = (text.join(" ").split(' '))
+                .filter(|word| parts.contains(word))
+                .map(str::to_string)
+                .collect();
+            said.dedup();
+            said
+        };
+        let beside = [
+            column("one", 60.0, 0..45),
+            title(230.0, 2),
+            column("two", 230.0, 5..45),
+            column("three", 400.0, 5..45),
+        ];
+        assert_eq!(
+            order("title-beside", &beside.concat()),
+            ["one", "A", "two", "three"]
+        );
+        let under = [
+            column("one", 60.0, 0..20),
+            column("two", 230.0, 0..20),
+            column("three", 400.0, 0..20),
+            title(60.0, 24),
+            column("four", 60.0, 27..50),
+            column("five", 230.0, 27..50),
+            column("six", 400.0, 23..50),
+        ];
+        assert_eq!(
+            order("title-under", &under.concat()),
+            ["one", "two", "three", "A", "four", "five", "six"]
+        );
     }
 
     /// The file of this page has its two columns line by line in turn. In
