@@ -2728,9 +2728,9 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     // The last paragraph, and whether only what floats has come since.
     let mut last: Option<usize> = None;
-    // Whether each is a picture that has a caption over or under it, with no
-    // more than other pictures between the two.
     let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+    // Whether a picture has a caption over or under it, with no more than
+    // other pictures between the two.
     let named = |mut kinds: std::slice::Iter<Kind>, back: bool| {
         let other = |kind: &&Kind| **kind != Kind::Picture;
         let next = if back {
@@ -2740,8 +2740,20 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
         };
         next == Some(&Kind::Caption)
     };
-    let floats: Vec<bool> = (0..kinds.len())
-        .map(|nth| named(kinds[..nth].iter(), true) || named(kinds[nth..].iter(), false))
+    let is = |nth: usize, kind: Kind| kinds.get(nth) == Some(&kind);
+    // Whether a picture stands apart from the text, so that a sentence goes
+    // on past it. **A low one may be an equation, which stands inside of a
+    // sentence**, so the caption has to be right beside it, and no other
+    // picture's.
+    let floats: Vec<bool> = (blocks.iter().enumerate())
+        .map(|(nth, block)| {
+            if block.area.height < 60.0 {
+                let (over, under) = (nth.wrapping_sub(1), nth + 1);
+                return is(over, Kind::Caption) && !is(nth.wrapping_sub(2), Kind::Picture)
+                    || is(under, Kind::Caption) && !is(nth + 2, Kind::Picture);
+            }
+            named(kinds[..nth].iter(), true) || named(kinds[nth..].iter(), false)
+        })
         .collect();
     for (nth, block) in blocks.into_iter().enumerate() {
         match block.kind {
@@ -2786,8 +2798,7 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
                 last = None;
                 out.push(block);
             }
-            // An equation stands inside a sentence: what follows it is read
-            // after it. A figure or a table with a caption does not.
+            // What follows it is read after it.
             Kind::Picture if !floats[nth] => {
                 last = None;
                 out.push(block);
@@ -3643,6 +3654,37 @@ mod tests {
         ));
         assert!(!goes_on("See http://www.stata.com/", "and the others."));
         assert!(!goes_on("It ends here.", "R-project.org/package is next."));
+    }
+
+    /// An equation stays inside its sentence, also right over a figure with
+    /// a caption, and between a caption and what that belongs to.
+    #[test]
+    fn a_sentence_does_not_go_on_past_an_equation_beside_a_figure() {
+        let first = "The estimate that follows from all of these assumptions is given by";
+        let rest = "where the first of these is the one that was measured here.";
+        let figure = "0.5 w 150 500 200 130 re S 150 500 m 350 630 l S\n";
+        let table = "0.5 w 72 632 m 372 632 l S 72 604 m 372 604 l S\n";
+        for (name, caption, up, rules) in [
+            ("equation-figure", "Figure 1: A box.", 470.0, figure),
+            ("equation-table", "Table 1: The numbers.", 640.0, table),
+        ] {
+            let mut lines = vec![
+                ("F1", first, 72.0, 700.0),
+                ("F1", "x = y + z", 250.0, 670.0),
+                ("F1", caption, 72.0, up),
+                ("F1", rest, 72.0, 430.0),
+            ];
+            if name == "equation-table" {
+                let cells = [("One", 90.0), ("Two", 190.0), ("Three", 290.0)];
+                lines.extend(cells.map(|(cell, left)| ("F1", cell, left, 615.0)));
+            }
+            let blocks = drawn(name, &(lines_at(&lines) + rules));
+            let said: Vec<String> = blocks.iter().map(Block::text).collect();
+            assert_eq!(said[0], first, "{name}");
+            assert_eq!(said.last().unwrap(), rest, "{name}");
+            let kinds = blocks.iter().filter(|block| block.kind == Kind::Picture);
+            assert_eq!(kinds.count(), 2, "{name}: {said:?}");
+        }
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
