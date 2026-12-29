@@ -2786,6 +2786,29 @@ fn breaks(text: &PageText, odd: &[bool], to: usize) -> Option<usize> {
     [to.wrapping_sub(1), to].into_iter().find(|&at| is(at))
 }
 
+/// Whether the address that `before` ends with, if it does, goes on with the
+/// first word of the line `after` it: one is broken behind a sign, and what
+/// follows has such a sign inside it as well.
+fn address_goes_on(before: &[Letter], after: &[char]) -> bool {
+    let word: Vec<char> = (before.iter().rev())
+        .map(|letter| letter.c)
+        .take_while(|c| !c.is_whitespace())
+        .collect();
+    let word: String = word.into_iter().rev().collect();
+    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric());
+    let next: String = after.iter().take_while(|c| !c.is_whitespace()).collect();
+    if matches!(word, "http:" | "https:") {
+        return next.starts_with("//");
+    }
+    let sign = |c: char| "/.-_=?&%#~:".contains(c);
+    (word.contains("://")
+        || ["www.", "doi:"]
+            .iter()
+            .any(|begins| word.starts_with(begins)))
+        && word.ends_with(sign)
+        && (next.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/')).contains(sign)
+}
+
 /// Second halves that nearly always follow a hyphen: "evidence-based".
 const COMPOUNDS: [&str; 27] = [
     "aged",
@@ -2976,9 +2999,9 @@ fn block(
                 // A hyphen the page draws at a line's end is a word's own, and
                 // a line of Chinese goes on in the next one with no space.
                 let goes_on = nth == 0
-                    && letters.last().is_some_and(|letter| {
+                    && (letters.last().is_some_and(|letter| {
                         letter.c == '-' || unspaced(letter.c) && unspaced(text.chars[piece.from])
-                    });
+                    }) || address_goes_on(&letters, &text.chars[piece.from..piece.to]));
                 if !goes_on {
                     letters.push(Letter {
                         c: ' ',
@@ -3553,6 +3576,30 @@ mod tests {
             drawn("exponent", stream)[0].text(),
             "The variance is called s2, and s2 is what the rest of it is about."
         );
+    }
+
+    /// An address that a line's end breaks is one word, and the word after an
+    /// address is another.
+    #[test]
+    fn an_address_over_two_lines_has_no_space() {
+        let goes_on = |before: &str, after: &str| {
+            let letter = |c| Letter { c, at: 0, look: 0 };
+            let before: Vec<Letter> = before.chars().map(letter).collect();
+            address_goes_on(&before, &after.chars().collect::<Vec<_>>())
+        };
+        assert!(goes_on(
+            "URL http://CRAN.",
+            "R-project.org/package=metafor."
+        ));
+        assert!(goes_on("(http:", "//www.spss.com/)"));
+        assert!(goes_on("https://doi.org/", "10.1145/1122445"));
+        assert!(goes_on("http://www.cc-ims.net/", "revman/."));
+        assert!(!goes_on(
+            "See http://www.stata.com/.",
+            "Sterne JAC wrote it."
+        ));
+        assert!(!goes_on("See http://www.stata.com/", "and the others."));
+        assert!(!goes_on("It ends here.", "R-project.org/package is next."));
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
