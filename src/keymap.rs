@@ -284,10 +284,16 @@ pub const ACTIONS: &[Spec] = &[
         mac ["mod+1", "mod+2", "mod+3", "mod+4", "mod+5", "mod+6", "mod+7", "mod+8", "mod+9"]),
     spec!(A::Quit, "Close Moonowl", D, [], other["mod+q"]),
     spec!(A::Find, "Search this document", D, ["mod+f"], doc),
-    spec!(A::FindNext, "Go to the next match", D, ["mod+g"], doc),
+    spec!(
+        A::FindNext,
+        "Go to the next match, or difference between two files",
+        D,
+        ["mod+g"],
+        doc
+    ),
     spec!(
         A::FindPrevious,
-        "Go to the previous match",
+        "Go to the previous match, or difference between two files",
         D,
         ["mod+shift+g"],
         doc

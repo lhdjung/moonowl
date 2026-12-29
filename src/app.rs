@@ -8268,7 +8268,7 @@ struct Placed {
     hits: Vec<(Rect, bool)>,
     /// What changed since the version the document is compared with. See
     /// [`Viewer::change_areas`].
-    changes: Vec<(Rect, &'static str)>,
+    changes: Vec<(Rect, &'static str, usize)>,
     /// Highlights kept beside the document, on this page. See
     /// [`Viewer::kept_areas`].
     kept: Vec<(Rect, String)>,
@@ -10801,7 +10801,7 @@ fn Page(
     hits: Vec<(Rect, bool)>,
     /// What changed since the other version, each with its class: words
     /// added, or a bar where words were removed.
-    changes: Vec<(Rect, &'static str)>,
+    changes: Vec<(Rect, &'static str, usize)>,
     /// Highlights the file could not take, drawn over the page since pdfium
     /// has nothing of them to draw: the rectangle and the colour as written.
     kept: Vec<(Rect, String)>,
@@ -11124,11 +11124,32 @@ fn Page(
                     style: "position: absolute; top: {quad.top}px; left: {quad.left}px; width: {quad.width}px; height: {quad.height}px; background: {on_page(colour)};",
                 }
             }
-            for (at, (quad, class)) in changes.iter().enumerate() {
+            for (at, (quad, class, _)) in changes.iter().enumerate() {
                 div {
                     key: "c{at}",
                     class: "change {class}",
                     style: "position: absolute; top: {quad.top}px; left: {quad.left}px; width: {quad.width}px; height: {quad.height}px;",
+                }
+            }
+            // What takes a click on one, since the bar where words are
+            // missing is too thin to be pressed.
+            for (at, (quad, _, number)) in changes.iter().copied().enumerate() {
+                div {
+                    key: "h{at}",
+                    class: "change-hit",
+                    "data-shows": "{number}",
+                    role: "button",
+                    "aria-label": "Difference {number + 1}. Show it in the sidebar",
+                    style: "position: absolute; top: {quad.top}px; left: {quad.left - (10.0 - quad.width).max(0.0) / 2.0}px; width: {quad.width.max(10.0)}px; height: {quad.height}px;",
+                    onclick: move |_| {
+                        let spent = {
+                            let held = viewer.read();
+                            held.pressed_to_dismiss || held.drawing.is_some()
+                        };
+                        if !spent {
+                            viewer.write().show_change(number);
+                        }
+                    },
                 }
             }
             for (at, (quad, current)) in hits.iter().enumerate() {

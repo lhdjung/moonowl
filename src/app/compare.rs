@@ -20,8 +20,10 @@ pub struct Comparing {
     /// That change in full, as the Differences tab shows it under its row.
     pub open: Option<Rc<OpenChange>>,
     /// What the Differences tab lists, made once, since the sidebar is worked
-    /// out again on every scroll frame.
+    /// out again on every scroll frame, and the number of the change it
+    /// begins with.
     pub rows: Rc<Vec<ChangeRow>>,
+    pub listed: usize,
     /// Each page's changes, as (change, from, to), so that drawing a page
     /// looks only at its own.
     on_page: HashMap<usize, Vec<(usize, usize, usize)>>,
@@ -131,7 +133,8 @@ pub(super) const REPORT_COLOURS: [&str; 3] =
 /// Said when saving a comparison is stopped.
 const REPORT_STOPPED: &str = "Saving the comparison was stopped, so no report was saved.";
 
-/// How many changes the Differences tab lists. The pages show every one.
+/// How many changes the Differences tab lists at once, around the one gone
+/// to. The pages show every one.
 const CHANGE_ROWS: usize = 500;
 
 /// How many characters of each side a row shows. The change gone to shows
@@ -425,15 +428,7 @@ impl Viewer {
             self.stop_comparing();
             return;
         }
-        let rows = (changes.iter().take(CHANGE_ROWS))
-            .map(|change| ChangeRow {
-                page: change.page(),
-                label: self.label(change.page()),
-                there: row_shown(&change.there),
-                here: row_shown(&change.here),
-                moved: change.moved.is_some(),
-            })
-            .collect();
+        let rows = self.change_rows(&changes, 0);
         let mut on_page: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
         for (number, change) in changes.iter().enumerate() {
             for &(page, from, to) in &change.places {
@@ -448,6 +443,7 @@ impl Viewer {
             at: None,
             open: None,
             rows: Rc::new(rows),
+            listed: 0,
             on_page,
         });
         // A panel the search brought up is this comparison's to shut now.
@@ -461,6 +457,19 @@ impl Viewer {
         }
         self.set_sidebar(true, false);
         self.tab = Tab::Changes;
+    }
+
+    /// The rows for [`CHANGE_ROWS`] of `changes`, from number `from` on.
+    fn change_rows(&self, changes: &[crate::compare::Change], from: usize) -> Vec<ChangeRow> {
+        (changes.iter().skip(from).take(CHANGE_ROWS))
+            .map(|change| ChangeRow {
+                page: change.page(),
+                label: self.label(change.page()),
+                there: row_shown(&change.there),
+                here: row_shown(&change.here),
+                moved: change.moved.is_some(),
+            })
+            .collect()
     }
 
     /// Put the comparison away: the bands go, and so does the tab.
@@ -485,9 +494,10 @@ impl Viewer {
     }
 
     /// What changed on page `page`, in CSS pixels from the top left of its
-    /// box, each with its class: the words added, and a bar where words were
-    /// removed. The change the reader went to last is `current` as well.
-    pub fn change_areas(&self, page: usize) -> Vec<(Rect, &'static str)> {
+    /// box, each with its class and its number: the words added, and a bar
+    /// where words were removed. The change the reader went to last is
+    /// `current` as well.
+    pub fn change_areas(&self, page: usize) -> Vec<(Rect, &'static str, usize)> {
         let Some(comparing) = &self.comparing else {
             return Vec::new();
         };
@@ -515,7 +525,7 @@ impl Viewer {
                 };
                 for quad in text.quads(from, to) {
                     let areas = self.layout.places_on(page - 1, quad).into_iter();
-                    out.extend(areas.map(|area| (area, class)));
+                    out.extend(areas.map(|area| (area, class, number)));
                 }
             } else if let Some(bar) = crate::compare::bar(&text, from) {
                 let class = match (moved, current) {
@@ -524,38 +534,95 @@ impl Viewer {
                     (true, false) => "moved bar",
                     (true, true) => "moved bar current",
                 };
-                out.extend((self.bar_as_text(page, from)).map(|bar| (bar, class)));
+                out.extend((self.bar_as_text(page, from)).map(|bar| (bar, class, number)));
                 if !self.as_text() {
-                    out.push((self.layout.place_on(page - 1, bar), class));
+                    out.push((self.layout.place_on(page - 1, bar), class, number));
                 }
             }
         }
         out
     }
 
+    /// Make change number `number` the current one: the Differences tab
+    /// shows it in full, among the rows around it.
+    fn open_change(&mut self, number: usize) {
+        let Some(comparing) = &self.comparing else {
+            return;
+        };
+        let Some(change) = comparing.changes.get(number) else {
+            return;
+        };
+        let listed = comparing.listed..comparing.listed + comparing.rows.len();
+        let relisted = (!listed.contains(&number)).then(|| {
+            let from = number.saturating_sub(CHANGE_ROWS / 2);
+            (from, self.change_rows(&comparing.changes, from))
+        });
+        let page_there = change.page_there();
+        let label_there = comparing.other.label(page_there);
+        let open = OpenChange {
+            here: change.here.clone(),
+            there: change.there.clone(),
+            label: self.label(change.page()),
+            label_there,
+        };
+        if let Some(comparing) = self.comparing.as_mut() {
+            comparing.at = Some(number);
+            comparing.open = Some(Rc::new(open));
+            if let Some((from, rows)) = relisted {
+                (comparing.listed, comparing.rows) = (from, Rc::new(rows));
+            }
+        }
+    }
+
+    /// Go to the next difference or the one before, round from the last to
+    /// the first. The first press goes to the one nearest the page in view.
+    pub fn step_change(&mut self, forwards: bool) {
+        let page = self.page();
+        let Some(comparing) = &self.comparing else {
+            return;
+        };
+        let changes = &comparing.changes;
+        let last = changes.len().saturating_sub(1);
+        let next = match (comparing.at, forwards) {
+            (Some(at), true) if at < last => at + 1,
+            (Some(_), true) => 0,
+            (Some(at), false) => at.checked_sub(1).unwrap_or(last),
+            (None, true) => (changes.iter())
+                .position(|change| change.page() >= page)
+                .unwrap_or(0),
+            (None, false) => (changes.iter())
+                .rposition(|change| change.page() < page)
+                .unwrap_or(last),
+        };
+        self.go_to_change(next);
+    }
+
+    /// A click on change number `number` on its page: the Differences tab
+    /// shows it, and the page stays where it is.
+    pub fn show_change(&mut self, number: usize) {
+        self.open_change(number);
+        if !self.sidebar_open {
+            self.set_sidebar(true, false);
+            // It is shut again with the comparison, like one that brought
+            // it up.
+            if let Some((_, shut)) = self.before_changes.as_mut() {
+                *shut = true;
+            }
+        }
+        self.tab = Tab::Changes;
+    }
+
     /// Go to change number `number`, from the Differences tab.
     pub fn go_to_change(&mut self, number: usize) {
-        let Some(comparing) = &mut self.comparing else {
+        let Some(comparing) = &self.comparing else {
             return;
         };
         let Some(change) = comparing.changes.get(number) else {
             return;
         };
         let first = comparing.at.is_none();
-        comparing.at = Some(number);
-        let page_there = change.page_there();
-        let label_there = comparing.other.label(page_there);
-        let (here, there) = (change.here.clone(), change.there.clone());
         let &(page, from, to) = &change.places[0];
-        let label = self.label(page);
-        if let Some(comparing) = self.comparing.as_mut() {
-            comparing.open = Some(Rc::new(OpenChange {
-                here,
-                there,
-                label,
-                label_there,
-            }));
-        }
+        self.open_change(number);
         let text = self.text_on(page);
         let line = text
             .quads(from, to)

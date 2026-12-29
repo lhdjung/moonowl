@@ -691,10 +691,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .change.moved { background: var(--accent); opacity: 0.3; }
 .change.moved.bar { opacity: 0.85; }
 .change.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The same places, for a click. A link over one comes first. */
+.change-hit { z-index: 1; cursor: pointer; }
 /* The Differences tab: the count, "Stop comparing" under it, and each change
    as the words removed, struck through, and the words added. */
-.changes-head { margin-bottom: 6px; }
-.changes-stop, .changes-report { margin: 0 4px; }
+.changes-head { position: relative; z-index: 1; flex: 0 0 auto; padding: 4px 8px 6px 8px; }
+.changes-stop, .changes-report { margin: 0 4px 4px 4px; }
+.changes-steps { display: flex; gap: 6px; margin: 0 4px 6px 4px; }
+.changes-steps .chip.action { display: flex; flex: 1 1 0; align-items: center; justify-content: center; gap: 4px; }
 .change-removed { color: var(--negative); text-decoration: line-through; }
 .change-added { color: var(--positive); }
 /* Words that are in both files, in different places. */

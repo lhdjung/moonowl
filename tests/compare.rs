@@ -6,6 +6,7 @@ use moonowl::app::Choosing;
 use moonowl::emit::{Event, News};
 use moonowl::fixture;
 use moonowl::harness::Reader;
+use moonowl::keymap::Action;
 
 #[test]
 fn the_changes_are_the_words_added_and_removed() {
@@ -233,6 +234,90 @@ fn the_changes_tab_lists_them_and_the_pages_show_them() {
 /// The tab the sidebar shows, or nothing when it is shut.
 fn tab_shown(reader: &mut Reader) -> Option<String> {
     reader.attribute_all(".tab.on", "data-tab").pop()
+}
+
+/// The number of the row that is open in the Differences tab.
+fn change_open(reader: &mut Reader) -> Option<String> {
+    (reader.attribute_all(".change-row.current", "data-change")).pop()
+}
+
+/// **The differences are gone through one after the other**, with the
+/// buttons over the list and with the keys that go through matches, round
+/// from the last to the first. Find has the keys back while it is open.
+#[test]
+fn the_differences_are_stepped_through() {
+    let mut reader = comparing();
+    reader.click(".changes-next");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("0"));
+    reader.press_action(Action::FindNext);
+    assert_eq!(change_open(&mut reader).as_deref(), Some("1"));
+    reader.click(".changes-next");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("2"));
+    assert_eq!(reader.state().page, 2);
+    reader.click(".changes-next");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("0"));
+    reader.click(".changes-previous");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("2"));
+    reader.press_action(Action::Find);
+    reader.type_text("one");
+    reader.settle();
+    reader.press_action(Action::FindNext);
+    reader.press("Escape");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("2"));
+}
+
+/// The list holds five hundred differences at a time, and going to one
+/// further on brings the rows around it.
+#[test]
+fn every_difference_of_many_can_be_reached() {
+    let page = |page: usize, word: &str| {
+        let lines = (0..40).map(|line| {
+            let words = (0..4).map(|at| {
+                let number = page * 160 + line * 4 + at;
+                format!("k{number} {word}{number}")
+            });
+            let y = 740 - 17 * line;
+            let words = words.collect::<Vec<_>>().join(" ");
+            format!("BT /F1 10 Tf 72 {y} Td ({words}) Tj ET")
+        });
+        lines.collect::<Vec<_>>().join("\n")
+    };
+    let made = |name: &str, word: &str| {
+        let pages: Vec<String> = (0..4).map(|at| page(at, word)).collect();
+        let pages: Vec<&str> = pages.iter().map(String::as_str).collect();
+        fixture::drawn_pdf(name, &pages)
+    };
+    let mut reader = comparing_with(&made("many-later", "new"), made("many-earlier", "old"));
+    // The lines at the head and the foot of the pages are alike but for
+    // their numbers, and are taken for running heads.
+    assert_eq!(
+        reader.text_all(".results-count"),
+        ["1 to 500 of 576 differences from moonowl-fixture-drawn-many-earlier.pdf"]
+    );
+    assert_eq!(reader.text_all(".changes-later"), ["Go to difference 501"]);
+    reader.click(".changes-previous");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("575"));
+    assert_eq!(reader.state().page, 4);
+    assert!(reader.harness.query(".changes-later").is_none());
+    // The list has gone to the row, and the button is at its top.
+    reader.wheel_over(".change-row.current", -1e6);
+    reader.click(".changes-earlier");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("324"));
+}
+
+/// A click on a difference on its page opens it in the list, also the thin
+/// bar where words are missing, and also when the sidebar is shut.
+#[test]
+fn a_difference_on_the_page_is_clicked() {
+    let mut reader = comparing();
+    reader.click("[aria-label='Sidebar']");
+    assert_eq!(tab_shown(&mut reader), None);
+    reader.click("[data-shows='1']");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("1"));
+    reader.click("[data-shows='0']");
+    assert_eq!(change_open(&mut reader).as_deref(), Some("0"));
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader), None);
 }
 
 /// The sidebar goes back to how it was once the comparison is put away,

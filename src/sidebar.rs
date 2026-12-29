@@ -351,14 +351,16 @@ struct Panel {
     /// Results tab says too.
     nothing: String,
     rows: Vec<(usize, f64, f64, String)>,
-    /// The other version's name, how many changes there are, the rows the
-    /// Differences tab lists, and the change gone to last, in full.
+    /// The other version's name, how many changes there are, the number of
+    /// the first the Differences tab lists and the rows from there on, and
+    /// the change gone to last, in full.
     comparing: Option<Comparison>,
 }
 
 /// What the Differences tab shows. See [`Panel::comparing`].
 type Comparison = (
     String,
+    usize,
     usize,
     Rc<Vec<crate::app::ChangeRow>>,
     Option<usize>,
@@ -492,6 +494,7 @@ impl Panel {
             (
                 comparing.name.clone(),
                 comparing.changes.len(),
+                comparing.listed,
                 comparing.rows.clone(),
                 comparing.at,
                 comparing.open.clone(),
@@ -693,16 +696,33 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     }
                 }
             }
-            if let (Tab::Changes, Some((name, total, rows, at, open))) = (tab, comparing) {
-                div { class: "panel results changes",
-                    div { class: "changes-head",
+            if let (Tab::Changes, Some((name, total, listed, rows, at, open))) = (tab, comparing) {
+                // Over the list rather than in it, so that the buttons stay
+                // where they are while the list scrolls.
+                div { class: "changes-head",
                         p { class: "results-count",
                             if total > rows.len() {
-                                "{rows.len()} of {total} differences from {name}"
+                                "{listed + 1} to {listed + rows.len()} of {total} differences from {name}"
                             } else if total == 1 {
                                 "1 difference from {name}"
                             } else {
                                 "{total} differences from {name}"
+                            }
+                        }
+                        if total > 1 {
+                            div { class: "changes-steps",
+                                button {
+                                    class: "chip action changes-previous",
+                                    onclick: move |_| viewer.write().step_change(false),
+                                    Icon { name: "up", stroke: ink.clone() }
+                                    "Previous"
+                                }
+                                button {
+                                    class: "chip action changes-next",
+                                    onclick: move |_| viewer.write().step_change(true),
+                                    Icon { name: "down", stroke: ink.clone() }
+                                    "Next"
+                                }
                             }
                         }
                         button {
@@ -715,8 +735,16 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                             onclick: move |_| viewer.write().save_report(),
                             "Save as a report…"
                         }
+                }
+                div { class: "panel results changes",
+                    if listed > 0 {
+                        button {
+                            class: "chip action changes-earlier",
+                            onclick: move |_| viewer.write().go_to_change(listed - 1),
+                            "Go to difference {listed}"
+                        }
                     }
-                    for (number, ChangeRow { page, label: named, there, here, moved }) in rows.iter().cloned().enumerate() {
+                    for (number, ChangeRow { page, label: named, there, here, moved }) in (listed..).zip(rows.iter().cloned()) {
                         button {
                             key: "{number}",
                             class: if at == Some(number) { "result change-row current" } else { "result change-row" },
@@ -766,6 +794,13 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                     "Show in {name}"
                                 }
                             }
+                        }
+                    }
+                    if listed + rows.len() < total {
+                        button {
+                            class: "chip action changes-later",
+                            onclick: move |_| viewer.write().go_to_change(listed + rows.len()),
+                            "Go to difference {listed + rows.len() + 1}"
                         }
                     }
                 }

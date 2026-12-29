@@ -18,9 +18,12 @@ It is easiest to follow if A is the older file. Swap puts them the other way
 round.
 
 The differences are marked on the pages, and the sidebar lists them in a tab
-called Differences. Click one to go there. You then see the words of both files
-one above the other, and can press "Show in" to look at the same place in the
-other file.
+called Differences. Click one to go there, or click a mark on the page to find
+it in the list. You then see the words of both files one above the other, and
+can press "Show in" to look at the same place in the other file.
+
+"Next" and "Previous" go through the differences one by one. So do ⌘G and ⇧⌘G
+(Ctrl+G and Ctrl+Shift+G on Windows and Linux), as long as Find is closed.
 
 A paragraph that was only moved is listed as "Moved", so you don't have to read
 it again to find out that nothing else happened to it.

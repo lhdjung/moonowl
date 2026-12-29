@@ -113,6 +113,13 @@ pub(super) fn perform(
             let token = viewer.write().open_find();
             rescan(viewer, token);
         }
+        // With no search open, the same keys go through the differences
+        // from another file.
+        Action::FindNext | Action::FindPrevious
+            if !viewer.read().find_open && viewer.read().comparing.is_some() =>
+        {
+            viewer.write().step_change(action == Action::FindNext);
+        }
         // After Escape the matches are gone and the query is not: ⌘G brings
         // the search back, as ⌘F does, rather than saying "No matches" for a
         // word that was found a moment ago. And with nothing asked yet, it

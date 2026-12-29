@@ -72,13 +72,13 @@ other = ["Ctrl+F"]
 
 [[group.action]]
 action = "find-next"
-label = "Go to the next match"
+label = "Go to the next match, or difference between two files"
 mac = ["⌘G"]
 other = ["Ctrl+G"]
 
 [[group.action]]
 action = "find-previous"
-label = "Go to the previous match"
+label = "Go to the previous match, or difference between two files"
 mac = ["⇧⌘G"]
 other = ["Ctrl+Shift+G"]
 
