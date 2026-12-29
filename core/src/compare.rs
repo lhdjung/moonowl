@@ -94,8 +94,11 @@ const SHARED_AT_LEAST: usize = 8;
 /// pieces.
 const BETWEEN: usize = 4;
 
-/// The hyphens, which a word keeps inside it, and the apostrophes.
-const HYPHENS: [char; 3] = ['-', '\u{2010}', '\u{2011}'];
+/// The hyphens, which a word keeps inside it, and the apostrophes. A minus
+/// sign is one of them, since many programs write it as a hyphen, and "−5"
+/// is the same as "-5".
+const HYPHENS: [char; 4] = ['-', '\u{2010}', '\u{2011}', MINUS];
+const MINUS: char = '\u{2212}';
 const APOSTROPHES: [char; 4] = ['\'', '\u{2019}', '\u{2018}', '\u{02bc}'];
 
 /// One word of a document, with the punctuation after it: what is
@@ -1957,13 +1960,16 @@ fn raised(text: &PageText) -> Vec<bool> {
                     below if below.is_ascii_digit() => run <= 2,
                     below => below.is_alphabetic() && letters == 1,
                 };
-                let exponent = short
-                    && (character.is_ascii_digit() || matches!(character, '-' | '+' | '\u{2212}'));
+                let exponent =
+                    short && (character.is_ascii_digit() || matches!(character, '-' | '+' | MINUS));
                 out[at] = !exponent;
             }
             _ => {
                 base = Some((cell, character));
-                run = if character.is_alphanumeric() || HYPHENS.contains(&character) {
+                // A minus sign ends the number before it, so that the
+                // raised number in "10−3²" is an exponent.
+                let joins = HYPHENS.contains(&character) && character != MINUS;
+                run = if character.is_alphanumeric() || joins {
                     run + 1
                 } else {
                     0
@@ -2068,6 +2074,21 @@ mod tests {
             keys("\"cut\" -- it's")
         );
         assert_ne!(keys("practice, it"), keys("practice it"));
+    }
+
+    /// A minus sign is the same as a hyphen, and is still compared.
+    #[test]
+    fn a_minus_sign_is_the_same_as_a_hyphen() {
+        assert_eq!(keys("is \u{2212}5 or"), keys("is -5 or"));
+        assert_eq!(keys("a \u{2212} b"), keys("a - b"));
+        assert_eq!(keys("5 \u{2212} 3"), keys("5 - 3"));
+        let (vocabulary, words) = read(&["is \u{2212}5 or", "is 5 or"]);
+        let sides = Sides {
+            ours: &words[1],
+            theirs: &words[0],
+            vocabulary: &vocabulary,
+        };
+        assert!(sides.marked_apart(1, 1).is_some());
     }
 
     /// A hyphen added or taken out is a change, unless it ended a line,
