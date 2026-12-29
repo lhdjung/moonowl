@@ -363,6 +363,36 @@ fn a_mark_waits_while_text_is_recognised() {
     assert!(render::open(&path).unwrap().markup().is_empty());
 }
 
+/// **The notice says how far the recognition has got, for as long as it
+/// takes**, and the one that offers the copy stays until the reader does
+/// something, since nobody may be looking when a long scan is done.
+#[test]
+fn the_notices_of_a_long_recognition_stay() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("notices");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
+    reader.while_writing(|reader| {
+        name_copy(reader, &copy);
+        let page = "Recognising text on page 6 of 6\u{2026}";
+        assert_eq!(reader.state().notice, page);
+        reader.later(30.0);
+        assert_eq!(reader.state().notice, page);
+    });
+    let saved = "Saved scan-searchable.pdf, with the text of 5 pages recognised.Open";
+    assert_eq!(reader.state().notice, saved);
+    // It has its time first, and then goes with the next thing done.
+    reader.press("ArrowDown");
+    assert_eq!(reader.state().notice, saved);
+    reader.later(30.0);
+    assert_eq!(reader.state().notice, saved);
+    reader.press("ArrowDown");
+    assert_eq!(reader.state().notice, "");
+}
+
 /// A palette saved while text is being recognised lands first, and the
 /// recognised text is still waited for.
 #[test]

@@ -682,6 +682,7 @@ impl Viewer {
     pub(super) fn offer_open(&mut self, notice: String, path: String) {
         self.notice = notice.clone();
         self.notice_opens = Some((notice, path));
+        self.offer_aged = false;
     }
 
     /// The file the notice offers to open, while that notice is up.
@@ -691,6 +692,35 @@ impl Viewer {
             .map(|(_, path)| path.clone())
     }
 
+    /// The notice has been up for its four seconds, and goes. One with an
+    /// Open button stays until the reader does something, since a long job
+    /// often ends while nobody is looking ([`put_offer_away`]). And what a
+    /// long job says comes back once another notice has had its time.
+    pub(super) fn notice_over(&mut self) {
+        match self.notice_offers() {
+            Some(_) => self.offer_aged = true,
+            None => self.notice = self.progress.clone(),
+        }
+    }
+
+    /// Say what a long job is doing, on the notice line until the job is
+    /// done ([`Viewer::shelved`]). A notice about something else has its
+    /// time first.
+    pub(super) fn say_progress(&mut self, said: String) {
+        if self.notice.is_empty() || self.notice == self.progress {
+            self.notice = said.clone();
+        }
+        self.progress = said;
+    }
+
+    /// The text of page `page` is being recognised.
+    pub(super) fn recognising(&mut self, page: usize) {
+        if self.runs(Stoppable::Recognising) {
+            let pages = self.document.pages();
+            self.say_progress(format!("Recognising text on page {page} of {pages}…"));
+        }
+    }
+
     /// The notice's Open button.
     pub fn open_offered(&mut self) {
         if let Some(path) = self.notice_offers() {
@@ -698,6 +728,19 @@ impl Viewer {
             self.notice_opens = None;
             self.frame.ask(Ask::NewWindowOn(path));
         }
+    }
+}
+
+/// Take down a notice that offers to open a file, if it has been up for as
+/// long as any notice is: the reader has just scrolled, pressed somewhere or
+/// used a shortcut, so they have seen it.
+pub(super) fn put_offer_away(mut viewer: Signal<Viewer>) {
+    let seen = {
+        let held = viewer.read();
+        held.offer_aged && held.notice_offers().is_some()
+    };
+    if seen {
+        viewer.write().notice.clear();
     }
 }
 
@@ -1092,9 +1135,8 @@ impl Viewer {
     pub fn recognise_text(&mut self) {
         self.close_menu();
         // While it runs, the menu offers to stop it instead.
-        if let Some((Stoppable::Recognising, stop)) = &self.stoppable {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.notice = "Stopping…".into();
+        if matches!(self.stoppable, Some((Stoppable::Recognising, _))) {
+            self.stop_job();
             return;
         }
         if self.refuses_job(Reads::Edition) {
@@ -1107,7 +1149,7 @@ impl Viewer {
             return;
         }
         let document = self.document.clone();
-        self.on_thread_reading(
+        let taken = self.on_thread_reading(
             move || crate::ocr::has_scans(&*document),
             |viewer, scans| match scans {
                 Ok(true) => {
@@ -1119,19 +1161,26 @@ impl Viewer {
                 Err(said) => viewer.notice = said,
             },
         );
+        if taken {
+            self.say_progress("Looking for scanned pages…".into());
+        }
     }
 
     /// The words found on a thread, a page at a time, and then the copy
-    /// written to `to` on another.
-    ///
-    /// ponytail: there is one notice for the whole document. If a long scan
-    /// makes the app look stuck, the notice should say how far it has got.
+    /// written to `to` on another. The notice says which page it has come to.
     fn write_recognised(&mut self, to: String) {
         let document = self.document.clone();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
+        let post = self.post.clone();
+        let at = move |page| {
+            post.send(crate::emit::News {
+                event: Event::Recognising(page),
+                target: None,
+            })
+        };
         let taken = self.on_thread_reading(
-            move || crate::ocr::recognise(&*document, &stopping),
+            move || crate::ocr::recognise_telling(&*document, &stopping, at),
             move |viewer, found| match found {
                 Err(said) => viewer.notice = said,
                 Ok(found) if found.pages.iter().all(|(_, words)| words.is_empty()) => {
@@ -1145,8 +1194,8 @@ impl Viewer {
             },
         );
         if taken {
-            self.notice = "Recognising the text of the scanned pages…".into();
-            self.stoppable = Some((Stoppable::Recognising, stop));
+            let says = "Recognising the text of the scanned pages…";
+            self.long_job(Stoppable::Recognising, stop, says.into());
         }
     }
 
@@ -1159,7 +1208,8 @@ impl Viewer {
         let pages = found.iter().filter(|(_, words)| !words.is_empty()).count();
         let from = self.document.path().to_string();
         let read = self.document.stamp();
-        self.on_thread(
+        let saving = format!("Saving {}…", crate::store::file_name(&to));
+        let taken = self.on_thread(
             {
                 let to = to.clone();
                 move || crate::ocr::write(&from, read, &found, &to, false)
@@ -1181,5 +1231,8 @@ impl Viewer {
                 Err(said) => viewer.notice = said,
             },
         );
+        if taken {
+            self.say_progress(saving);
+        }
     }
 }

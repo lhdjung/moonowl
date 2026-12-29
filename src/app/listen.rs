@@ -24,9 +24,10 @@ pub(super) async fn listen(
             // own. It clears the line only if nothing has been said since.
             Event::NoticeTimeout(token) => {
                 if viewer.read().notice_token.get() == token {
-                    viewer.write().notice.clear();
+                    viewer.write().notice_over();
                 }
             }
+            Event::Recognising(page) => viewer.write().recognising(page),
             // The way back from a link has been up for a while. A later link
             // raised it again with its own timer, and a pointer over the chip
             // keeps it up until it leaves, which starts a timer of its own.

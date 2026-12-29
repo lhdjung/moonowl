@@ -32,6 +32,8 @@ pub enum Event {
     /// Four seconds after the notice line said something, for the timer
     /// armed with this token.
     NoticeTimeout(u64),
+    /// The page (one-based) that a thread recognising text has come to.
+    Recognising(usize),
     /// A few seconds after a link raised the way back, for the raising with
     /// this number.
     BackTimeout(u64),

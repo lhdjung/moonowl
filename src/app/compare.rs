@@ -152,9 +152,11 @@ impl Viewer {
     pub fn compare_with(&mut self) {
         self.close_menu();
         // While a comparison runs, the menu offers to stop it instead.
-        if let Some((Stoppable::Comparing | Stoppable::Reporting, stop)) = &self.stoppable {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.notice = "Stopping…".into();
+        if matches!(
+            self.stoppable,
+            Some((Stoppable::Comparing | Stoppable::Reporting, _))
+        ) {
+            self.stop_job();
             return;
         }
         if !self.empty() && !self.refuses_job(Reads::Edition) {
@@ -310,8 +312,11 @@ impl Viewer {
         };
         let taken = self.on_thread_without_document(work, then);
         if taken {
-            self.stoppable = Some((Stoppable::Comparing, stop));
-            self.notice = format!("Comparing with {name}…");
+            self.long_job(
+                Stoppable::Comparing,
+                stop,
+                format!("Comparing with {name}…"),
+            );
         }
     }
 
@@ -851,8 +856,7 @@ impl Viewer {
             },
         );
         if taken {
-            self.stoppable = Some((Stoppable::Reporting, stop));
-            self.notice = saving;
+            self.long_job(Stoppable::Reporting, stop, saving);
         }
     }
 

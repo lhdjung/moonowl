@@ -193,10 +193,19 @@ pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, 
     recognise_with(document, stop, words_in)
 }
 
+/// [`recognise`], which tells `at` each page (one-based) as it comes to it.
+pub fn recognise_telling(
+    document: &dyn PageSource,
+    stop: &AtomicBool,
+    at: impl Fn(usize),
+) -> Result<Found, String> {
+    recognise_on(document, stop, engines(), words_in, at)
+}
+
 /// [`recognise`], one page at a time, for a process that is one of several
 /// recognising other documents at once, which use the cores already.
 pub fn recognise_alone(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
-    recognise_on(document, stop, 1, words_in)
+    recognise_on(document, stop, 1, words_in, |_| {})
 }
 
 /// [`recognise`], with the engine named, for the tests.
@@ -205,15 +214,17 @@ pub fn recognise_with(
     stop: &AtomicBool,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
-    recognise_on(document, stop, engines(), engine)
+    recognise_on(document, stop, engines(), engine, |_| {})
 }
 
-/// [`recognise_with`], reading on `threads` threads.
+/// [`recognise_with`], reading on `threads` threads and telling `at` each
+/// page as it comes to it.
 fn recognise_on(
     document: &dyn PageSource,
     stop: &AtomicBool,
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
+    at: impl Fn(usize),
 ) -> Result<Found, String> {
     not_too_large(document)?;
     // Whether the reader stopped, or the app is ending. This is asked
@@ -299,6 +310,7 @@ fn recognise_on(
                 if parts.is_empty() {
                     continue;
                 }
+                at(index + 1);
                 let size = document.size_of(index);
                 let over = |cell: &crate::render::Cell, part: &Crop| {
                     let (left, top) = (part.x * size.width, part.y * size.height);

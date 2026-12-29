@@ -1642,15 +1642,21 @@ impl Viewer {
                 continue;
             };
             if let Some((_, then)) = held.take() {
+                if apart {
+                    // A job that could be stopped was running only if this
+                    // was its thread.
+                    self.stoppable = None;
+                    let said = std::mem::take(&mut self.progress);
+                    if self.notice == said {
+                        self.notice.clear();
+                    }
+                }
                 then(self, answer);
                 // A comment typed while the thread was reading waited for it.
                 if apart && std::mem::take(&mut self.comment_owed) {
                     self.save_comment();
                 }
                 if apart {
-                    // A job that could be stopped was running only if this
-                    // was its thread.
-                    self.stoppable = None;
                     self.write_owed_fields();
                     // The first starts a write, and the others wait for it.
                     for (page, spot) in std::mem::take(&mut self.clicks_owed) {
@@ -1662,6 +1668,37 @@ impl Viewer {
                 }
             }
         }
+    }
+}
+
+impl Viewer {
+    /// A long job has begun: the Document menu offers to stop it, with
+    /// `stop`, and the notice line says `says` until it is done.
+    pub(super) fn long_job(
+        &mut self,
+        job: Stoppable,
+        stop: Arc<std::sync::atomic::AtomicBool>,
+        says: String,
+    ) {
+        self.stoppable = Some((job, stop));
+        self.notice.clear();
+        self.say_progress(says);
+    }
+
+    /// Stop that job. Its thread answers a moment later.
+    pub(super) fn stop_job(&mut self) {
+        if let Some((_, stop)) = &self.stoppable {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.notice.clear();
+            self.say_progress("Stopping…".into());
+        }
+    }
+
+    /// Whether `job` is under way and has not been told to stop.
+    pub(super) fn runs(&self, job: Stoppable) -> bool {
+        (self.stoppable.as_ref()).is_some_and(|(running, stop)| {
+            *running == job && !stop.load(std::sync::atomic::Ordering::Relaxed)
+        })
     }
 }
 

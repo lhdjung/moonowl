@@ -25,6 +25,7 @@ pub(super) fn perform(
         viewer.write().nudge(delta);
     }
 
+    put_offer_away(viewer);
     match action {
         // Handled where the keystroke is, because which tab was asked for is
         // the digit that was pressed. See the key handler in `Reader`.

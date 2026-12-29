@@ -11,8 +11,9 @@ so you can't search it, select anything or have it read aloud. Text recognition
 ## Making a scan searchable
 
 Click the document's name in the menu bar, choose "Recognise text…" and pick a
-name for the copy. You can keep reading in the meantime. If it takes too long,
-the same menu has "Stop recognising text".
+name for the copy. You can keep reading in the meantime, and a note in the corner
+says which page it has come to. If it takes too long, the same menu has "Stop
+recognising text".
 
 The copy looks exactly like the original. The words lie invisibly over the
 picture, each one where it is printed. Pages that already have text are left

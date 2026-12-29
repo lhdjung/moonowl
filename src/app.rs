@@ -2182,6 +2182,12 @@ pub struct Viewer {
     /// A notice that offers to open a file, and the file: the button shows
     /// while that notice is the one up. See [`Viewer::notice_offers`].
     notice_opens: Option<(String, String)>,
+    /// Whether such a notice has been up as long as any other, and now waits
+    /// for the reader to do something. See [`Viewer::notice_over`].
+    offer_aged: bool,
+    /// What the long job under way says on the notice line until it is done,
+    /// or nothing. See [`Viewer::say_progress`].
+    progress: String,
     /// A document is being dragged over this window, and whether it is one this
     /// reader would open, as winit reports it rather than the DOM. `None` is
     /// nothing over the window, which is almost always.
@@ -3200,6 +3206,8 @@ impl Viewer {
             mark_rows: RefCell::new(None),
             notice: String::new(),
             notice_opens: None,
+            offer_aged: false,
+            progress: String::new(),
             dragging: None,
             keymap,
             pending: String::new(),
@@ -9330,6 +9338,7 @@ pub fn Reader(
             // A wheel anywhere ends the stationary scroll and stops the page
             // scrolling by itself, over the sidebar as over the page.
             onwheel: move |_| {
+                put_offer_away(viewer);
                 if viewer.read().scrolling_still() {
                     viewer.write().stop_still();
                 }
@@ -9397,6 +9406,7 @@ pub fn Reader(
             // larger, so picking a line out of it must not close what found
             // it — `sidebar.rs` stops the press over it and its tab.
             onmousedown: move |event| {
+                put_offer_away(viewer);
                 // **Any press ends the stationary scroll**, and ends it
                 // instead of doing whatever else it would have done: the
                 // press that puts the anchor away is spent on putting it
@@ -11728,6 +11738,7 @@ use menus::{
     context_menu, copy_selection, document_items, mark_menu_rows, pages_menu, title_menu, CopyMenu,
     MarkMenu, QUOTED,
 };
+use pages::put_offer_away;
 use toolbar::{FindCard, Toolbar};
 
 /// One turn of the event loop, awaited: wake the task immediately and return
