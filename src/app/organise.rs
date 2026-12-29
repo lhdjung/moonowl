@@ -111,8 +111,7 @@ impl Viewer {
         );
         let mut organiser = self.new_organiser(vec![own]);
         if (1..=organiser.sheets.len()).contains(&page) {
-            organiser.click(page - 1, false, false);
-            organiser.reveal(page - 1);
+            organiser.open_at(page - 1);
         }
         // Areas boxed to black out, or a drawing the document refused.
         self.drawing = None;
@@ -334,6 +333,7 @@ impl Viewer {
         self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.press = None;
+            organiser.own_selection();
             if !organiser.picked.contains(&at) {
                 organiser.click(at, false, false);
             }

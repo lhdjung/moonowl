@@ -44,11 +44,9 @@ them as a new file.
 
 Press "Add files…" and choose PDFs, or PNG and JPEG pictures, which become
 pages of their own. You can also drag files onto the window. The new pages go
-in after the last page you have selected, or at the end if none is selected. When
-you open the organizer, the page you were reading is already selected, so press
-Escape first if you want the new pages at the end. Headings, links and form
-fields come along with their pages. If two forms have a field of the same name,
-the second one gets a number.
+at the end. To put them somewhere else, first click the page they should
+follow. Headings, links and form fields come along with their pages. If two
+forms have a field of the same name, the second one gets a number.
 
 A PDF that is locked with a password can't be added. If you know the password,
 open the file and save an [unlocked copy](@/docs/copies.md) first.

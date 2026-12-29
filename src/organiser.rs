@@ -314,6 +314,10 @@ pub struct Organiser {
     pub picked: BTreeSet<usize>,
     /// The page a ⇧-click selects from.
     picked_from: Option<usize>,
+    /// The page that was selected for the reader as the organiser opened,
+    /// since it was being read. Files added do not go after it unless the
+    /// reader selects it.
+    given: Option<usize>,
     /// Each step of the draft to go back to, with the pages that were
     /// selected then, so that a step undone shows what it changed, and the
     /// pages selected once the step was made, for redoing it.
@@ -424,6 +428,7 @@ impl Organiser {
             sheets,
             picked: BTreeSet::new(),
             picked_from: None,
+            given: None,
             undo: Vec::new(),
             redo: Vec::new(),
             printed: true,
@@ -711,6 +716,7 @@ impl Organiser {
     /// A click on a page: alone, added or taken away (⌘), or every page
     /// from the last one clicked (⇧).
     pub fn click(&mut self, index: usize, adding: bool, extending: bool) {
+        self.given = None;
         if extending {
             let from = self.picked_from.unwrap_or(index);
             self.picked = (from.min(index)..=from.max(index)).collect();
@@ -740,6 +746,7 @@ impl Organiser {
     /// Every page with an odd number under it selected, or every page with
     /// an even one. A page without a number counts by its place.
     pub fn pick_parity(&mut self, odd: bool) {
+        self.given = None;
         self.picked = (self.numbers.iter().enumerate())
             .filter(|(at, number)| {
                 let number = crate::labels::number_in(number).unwrap_or(*at as u32 + 1);
@@ -772,6 +779,7 @@ impl Organiser {
         }
         self.picked = picked;
         self.picked_from = self.picked.first().copied();
+        self.given = None;
         Ok(())
     }
 
@@ -1156,13 +1164,26 @@ impl Organiser {
             .collect()
     }
 
-    /// `added` put in after the last selected page, or at the end, and
-    /// selected, as one step of undo.
+    /// The page being read, selected and in view as the organiser opens.
+    pub fn open_at(&mut self, page: usize) {
+        self.click(page, false, false);
+        self.reveal(page);
+        self.given = Some(page);
+    }
+
+    /// The reader asked for something of the pages selected, so that the
+    /// selection is their own.
+    pub fn own_selection(&mut self) {
+        self.given = None;
+    }
+
+    /// `added` put in after the last page the reader selected, or at the
+    /// end, and selected, as one step of undo.
     fn put_in(&mut self, added: Vec<Sheet>) {
         self.step();
-        let at = self
-            .picked
-            .last()
+        let given = self.picked.len() == 1 && self.picked.first() == self.given.as_ref();
+        let at = (self.picked.last())
+            .filter(|_| !given)
             .map_or(self.sheets.len(), |last| last + 1);
         let count = added.len();
         self.sheets.splice(at..at, added);

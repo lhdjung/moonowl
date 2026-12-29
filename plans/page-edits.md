@@ -180,6 +180,8 @@ but nobody has asked for them; `roadmap.md` lists them.
   A click never moves a page.
 - **"Add files…"** asks for PDFs or pictures (JPEG, PNG; each picture is one
   page) and puts their pages after the last selected page, or at the end.
+  The page selected as the organiser opens does not count until the reader
+  selects it.
   An encrypted file is refused, since its password is not known. A PDF
   or picture dropped on the window while the organiser is open is added
   the same way, never opened over the document behind. A picture's page is

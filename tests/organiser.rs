@@ -767,11 +767,19 @@ fn added_files_come_after_the_selection_and_turned_pages_are_written_turned() {
     let mut reader = Reader::open_with(
         &path,
         Options {
-            chooses: vec![vec![other.clone()]],
+            chooses: vec![vec![other.clone()], vec![other.clone()]],
             ..Options::default()
         },
     );
     arrange(&mut reader);
+    // The page being read is selected as the organiser opens. The files go
+    // after it only once the reader has selected it.
+    reader.click("[data-item=add-files]");
+    reader.settle();
+    assert_eq!(picked(&reader), ["6", "7"], "at the end, and selected");
+    reader.press_chord("mod+z");
+    reader.settle();
+    click_sheet(&mut reader, 0, Modifiers::empty());
     reader.click("[data-item=add-files]");
     reader.settle();
     assert_eq!(picked(&reader), ["1", "2"], "after page 1, and selected");
@@ -955,7 +963,7 @@ fn pages_put_into_the_document_without_the_page_their_link_leads_to_say_so() {
     reader.click("[data-item=add-files]");
     reader.settle();
     // Only the first page of links.pdf stays, and it links to its fifth.
-    click_sheet(&mut reader, 1, command());
+    click_sheet(&mut reader, 6, command());
     reader.press("Delete");
     reader.click("[data-item=save-into]");
     reader.settle();
@@ -1450,7 +1458,7 @@ fn a_file_dropped_on_the_organiser_is_added_to_it() {
     reader.drop_document(&two);
     reader.settle();
     assert_eq!(reader.text_all(".organiser-count"), ["2 of 8 selected"]);
-    assert_eq!(picked(&reader), ["1", "2"], "after the page being read");
+    assert_eq!(picked(&reader), ["6", "7"], "at the end");
     assert_eq!(reader.state().pages, 6, "the document behind is as it was");
 }
 
@@ -1630,7 +1638,7 @@ fn a_picture_dropped_on_the_reader_opens_the_organiser_with_it() {
         "the organiser opens"
     );
     assert_eq!(reader.text_all(".organiser-count"), ["1 of 7 selected"]);
-    assert_eq!(picked(&reader), ["1"], "after the page being read");
+    assert_eq!(picked(&reader), ["6"], "at the end");
     assert_eq!(reader.state().pages, 6, "the document behind is as it was");
     // Dropped on an empty window, the picture is the whole draft.
     let mut reader = Reader::empty(Options::default());
