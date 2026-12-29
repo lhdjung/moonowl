@@ -88,7 +88,7 @@ pub(super) fn document_items(
         figure,
         aloud,
     } = facts.clone();
-    let recognising = stopping == Some(Stoppable::Recognising);
+    let recognising = matches!(stopping, Some(Stoppable::Looking | Stoppable::Recognising));
     rsx! {
         // Where the document lives: the one thing in this menu that is about
         // the file rather than about what is in it.

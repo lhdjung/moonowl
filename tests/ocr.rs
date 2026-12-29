@@ -310,6 +310,39 @@ fn a_document_of_text_has_nothing_to_recognise() {
     assert!(reader.dialogs().is_empty());
 }
 
+/// The search for a scanned page goes through every page of a document of
+/// text, so it can be stopped as the recognition can, and a mark refused
+/// meanwhile says so. Closing asks nothing, since there is nothing to lose.
+#[test]
+fn the_search_for_a_scanned_page_can_be_stopped() {
+    let mut reader = Reader::open(&fixture::references_pdf());
+    let document = render::open(&fixture::references_pdf()).unwrap();
+    assert_eq!(
+        ocr::has_scans(&*document, &true.into()),
+        Err(ocr::STOPPED.into())
+    );
+    reader.while_answering(|reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=recognise]");
+        assert_eq!(reader.state().notice, "Looking for scanned pages\u{2026}");
+        reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+        reader.click(".markup-swatch");
+        assert_eq!(
+            reader.state().notice,
+            "Still looking for scanned pages. Try again when it is done, or stop it in the \
+             Document menu."
+        );
+        reader.click(".chip.title");
+        assert_eq!(
+            reader.text_all("[data-item=recognise] .menu-label"),
+            ["Stop recognising text"]
+        );
+        reader.click("[data-item=recognise]");
+        assert_eq!(reader.state().notice, "Stopping\u{2026}");
+    });
+    assert!(reader.dialogs().is_empty());
+}
+
 /// A blank page in a document of text is no scan, while a page with only a
 /// line drawn on it is looked at.
 #[test]

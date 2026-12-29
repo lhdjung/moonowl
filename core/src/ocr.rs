@@ -86,13 +86,11 @@ pub const NO_SCANS: &str =
 
 /// Whether `document` has a page that [`recognise`] would read, for asking
 /// before the reader is asked where to save the copy. It looks no further
-/// than the first one.
-pub fn has_scans(document: &dyn PageSource) -> Result<bool, String> {
+/// than the first one, and gives up once `stop` is set.
+pub fn has_scans(document: &dyn PageSource, stop: &AtomicBool) -> Result<bool, String> {
     not_too_large(document)?;
     for index in 0..document.pages() {
-        if GIVE_UP.load(Ordering::Relaxed) {
-            return Err(GIVEN_UP.into());
-        }
+        halted(stop)?;
         if !parts_to_read(document, index)?.1.is_empty() {
             return Ok(true);
         }
@@ -115,6 +113,17 @@ fn not_too_large(document: &dyn PageSource) -> Result<(), String> {
 
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
+
+/// Whether the reader has set `stop`, or the app is ending.
+fn halted(stop: &AtomicBool) -> Result<(), String> {
+    if GIVE_UP.load(Ordering::Relaxed) {
+        return Err(GIVEN_UP.into());
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
+    Ok(())
+}
 
 /// Why no copy of `document` with recognised text can be made, if one
 /// cannot: an encrypted document, a signed one, whose signature would not
@@ -227,18 +236,9 @@ fn recognise_on(
     at: impl Fn(usize),
 ) -> Result<Found, String> {
     not_too_large(document)?;
-    // Whether the reader stopped, or the app is ending. This is asked
-    // before every part of a page and once more at the end, so that a stop
-    // during the last page saves no copy either.
-    let halted = || -> Result<(), String> {
-        if GIVE_UP.load(Ordering::Relaxed) {
-            return Err(GIVEN_UP.into());
-        }
-        if stop.load(Ordering::Relaxed) {
-            return Err(STOPPED.into());
-        }
-        Ok(())
-    };
+    // This is asked before every part of a page and once more at the end, so
+    // that a stop during the last page saves no copy either.
+    let halted = || halted(stop);
     // **Pages are drawn here, one at a time, and read by the engine on
     // several threads at once.** Drawing holds pdfium's lock and is quick;
     // reading is slow, and holds no lock. A part waits here until a thread

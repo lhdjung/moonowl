@@ -1139,7 +1139,10 @@ impl Viewer {
     pub fn recognise_text(&mut self) {
         self.close_menu();
         // While it runs, the menu offers to stop it instead.
-        if matches!(self.stoppable, Some((Stoppable::Recognising, _))) {
+        if matches!(
+            self.stoppable,
+            Some((Stoppable::Looking | Stoppable::Recognising, _))
+        ) {
             self.stop_job();
             return;
         }
@@ -1153,8 +1156,10 @@ impl Viewer {
             return;
         }
         let document = self.document.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
         let taken = self.on_thread_reading(
-            move || crate::ocr::has_scans(&*document),
+            move || crate::ocr::has_scans(&*document, &stopping),
             |viewer, scans| match scans {
                 Ok(true) => {
                     let path = viewer.document.path();
@@ -1166,7 +1171,8 @@ impl Viewer {
             },
         );
         if taken {
-            self.say_progress("Looking for scanned pages…".into());
+            let says = "Looking for scanned pages…";
+            self.long_job(Stoppable::Looking, stop, says.into());
         }
     }
 

@@ -348,7 +348,7 @@ impl Viewer {
                 // holds the form back. Text being recognised is stopped,
                 // since the window is going.
                 self.notice = match &self.stoppable {
-                    Some((Stoppable::Recognising, stop)) => {
+                    Some((Stoppable::Looking | Stoppable::Recognising, stop)) => {
                         stop.store(true, std::sync::atomic::Ordering::Relaxed);
                         "Recognising text was stopped so that the form can be written. \
                          Try again in a moment."

@@ -1464,6 +1464,10 @@ impl Viewer {
     /// is told how to stop it if it can be stopped.
     fn still_busy(&self) -> &'static str {
         match self.stoppable.as_ref().map(|(job, _)| job) {
+            Some(Stoppable::Looking) => {
+                "Still looking for scanned pages. Try again when it is done, or stop it in the \
+                 Document menu."
+            }
             Some(Stoppable::Recognising) => {
                 "Still recognising text. Try again when it is done, or stop it in the Document \
                  menu."
@@ -1757,6 +1761,8 @@ impl Viewer {
 /// A long job on a thread that the Document menu offers to stop.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub(super) enum Stoppable {
+    /// Looking for a scanned page, before a copy is given a name.
+    Looking,
     /// Recognising the text of scanned pages.
     Recognising,
     /// Comparing the document with another file.
