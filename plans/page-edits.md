@@ -174,6 +174,10 @@ but nobody has asked for them; `roadmap.md` lists them.
   reads that page; with changes in the draft it asks first.
 - **⌘+ and ⌘−** size the pages, as the − and + buttons do.
 - **Enter** is "Save as…".
+- **The keys that scroll the document** (Page Up and Down, Space, Home, End
+  and the rest) scroll the grid, which has the document's scrollbar.
+- **The menu key, Shift+F10 and ⌃Enter** open the selected page's menu, and
+  the arrows go through it.
 - **Dragging** a page more than a few pixels lifts it, or the selection,
   and a line shows where it will land. Near the top or bottom of the grid,
   the grid scrolls. Escape, or letting go outside the grid, puts it back.
@@ -194,7 +198,7 @@ but nobody has asked for them; `roadmap.md` lists them.
   the button is "Join files" and takes the cut back. With several files, a click on
   a file's heading types its name, which is the file's name when it is saved
   ("02-Appendix.pdf"). **Split** offers "At each
-  chapter" (for a document with chapters) and "Every … pages",
+  chapter" (when a file in the draft has chapters) and "Every … pages",
   with a field for the number. Both replace the cuts that were there.
   Where a chapter begins and ends is decided as AGENTS.md says under
   "Split at each chapter".

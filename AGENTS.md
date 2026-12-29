@@ -836,16 +836,35 @@ are written as usual.
   (`Viewer::organiser_action`) and do nothing outside it, and ⌘A selects
   every page there instead of the page's text; its arrows and
   Enter are read off the key before the keymap (`Viewer::organiser_key`),
-  since Shift with an arrow is not a chord of its own. A file dropped on
+  since Shift with an arrow is not a chord of its own. The actions that
+  scroll the document scroll the grid, and so does the scrollbar
+  (`Viewer::rolled` says which of the two it moves). A file dropped on
   the window while the organiser is open is added to the draft, and a
   picture dropped with no organiser open opens one with the picture in it
   (`shell::is_document` accepts PNG and JPEG for that).
 - **A file begins at a page** (`Sheet::begins`, with the file's name): the
   grid shows each file that will be written as a section. "Save as…"
   writes one file, or one per section into a folder (`assemble`, on a
-  thread, writing over nothing). "Save", which writes into the document, is
-  offered when the draft is one file with no page of the document twice, and writes one
-  `Edit::Arrange`.
+  thread, writing over nothing). "Save", which writes one `Edit::Arrange`
+  into the document, is always in the bar of an organiser opened on one, and
+  grey when `Viewer::why_not_into` has a reason: the document takes no page
+  edit, or the draft is not one file with each page of the document once.
+- **A page is typed as the number shown under it** (`Organiser::call_pages`),
+  in "Pages" and in "Move to page". While the draft is one file's pages in
+  their order, that is what the page is called in its file, as the setting
+  for page numbers says. Otherwise the pages are numbered from 1, since a
+  file's own numbers could then name two pages, with their own number
+  beside it. Anything new that takes a typed page asks
+  `Organiser::page_called`.
+- **The page being read is selected as the organiser opens, but the reader
+  did not select it** (`Organiser::given`): files added go to the end until
+  they do.
+- **A new file made from one document keeps its title, author and subject**
+  (`arrange::details_of`), and one of several files has its chapter's name
+  for a title. Files attached to the document are left out, since sharing
+  some of its pages should not share them too, and the notice says so
+  (`Lost::files`). A new file has no password, so "Save as…" asks first when
+  the document was opened with one.
 - **`Edit::Arrange` is every change at once**: removed, turned, moved and
   added pages. It is written in two passes, because pdfium-render keeps a
   document's handle to itself: pdfium-render copies in the other files'
