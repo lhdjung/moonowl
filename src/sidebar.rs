@@ -700,41 +700,41 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                 // Over the list rather than in it, so that the buttons stay
                 // where they are while the list scrolls.
                 div { class: "changes-head",
-                        p { class: "results-count",
-                            if total > rows.len() {
-                                "{listed + 1} to {listed + rows.len()} of {total} differences from {name}"
-                            } else if total == 1 {
-                                "1 difference from {name}"
-                            } else {
-                                "{total} differences from {name}"
+                    p { class: "results-count",
+                        if total > rows.len() {
+                            "{listed + 1} to {listed + rows.len()} of {total} differences from {name}"
+                        } else if total == 1 {
+                            "1 difference from {name}"
+                        } else {
+                            "{total} differences from {name}"
+                        }
+                    }
+                    if total > 1 {
+                        div { class: "changes-steps",
+                            button {
+                                class: "chip action changes-previous",
+                                onclick: move |_| viewer.write().step_change(false),
+                                Icon { name: "up", stroke: ink.clone() }
+                                "Previous"
+                            }
+                            button {
+                                class: "chip action changes-next",
+                                onclick: move |_| viewer.write().step_change(true),
+                                Icon { name: "down", stroke: ink.clone() }
+                                "Next"
                             }
                         }
-                        if total > 1 {
-                            div { class: "changes-steps",
-                                button {
-                                    class: "chip action changes-previous",
-                                    onclick: move |_| viewer.write().step_change(false),
-                                    Icon { name: "up", stroke: ink.clone() }
-                                    "Previous"
-                                }
-                                button {
-                                    class: "chip action changes-next",
-                                    onclick: move |_| viewer.write().step_change(true),
-                                    Icon { name: "down", stroke: ink.clone() }
-                                    "Next"
-                                }
-                            }
-                        }
-                        button {
-                            class: "chip action changes-stop",
-                            onclick: move |_| viewer.write().stop_comparing(),
-                            "Stop comparing"
-                        }
-                        button {
-                            class: "chip action changes-report",
-                            onclick: move |_| viewer.write().save_report(),
-                            "Save as a report…"
-                        }
+                    }
+                    button {
+                        class: "chip action changes-stop",
+                        onclick: move |_| viewer.write().stop_comparing(),
+                        "Stop comparing"
+                    }
+                    button {
+                        class: "chip action changes-report",
+                        onclick: move |_| viewer.write().save_report(),
+                        "Save as a report…"
+                    }
                 }
                 div { class: "panel results changes",
                     if listed > 0 {

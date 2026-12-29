@@ -2013,7 +2013,6 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                 r#type: "text",
                                 value: "{moving_to}",
                                 "aria-label": "Page to move to",
-
                                 oninput: move |event| {
                                     if let Some(organiser) = viewer.write().organiser.as_mut() {
                                         organiser.moving_to = event.value();
