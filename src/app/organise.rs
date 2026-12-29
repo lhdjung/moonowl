@@ -1061,7 +1061,7 @@ impl Viewer {
             .file
             .clone();
         let digits = parts.len().to_string().len();
-        let written: Vec<(Vec<crate::arrange::Sheet>, String)> = (parts.iter().zip(&names))
+        let written: Vec<(Vec<crate::arrange::Sheet>, String, String)> = (parts.iter().zip(&names))
             .enumerate()
             .map(|(at, (part, name))| {
                 let file = match named {
@@ -1075,9 +1075,11 @@ impl Viewer {
                     false => crate::store::file_name(&crate::arrange::beside(&first, name)),
                 };
                 let to = std::path::Path::new(&folder).join(file);
+                let title = organiser.sheets[part.start].begins.clone();
                 (
                     organiser.arranged(part.clone()),
                     to.to_string_lossy().into_owned(),
+                    title.unwrap_or_default(),
                 )
             })
             .collect();
@@ -1089,8 +1091,8 @@ impl Viewer {
             move || {
                 // A file the pages come from is in the folder too, so this
                 // finds it.
-                if let Some((_, taken)) =
-                    (written.iter()).find(|(_, to)| std::path::Path::new(to).exists())
+                if let Some((_, taken, _)) =
+                    (written.iter()).find(|(_, to, _)| std::path::Path::new(to).exists())
                 {
                     return Err(format!(
                         "{} is already in that folder. Choose another folder.",
@@ -1099,17 +1101,20 @@ impl Viewer {
                 }
                 let document = (document.as_ref()).map(|(p, w)| (p.as_str(), w.as_deref()));
                 let mut lost = crate::arrange::Lost::default();
-                for (saved, (sheets, to)) in written.iter().enumerate() {
+                for (saved, (sheets, to, title)) in written.iter().enumerate() {
+                    let title = Some(title.as_str());
                     // Never over a file, even one put in the folder while
                     // the set is written, which would then be taken away
                     // with the rest.
-                    match crate::arrange::assemble_new(document, sheets, layout, to, &drafted) {
+                    match crate::arrange::assemble_new(
+                        document, sheets, layout, to, &drafted, title,
+                    ) {
                         Ok(left) => lost |= left,
                         // The files written before this one go again, so
                         // that no half of the set is left in the folder and
                         // the draft can be saved into it again.
                         Err(said) => {
-                            for (_, to) in &written[..saved] {
+                            for (_, to, _) in &written[..saved] {
                                 let _ = std::fs::remove_file(to);
                             }
                             return Err(said);
@@ -1267,6 +1272,9 @@ fn left_behind(lost: crate::arrange::Lost) -> String {
     }
     if lost.fields {
         said += " The form fields could not be brought along.";
+    }
+    if lost.files {
+        said += " The attached files were left out.";
     }
     said
 }

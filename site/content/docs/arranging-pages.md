@@ -92,6 +92,10 @@ the document itself. A new file made from a document with a password has no
 password, and Moonowl asks before it saves one. You only see Save when that is possible, so not while the
 pages are split into several files, laid out on sheets, or in there twice.
 
+A new file keeps the title and the author of the document it was made from,
+unless it was made from more than one. Files attached to the document are left
+out.
+
 After Save, ⌘Z puts the old version back, until you close the window. The
 table of contents, the bookmarks and your highlights move with their pages.
 

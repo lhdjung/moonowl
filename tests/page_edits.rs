@@ -36,6 +36,80 @@ fn path_of(dir: &std::path::Path, name: &str) -> String {
     dir.join(name).to_string_lossy().into_owned()
 }
 
+/// A new file made from one document says the same about itself, a blank
+/// page added or not. One of several files has a title of its own, and one
+/// made from several documents has none of theirs.
+#[test]
+fn a_new_file_keeps_the_title_and_the_author_of_its_document() {
+    let dir = folder("details");
+    let about = moonowl::objects::Details {
+        title: "A Study of Owls".into(),
+        author: "Someone".into(),
+        subject: "Owls".into(),
+        made_with: None,
+    };
+    let path = prose_in(&dir);
+    moonowl::objects::write_details(&path, &about).unwrap();
+    let blank = path_of(&dir, "blank.pdf");
+    std::fs::write(&blank, arrange::blank_pdf(600.0, 800.0).unwrap()).unwrap();
+    let other = path_of(&dir, "other.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let sheet = |from: &str, page| arrange::Sheet {
+        from: Some(from.to_string()),
+        page,
+        turn: 0,
+    };
+    let to = path_of(&dir, "new.pdf");
+    let said = |to: &str| {
+        let document = render::open(to).unwrap();
+        let author = (document.details().into_iter()).find(|(label, _)| label == "Author");
+        (document.title(), author.map(|(_, author)| author))
+    };
+    let one = [sheet(&path, 2), sheet(&blank, 1), sheet(&path, 1)];
+    for layout in [arrange::Layout::One, arrange::Layout::Booklet] {
+        arrange::assemble(None, &one, layout, &to).unwrap();
+        assert_eq!(
+            said(&to),
+            ("A Study of Owls".into(), Some("Someone".into()))
+        );
+    }
+    let part = path_of(&dir, "part.pdf");
+    let title = Some("Chapter One");
+    arrange::assemble_new(None, &one, arrange::Layout::One, &part, &[], title).unwrap();
+    assert_eq!(said(&part), ("Chapter One".into(), Some("Someone".into())));
+    let two = [sheet(&path, 1), sheet(&other, 1)];
+    arrange::assemble(None, &two, arrange::Layout::One, &to).unwrap();
+    assert_eq!(said(&to), (String::new(), None));
+}
+
+/// The files a document carries are not in a new file, and that is said.
+#[test]
+fn attached_files_left_out_of_a_new_file_are_said_to_be() {
+    let dir = folder("attached");
+    let path = path_of(&dir, "data.pdf");
+    std::fs::copy(fixture::attached_pdf(), &path).unwrap();
+    let to = path_of(&dir, "new.pdf");
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.settle();
+    reader.click(".chip.title");
+    reader.click("[data-item=arrange]");
+    reader.settle();
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    let notice = reader.state().notice;
+    assert!(
+        notice.starts_with("Saved new.pdf, 1 page. The attached files were left out."),
+        "{notice}"
+    );
+    assert!(render::open(&to).unwrap().attachments().is_empty());
+}
+
 #[test]
 fn saving_pages_writes_exactly_those_pages_and_leaves_the_document_alone() {
     let dir = folder("save");

@@ -716,11 +716,12 @@ fn sheet(input: &str, page: usize) -> arrange::Sheet {
 }
 
 const FIELDS_LOST: &str = " The form fields could not be brought along.";
+const FILES_LOST: &str = " The attached files were left out.";
 
 fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
     new_file(out)?;
-    let lost =
-        arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[]).map_err(written)?;
+    let lost = arrange::assemble_new(None, sheets, arrange::Layout::One, out, &[], None)
+        .map_err(written)?;
     let pages = sheets.len();
     let mut said = format!("Saved {pages} page{} as {out}.", plural(pages));
     if lost.links {
@@ -728,6 +729,9 @@ fn write_new(sheets: &[arrange::Sheet], out: &str) -> Result<String, Failure> {
     }
     if lost.fields {
         said += FIELDS_LOST;
+    }
+    if lost.files {
+        said += FILES_LOST;
     }
     Ok(said)
 }
@@ -779,7 +783,7 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     let cuts = arrange::cuts(&*document, chapters.clone());
     document.release();
     let digits = chapters.len().to_string().len();
-    let parts: Vec<(Vec<arrange::Sheet>, std::path::PathBuf)> = (chapters.iter().enumerate())
+    let parts: Vec<(Vec<arrange::Sheet>, std::path::PathBuf, &str)> = (chapters.iter().enumerate())
         .map(|(at, chapter)| {
             let mut pages = chapter.pages.clone();
             if let Some((_, first, true)) = cuts.get(at + 1) {
@@ -791,21 +795,25 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
                 title = "Chapter".into();
             }
             let name = format!("{:0digits$}-{title}.pdf", at + 1);
-            (sheets, std::path::Path::new(folder).join(name))
+            let to = std::path::Path::new(folder).join(name);
+            (sheets, to, chapter.title.as_str())
         })
         .collect();
-    if let Some((_, taken)) = parts.iter().find(|(_, to)| to.symlink_metadata().is_ok()) {
+    if let Some((_, taken, _)) = parts
+        .iter()
+        .find(|(_, to, _)| to.symlink_metadata().is_ok())
+    {
         new_file(&taken.to_string_lossy())?;
     }
     std::fs::create_dir_all(folder).map_err(|e| format!("{folder}: {e}"))?;
     let mut lost = arrange::Lost::default();
-    for (made, (sheets, to)) in parts.iter().enumerate() {
+    for (made, (sheets, to, title)) in parts.iter().enumerate() {
         let to = to.to_string_lossy();
-        match arrange::assemble_new(None, sheets, arrange::Layout::One, &to, &[]) {
+        match arrange::assemble_new(None, sheets, arrange::Layout::One, &to, &[], Some(title)) {
             Ok(left) => lost |= left,
             // No half of the set is left behind.
             Err(said) => {
-                for (_, done) in &parts[..made] {
+                for (_, done, _) in &parts[..made] {
                     let _ = std::fs::remove_file(done);
                 }
                 return Err(written(said));
@@ -819,6 +827,9 @@ fn split_at_chapters(input: &str, folder: &str) -> Result<String, Failure> {
     }
     if lost.fields {
         said += FIELDS_LOST;
+    }
+    if lost.files {
+        said += FILES_LOST;
     }
     Ok(said)
 }

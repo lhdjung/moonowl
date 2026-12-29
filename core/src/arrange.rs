@@ -14,8 +14,9 @@
 use crate::objects::Update;
 use crate::render::{Cell, PageText, Pin};
 use pdfium_render::prelude::{
-    PdfDocument, PdfPageAnnotation, PdfPageRenderRotation, PdfiumError, PdfiumInternalError,
-    PdfiumLibraryBindingsAccessor, FPDF_FILEWRITE, FS_RECTF,
+    PdfDocument, PdfDocumentMetadataTagType, PdfPageAnnotation, PdfPageObjectsCommon,
+    PdfPageRenderRotation, PdfiumError, PdfiumInternalError, PdfiumLibraryBindingsAccessor,
+    FPDF_FILEWRITE, FS_RECTF,
 };
 
 /// More pages than this removed at once from the document are asked about
@@ -540,12 +541,16 @@ pub struct Lost {
     pub links: bool,
     /// The form fields on its pages could not be brought along.
     pub fields: bool,
+    /// A document its pages come from has files attached. They belong to
+    /// the document and not to a page, so they are left out, and said to be.
+    pub files: bool,
 }
 
 impl std::ops::BitOrAssign for Lost {
     fn bitor_assign(&mut self, other: Lost) {
         self.links |= other.links;
         self.fields |= other.fields;
+        self.files |= other.files;
     }
 }
 
@@ -1129,7 +1134,8 @@ pub fn assemble(
     layout: Layout,
     to: &str,
 ) -> Result<Lost, String> {
-    assemble_with(document, sheets, layout, to, &[], crate::atomic_write)
+    let write = crate::atomic_write;
+    assemble_with(document, sheets, layout, to, &[], None, write)
 }
 
 /// The files a draft was made from, each with its length and time on disk
@@ -1145,26 +1151,23 @@ pub fn assemble_drafted(
     to: &str,
     drafted: &Drafted,
 ) -> Result<Lost, String> {
-    assemble_with(document, sheets, layout, to, drafted, crate::atomic_write)
+    let write = crate::atomic_write;
+    assemble_with(document, sheets, layout, to, drafted, None, write)
 }
 
 /// [`assemble_drafted`], but never over a file, even one that appears at
-/// `to` while the new one is being made.
+/// `to` while the new one is being made. One file of several has a `title`
+/// of its own, such as its chapter's, which can be empty.
 pub fn assemble_new(
     document: Option<(&str, Option<&str>)>,
     sheets: &[Sheet],
     layout: Layout,
     to: &str,
     drafted: &Drafted,
+    title: Option<&str>,
 ) -> Result<Lost, String> {
-    assemble_with(
-        document,
-        sheets,
-        layout,
-        to,
-        drafted,
-        crate::config::atomic_write_new,
-    )
+    let write = crate::config::atomic_write_new;
+    assemble_with(document, sheets, layout, to, drafted, title, write)
 }
 
 fn assemble_with(
@@ -1173,6 +1176,7 @@ fn assemble_with(
     layout: Layout,
     to: &str,
     drafted: &Drafted,
+    title: Option<&str>,
     write: fn(&std::path::Path, &[u8]) -> Result<(), String>,
 ) -> Result<Lost, String> {
     if sheets.is_empty() {
@@ -1221,6 +1225,8 @@ fn assemble_with(
     let mut forms = Vec::new();
     let mut labels = vec![String::new(); sheets.len()];
     let mut lost = false;
+    let mut files_left = false;
+    let mut told = Vec::new();
     let mut at = vec![0; sheets.len()];
     // Closed only once the new file is saved. See `Arranged::sources`.
     let mut sources = Vec::new();
@@ -1275,6 +1281,8 @@ fn assemble_with(
                     pages: mine.iter().map(|&i| (sheets[i].page - 1, i)).collect(),
                 });
             }
+            files_left |= !source.attachments().is_empty();
+            told.extend(details_of(&source));
             let (headings, _) = crate::pdfium::read_outline(&source);
             entries.extend(crate::outline::entries(&headings, place));
             let had = crate::pdfium::own_labels(pdfium, &source);
@@ -1303,10 +1311,28 @@ fn assemble_with(
     let written = written?;
     let written = reorder(written, &at)?;
     let entries = crate::outline::in_page_order(entries);
+    // A file made from one document is by the same author and on the same
+    // subject. One made from several is a document of its own.
+    let mut details = match told.len() {
+        1 => told.remove(0),
+        _ => crate::objects::Details::default(),
+    };
+    if let Some(title) = title {
+        details.title = title.to_string();
+    }
+    let details = Some(details).filter(|details| *details != Default::default());
     if layout == Layout::One {
-        let (written, mut left) = slim_with(written, &labels, &entries, &links, &forms);
+        let work = crate::objects::Work {
+            outline: entries,
+            relink: links,
+            forms,
+            details,
+            ..slimming(labels)
+        };
+        let (written, mut left) = slim_with(written, &work);
         write(std::path::Path::new(to), &written)?;
         left.links |= lost;
+        left.files = files_left;
         return Ok(left);
     }
     // The sheets carry no links, headings or form fields, so none is written
@@ -1314,16 +1340,39 @@ fn assemble_with(
     // filled in is drawn into its page. The pages are
     // slimmed first, since a page drawn onto a sheet takes its resources
     // with it.
-    let (written, _) = slim_with(written, &labels, &[], &[], &[]);
+    let (written, _) = slim_with(written, &slimming(labels));
     let work = crate::objects::Work {
         merge: true,
+        details,
         ..Default::default()
     };
     let laid = lay_out(written, layout)?;
     let laid =
         crate::objects::rework(laid, &work).map_or_else(|refused| refused.bytes, |(laid, _)| laid);
     write(std::path::Path::new(to), &laid)?;
-    Ok(Lost::default())
+    Ok(Lost {
+        files: files_left,
+        ..Lost::default()
+    })
+}
+
+/// What a document says about itself, for a new file made from its pages.
+/// A file of one empty page has nothing to say, as the one behind "Add a
+/// blank page after" is.
+fn details_of(document: &PdfDocument<'_>) -> Option<crate::objects::Details> {
+    let pages = document.pages();
+    if pages.len() == 1 && pages.get(0).is_ok_and(|page| page.objects().len() == 0) {
+        return None;
+    }
+    let tag = |which| {
+        (document.metadata().get(which)).map_or_else(String::new, |tag| tag.value().trim().into())
+    };
+    Some(crate::objects::Details {
+        title: tag(PdfDocumentMetadataTagType::Title),
+        author: tag(PdfDocumentMetadataTagType::Author),
+        subject: tag(PdfDocumentMetadataTagType::Subject),
+        made_with: None,
+    })
 }
 
 /// How the pages of a new file are put on its sheets of paper.
@@ -1461,36 +1510,33 @@ fn lay_out(bytes: Vec<u8>, layout: Layout) -> Result<Vec<u8>, String> {
     laid
 }
 
-/// A new file, every page slimmed and with its label in `labels`, with
-/// `entries` written as its outline, `links` pointed at their pages again,
-/// and the fields of `forms`. Answers which of the links and fields could
-/// not be written.
-fn slim_with(
-    bytes: Vec<u8>,
-    labels: &[String],
-    entries: &[crate::outline::Entry],
-    links: &[crate::outline::Relink],
-    forms: &[crate::forms::Copied],
-) -> (Vec<u8>, Lost) {
-    let work = crate::objects::Work {
+/// The work on every new file: each page slimmed, and with its label in
+/// `labels`.
+fn slimming(labels: Vec<String>) -> crate::objects::Work {
+    crate::objects::Work {
         slim: (0..labels.len()).collect(),
         unnamed: (0..labels.len()).collect(),
-        labels: labels.to_vec(),
-        outline: entries.to_vec(),
-        relink: links.to_vec(),
-        forms: forms.to_vec(),
+        labels,
         ..Default::default()
-    };
-    match crate::objects::rework(bytes, &work) {
-        Ok((bytes, done)) => {
-            let (links, fields) = (done.links_lost, done.fields_lost);
-            (bytes, Lost { links, fields })
-        }
-        Err(refused) => {
-            let (links, fields) = (!links.is_empty(), !forms.is_empty());
-            (refused.bytes, Lost { links, fields })
-        }
     }
+}
+
+/// `work` done on a new file. Answers which of its links and form fields
+/// could not be written.
+fn slim_with(bytes: Vec<u8>, work: &crate::objects::Work) -> (Vec<u8>, Lost) {
+    let (bytes, links, fields) = match crate::objects::rework(bytes, work) {
+        Ok((bytes, done)) => (bytes, done.links_lost, done.fields_lost),
+        Err(refused) => {
+            let (links, fields) = (!work.relink.is_empty(), !work.forms.is_empty());
+            (refused.bytes, links, fields)
+        }
+    };
+    let lost = Lost {
+        links,
+        fields,
+        files: false,
+    };
+    (bytes, lost)
 }
 
 /// Every page with annotations of its own. pdfium gives the copies of a
