@@ -2315,7 +2315,7 @@ pub fn blocks(
             .reduce(Area::with);
         return vec![Block {
             kind: Kind::Picture,
-            area: with_room(all.unwrap_or(page), page),
+            area: with_room(all.unwrap_or(page), page, &[]),
             letters: Vec::new(),
             printed: Vec::new(),
             runs: vec![(0, text.chars.len())],
@@ -2552,18 +2552,35 @@ pub fn blocks(
                 .map(|piece| (piece.from, piece.to))
                 .collect();
         }
-        block.area = with_room(area, page);
+        block.area = with_room(area, page, &pieces);
     }
     out
 }
 
-/// A picture's area with a little room around it, held on the page.
-fn with_room(area: Area, page: Area) -> Rect {
+/// A picture's area with a little room around it, held on the page. The room
+/// ends half way to the type beside it, which is not a part of the picture.
+fn with_room(area: Area, page: Area, pieces: &[Piece]) -> Rect {
+    const ROOM: f64 = 3.0;
+    let [mut left, mut top, mut right, mut bottom] = [ROOM; 4];
+    let near = area.grown(2.0 * ROOM);
+    let beside = |piece: &&Piece| piece.area.meets(&near) && piece.area.inside(&area) <= 0.35;
+    for Piece { area: other, .. } in pieces.iter().filter(beside) {
+        let gaps = [
+            (&mut left, area.left - other.right),
+            (&mut top, area.top - other.bottom),
+            (&mut right, other.left - area.right),
+            (&mut bottom, other.top - area.bottom),
+        ];
+        // It is on the side where it is furthest away.
+        if let Some((room, gap)) = gaps.into_iter().max_by(|a, b| a.1.total_cmp(&b.1)) {
+            *room = room.min((gap / 2.0).max(0.0));
+        }
+    }
     let shown = Area {
-        left: (area.left - 3.0).max(page.left),
-        top: (area.top - 3.0).max(page.top),
-        right: (area.right + 3.0).min(page.right),
-        bottom: (area.bottom + 3.0).min(page.bottom),
+        left: (area.left - left).max(page.left),
+        top: (area.top - top).max(page.top),
+        right: (area.right + right).min(page.right),
+        bottom: (area.bottom + bottom).min(page.bottom),
     };
     shown.rect()
 }
