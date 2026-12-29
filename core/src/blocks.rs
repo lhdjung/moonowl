@@ -1788,6 +1788,8 @@ struct Unit {
     area: Area,
     letters: usize,
     piece: Option<usize>,
+    /// It is a line of a program, or a part of one.
+    code: bool,
 }
 
 /// **The columns of a part of the page, left to right, and what stands above
@@ -1858,9 +1860,14 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
     }
     tried.sort_by(f64::total_cmp);
     tried.dedup_by(|a, b| (*a - *b).abs() < 1.5);
+    // A band with nothing but code on both sides may be a row of a program's
+    // output, whose gaps are between the cells of a table and are no gutter.
     let score = |at: f64| -> usize {
         let (mut left, mut right) = (0usize, 0usize);
         for (_, band) in &bands {
+            if band.iter().all(|unit| unit.code) {
+                continue;
+            }
             if let Some((l, r)) = sides(band, at).filter(|&(l, r)| l > 0 && r > 0) {
                 left += l;
                 right += r;
@@ -2050,15 +2057,17 @@ fn unruled_tables(items: Vec<Item>, pieces: &[Piece]) -> Vec<Item> {
     out
 }
 
+/// Whether all of a piece is in a typewriter's font.
+fn is_code(text: &PageText, set: &[Set], piece: &Piece) -> bool {
+    (piece.from..piece.to)
+        .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
+        .all(|at| set[at].is(Set::MONO))
+}
+
 /// Lines of a program are shown as they are printed, since where they end and
 /// how far they are set in are part of what they say.
 fn programs(items: Vec<Item>, text: &PageText, set: &[Set], pieces: &[Piece]) -> Vec<Item> {
-    let mono = |line: &Line| {
-        (line.pieces.iter())
-            .flat_map(|&at| pieces[at].from..pieces[at].to)
-            .filter(|&at| text.boxes[at].width > 0.0 && !text.chars[at].is_whitespace())
-            .all(|at| set[at].is(Set::MONO))
-    };
+    let mono = |line: &Line| (line.pieces.iter()).all(|&at| is_code(text, set, &pieces[at]));
     let mut out: Vec<Item> = Vec::new();
     let mut last = false;
     for item in items {
@@ -2424,11 +2433,14 @@ pub fn blocks(
         words || put || !at_edge || region.width() > 0.1 * page.right
     });
 
+    let mono = set.iter().filter(|how| how.is(Set::MONO)).count();
+    let typewritten = mono * 5 > set.len() * 3;
     let mut units: Vec<Unit> = (regions.iter())
         .map(|area| Unit {
             area: *area,
             letters: ((area.height() / body * area.width() / body) as usize).max(4),
             piece: None,
+            code: false,
         })
         .collect();
     for (at, piece) in pieces.iter().enumerate() {
@@ -2443,10 +2455,9 @@ pub fn blocks(
             area: piece.area,
             letters: piece.letters,
             piece: Some(at),
+            code: !typewritten && is_code(text, set, piece),
         });
     }
-    let mono = set.iter().filter(|how| how.is(Set::MONO)).count();
-    let typewritten = mono * 5 > set.len() * 3;
     let mut parts = Vec::new();
     columns(units, body, 0, &mut parts);
 
@@ -2457,10 +2468,11 @@ pub fn blocks(
     // Whether what is read now is in the list of references.
     let mut references = false;
     for part in parts {
-        let mut items = unruled_tables(lines_of(&part, &pieces), &pieces);
+        let mut items = lines_of(&part, &pieces);
         if !typewritten {
             items = programs(items, text, set, &pieces);
         }
+        let items = unruled_tables(items, &pieces);
         let mut made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
             .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
             .collect();
@@ -3134,6 +3146,7 @@ mod tests {
             },
             letters: 40,
             piece,
+            code: false,
         };
         let mut units = vec![unit(60.0, 540.0, 100.0, 400.8, None)];
         for nth in 0..6 {
@@ -3290,6 +3303,44 @@ mod tests {
             [item("first"), item("second"), item("third")],
             "{said:?}"
         );
+    }
+
+    /// What a content stream draws, read as a page of its own.
+    fn drawn(name: &str, stream: &str) -> Vec<Block> {
+        read_first(&crate::fixture::drawn_pdf(name, &[stream])).1
+    }
+
+    /// The lines of a content stream, each with its font, its left edge and
+    /// how far up the page it is.
+    fn lines_at(lines: &[(&str, &str, f64, f64)]) -> String {
+        (lines.iter())
+            .map(|(font, said, left, up)| {
+                format!("BT /{font} 10 Tf {left} {up} Td ({said}) Tj ET\n")
+            })
+            .collect()
+    }
+
+    const PROSE: &str = "The words around it are set in lines as long as this one is, and go on.";
+
+    /// The rows of what a program printed stay whole, however far apart their
+    /// cells are, and nothing of the lines around them is in the picture.
+    #[test]
+    fn the_rows_of_a_programs_output_stay_whole() {
+        let mut lines = vec![("F1", PROSE, 72.0, 700.0)];
+        for row in 0..8 {
+            let up = 688.0 - 12.0 * row as f64;
+            lines.push(("F2", "Aronson 1948", 72.0, up));
+            lines.push(("F2", "0.325584765", 330.0, up));
+        }
+        lines.push(("F1", PROSE, 72.0, 592.0));
+        let blocks = drawn("output", &lines_at(&lines));
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Text, Kind::Picture, Kind::Text]);
+        let area = Area::of(blocks[1].area);
+        assert!(area.left < 72.0 && area.right > 396.0, "{area:?}");
+        for text in [&blocks[0], &blocks[2]] {
+            assert!(!Area::of(text.area).meets(&area), "{text:?} and {area:?}");
+        }
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
