@@ -575,7 +575,9 @@ impl Organiser {
             .into_iter()
             .filter(|&at| at < self.sheets.len())
             .collect();
-        self.picked_from = self.picked.first().copied();
+        // With nothing selected now, the place the selection was at stays,
+        // for the arrows to go on from.
+        self.picked_from = (self.picked.first().copied()).or(self.picked_from);
         self.relayout(self.grid.size);
     }
 
@@ -672,6 +674,18 @@ impl Organiser {
         if self.sheets.is_empty() {
             return None;
         }
+        // With nothing selected, as after a removal, the arrows go on from
+        // the place the selection was at: forwards to the page that is there
+        // now, and backwards to the page before it.
+        if let (true, Some(at)) = (self.picked.is_empty(), self.picked_from) {
+            let at = at.min(self.sheets.len() - 1);
+            let to = match dx < 0 || dy < 0 {
+                true => at.saturating_sub(1),
+                false => at,
+            };
+            self.click(to, false, false);
+            return Some(to);
+        }
         let anchor = self.picked_from.or_else(|| self.picked.first().copied());
         let from = match extending {
             true => match (self.picked.first(), anchor) {
@@ -727,6 +741,7 @@ impl Organiser {
     /// The selected pages taken out, as [`Self::remove`] says, with no step
     /// of undo.
     fn take_out(&mut self) {
+        self.picked_from = self.picked.first().copied();
         let mut kept = Vec::new();
         let mut owed: Option<Option<String>> = None;
         for (at, sheet) in std::mem::take(&mut self.sheets).into_iter().enumerate() {
@@ -2149,6 +2164,31 @@ mod tests {
                 ("One".to_string(), vec![2])
             ]
         );
+    }
+
+    /// Going through a scan page by page and removing some of them, the
+    /// arrows go on from the pages removed, not from the first page.
+    #[test]
+    fn an_arrow_after_a_removal_goes_on_from_there() {
+        let mut organiser = draft(9, &[]);
+        organiser.click(5, false, false);
+        organiser.remove();
+        assert!(organiser.picked.is_empty());
+        assert_eq!(organiser.step_to(1, 0, false), Some(5), "the page after");
+        organiser.remove();
+        assert_eq!(organiser.step_to(-1, 0, false), Some(4), "the page before");
+        // The last page removed leaves the page before it.
+        organiser.click(6, false, false);
+        organiser.remove();
+        assert_eq!(organiser.step_to(0, 1, false), Some(5));
+        // Undone and redone, it is the same place.
+        organiser.click(2, false, false);
+        organiser.remove();
+        organiser.click(0, false, false);
+        organiser.undo();
+        organiser.redo();
+        assert_eq!(organiser.step_to(1, 0, true), Some(2));
+        assert_eq!(organiser.picked, BTreeSet::from([2]));
     }
 
     #[test]
