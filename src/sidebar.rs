@@ -162,6 +162,12 @@ const TAB_LABELS_FIT: f64 = 250.0;
 /// a panel with room for it twice over.
 const TAB_LABELS_ROOMY: f64 = 273.0;
 
+/// …and the width at which the Differences tab has room for its word beside
+/// the other two. It is longer than "Results", and the panel's default width
+/// would cut both it and "Contents". Narrower than this, only the open tab
+/// says its word while two documents are compared.
+const TAB_DIFFERENCES_FIT: f64 = 340.0;
+
 /// What is left for a picture once the column has its padding, and the space
 /// under one for its page number.
 pub const PAD: f64 = 10.0;
@@ -335,6 +341,8 @@ struct Panel {
     searching: bool,
     labelled: bool,
     tight: bool,
+    /// Whether only the open tab says its word. See [`TAB_DIFFERENCES_FIT`].
+    crowded: bool,
     results: Rc<Vec<crate::search::Result>>,
     result_labels: Vec<String>,
     result_at: Option<usize>,
@@ -494,7 +502,8 @@ impl Panel {
         let labelled = width >= TAB_LABELS_FIT && !(searching && comparing.is_some());
         // Whether a word could be cut: three tabs in a panel narrow enough that
         // they do not all fit. See [`TAB_LABELS_ROOMY`].
-        let tight = (searching || comparing.is_some()) && width < TAB_LABELS_ROOMY;
+        let tight = searching && width < TAB_LABELS_ROOMY;
+        let crowded = comparing.is_some() && width < TAB_DIFFERENCES_FIT;
         let results = if searching && tab == Tab::Results {
             held.search.results(crate::search::RESULT_LIMIT)
         } else {
@@ -551,6 +560,7 @@ impl Panel {
             searching,
             labelled,
             tight,
+            crowded,
             results,
             result_labels,
             result_at,
@@ -598,6 +608,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
         searching,
         labelled,
         tight,
+        crowded,
         results,
         result_labels,
         result_at,
@@ -606,6 +617,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
         rows,
         comparing,
     } = panel.read().clone();
+    let worded = |this: Tab| labelled && (!crowded || tab == this);
 
     rsx! {
         div { class: "sidebar", style: "width: {width}px; {colours}",
@@ -633,7 +645,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
             // would fade the whole word, and three tabs reading "C", "P", "R"
             // are three tabs nobody can tell apart. An
             // icon on its own is still the thing it is a drawing of.
-            div { class: if tight { "tabs tight" } else { "tabs" },
+            div { class: if tight { "tabs tight" } else if crowded { "tabs crowded" } else { "tabs" },
                 // Before the root's own press, which closes the find bar and
                 // a borrowed panel with it. The Results tab stops its press
                 // on the way here, so only Contents and Pages adopt.
@@ -645,7 +657,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     "aria-label": "Contents",
                     onclick: move |_| viewer.write().show_tab(Tab::Contents),
                     Icon { name: "contents", stroke: if tab == Tab::Contents { ink_on.clone() } else { ink.clone() } }
-                    if labelled { span { class: "tab-label", "Contents" } }
+                    if worded(Tab::Contents) { span { class: "tab-label", "Contents" } }
                 }
                 button {
                     class: if tab == Tab::Pages { "tab on" } else { "tab" },
@@ -653,7 +665,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     "aria-label": "Pages",
                     onclick: move |_| viewer.write().show_tab(Tab::Pages),
                     Icon { name: "pages", stroke: if tab == Tab::Pages { ink_on.clone() } else { ink.clone() } }
-                    if labelled { span { class: "tab-label", "Pages" } }
+                    if worded(Tab::Pages) { span { class: "tab-label", "Pages" } }
                 }
                 if searching {
                     button {
@@ -667,7 +679,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                         onmousedown: move |event| event.stop_propagation(),
                         onclick: move |_| viewer.write().show_tab(Tab::Results),
                         Icon { name: "search", stroke: if tab == Tab::Results { ink_on.clone() } else { ink.clone() } }
-                        if labelled { span { class: "tab-label", "Results" } }
+                        if worded(Tab::Results) { span { class: "tab-label", "Results" } }
                     }
                 }
                 if comparing.is_some() {
@@ -677,7 +689,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                         "aria-label": "Differences",
                         onclick: move |_| viewer.write().show_tab(Tab::Changes),
                         Icon { name: "edit", stroke: if tab == Tab::Changes { ink_on.clone() } else { ink.clone() } }
-                        if labelled { span { class: "tab-label", "Differences" } }
+                        if worded(Tab::Changes) { span { class: "tab-label", "Differences" } }
                     }
                 }
             }

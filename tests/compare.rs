@@ -241,6 +241,11 @@ fn tab_shown(reader: &mut Reader) -> Option<String> {
 fn the_sidebar_is_shut_again_after_a_comparison() {
     let mut reader = comparing();
     assert_eq!(tab_shown(&mut reader).as_deref(), Some("changes"));
+    // The other tabs' words would be cut beside this one's.
+    assert_eq!(reader.text_all(".tab-label"), ["Differences"]);
+    // Its own needs more room than a third of the panel, which was not
+    // enough for the whole word.
+    assert!(reader.width_of(".tab.on") > reader.width_of("[data-tab='pages']"));
     reader.click(".changes-stop");
     assert_eq!(tab_shown(&mut reader), None);
 

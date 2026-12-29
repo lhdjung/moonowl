@@ -990,6 +990,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tabs.tight .tab-label {
   mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent calc(100% - 2px));
 }
+/* Where only the open tab says its word, it takes the room the word needs
+   from the other two, which are icons alone. */
+.tabs.crowded .tab.on { flex: 1 0 auto; padding: 0 8px; }
 .tab:hover { background: var(--hover); color: var(--text); }
 /* **The tint carries the theme, here as in the bar**: the accent at a fifth
    of its strength with the accent written on it, as `.chip.on` has. Which tab
