@@ -363,6 +363,29 @@ fn a_mark_waits_while_text_is_recognised() {
     assert!(render::open(&path).unwrap().markup().is_empty());
 }
 
+/// A palette saved while text is being recognised lands first, and the
+/// recognised text is still waited for.
+#[test]
+fn a_palette_saved_meanwhile_does_not_lose_the_text() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("palette");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let mut reader = Reader::open(&path);
+    reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+    reader.click(".markup-more");
+    reader.click(".colours-window .pane-actions .chip.action");
+    reader.send(Event::Chosen(Choosing::SaveRecognised, vec![copy.clone()]));
+    (reader.harness).click(".colours-window .chip.action.primary");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "Saved scan-searchable.pdf, with the text of 5 pages recognised.Open"
+    );
+    assert!(std::path::Path::new(&copy).exists());
+}
+
 /// Words found on a document that changes on disk before the copy is
 /// written are not written, since its pages may now be other pages, and the
 /// reader is told why.

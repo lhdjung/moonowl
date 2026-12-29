@@ -1636,8 +1636,12 @@ impl Viewer {
                 true => &mut self.making,
                 false => &mut self.shelving,
             };
-            let landed = (held.as_ref()).and_then(|(landing, _)| landing.take());
-            if let (Some(answer), Some((_, then))) = (landed, held.take()) {
+            // The news may be of the other job, and this one still running:
+            // it is let go of only once its answer has landed.
+            let Some(answer) = (held.as_ref()).and_then(|(landing, _)| landing.take()) else {
+                continue;
+            };
+            if let Some((_, then)) = held.take() {
                 then(self, answer);
                 // A comment typed while the thread was reading waited for it.
                 if apart && std::mem::take(&mut self.comment_owed) {

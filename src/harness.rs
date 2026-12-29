@@ -523,6 +523,16 @@ impl Reader {
         });
     }
 
+    /// News that arrives without anything being waited for, so that what the
+    /// test does next is done while a job this starts is still running.
+    pub fn send(&mut self, event: Event) {
+        self.post.send(crate::emit::News {
+            event,
+            target: None,
+        });
+        self.harness.pump();
+    }
+
     /// Files let go on the window together.
     pub fn drop_documents(&mut self, paths: &[&str]) {
         self.deliver(crate::emit::News {
