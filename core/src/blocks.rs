@@ -2407,7 +2407,14 @@ enum Leader {
     Gap,
 }
 
-fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragraph> {
+/// The paragraphs in the lines of a column. `insets` are the photos it goes on
+/// under, which may take a part of its width.
+fn paragraphs(
+    text: &PageText,
+    items: Vec<Item>,
+    pieces: &[Piece],
+    insets: &[Area],
+) -> Vec<Paragraph> {
     let lines: Vec<&Line> = (items.iter())
         .filter_map(|item| match item {
             Item::Line(line) => Some(line),
@@ -2422,9 +2429,26 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
         .collect();
     leads.sort_by(f64::total_cmp);
     let lead = leads.get(leads.len() * 2 / 5).copied().unwrap_or(1.25);
+    // The photo a line is beside, if there is one that takes a part of the
+    // column's width.
+    let left = lines
+        .iter()
+        .map(|line| line.area.left)
+        .fold(f64::MAX, f64::min);
+    let right = lines
+        .iter()
+        .map(|line| line.area.right)
+        .fold(f64::MIN, f64::max);
+    let beside = |line: &Line| {
+        insets.iter().position(|area| {
+            let level = area.top < line.area.bottom && line.area.top < area.bottom;
+            level && area.left < right && left < area.right
+        })
+    };
     // How far to the right a column's long lines go.
     let right_of = |line: &Line| {
         (lines.iter())
+            .filter(|other| beside(other) == beside(line))
             .filter(|other| (other.size - line.size).abs() < 0.12 * line.size)
             .filter(|other| (other.base - line.base).abs() < 14.0 * line.size)
             .map(|other| other.area.right)
@@ -2505,7 +2529,10 @@ fn paragraphs(text: &PageText, items: Vec<Item>, pieces: &[Piece]) -> Vec<Paragr
             .is_some_and(|(before, count)| {
                 let size = before.size;
                 let apart = (line.base - before.base) / size;
-                let step = line.area.left - before.area.left;
+                let step = match beside(before) == beside(&line) {
+                    true => line.area.left - before.area.left,
+                    false => 0.0,
+                };
                 let middle = |line: &Line| (line.area.left + line.area.right) / 2.0;
                 let centred =
                     (middle(&line) - middle(before)).abs() < 0.4 * size && step.abs() > 0.8 * size;
@@ -2754,9 +2781,9 @@ pub fn blocks(
     let mut parts: Vec<(Vec<Unit>, bool)> = parts.into_iter().map(|part| (part, false)).collect();
     // Photos that columns go on under are read after the first of those, and
     // before it if it begins under them.
-    for inset in insets {
-        let area = (inset.iter().map(|unit| unit.area)).reduce(Area::with);
-        let area = area.unwrap_or(page);
+    let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
+    let photos: Vec<Area> = insets.iter().filter_map(around).collect();
+    for (inset, area) in insets.into_iter().zip(photos.iter().copied()) {
         let has = |part: &[Unit], side: &dyn Fn(&Area) -> bool| {
             part.iter().any(|unit| {
                 let Area { left, right, .. } = unit.area;
@@ -2791,7 +2818,7 @@ pub fn blocks(
             items = programs(items, text, set, &pieces);
         }
         let items = unruled_tables(items, &pieces);
-        let (mut made, begins): (Vec<Block>, Vec<_>) = (paragraphs(text, items, &pieces)
+        let (mut made, begins): (Vec<Block>, Vec<_>) = (paragraphs(text, items, &pieces, &photos)
             .into_iter())
         .map(|paragraph| {
             let first = (paragraph.lines.first())
@@ -3642,6 +3669,33 @@ mod tests {
                 assert!(blocks[1].area.left < blocks[2].area.left, "{name}");
             }
         }
+    }
+
+    /// A photo between two columns that takes a part of the width of both. The
+    /// lines beside it are shorter than the others, and end no paragraph.
+    #[test]
+    fn text_beside_a_photo_is_in_the_paragraph_around_it() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let mut stream = format!("0.6 g 190 {} 230 104 re f 0 g\n", up(22));
+        let mut said = [const { String::new() }; 2];
+        for row in 0..40 {
+            let beside = (14..23).contains(&row);
+            for (column, part) in ["Left", "Right"].into_iter().enumerate() {
+                let line = match beside {
+                    true => format!("{part} words in line {row}"),
+                    false => format!("{part} words that go on for all of line {row}"),
+                };
+                let left = [60.0, if beside { 430.0 } else { 320.0 }][column];
+                stream += &lines_at(&[("F1", &line, left, up(row))]);
+                said[column] += &format!("{line} ");
+            }
+        }
+        let blocks = drawn("photo-between", &stream);
+        let text: Vec<String> = (blocks.iter())
+            .filter(|block| block.kind == Kind::Text)
+            .map(Block::text)
+            .collect();
+        assert_eq!(text, said.map(|said| said.trim_end().to_string()));
     }
 
     /// The file of this page has its two columns line by line in turn. In
