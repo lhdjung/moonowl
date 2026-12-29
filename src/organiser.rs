@@ -1568,6 +1568,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().add_files(),
                         Icon { name: "plusCircle", stroke: ink.clone() }
                         span { class: "chip-label", "Add files…" }
+                        {tip("Add files…")}
                     }
                     button {
                         class: "chip",
@@ -1577,6 +1578,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().turn_sheets(-1),
                         Icon { name: "rotateLeft", stroke: ink.clone() }
                         span { class: "chip-label", "Left" }
+                        {tip("Turn left")}
                     }
                     button {
                         class: "chip",
@@ -1586,6 +1588,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().turn_sheets(1),
                         Icon { name: "rotateRight", stroke: ink.clone() }
                         span { class: "chip-label", "Right" }
+                        {tip("Turn right")}
                     }
                     button {
                         class: "chip organiser-remove",
@@ -1596,6 +1599,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         Icon { name: "trash", stroke: ink.clone(), class: "rest" }
                         Icon { name: "trash", stroke: danger.clone(), class: "hot" }
                         span { class: "chip-label", "Remove" }
+                        {tip("Remove")}
                     }
                     button {
                         class: "chip",
@@ -1605,6 +1609,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().cut_sheets(),
                         Icon { name: "pages", stroke: ink.clone() }
                         span { class: "chip-label", if joins { "Join files" } else { "New file here" } }
+                        {tip(if joins { "Join with the file above" } else { "New file here" })}
                     }
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
@@ -1616,6 +1621,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             onclick: move |_| viewer.write().toggle_popup(Popup::Split),
                             Icon { name: "split", stroke: ink.clone() }
                             span { class: "chip-label", "Split" }
+                            {tip("Split into files")}
                         }
                         if splitting {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1673,6 +1679,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             onclick: move |_| viewer.write().toggle_popup(Popup::Select),
                             Icon { name: "check", stroke: ink.clone() }
                             span { class: "chip-label", "Select" }
+                            {tip("Select pages")}
                         }
                         if selecting {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1752,6 +1759,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             onclick: move |_| viewer.write().toggle_popup(Popup::Layout),
                             Icon { name: "book", stroke: ink.clone() }
                             span { class: "chip-label", "Layout" }
+                            {tip("Pages on each sheet")}
                         }
                         if laying {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1778,6 +1786,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             "aria-label": "Smaller pages",
                             onclick: move |_| viewer.write().grow_sheets(false),
                             "−"
+                            {tip("Smaller pages")}
                         }
                         button {
                             class: "chip",
@@ -1785,6 +1794,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             "aria-label": "Larger pages",
                             onclick: move |_| viewer.write().grow_sheets(true),
                             "+"
+                            {tip("Larger pages")}
                         }
                     }
                 }
@@ -1805,10 +1815,14 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         button {
                             class: if kept_from.is_some() { "chip action off" } else { "chip action" },
                             "data-item": "save-into",
+                            "aria-label": "Save",
                             "aria-disabled": kept_from.is_some().then_some("true"),
                             disabled: (busy || reading).then_some("true"),
                             onclick: move |_| viewer.write().save_into_document(),
                             "Save"
+                            if let Some(why) = &kept_from {
+                                {tip(why)}
+                            }
                         }
                     }
                     button {
@@ -2054,6 +2068,14 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                 }
             }
         }
+    }
+}
+
+/// What a button of the bar says while the pointer is on it. A screen
+/// reader has the button's own name.
+fn tip(says: &str) -> Element {
+    rsx! {
+        span { class: "organiser-tip", "aria-hidden": "true", "{says}" }
     }
 }
 

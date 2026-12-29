@@ -1705,9 +1705,25 @@ fn the_bar_never_overlaps_itself_however_narrow_the_window() {
         "[data-item=save-into]",
         "[data-item=save-as]",
     ];
-    for width in (480u32..=1600).step_by(20) {
+    // One file, and then six, which make "Save as 6 files…" of the last
+    // button. A window is never narrower than 600 pixels (`session.rs`).
+    let widths = |from: u32| (from..=1600).step_by(20);
+    let one = widths(480).map(|width| (1, width));
+    for (files, width) in one.chain(widths(600).map(|width| (6, width))) {
+        if files == 6 && reader.harness.query_all(".organiser-head").len() == 1 {
+            reader.resize(1600, 800);
+            reader.click("[data-item=split]");
+            reader.click(".organiser-every");
+            reader.type_text("1");
+            reader.press("Enter");
+            reader.press_chord("mod+a");
+            reader.settle();
+            assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as 6 files…"]);
+        }
         reader.resize(width, 800);
         reader.settle();
+        let counted = reader.box_of(".organiser-count").is_some_and(|b| b.2 > 0.0);
+        assert_eq!(counted, width > 850, "the count at {width}px");
         let mut end = 0.0f32;
         let mut before = "the window's edge";
         let mut tools = (f32::MAX, 0.0f32);
@@ -1752,6 +1768,47 @@ fn the_bar_never_overlaps_itself_however_narrow_the_window() {
     assert!(reader
         .box_of("[data-item=save-as]")
         .is_some_and(|b| b.2 > 0.0));
+}
+
+/// A button that is only a symbol says what it does while the pointer is on
+/// it, and a grey "Save" says why it is.
+#[test]
+fn a_symbol_says_what_it_does_under_the_pointer() {
+    let dir = folder("tips");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    let shown = |reader: &mut Reader, item: &str| {
+        let (x, y, w, h) = reader.box_of(item).unwrap();
+        reader.point_to(x + w / 2.0, y + h / 2.0);
+        let tip = reader.box_of(&format!("{item} .organiser-tip"));
+        tip.is_some_and(|b| b.2 > 0.0)
+    };
+    reader.resize(1600, 800);
+    reader.settle();
+    assert!(
+        !shown(&mut reader, "[data-item=cut]"),
+        "its words are there"
+    );
+    reader.resize(1200, 800);
+    reader.settle();
+    assert!(shown(&mut reader, "[data-item=cut]"));
+    assert_eq!(
+        reader.text_all("[data-item=cut] .organiser-tip"),
+        ["New file here"]
+    );
+    assert!(shown(&mut reader, "[data-item=split]"));
+    reader.click("[data-item=split]");
+    assert!(!shown(&mut reader, "[data-item=split]"), "its menu is open");
+    reader.press("Escape");
+    assert!(!shown(&mut reader, "[data-item=save-into]"));
+    reader.click("[data-item=layout]");
+    reader.click("[data-item=layout-two]");
+    reader.settle();
+    assert!(shown(&mut reader, "[data-item=save-into]"));
+    let (x, _, w, _) = reader
+        .box_of("[data-item=save-into] .organiser-tip")
+        .unwrap();
+    assert!(x >= 0.0 && x + w <= 1200.0, "inside the window");
 }
 
 #[test]

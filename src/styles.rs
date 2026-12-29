@@ -1048,6 +1048,19 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   pointer-events: none;
 }
 .outline-item.nowhere:hover .outline-tip { display: block; }
+/* The same for a button of the organiser's bar: what it does while its words
+   are not shown, and why "Save" is grey. */
+.organiser-bar .chip { position: relative; }
+.organiser-tip {
+  display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: 3;
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; white-space: nowrap;
+  pointer-events: none;
+}
+.organiser-ends .organiser-tip { left: auto; right: 0; width: 240px; white-space: normal; text-align: left; }
+.organiser-size .chip:hover .organiser-tip, .organiser-ends .chip:hover .organiser-tip { display: block; }
 .outline-nowhere { margin: 8px 8px 2px 8px; color: var(--faint); font-size: 13px; }
 
 /* The results list. A row is two lines' worth of text on one line, cut off at
@@ -1769,25 +1782,31 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .organiser-count { flex: 0 0 auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .organiser-tools { flex: 1 0 auto; display: flex; align-items: center; gap: 6px; justify-content: center; }
 .organiser-ends { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
-.organiser-ends .chip.off { opacity: 0.45; }
+/* The colour, and not the opacity, which would grey the tip too. */
+.organiser-ends .chip.off, .organiser-ends .chip.off:hover { color: var(--faint); background: transparent; }
 .chip.organiser-remove:hover { color: var(--negative); }
 .organiser-split { position: relative; display: flex; align-items: center; }
 .menu.organiser-split-menu { top: calc(100% + 8px); left: 0; min-width: 260px; }
 .organiser-size { margin-left: 6px; }
 .organiser-size .chip { width: 30px; padding: 0; justify-content: center; font-size: 16px; }
-/* A bar narrower than what it holds loses the count first, then the words
-   of the tools, then the title, and last the turns and the page size, which
-   the keyboard still has, and in the narrowest window the tools stand
-   closer together. The tools never shrink below what they hold, so each
-   step comes where the step before stops fitting, with room for a font that
-   sets the words a tenth wider than the tests' font does. */
-@media (max-width: 1460px) { .organiser-count { display: none; } }
-@media (max-width: 1340px) {
+/* A bar narrower than what it holds loses the title first, then the words
+   of the tools, which leaves room for the title again, then the title and
+   the count, and last the turns and the page size, which the keyboard still
+   has. In the narrowest window the tools stand closer together. The tools
+   never shrink below what they hold, so each step comes where the step
+   before stops fitting, with room for a font that sets the words a tenth
+   wider than the tests' font does. */
+@media (min-width: 1381px) and (max-width: 1520px) { .organiser-title { display: none; } }
+@media (max-width: 1380px) {
   .organiser-tools .chip-label { display: none; }
   .organiser-tools .chip { padding: 0 7px; }
+  .organiser-tools .chip:hover .organiser-tip { display: block; }
 }
-@media (max-width: 800px) { .organiser-title { display: none; } }
-@media (max-width: 660px) {
+/* The menu under a button is in the tip's place. */
+.organiser-tools .chip.on:hover .organiser-tip { display: none; }
+@media (max-width: 980px) { .organiser-title { display: none; } }
+@media (max-width: 850px) { .organiser-count { display: none; } }
+@media (max-width: 720px) {
   .organiser-tools [data-item=turn-left], .organiser-tools [data-item=turn-right],
   .organiser-size { display: none; }
 }
