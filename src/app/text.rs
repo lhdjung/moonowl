@@ -127,6 +127,7 @@ fn as_printed(document: &dyn PageSource, index: usize) -> crate::blocks::Page {
             letters: Vec::new(),
             printed: Vec::new(),
             runs: Vec::new(),
+            depth: 0,
         }],
         body: 10.0,
     }

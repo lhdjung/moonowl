@@ -284,6 +284,9 @@ impl Typesetter {
         glyphs: &mut Vec<Glyphs>,
     ) -> f64 {
         let size = style.size * size_of(block.kind);
+        // An item inside another is set in, but never past the middle.
+        let inset = (1.5 * style.size * block.depth as f64).min(style.width / 2.0);
+        let column = style.width - inset;
         // The text without what is shown as printed, which is a box in the
         // line, and the letter that begins at each of its bytes.
         let mut text = String::new();
@@ -348,7 +351,7 @@ impl Typesetter {
         }
         for (nth, &(index, _)) in boxes.iter().enumerate() {
             let printed = block.printed[nth];
-            let scale = (size / printed.size.max(1.0)).min(style.width / printed.area.width);
+            let scale = (size / printed.size.max(1.0)).min(column / printed.area.width);
             builder.push_inline_box(InlineBox {
                 id: nth as u64,
                 kind: InlineBoxKind::InFlow,
@@ -360,7 +363,7 @@ impl Typesetter {
             });
         }
         let mut layout: parley::Layout<()> = builder.build(&text);
-        layout.break_all_lines(Some(style.width as f32));
+        layout.break_all_lines(Some(column as f32));
         // What no font has would be an empty box, so the page shows it.
         let missing: Vec<usize> = (layout.lines())
             .flat_map(|line| line.runs())
@@ -378,24 +381,25 @@ impl Typesetter {
         }
         // A heading is short, and its words would be far apart.
         if style.justified && !matches!(block.kind, Kind::Heading(_)) {
-            spread_words(&mut layout, &text, style.width as f32, LOOSEST * size as f32);
+            spread_words(&mut layout, &text, column as f32, LOOSEST * size as f32);
         }
 
         for line in layout.lines() {
             let metrics = line.metrics();
             let first = flow.letters.len();
             let baseline = top + f64::from(metrics.baseline);
-            let mut across = metrics.inline_min_coord + metrics.offset;
+            let mut across = inset as f32 + metrics.inline_min_coord + metrics.offset;
             let mut run_done = None;
             for item in line.items() {
                 match item {
                     PositionedLayoutItem::InlineBox(held) => {
                         let printed = block.printed[held.id as usize];
                         let letter = block.letters[boxes[held.id as usize].1 as usize];
+                        let left = inset as f32 + held.x;
                         flow.pictures.push(Picture {
                             area: printed.area,
                             place: Rect {
-                                left: f64::from(held.x),
+                                left: f64::from(left),
                                 top: top + f64::from(held.y),
                                 width: f64::from(held.width),
                                 height: f64::from(held.height),
@@ -404,11 +408,11 @@ impl Typesetter {
                         });
                         flow.letters.push(Placed {
                             at: letter.at,
-                            left: held.x,
+                            left,
                             width: held.width,
                             cell: Cell::from(printed.area),
                         });
-                        across = held.x + held.width;
+                        across = left + held.width;
                     }
                     // A run comes once for each of its styles, and is taken
                     // whole the first time.
@@ -604,6 +608,7 @@ mod tests {
             letters,
             printed: Vec::new(),
             runs: vec![(0, said.chars().count())],
+            depth: 0,
         });
         page
     }
@@ -651,6 +656,21 @@ mod tests {
             .expect("the line before the address");
         let wider = space(&justified, loose) - space(&ragged, loose);
         assert!(wider < 0.5, "{wider}");
+    }
+
+    /// An item of a list inside another is set in, and its lines are as much
+    /// shorter.
+    #[test]
+    fn an_item_inside_another_is_set_in() {
+        let mut page = page_of(&"one word after another ".repeat(12));
+        page.blocks[0].depth = 1;
+        let flow = (typesetter(vec![FONT.to_vec()]).set(&page, &style(420.0, true))).flow;
+        let lines: Vec<Rect> = flow.text_lines().map(|(_, line)| line).collect();
+        assert!(lines.len() > 3);
+        for line in &lines[..lines.len() - 1] {
+            assert_eq!(line.left, 30.0);
+            assert!((line.left + line.width - 420.0).abs() < 8.0, "{line:?}");
+        }
     }
 
     /// A letter that no font has is a small picture of the page in its line.

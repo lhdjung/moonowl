@@ -304,6 +304,8 @@ pub struct Block {
     /// The characters it holds, as ranges of the page's own: a picture's too,
     /// so that a word found in one can be shown.
     pub runs: Vec<(usize, usize)>,
+    /// How many items of lists the item that it is, or belongs to, is inside of.
+    pub depth: usize,
 }
 
 impl Block {
@@ -2378,6 +2380,7 @@ pub fn blocks(
             letters: Vec::new(),
             printed: Vec::new(),
             runs: vec![(0, text.chars.len())],
+            depth: 0,
         }];
     }
     let (mut odd, level) = odd(text, set, &rules);
@@ -2542,8 +2545,27 @@ pub fn blocks(
             items = programs(items, text, set, &pieces);
         }
         let items = unruled_tables(items, &pieces);
+        // The left edges of the items that a paragraph is in.
+        let mut inside: Vec<f64> = Vec::new();
         let mut made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
-            .map(|paragraph| block(text, &words, set, &odd, &signs, &pieces, paragraph, body))
+            .map(|paragraph| {
+                let first = (paragraph.lines.first())
+                    .map(|line| (line.area.left, begins_an_item(text, line, &pieces)));
+                let mut block = block(text, &words, set, &odd, &signs, &pieces, paragraph, body);
+                match first {
+                    // One with a number is no item.
+                    Some(_) if matches!(block.kind, Kind::Heading(_)) => inside.clear(),
+                    Some((left, item)) => {
+                        inside.retain(|&edge| left > edge + 0.5 * body);
+                        if item {
+                            inside.push(left);
+                        }
+                        block.depth = inside.len().saturating_sub(1);
+                    }
+                    None => {}
+                }
+                block
+            })
             .collect();
         let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
         // References are often in small type and numbered as footnotes are.
@@ -2951,6 +2973,7 @@ fn block(
             letters: Vec::new(),
             printed: Vec::new(),
             runs: Vec::new(),
+            depth: 0,
         };
     }
     let lines = paragraph.lines;
@@ -2977,6 +3000,7 @@ fn block(
             letters: Vec::new(),
             printed: Vec::new(),
             runs,
+            depth: 0,
         };
     }
     let mut letters: Vec<Letter> = Vec::new();
@@ -3062,6 +3086,7 @@ fn block(
         letters,
         printed,
         runs,
+        depth: 0,
     }
 }
 
@@ -3540,6 +3565,24 @@ mod tests {
         };
         assert!(at("Charles Palmer") < at("cpalmer@"), "{said}");
         assert!(at("cpalmer@") < at("John Smith"), "{said}");
+    }
+
+    /// An item inside another knows how deep it is, also after a paragraph
+    /// that belongs to one of them, and the text after the list is in none.
+    #[test]
+    fn a_list_inside_a_list_is_set_in() {
+        let lines = [
+            ("F1", "Here is what there is to do about it:", 72.0, 700.0),
+            ("F1", "1. The first of the things", 82.0, 680.0),
+            ("F1", "\\(a\\) with a part of it", 102.0, 660.0),
+            ("F1", "\\(b\\) and another part", 102.0, 640.0),
+            ("F1", "2. The second one", 82.0, 620.0),
+            ("F1", "And that was all of it.", 72.0, 590.0),
+        ];
+        let depths: Vec<usize> = (drawn("nested", &lines_at(&lines)).iter())
+            .map(|block| block.depth)
+            .collect();
+        assert_eq!(depths, [0, 0, 1, 1, 0, 0]);
     }
 
     /// A small table with a caption is not an equation: the sentence goes on
