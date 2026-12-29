@@ -90,7 +90,8 @@ pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 pub fn refused(document: &dyn PageSource) -> Option<String> {
     if document.encrypted() {
         return Some(
-            "This document is encrypted, so a copy of it with recognised text cannot be made."
+            "This document is encrypted, so a copy of it with recognised text cannot be made. \
+             Save an unlocked copy first, under Export in Moonowl's Document menu."
                 .into(),
         );
     }
