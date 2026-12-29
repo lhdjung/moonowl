@@ -243,7 +243,7 @@ pub(super) fn ReportWindow(viewer: Signal<Viewer>) -> Element {
                         {field(2)}
                     }
                     p { class: "field-note",
-                        "Words only in A are marked in A\u{2019}s colour, and words only in B in B\u{2019}s. A passage that moved is marked in the third colour in both. Many people find red and green hard to tell apart; orange and blue, for example, are easier."
+                        "These are the report\u{2019}s colours: words only in A are marked in the first, words only in B in the second, and passages that moved in the third. Many people find red and green hard to tell apart; orange and blue, for example, are easier. In this window, the differences are marked in the theme\u{2019}s colours."
                     }
                     div { class: "pane-actions",
                         if !shown_here {

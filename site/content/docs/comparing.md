@@ -33,7 +33,8 @@ When you are finished, press "Stop comparing".
 who doesn't have Moonowl. It shows the pages of both files next to each other
 with the differences marked, and then lists every difference in words.
 
-You can choose the colors in the same window where you choose the files. Red
+You can choose the report's colors in the same window where you choose the
+files. Red
 and green are hard to tell apart for many people. If you don't know who will
 read the report, orange and blue are a safer choice.
 
