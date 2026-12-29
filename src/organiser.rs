@@ -604,9 +604,6 @@ impl Organiser {
     /// A click on a page: alone, added or taken away (⌘), or every page
     /// from the last one clicked (⇧).
     pub fn click(&mut self, index: usize, adding: bool, extending: bool) {
-        if std::mem::take(&mut self.dragged) {
-            return;
-        }
         if extending {
             let from = self.picked_from.unwrap_or(index);
             self.picked = (from.min(index)..=from.max(index)).collect();
@@ -2122,12 +2119,7 @@ mod tests {
         organiser.popup = Some(Popup::Sheet(2, (0.0, 0.0)));
         assert!(organiser.undo());
         assert!(organiser.drag.is_none() && organiser.popup.is_none());
-        organiser.click(1, false, false);
-        assert_eq!(
-            organiser.picked,
-            BTreeSet::from([0]),
-            "the release selected a page"
-        );
+        assert!(organiser.dragged, "the release is not a click on a page");
     }
 
     #[test]

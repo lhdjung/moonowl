@@ -354,6 +354,49 @@ fn a_dragged_page_lands_where_the_line_is() {
     );
 }
 
+/// Page `from` dragged to just before page `before`.
+fn drag_sheet(reader: &mut Reader, from: usize, before: usize) {
+    let (x, y) = sheet(reader, from);
+    let picture = reader
+        .harness
+        .layout_rect(&format!(".sheet[data-sheet='{before}'] .sheet-picture"));
+    let target = (picture.x + 4.0, picture.y + 10.0);
+    reader.harness.mouse_down_at(x, y);
+    for step in 1..=4 {
+        let t = step as f32 / 4.0;
+        reader.carry(x + (target.0 - x) * t, y + (target.1 - y) * t);
+    }
+    reader.settle();
+    reader.harness.mouse_up_at(target.0, target.1);
+    reader.settle();
+}
+
+/// After a drag, a right-click is about the page under it, not about the
+/// pages that were dragged, and the first arrow moves the selection.
+#[test]
+fn a_right_click_after_a_drag_is_about_the_page_clicked() {
+    let dir = folder("drag-then-menu");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    drag_sheet(&mut reader, 0, 3);
+    assert_eq!(picked(&reader), ["2"]);
+    reader.press("ArrowRight");
+    reader.settle();
+    assert_eq!(picked(&reader), ["3"], "the first arrow after a drag");
+    drag_sheet(&mut reader, 2, 0);
+    let (x, y) = sheet(&mut reader, 5);
+    reader.right_click_at(x, y);
+    assert_eq!(picked(&reader), ["5"]);
+    reader.click("[data-item=menu-remove]");
+    reader.settle();
+    let labels = reader.text_all(".sheet-label");
+    assert!(
+        labels.iter().any(|label| label.contains('1')) && labels.len() == 5,
+        "the page dragged stays: {labels:?}"
+    );
+}
+
 #[test]
 fn files_are_combined_from_the_start_screen() {
     let dir = folder("combine");

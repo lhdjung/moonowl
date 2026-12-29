@@ -583,9 +583,14 @@ impl Viewer {
 
     /* ---------------------------------------------------------- editing */
 
+    /// A click on page `at` of the grid, unless it is the release that ended
+    /// a drag. The keys and the right-click select pages through
+    /// [`Organiser::click`], so that a drag before them does not matter.
     pub fn click_sheet(&mut self, at: usize, adding: bool, extending: bool) {
         if let Some(organiser) = self.organiser.as_mut() {
-            organiser.click(at, adding, extending);
+            if !std::mem::take(&mut organiser.dragged) {
+                organiser.click(at, adding, extending);
+            }
         }
     }
 
