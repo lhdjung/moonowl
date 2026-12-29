@@ -366,8 +366,16 @@ pub fn read(document: &dyn PageSource, index: usize) -> Option<Page> {
             None => false,
         });
     }
-    let blocks = blocks(&text, &set, &furniture, &ink, &near, &added);
     let body = body_size(&set, &text);
+    // The page before is asked which list it ends in.
+    let before = (near.iter()).position(|(page, _)| page + 1 == index);
+    let inside = before.map_or(Vec::new(), |nth| {
+        let mut others = near.clone();
+        let (page, last) = std::mem::replace(&mut others[nth], (index, text.clone()));
+        let left_out = self::furniture(page, &last, &others, (size.width, size.height));
+        unfinished(&last, &left_out, body)
+    });
+    let blocks = blocks(&text, &set, &furniture, &ink, &near, &added, inside);
     Some(Page {
         text,
         set,
@@ -2149,24 +2157,28 @@ struct Paragraph {
     picture: Option<Area>,
 }
 
+/// What an item of a list begins with: its bullet, or the signs around its
+/// number, and that number, which is 0 for a bullet.
+type Mark = (String, u32);
+
 /// A bullet or a number that begins an item of a list.
 fn begins_an_item(text: &PageText, line: &Line, pieces: &[Piece]) -> bool {
+    mark_of(text, line, pieces).is_some()
+}
+
+fn mark_of(text: &PageText, line: &Line, pieces: &[Piece]) -> Option<Mark> {
     let first = &pieces[line.pieces[0]];
-    let word: String = (first.from..first.to)
+    mark_in(text, first.from, first.to)
+}
+
+/// The mark that the characters from `from` to `to` begin with.
+fn mark_in(text: &PageText, from: usize, to: usize) -> Option<Mark> {
+    let word: String = (from..to)
         .map(|at| text.chars[at])
         .take_while(|c| !c.is_whitespace())
         .take(6)
         .collect();
-    let numbered = |word: &str| {
-        let inner = word.trim_start_matches(['(', '[']);
-        let bare = inner.trim_end_matches([')', '.', ']']);
-        bare.len() < inner.len()
-            && (bare.chars().all(|c| c.is_ascii_digit()) && !bare.is_empty() && bare.len() <= 3
-                || bare.len() == 1
-                    && bare.chars().all(|c| c.is_ascii_alphabetic())
-                    && inner != word)
-    };
-    matches!(
+    let bullet = matches!(
         word.as_str(),
         "\u{2022}"
             | "\u{25cf}"
@@ -2180,8 +2192,96 @@ fn begins_an_item(text: &PageText, line: &Line, pieces: &[Piece]) -> bool {
             | "\u{b7}"
             | "-"
             | "*"
-    ) || drawn_bullet(text, first.from)
-        || numbered(&word)
+    );
+    if bullet || drawn_bullet(text, from) {
+        return Some((word, 0));
+    }
+    let inner = word.trim_start_matches(['(', '[']);
+    let bare = inner.trim_end_matches([')', '.', ']']);
+    let one = bare.chars().next().filter(|_| bare.len() < inner.len())?;
+    let (kind, number) = match one {
+        '0'..='9' if bare.len() <= 3 => ("1", bare.parse().ok()?),
+        'a'..='z' if bare.len() == 1 && inner != word => ("a", one as u32),
+        'A'..='Z' if bare.len() == 1 && inner != word => ("A", one as u32),
+        _ => return None,
+    };
+    Some((word.replacen(bare, kind, 1), number))
+}
+
+/// **How many items of lists each paragraph of a column is inside of.** A
+/// paragraph is its left edge, and its mark if it begins an item. `None` is
+/// what stands apart from the text, such as a caption, and is in no list.
+///
+/// `inside` has the items that the column before ended in, and has those of
+/// this one afterwards. The list goes on here if the first item is the next
+/// after one of them. Their edges are then moved to where they are in this
+/// column.
+fn depths(
+    column: &[Option<(f64, Option<Mark>)>],
+    inside: &mut Vec<(f64, Mark)>,
+    body: f64,
+) -> Vec<usize> {
+    let said = || column.iter().flatten();
+    let moved = (said().position(|(_, mark)| mark.is_some())).and_then(|nth| {
+        let (left, mark) = said().nth(nth)?;
+        let (signs, number) = mark.as_ref()?;
+        // Text further out ends the list.
+        if said().take(nth).any(|(before, _)| before < left) {
+            return None;
+        }
+        let follows = |(_, (other, last)): &&(f64, Mark)| {
+            other == signs && (*number == 0 || *number == last + 1)
+        };
+        Some(left - inside.iter().rfind(follows)?.0)
+    });
+    match moved {
+        Some(by) => inside.iter_mut().for_each(|(edge, _)| *edge += by),
+        None if said().next().is_none() => {}
+        None => inside.clear(),
+    }
+    (column.iter())
+        .map(|paragraph| {
+            let Some((left, mark)) = paragraph else {
+                return 0;
+            };
+            inside.retain(|(edge, _)| *left > edge + 0.5 * body);
+            inside.extend(mark.clone().map(|mark| (*left, mark)));
+            inside.len().saturating_sub(1)
+        })
+        .collect()
+}
+
+/// The items of lists that a page ends in, for a list that goes on on the
+/// next one. Only its text is known, and what of it is `left_out`, so a
+/// footnote in the way hides the list.
+fn unfinished(text: &PageText, left_out: &[bool], body: f64) -> Vec<(f64, Mark)> {
+    let mut inside = Vec::new();
+    let mut column = Vec::new();
+    let mut above = f64::MIN;
+    let mut to = 0;
+    for line in text.chars.split_inclusive(|c| matches!(c, '\r' | '\n')) {
+        let from = to;
+        to += line.len();
+        let shown = |at: &usize| {
+            !left_out[*at] && text.boxes[*at].width > 0.0 && !text.chars[*at].is_whitespace()
+        };
+        let Some(first) = (from..to).find(shown) else {
+            continue;
+        };
+        let glyph = text.glyph(first);
+        // Further up the page is the next column.
+        if glyph.top < above - 2.0 * body {
+            depths(&column, &mut inside, body);
+            column.clear();
+        }
+        above = glyph.top;
+        let mark = mark_in(text, first, to);
+        // The second line of an item may begin where its first one does.
+        let room = if mark.is_some() { 0.0 } else { body };
+        column.push(Some((glyph.left + room, mark)));
+    }
+    depths(&column, &mut inside, body);
+    inside
 }
 
 /// What stands between an entry of a table of contents and its number.
@@ -2337,6 +2437,7 @@ pub fn blocks(
     ink: &Ink,
     near: &[(usize, PageText)],
     added: &[Rect],
+    mut inside: Vec<(f64, Mark)>,
 ) -> Vec<Block> {
     let set = &stood_up(text, set);
     // TeX's fonts of signs have tall brackets where others have a tab or the
@@ -2545,28 +2646,15 @@ pub fn blocks(
             items = programs(items, text, set, &pieces);
         }
         let items = unruled_tables(items, &pieces);
-        // The left edges of the items that a paragraph is in.
-        let mut inside: Vec<f64> = Vec::new();
-        let mut made: Vec<Block> = (paragraphs(text, items, &pieces).into_iter())
-            .map(|paragraph| {
-                let first = (paragraph.lines.first())
-                    .map(|line| (line.area.left, begins_an_item(text, line, &pieces)));
-                let mut block = block(text, &words, set, &odd, &signs, &pieces, paragraph, body);
-                match first {
-                    // One with a number is no item.
-                    Some(_) if matches!(block.kind, Kind::Heading(_)) => inside.clear(),
-                    Some((left, item)) => {
-                        inside.retain(|&edge| left > edge + 0.5 * body);
-                        if item {
-                            inside.push(left);
-                        }
-                        block.depth = inside.len().saturating_sub(1);
-                    }
-                    None => {}
-                }
-                block
-            })
-            .collect();
+        let (mut made, begins): (Vec<Block>, Vec<_>) = (paragraphs(text, items, &pieces)
+            .into_iter())
+        .map(|paragraph| {
+            let first = (paragraph.lines.first())
+                .map(|line| (line.area.left, mark_of(text, line, &pieces)));
+            let block = block(text, &words, set, &odd, &signs, &pieces, paragraph, body);
+            (block, first)
+        })
+        .unzip();
         let small = |block: &Block| block.kind == Kind::Text && size_of(set, block) < 0.93 * body;
         // References are often in small type and numbered as footnotes are.
         let listed: Vec<bool> = (made.iter())
@@ -2619,11 +2707,21 @@ pub fn blocks(
             Some(at) if foot > 0 => foot + at,
             _ => made.len(),
         };
+        let column: Vec<_> = (made[..foot].iter().zip(begins))
+            .map(|(block, begins)| match block.kind {
+                // One with a number is no item, and a list ends at it.
+                Kind::Heading(_) => Some((f64::MIN, None)),
+                Kind::Caption | Kind::Note => None,
+                Kind::Text | Kind::Picture => begins,
+            })
+            .collect();
+        let depths = depths(&column, &mut inside, body);
         for (at, mut block) in made.into_iter().enumerate() {
             if at >= foot {
                 block.kind = Kind::Note;
                 notes.push(block);
             } else {
+                block.depth = depths[at];
                 out.push(block);
             }
         }
@@ -3603,6 +3701,58 @@ mod tests {
         assert_eq!(depths, [0, 0, 1, 1, 0, 0]);
     }
 
+    /// A list inside a list goes on in the next column and on the next page,
+    /// wherever those are. Text further out ends it, and so does another
+    /// list.
+    #[test]
+    fn a_list_inside_a_list_goes_on() {
+        let depths = |name: &str, streams: &[&str]| -> Vec<Vec<usize>> {
+            let path = crate::fixture::drawn_pdf(name, streams);
+            let document = crate::render::open(&path).unwrap();
+            (0..streams.len())
+                .map(|page| {
+                    let read = read(document.as_ref(), page).unwrap();
+                    read.blocks.iter().map(|block| block.depth).collect()
+                })
+                .collect()
+        };
+        let list = [
+            ("F1", "1. The first of the things", 82.0, 120.0),
+            ("F1", "\\(a\\) with a part of it", 102.0, 100.0),
+        ];
+        let next = |across: f64| {
+            [
+                ("F1", "\\(b\\) and another part", 102.0 + across, 700.0),
+                ("F1", "\\(c\\) and one more", 102.0 + across, 680.0),
+                ("F1", "2. The second one", 82.0 + across, 660.0),
+            ]
+        };
+        // Both columns have text beside the other's list.
+        let prose = |left: f64, up: f64| ("F1", "The paper itself is in two columns.", left, up);
+        let mut columns: Vec<_> = (0..45)
+            .map(|line| prose(72.0, 700.0 - 12.0 * line as f64))
+            .collect();
+        columns.extend(list);
+        columns.extend(next(250.0));
+        columns.extend((0..45).map(|line| prose(322.0, 630.0 - 12.0 * line as f64)));
+        assert_eq!(
+            depths("list-columns", &[&lines_at(&columns)]),
+            [[0, 0, 1, 1, 1, 0, 0]]
+        );
+        let (one, two) = (lines_at(&list), lines_at(&next(20.0)));
+        assert_eq!(
+            depths("list-pages", &[&one, &two]),
+            [vec![0, 1], vec![1, 1, 0]]
+        );
+        let ended = lines_at(&[("F1", "That was the list.", 72.0, 720.0)]) + &two;
+        assert_eq!(depths("list-ended", &[&one, &ended])[1], [0; 4]);
+        let other = lines_at(&[
+            ("F1", "1. Another list", 102.0, 700.0),
+            ("F1", "2. It goes on", 102.0, 680.0),
+        ]);
+        assert_eq!(depths("list-other", &[&one, &other])[1], [0, 0]);
+    }
+
     /// A small table with a caption is not an equation: the sentence goes on
     /// on the other side of it.
     #[test]
@@ -3876,7 +4026,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        blocks(&text, &set, &[], &ink, &[], &[])
+        blocks(&text, &set, &[], &ink, &[], &[], Vec::new())
     }
 
     /// A font that says its letters are four times as tall as they are does
@@ -3968,7 +4118,7 @@ mod tests {
             across: 1.0,
             down: 1.0,
         };
-        let read = blocks(&text, &set, &[], &ink, &[], &[]);
+        let read = blocks(&text, &set, &[], &ink, &[], &[], Vec::new());
         assert_eq!(read.len(), 1);
         assert_eq!(read[0].kind, Kind::Picture);
         let area = read[0].area;
