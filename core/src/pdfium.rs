@@ -2085,7 +2085,9 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
             let weight = unsafe { bindings.FPDFText_GetFontWeight(text, at) };
             let name = String::from_utf8_lossy(name);
             // Fonts one publisher makes, which draw "=" and call it "¼".
-            // And fonts of symbols alone, which have no letters.
+            // Fonts of symbols alone, which have no letters. And fonts with no
+            // name, whose glyphs dvips calls "a136" after their codes, as Zapf
+            // Dingbats calls its own.
             let own = name
                 .split('+')
                 .next_back()
@@ -2104,6 +2106,7 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
             let borrowed = match own.starts_with("adv") {
                 true => 1,
                 false if symbols.iter().any(|font| own.starts_with(font)) => 2,
+                false if own.is_empty() => 3,
                 false => 0,
             };
             run = (object, font_flags(&name, flags, weight), borrowed);
@@ -2112,7 +2115,8 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
         let mut flags = run.1;
         let borrowed = run.2 == 1 && matches!(c, '\u{a1}'..='\u{bf}' | 'Æ' | 'ð' | 'þ' | 'Þ' | 'ł' | 'Ł')
             // A brace that calls itself an "f".
-            || run.2 == 2 && (c.is_ascii_lowercase() || c.is_ascii_digit());
+            || run.2 == 2 && (c.is_ascii_lowercase() || c.is_ascii_digit())
+            || run.2 == 3 && crate::blocks::dingbat(c);
         if borrowed || unsafe { bindings.FPDFText_HasUnicodeMapError(text, at) } == 1 {
             flags |= Set::UNSURE;
         }

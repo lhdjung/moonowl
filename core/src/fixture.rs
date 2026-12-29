@@ -693,6 +693,46 @@ pub fn drawn_pdf(name: &str, streams: &[&str]) -> String {
     })
 }
 
+/// A list of three items, whose bullet is the glyph "a136" of a font with no
+/// name, as dvips writes the fonts it has only as pictures. Zapf Dingbats
+/// calls another sign so.
+pub fn bullets_pdf() -> String {
+    written("moonowl-fixture-bullets.pdf", || {
+        let mut pdf = Pdf::new();
+        let (catalog, tree) = (pdf.reserve(), pdf.reserve());
+        let plain = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let mut stream = |body: &str| {
+            pdf.add(format!(
+                "<< /Length {} >>\nstream\n{body}\nendstream",
+                body.len()
+            ))
+        };
+        let bullet = stream("500 0 d0 100 200 300 300 re f");
+        let content = stream(
+            "BT 72 700 Td 14 TL /F1 10 Tf (There are three of them, and the page says which:) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the first) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the second) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the third) Tj ET",
+        );
+        let drawn = pdf.add(format!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 500 700] \
+             /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a136 {bullet} 0 R >> \
+             /Encoding << /Type /Encoding /Differences [136 /a136] >> \
+             /FirstChar 136 /LastChar 136 /Widths [500] /Resources << >> >>"
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font \
+             << /F1 {plain} 0 R /F2 {drawn} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// One empty page with no words on it, as a scan with no text has none.
 pub fn wordless_pdf() -> String {
     written("moonowl-fixture-wordless.pdf", || {

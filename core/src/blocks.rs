@@ -866,6 +866,19 @@ fn unspaced(c: char) -> bool {
         | '\u{ff00}'..='\u{ffef}' | '\u{20000}'..='\u{3ffff}')
 }
 
+/// The signs of Zapf Dingbats, which begin the items of a list if anything.
+pub(crate) fn dingbat(c: char) -> bool {
+    matches!(c, '\u{2701}'..='\u{27be}')
+}
+
+/// Whether the character at `at` stands alone and is one that fonts of signs
+/// have for the bullet of a list. They name it wrongly or not at all.
+fn drawn_bullet(text: &PageText, at: usize) -> bool {
+    let c = text.chars[at];
+    (dingbat(c) || matches!(c, '\u{80}'..='\u{9f}' | '\u{f020}'..='\u{f0ff}'))
+        && (text.chars.get(at + 1)).is_none_or(|c| c.is_whitespace())
+}
+
 fn mathematical(c: char) -> bool {
     matches!(c, '=' | '+' | '<' | '>' | '\u{b1}' | '\u{d7}' | '\u{2200}'..='\u{22ff}'
         | '\u{2190}'..='\u{21ff}' | '\u{27c0}'..='\u{27ef}' | '\u{2980}'..='\u{2aff}'
@@ -1132,7 +1145,8 @@ fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
 /// **An accent drawn by itself over a letter**, as TeX's older fonts do it,
 /// and the letter it belongs to: "H¨unermund" is one name with an "ü". The
 /// two are one character where there is one, and a small picture of the page
-/// where there is not, as for the mean "x̄".
+/// where there is not, as for the mean "x̄". Some files draw the accent only
+/// after the rest of the word.
 fn accents(
     text: &PageText,
     set: &[Set],
@@ -1163,13 +1177,16 @@ fn accents(
             continue;
         }
         let middle = cell.left + cell.width / 2.0;
-        let under = (at.saturating_sub(3)..(at + 4).min(text.chars.len())).find(|&near| {
+        let reach = if mark == '\0' { 3 } else { 60 };
+        let around = (1..=reach).flat_map(|step| [at.checked_sub(step), Some(at + step)]);
+        let mut around = around.flatten().filter(|&near| near < text.chars.len());
+        let under = around.find(|&near| {
             let other = text.boxes[near];
-            near != at
-                && text.chars[near].is_alphabetic()
+            text.chars[near].is_alphabetic()
                 && middle > other.left + 0.1 * other.width
                 && middle < other.left + 0.9 * other.width
-                && (set[near].base - set[at].base).abs() < 0.8 * set[at].size
+                && (set[near].base - set[at].base).abs()
+                    < if near.abs_diff(at) <= 3 { 0.8 } else { 0.35 } * set[at].size
         });
         let Some(under) = under else { continue };
         let letter = match text.chars[under] {
@@ -1182,14 +1199,25 @@ fn accents(
         {
             Some(whole) => {
                 out.insert(under, Some(whole));
-                // With the space pdfium puts between the two.
-                (at.min(under)..=at.max(under))
-                    .filter(|&between| between != under)
-                    .for_each(|between| _ = out.insert(between, None));
+                out.insert(at, None);
+                // With the spaces pdfium puts between the two, or the one
+                // after an accent that has another before it.
+                let blank = |at: &usize| text.chars.get(*at).is_some_and(|c| c.is_whitespace());
+                let between = at.min(under) + 1..at.max(under);
+                if between.clone().all(|at| blank(&at)) {
+                    between.for_each(|at| _ = out.insert(at, None));
+                } else if at > 0 && blank(&(at - 1)) && blank(&(at + 1)) {
+                    out.insert(at + 1, None);
+                }
             }
             None => {
-                odd[at] = true;
                 odd[under] = true;
+                // One that follows it is in the same picture. One that comes
+                // later would be in a picture of its own.
+                match at.abs_diff(under) <= 3 {
+                    true => odd[at] = true,
+                    false => _ = out.insert(at, None),
+                }
             }
         }
     }
@@ -1618,8 +1646,10 @@ fn regions(
 
     // **Displayed mathematics**: a line of it with no running text beside it.
     let odd = |piece: &Piece| {
+        // The bullet of a list may be shown as it is printed.
+        let bullet = drawn_bullet(text, piece.from) as usize;
         !piece.turned
-            && (piece.odd > 0 && piece.letters < 45
+            && (piece.odd > bullet && piece.letters < 45
                 || piece.maths * 5 >= piece.letters * 2 && piece.letters >= 2)
     };
     let beside_text = |piece: &Piece| {
@@ -2089,8 +2119,8 @@ fn begins_an_item(text: &PageText, line: &Line, pieces: &[Piece]) -> bool {
             | "\u{b7}"
             | "-"
             | "*"
-            | "\u{f0b7}"
-    ) || numbered(&word)
+    ) || drawn_bullet(text, first.from)
+        || numbered(&word)
 }
 
 /// What stands between an entry of a table of contents and its number.
@@ -2301,7 +2331,10 @@ pub fn blocks(
         match whole {
             Some(whole) => spelled.chars[at] = whole,
             // A mark that is on its letter now takes no place of its own.
-            None => spelled.chars[at] = '\u{ad}',
+            None => {
+                spelled.chars[at] = '\u{ad}';
+                spelled.boxes[at] = Cell::default();
+            }
         }
     }
     let text = &spelled;
@@ -3200,6 +3233,46 @@ mod tests {
         let path = crate::fixture::drawn_pdf("ruled-scan", &[&stream]);
         let said: String = read_first(&path).1.iter().map(Block::text).collect();
         assert_eq!(said, "not pay");
+    }
+
+    /// Some files draw a word's accent only after the word, and it is on its
+    /// letter all the same. One with no character of its own is printed.
+    #[test]
+    fn an_accent_drawn_after_its_word_is_on_its_letter() {
+        let said = |accent: &str, left: f64| {
+            let stream = format!(
+                "BT /F1 10 Tf 72 700 Td (See Rucker ) Tj ET BT /F1 10 Tf {left} 700 Td ({accent}) Tj \
+                 ET BT /F1 10 Tf 127 700 Td (and all of the others who have written about it since.) Tj ET"
+            );
+            let path = crate::fixture::drawn_pdf(&format!("accent-{left}"), &[&stream]);
+            let said: Vec<String> = read_first(&path).1.iter().map(Block::text).collect();
+            said
+        };
+        // A dieresis over the "u", and a macron over the "k".
+        assert_eq!(
+            said("\\310", 100.9),
+            ["See Rücker and all of the others who have written about it since."]
+        );
+        assert_eq!(
+            said("\\305", 111.2),
+            [format!(
+                "See Ruc{PRINTED}er and all of the others who have written about it since."
+            )]
+        );
+    }
+
+    /// The bullets of a font with no name are not the signs that they are
+    /// called, and each still begins an item.
+    #[test]
+    fn a_bullet_nobody_can_name_is_shown_as_it_is_printed() {
+        let (_, blocks) = read_first(&crate::fixture::bullets_pdf());
+        let said: Vec<String> = blocks.iter().map(Block::text).collect();
+        let item = |said: &str| format!("{PRINTED} the {said}");
+        assert_eq!(
+            said[1..],
+            [item("first"), item("second"), item("third")],
+            "{said:?}"
+        );
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
