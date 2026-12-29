@@ -280,20 +280,34 @@ pub const MAY_DIFFER: &str =
 /// How many pages of a file have no text, and how many it has.
 pub type Bare = (usize, usize);
 
-/// Whether neither of two files has any text to compare.
-pub fn all_bare(a: Bare, b: Bare) -> bool {
-    [a, b]
-        .iter()
-        .all(|&(bare, pages)| bare > 0 && bare == pages)
+/// Whether a file has no text at all.
+fn wordless((bare, pages): Bare) -> bool {
+    bare > 0 && bare == pages
+}
+
+/// Whether one of two files has no text at all, or both. How many
+/// differences there are then says nothing.
+pub fn nothing_to_compare(a: Bare, b: Bare) -> bool {
+    wordless(a) || wordless(b)
 }
 
 /// What is said of the pages of two files that have no text, since a
-/// comparison of their words says nothing about them.
-pub fn bare_said(a: Bare, b: Bare) -> Option<String> {
-    if all_bare(a, b) {
-        return Some("Neither file has text to compare. Recognise their text first.".into());
+/// comparison of their words says nothing about them. Each file comes with
+/// what it is called at the beginning of a sentence.
+pub fn bare_said(a: (&str, Bare), b: (&str, Bare)) -> Option<String> {
+    match (wordless(a.1), wordless(b.1)) {
+        (true, true) => {
+            return Some("Neither file has text to compare. Recognise their text first.".into())
+        }
+        (true, false) | (false, true) => {
+            let name = if wordless(a.1) { a.0 } else { b.0 };
+            return Some(format!(
+                "{name} has no text to compare. Recognise its text first."
+            ));
+        }
+        (false, false) => {}
     }
-    match a.0.max(b.0) {
+    match a.1 .0.max(b.1 .0) {
         0 => None,
         1 => Some("1 page has no text and was not compared.".into()),
         n => Some(format!("{n} pages have no text and were not compared.")),

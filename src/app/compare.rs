@@ -323,7 +323,7 @@ impl Viewer {
         bare: crate::compare::Bare,
     ) {
         let found = match changes.len() {
-            0 if crate::compare::all_bare(bare, other.bare) => String::new(),
+            _ if crate::compare::nothing_to_compare(bare, other.bare) => String::new(),
             0 => format!(
                 "No differences from {name}. {} ",
                 crate::compare::MAY_DIFFER
@@ -331,7 +331,8 @@ impl Viewer {
             1 => format!("1 difference from {name}. "),
             n => format!("{n} differences from {name}. "),
         };
-        let bare_said = crate::compare::bare_said(bare, other.bare).unwrap_or_default();
+        let bare_said = crate::compare::bare_said(("This document", bare), (&name, other.bare))
+            .unwrap_or_default();
         self.notice = (found + &bare_said).trim_end().into();
         if changes.is_empty() {
             self.stop_comparing();

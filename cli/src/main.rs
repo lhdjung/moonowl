@@ -1097,10 +1097,11 @@ fn compare_into(a: &str, b: &str, out: &str) -> Result<String, Failure> {
     })
     .map_err(written)?;
     let count = changes.len();
-    let none = compare::all_bare(bare[0], bare[1]);
-    let bare = compare::bare_said(bare[0], bare[1]).map_or(String::new(), |said| said + " ");
+    let nothing = compare::nothing_to_compare(bare[0], bare[1]);
+    let bare = compare::bare_said((b, bare[0]), (a, bare[1]));
+    let bare = bare.map_or(String::new(), |said| said + " ");
     let found = match count {
-        0 if none => String::new(),
+        _ if nothing => String::new(),
         0 => format!("No differences found. {} ", compare::MAY_DIFFER),
         n => format!("{n} difference{}. ", plural(n)),
     };

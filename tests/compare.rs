@@ -242,6 +242,10 @@ fn a_document_with_no_words_is_compared_too() {
         "told {:?}",
         reader.state().notice
     );
+    assert_eq!(
+        reader.state().notice,
+        "This document has no text to compare. Recognise its text first."
+    );
     reader.click("[data-change='0']");
     assert_eq!(reader.state().page, 1);
 }

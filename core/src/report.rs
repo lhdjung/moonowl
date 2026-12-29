@@ -486,9 +486,13 @@ fn cover(
     .map(|(_, said)| said)
     .collect();
     let n = changes.len();
-    let bare = crate::compare::bare_said(there.bare, here.bare);
+    let (a, b) = (
+        crate::store::file_name(&there.path),
+        crate::store::file_name(&here.path),
+    );
+    let bare = crate::compare::bare_said((&a, there.bare), (&b, here.bare));
     let total = match n {
-        0 if crate::compare::all_bare(there.bare, here.bare) => None,
+        _ if crate::compare::nothing_to_compare(there.bare, here.bare) => None,
         0 => Some("No differences were found.".to_string()),
         n => Some(format!("{n} {} in total", differences(n))),
     };
