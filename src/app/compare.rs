@@ -58,6 +58,13 @@ pub(super) struct Swap {
     compare_with: String,
     password: Option<String>,
     at: Option<(usize, usize, usize)>,
+    /// The differences, where the two have been compared already, seen from
+    /// the file that opens: they, that file, and the other one.
+    found: Option<(
+        Vec<crate::compare::Change>,
+        crate::report::File,
+        crate::report::File,
+    )>,
 }
 
 /// What the reader chooses in the comparison window: the two files, and
@@ -210,6 +217,7 @@ impl Viewer {
                 compare_with: a.path,
                 password: a.password,
                 at: None,
+                found: None,
             });
             self.open_here_with(&b.path, b.password.as_deref());
             if self.opening.is_none() {
@@ -536,11 +544,15 @@ impl Viewer {
         // A file open in another window comes forward instead, as it does
         // for any open.
         if !self.shown_elsewhere(&other) {
+            let mut here = crate::report::File::of(&*self.document);
+            here.bare = comparing.bare;
+            let changes = crate::compare::swapped(comparing.changes.clone());
             self.swapping = Some(Swap {
                 open: other.clone(),
                 compare_with: self.document.path().to_string(),
                 password: self.document.password().map(str::to_string),
                 at,
+                found: Some((changes, comparing.other.clone(), here)),
             });
         }
         self.open_here_with(&other, other_password.as_deref());
@@ -772,9 +784,7 @@ impl Viewer {
             if (a, b) == (&other.path, &here.path) {
                 Some((other, here, comparing.changes.clone()))
             } else if (a, b) == (&here.path, &other.path) {
-                let changes = (comparing.changes.iter().cloned())
-                    .map(|change| change.swapped())
-                    .collect();
+                let changes = crate::compare::swapped(comparing.changes.clone());
                 Some((here, other, changes))
             } else {
                 None
@@ -882,10 +892,25 @@ impl Viewer {
     }
 
     /// The comparison [`Viewer::swap_comparison`] asked for, once the file
-    /// at `path` has opened in this window.
+    /// at `path` has opened in this window. The two are compared again only
+    /// if one of them has changed since.
     pub(super) fn swapped(&mut self, path: &str) {
-        if let Some(swap) = self.swapping.take().filter(|swap| swap.open == path) {
-            self.compare_going(swap.compare_with, swap.password, swap.at);
+        let Some(swap) = self.swapping.take().filter(|swap| swap.open == path) else {
+            return;
+        };
+        let holds = |file: &crate::report::File, stamp| file.stamp == stamp;
+        let found = (swap.found).filter(|(_, opened, other)| {
+            holds(opened, self.document.stamp())
+                && holds(other, crate::render::stamp_of(&other.path))
+        });
+        match found {
+            Some((changes, opened, other)) => {
+                self.show_changes(other.name(), other, changes, opened.bare);
+                if let Some(at) = swap.at {
+                    self.go_to_change_at(at);
+                }
+            }
+            None => self.compare_going(swap.compare_with, swap.password, swap.at),
         }
     }
 }

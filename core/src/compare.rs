@@ -722,12 +722,6 @@ pub fn compare_until(
         }
     }
 
-    // In the document's order, with each change that moved still naming
-    // the other.
-    let begins = |change: &Change| {
-        let (here, there) = (change.places[0], change.places_there[0]);
-        (here.0, here.1, there.0, there.1)
-    };
     // What only one file has in the margins of its first page is what a
     // journal prints there, and not the authors' words. A change that moved
     // is kept, since the other one names it.
@@ -741,8 +735,18 @@ pub fn compare_until(
             && (change.there.is_empty() && in_margins(&change.places, &margins_here)
                 || change.here.is_empty() && in_margins(&change.places_there, &margins_there))
     };
+    Ok((in_order(changes, |change| !journal(change)), bare))
+}
+
+/// The changes `keeps` says, in the document's order, with each one that
+/// moved still naming the other.
+fn in_order(changes: Vec<Change>, keeps: impl Fn(&Change) -> bool) -> Vec<Change> {
+    let begins = |change: &Change| {
+        let (here, there) = (change.places[0], change.places_there[0]);
+        (here.0, here.1, there.0, there.1)
+    };
     let mut order: Vec<usize> = (0..changes.len())
-        .filter(|&at| !journal(&changes[at]))
+        .filter(|&at| keeps(&changes[at]))
         .collect();
     order.sort_by_key(|&at| begins(&changes[at]));
     let mut now_at = vec![0; changes.len()];
@@ -750,14 +754,20 @@ pub fn compare_until(
         now_at[old] = new;
     }
     let mut changes: Vec<Option<Change>> = changes.into_iter().map(Some).collect();
-    let changes = (order.into_iter())
+    (order.into_iter())
         .map(|at| {
             let mut change = changes[at].take().expect("each once");
             change.moved = change.moved.map(|other| now_at[other]);
             change
         })
-        .collect();
-    Ok((changes, bare))
+        .collect()
+}
+
+/// The same changes seen from the other file, in its order. Comparing the
+/// two the other way round takes as long again, and may divide the words
+/// into differences in another way.
+pub fn swapped(changes: Vec<Change>) -> Vec<Change> {
+    in_order(changes.into_iter().map(Change::swapped).collect(), |_| true)
 }
 
 /// The part of a pair that is one passage, as its first and last

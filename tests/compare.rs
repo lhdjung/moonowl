@@ -352,6 +352,41 @@ fn the_other_file_is_shown_at_the_same_change() {
     assert_eq!(reader.harness.query_all(".change.added.current").len(), 1);
 }
 
+/// It shows the differences already found, and does not look for them
+/// again: the other way round, there may be one more or one fewer.
+#[test]
+fn the_other_file_is_shown_without_comparing_again() {
+    let mut reader = comparing();
+    reader.click("[data-change='1']");
+    reader.while_answering(|reader| {
+        reader.click(".change-swap");
+        assert_eq!(reader.text_all(".change-row .result-line").len(), 3);
+        assert_eq!(reader.text_all(".change-open .change-text"), ["lazy"]);
+    });
+}
+
+/// Seen from the other file, the changes are in its order, and the two
+/// halves of a passage that moved still name each other.
+#[test]
+fn swapped_changes_keep_their_order_and_their_pairs() {
+    let (earlier, later) = fixture::moved_pdfs();
+    let changes = moonowl::compare::compare(
+        &*moonowl::render::open(&later).unwrap(),
+        &*moonowl::render::open(&earlier).unwrap(),
+    )
+    .unwrap();
+    let swapped = moonowl::compare::swapped(changes.clone());
+    assert!(swapped.iter().any(|change| change.moved.is_some()));
+    assert!(swapped.is_sorted_by_key(|change| change.places[0]));
+    for (at, change) in swapped.iter().enumerate() {
+        if let Some(other) = change.moved {
+            assert_eq!(swapped[other].moved, Some(at));
+            assert_eq!(swapped[other].passage, change.passage);
+        }
+    }
+    assert_eq!(moonowl::compare::swapped(swapped), changes);
+}
+
 /// "Show in …" on a document opened with its password compares the other
 /// file with it, opening it again with the same password.
 #[test]
