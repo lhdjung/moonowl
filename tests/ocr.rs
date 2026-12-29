@@ -248,15 +248,26 @@ fn recognised_words_are_written_into_the_page_unseen() {
     assert!(*pixels(&*after) == *looked, "the page looks as it did");
 }
 
-/// "Recognise text…" asks where to save the copy, as the file dialog
-/// would be answered.
+/// "Recognise text…" asks where to save the copy, and the file dialog is
+/// answered.
 fn recognise_into(reader: &mut Reader, copy: &str) {
+    ask_to_recognise(reader);
+    name_copy(reader, copy);
+}
+
+/// "Recognise text…", up to the file dialog it opens.
+fn ask_to_recognise(reader: &mut Reader) {
     reader.click(".chip.title");
     reader.click("[data-item=recognise]");
+    reader.settle();
     assert!(reader
         .dialogs()
         .iter()
         .any(|(choosing, _)| *choosing == Choosing::SaveRecognised));
+}
+
+/// The answer to that dialog.
+fn name_copy(reader: &mut Reader, copy: &str) {
     reader.deliver(News {
         event: Event::Chosen(Choosing::SaveRecognised, vec![copy.to_string()]),
         target: None,
@@ -285,24 +296,18 @@ fn recognise_text_from_the_document_menu_into_a_copy() {
 }
 
 /// A document whose pages are all text, with no pictures, has nothing to
-/// recognise, and no copy is saved.
+/// recognise, and the reader is told so before a copy is given a name.
 #[test]
 fn a_document_of_text_has_nothing_to_recognise() {
-    if !can_recognise() {
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-typed", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
     let mut reader = Reader::open(&fixture::references_pdf());
-    recognise_into(&mut reader, &copy);
+    reader.click(".chip.title");
+    reader.click("[data-item=recognise]");
     reader.settle();
     assert_eq!(
         reader.state().notice,
         "This document has no scanned pages, so its text can already be searched."
     );
-    assert!(!std::path::Path::new(&copy).exists());
+    assert!(reader.dialogs().is_empty());
 }
 
 /// A blank page in a document of text is no scan, while a page with only a
@@ -344,8 +349,9 @@ fn a_mark_waits_while_text_is_recognised() {
     let path = scan_in("marked");
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
     let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
     reader.while_writing(|reader| {
-        recognise_into(reader, &copy);
+        name_copy(reader, &copy);
         reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
         reader.click(".markup-swatch");
         assert_eq!(
@@ -368,8 +374,9 @@ fn a_new_draft_while_text_is_recognised_saves_no_copy() {
     let path = scan_in("redrafted");
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
     let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
     reader.while_writing(|reader| {
-        recognise_into(reader, &copy);
+        name_copy(reader, &copy);
         // The words are found, and wait to be written.
         reader.settle();
         fixture::draft(std::path::Path::new(&path), 2);

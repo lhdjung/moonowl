@@ -1087,7 +1087,8 @@ impl Viewer {
     /// "Recognise text…" in the Document menu: where to save a copy of the
     /// document with the words on its scanned pages written into them, so
     /// that they can be searched and selected. The document itself is left
-    /// as it is. See `crate::ocr`.
+    /// as it is. A thread looks for a scanned page first, so that no name is
+    /// asked for a copy that is never saved. See `crate::ocr`.
     pub fn recognise_text(&mut self) {
         self.close_menu();
         // While it runs, the menu offers to stop it instead.
@@ -1105,9 +1106,19 @@ impl Viewer {
             self.notice = refused;
             return;
         }
-        let path = self.document.path();
-        let suggested = crate::arrange::beside(path, "searchable");
-        self.choose.ask(Choosing::SaveRecognised, Some(suggested));
+        let document = self.document.clone();
+        self.on_thread_reading(
+            move || crate::ocr::has_scans(&*document),
+            |viewer, scans| match scans {
+                Ok(true) => {
+                    let path = viewer.document.path();
+                    let suggested = crate::arrange::beside(path, "searchable");
+                    (viewer.choose).ask(Choosing::SaveRecognised, Some(suggested));
+                }
+                Ok(false) => viewer.notice = crate::ocr::NO_SCANS.into(),
+                Err(said) => viewer.notice = said,
+            },
+        );
     }
 
     /// The words found on a thread, a page at a time, and then the copy

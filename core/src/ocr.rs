@@ -75,8 +75,41 @@ pub struct Found {
 /// has gave no words.
 pub fn nothing_found(found: &Found) -> &'static str {
     match found.pages.is_empty() {
-        true => "This document has no scanned pages, so its text can already be searched.",
+        true => NO_SCANS,
         false => "No text was found on this document's scanned pages.",
+    }
+}
+
+/// Said of a document with no page to recognise. See [`has_scans`].
+pub const NO_SCANS: &str =
+    "This document has no scanned pages, so its text can already be searched.";
+
+/// Whether `document` has a page that [`recognise`] would read, for asking
+/// before the reader is asked where to save the copy. It looks no further
+/// than the first one.
+pub fn has_scans(document: &dyn PageSource) -> Result<bool, String> {
+    not_too_large(document)?;
+    for index in 0..document.pages() {
+        if GIVE_UP.load(Ordering::Relaxed) {
+            return Err(GIVEN_UP.into());
+        }
+        if !parts_to_read(document, index)?.1.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The copy is written as a mark is, with the whole file in memory several
+/// times over, so it is held to the same limit.
+fn not_too_large(document: &dyn PageSource) -> Result<(), String> {
+    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
+    match size > crate::markup::IN_FILE_LIMIT {
+        true => Err(
+            "This document is very large, so a copy of it with recognised text cannot be made."
+                .into(),
+        ),
+        false => Ok(()),
     }
 }
 
@@ -182,15 +215,7 @@ fn recognise_on(
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
-    // The copy is written as a mark is, with the whole file in memory
-    // several times over, so it is held to the same limit.
-    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
-    if size > crate::markup::IN_FILE_LIMIT {
-        return Err(
-            "This document is very large, so a copy of it with recognised text cannot be made."
-                .into(),
-        );
-    }
+    not_too_large(document)?;
     // Whether the reader stopped, or the app is ending. This is asked
     // before every part of a page and once more at the end, so that a stop
     // during the last page saves no copy either.
