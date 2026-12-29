@@ -1339,14 +1339,17 @@ impl Organiser {
 
     /// What the first file is called when it is saved as one of several,
     /// and what each part is called: its chapter, or "part n".
+    /// The numbers have as many digits as the last one, so that the files
+    /// sort in order.
     pub fn part_names(&self) -> Vec<String> {
-        self.parts()
-            .iter()
+        let parts = self.parts();
+        let digits = parts.len().to_string().len();
+        (parts.iter())
             .enumerate()
             .map(|(at, range)| {
                 let named = self.sheets[range.start].begins.clone().unwrap_or_default();
                 match named.is_empty() {
-                    true => format!("part {}", at + 1),
+                    true => format!("part {:0digits$}", at + 1),
                     false => named,
                 }
             })
@@ -2316,6 +2319,18 @@ mod tests {
                 ("One".to_string(), vec![2])
             ]
         );
+    }
+
+    /// Files numbered 1 to 12 sort in order in a folder.
+    #[test]
+    fn ten_parts_or_more_are_numbered_with_two_digits() {
+        let mut organiser = draft(12, &[]);
+        organiser.split_every(1);
+        let names = organiser.part_names();
+        assert!(names.is_sorted(), "{names:?}");
+        assert_eq!((&*names[0], &*names[11]), ("part 01", "part 12"));
+        organiser.split_every(6);
+        assert_eq!(organiser.part_names(), ["part 1", "part 2"]);
     }
 
     /// The pages on screen stay on screen when their size or the window's

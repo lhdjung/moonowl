@@ -212,7 +212,7 @@ but nobody has asked for them; `roadmap.md` lists them.
   section (`1-Introduction.pdf`, and `2-part-2.pdf` for one with no
   name), so that the files sort in order; with ten files or more the
   numbers have two digits (`01-Introduction.pdf`); otherwise they are numbered after
-  the first file (`paper-part-1.pdf`). The organiser closes, and a window
+  the first file (`paper-part-1.pdf`, or `paper-part-01.pdf` with ten files or more). The organiser closes, and a window
   that had no document open opens the new file when there is one.
 - **"Save"** writes the arrangement into the document itself, with undo in
   the reading view (⌘Z puts the whole file back). It is offered when the
