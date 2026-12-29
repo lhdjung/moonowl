@@ -88,7 +88,8 @@ fields, but what you filled in is still there to read.
 ## Saving
 
 "Save as…" writes a new file and leaves your document alone. "Save" changes
-the document itself. You only see Save when that is possible, so not while the
+the document itself. A new file made from a document with a password has no
+password, and Moonowl asks before it saves one. You only see Save when that is possible, so not while the
 pages are split into several files, laid out on sheets, or in there twice.
 
 After Save, ⌘Z puts the old version back, until you close the window. The

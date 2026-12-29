@@ -2075,6 +2075,38 @@ fn the_grid_of_a_long_document_scrolls_by_keys_and_by_its_scrollbar() {
     assert!(reader.harness.query(".organiser .scrollbar").is_none());
 }
 
+/// Pages of a document that opens only with a password are saved without
+/// one, so that is asked about before the dialog.
+#[test]
+fn pages_of_a_locked_document_are_saved_without_a_password_only_when_agreed() {
+    let dir = folder("locked");
+    let to = path_of(&dir, "arranged.pdf");
+    let mut reader = Reader::empty(Options {
+        asking: Some(fixture::locked_pdf()),
+        chooses: vec![vec![to.clone()]],
+        ..Options::default()
+    });
+    reader.type_text(fixture::LOCKED_PASSWORD);
+    reader.press("Enter");
+    reader.settle();
+    arrange(&mut reader);
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    assert!(reader
+        .harness
+        .text_content(".ask-window")
+        .contains("This document opens only with a password."));
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.dialogs().is_empty(), "nothing is asked for yet");
+    assert!(reader.harness.query(".organiser").is_some());
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    reader.click(".ask-go");
+    reader.settle();
+    assert_eq!(render::open(&to).unwrap().pages(), 3);
+}
+
 /// A file's name is not what the Select menu then offers to select.
 #[test]
 fn a_file_name_typed_is_not_in_the_select_menu() {

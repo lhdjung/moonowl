@@ -899,6 +899,36 @@ impl Viewer {
         if organiser.sheets.is_empty() {
             return;
         }
+        // A new file has no password, even when its pages come from a
+        // document that opens only with one.
+        let locked =
+            (drawn_from(organiser).into_iter()).any(|at| organiser.sources[at].password.is_some());
+        if !locked {
+            self.choose_where_to_save();
+            return;
+        }
+        let says = match organiser.parts().len() {
+            1 => "The new file",
+            _ => "Each new file",
+        };
+        self.asking = Some(Asking {
+            title: "Save without a password?".into(),
+            says: format!(
+                "This document opens only with a password. {says} opens without one, so \
+                 anybody who has it can read these pages."
+            ),
+            go: "Save without a password",
+            of_document: true,
+            other: Other::Keep("Cancel"),
+            then: Box::new(|viewer| viewer.choose_where_to_save()),
+        });
+    }
+
+    /// The dialog that asks where the draft is saved.
+    fn choose_where_to_save(&mut self) {
+        let Some(organiser) = self.organiser.as_ref() else {
+            return;
+        };
         if organiser.parts().len() > 1 {
             self.choose.ask(Choosing::SaveParts, None);
             return;
