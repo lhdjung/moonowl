@@ -1811,6 +1811,12 @@ fn save_is_not_offered_for_pages_two_to_a_sheet() {
     reader.click("[data-item=layout]");
     reader.click("[data-item=layout-two]");
     reader.settle();
+    // The layout is not saved yet, so Cancel asks.
+    reader.click("[data-item=cancel]");
+    reader.settle();
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.press("Escape");
+    reader.settle();
     assert!(reader.harness.query("[data-item=save-into]").is_none());
 }
 
