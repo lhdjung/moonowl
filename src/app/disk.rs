@@ -154,6 +154,9 @@ impl Viewer {
     /// - A write under way is waited for. If it is refused, it gives the
     ///   words back to this window, and a window that has gone keeps
     ///   nothing.
+    /// - Text being recognised is asked about, since the copy is lost with
+    ///   the document. A comparison is only stopped, in
+    ///   [`Viewer::take_up`].
     /// - Details typed into the Information window and not saved are asked
     ///   about.
     /// - Pages arranged and not saved are asked about, and `going` is done
@@ -167,6 +170,34 @@ impl Viewer {
         // the reader was promised.
         if !matches!(going, Going::Opened) {
             self.quits_after = None;
+        }
+        // Before the words typed are written, which stops the recognition.
+        if self.runs(Stoppable::Recognising) {
+            // As with the details below, an answer would have nothing to go
+            // on with.
+            if matches!(going, Going::Opened) {
+                self.notice = self.still_busy().into();
+                return false;
+            }
+            self.asking = Some(Asking {
+                title: "Stop recognising text?".into(),
+                says: format!(
+                    "The text of {} is still being recognised. If you stop now, no copy is saved.",
+                    crate::store::file_name(self.document.path())
+                ),
+                go: "Stop recognising text",
+                of_document: true,
+                other: Other::Keep("Keep going"),
+                then: Box::new(move |viewer| {
+                    if viewer.runs(Stoppable::Recognising) {
+                        viewer.stop_job();
+                    }
+                    if viewer.may_put_down(going.clone()) {
+                        going.go(viewer);
+                    }
+                }),
+            });
+            return false;
         }
         let typed = self.keeps_typed_words();
         if typed || (self.writing.is_some() && !self.reloading) {
@@ -1285,6 +1316,7 @@ impl Viewer {
         // here: see [`Viewer::may_put_down`].
         self.writing = None;
         self.marking.clear();
+        self.stop_reading_job();
         // A drawing just written was on the pages of the document put down.
         self.inked.clear();
         self.chosen.tell_landing(None);
@@ -1385,7 +1417,8 @@ impl Viewer {
         self.revealed = false;
         self.match_shown = None;
         self.reveal_thumb();
-        self.notice = String::new();
+        // A report being saved goes on, and says so.
+        self.notice = self.progress.clone();
     }
 }
 
@@ -1523,9 +1556,10 @@ impl Viewer {
 
     /// [`Self::on_thread`] for work on the document being read, such as
     /// comparing it or recognising its text. An answer that is ready only
-    /// after the document was reloaded or replaced is about pages that may
-    /// not be there any more, so it is dropped, and the reader is told. For
-    /// the same reason, nothing is started while the document reloads.
+    /// after the document was reloaded is about pages that may not be there
+    /// any more, so it is dropped, and the reader is told. For the same
+    /// reason, nothing is started while the document reloads. One about a
+    /// document put down since is dropped without a word.
     pub(super) fn on_thread_reading<T: Send + 'static>(
         &mut self,
         work: impl FnOnce() -> T + Send + 'static,
@@ -1539,8 +1573,13 @@ impl Viewer {
             .into();
             return false;
         }
-        let edition = self.edition;
+        let (edition, opened) = (self.edition, self.opened);
         let taken = self.on_thread(work, move |viewer, answer| {
+            // The document it was about has been put down, which the reader
+            // did, or agreed to, themselves.
+            if viewer.opened != opened {
+                return;
+            }
             if viewer.edition != edition {
                 viewer.notice = Self::CHANGED_WHILE_READ.into();
                 return;
@@ -1691,6 +1730,18 @@ impl Viewer {
             stop.store(true, std::sync::atomic::Ordering::Relaxed);
             self.notice.clear();
             self.say_progress("Stopping…".into());
+        }
+    }
+
+    /// Stop a comparison or text being recognised, since the document it
+    /// reads is put down or the window goes, and its answer with it. A
+    /// report is left to finish: it is a file the reader asked for, and its
+    /// thread writes it without the window.
+    pub(super) fn stop_reading_job(&mut self) {
+        let job = (self.stoppable).take_if(|(job, _)| *job != Stoppable::Reporting);
+        if let Some((_, stop)) = job {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+            self.progress.clear();
         }
     }
 

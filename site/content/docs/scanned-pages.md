@@ -13,7 +13,8 @@ so you can't search it, select anything or have it read aloud. Text recognition
 Click the document's name in the menu bar, choose "Recognise text…" and pick a
 name for the copy. You can keep reading in the meantime, and a note in the corner
 says which page it has come to. If it takes too long, the same menu has "Stop
-recognising text".
+recognising text". If you close the file before the copy is saved, Moonowl asks
+first.
 
 The copy looks exactly like the original. The words lie invisibly over the
 picture, each one where it is printed. Pages that already have text are left

@@ -393,6 +393,38 @@ fn the_notices_of_a_long_recognition_stay() {
     assert_eq!(reader.state().notice, "");
 }
 
+/// **A document whose text is being recognised is put down only once the
+/// reader agrees**, since the copy goes with it. Then nothing more is said
+/// about it in the document that takes its place.
+#[test]
+fn a_document_being_recognised_is_asked_about_before_it_goes() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("asked");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let (_, other) = fixture::compared_pdfs();
+    let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
+    reader.while_answering(|reader| {
+        name_copy(reader, &copy);
+        reader.hand_over(&other);
+        assert_eq!(reader.text_all(".ask-go"), ["Stop recognising text"]);
+        reader.press("Escape");
+        assert_eq!(reader.state().pages, 6, "the scan stays open");
+        reader.hand_over(&other);
+        reader.click(".ask-go");
+        assert_eq!(reader.state().pages, 2);
+        reader.click(".chip.title");
+        assert_eq!(
+            reader.text_all("[data-item='recognise'] .menu-label"),
+            ["Recognise text\u{2026}"]
+        );
+    });
+    assert_eq!(reader.state().notice, "");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
 /// A palette saved while text is being recognised lands first, and the
 /// recognised text is still waited for.
 #[test]

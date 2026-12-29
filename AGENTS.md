@@ -436,7 +436,7 @@ on the debug build (release is stripped).
   opening another document all ask it, and it is told what for (`Going`).
   Words typed are written first, a write under way is waited for, and pages
   arranged and not saved are asked about, as are details typed into the
-  Information window. A Quit during a write goes by
+  Information window and text still being recognised. A Quit during a write goes by
   itself once the write lands, unless it was refused. Anything new that a
   window must not lose is added there, never in one of the callers. A
   reload does not ask, since the draft on screen has gone from the disk
@@ -800,7 +800,9 @@ in as a picture. The words are found on a
 thread first: the pages are drawn there one at a time through
 `grey_aside`, which holds pdfium's lock only while it draws, and read by
 the engine on up to four threads at once (`ocr::engines`), each Tesseract
-limited to one thread of its own. On 40 scanned pages that took Tesseract
+limited to one thread of its own. The notice line says which page it has
+come to until it is done (`Viewer::say_progress`), as it does for every long
+job. On 40 scanned pages that took Tesseract
 from 13 seconds to 4, and Vision, which shares the Neural Engine, from 7
 to 5.4. The copy is then written on another thread, from the file only if it has not changed on disk
 since, and compacted, which takes Adobe's usage rights out of it. Where

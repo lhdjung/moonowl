@@ -264,7 +264,7 @@ impl Viewer {
         let name = crate::store::file_name(&path);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
-        let text_edition = self.text_edition;
+        let (text_edition, opened) = (self.text_edition, self.opened);
         let work = {
             let path = path.clone();
             move || {
@@ -291,6 +291,10 @@ impl Viewer {
                 ),
                 String,
             >| {
+                // The document compared has been put down.
+                if viewer.opened != opened {
+                    return;
+                }
                 if viewer.text_edition != text_edition {
                     viewer.notice = Self::CHANGED_WHILE_READ.into();
                     return;

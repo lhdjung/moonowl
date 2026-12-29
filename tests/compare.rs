@@ -1321,6 +1321,20 @@ fn a_comparison_says_so_and_can_be_stopped() {
     assert!(reader.harness.query("[data-tab='changes']").is_none());
 }
 
+/// A comparison ends with the document it reads, and nothing is said about
+/// it in the document opened instead.
+#[test]
+fn a_comparison_ends_when_another_document_opens() {
+    let (earlier, later) = fixture::compared_pdfs();
+    let mut reader = Reader::open(&later);
+    reader.while_answering(|reader| {
+        compare_with(reader, earlier);
+        reader.hand_over(&fixture::references_pdf());
+    });
+    assert_eq!(reader.state().notice, "");
+    assert!(reader.harness.query("[data-tab='changes']").is_none());
+}
+
 /// **A report stopped while it is saved is not kept**, though the save
 /// itself has no way to stop.
 #[test]
