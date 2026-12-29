@@ -150,6 +150,11 @@ fn written(name: &str, build: impl FnOnce() -> Vec<u8>) -> String {
     // edited in this file stays the old one until somebody empties the temp
     // directory by hand, and a test written against the edit passes on it.
     let bytes = build();
+    // One at a time: of two tests that both find a fixture missing, the
+    // second would replace the file the first has open already, and the
+    // reader would take it for a document that changed on disk.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if std::fs::read(&path).ok().as_deref() != Some(&bytes[..]) {
         // A name may carry a directory: `book.pdf` is written under one so
         // that the toolbar shows that name.
