@@ -337,7 +337,7 @@ fn a_mark_waits_while_text_is_recognised() {
         reader.click(".markup-swatch");
         assert_eq!(
             reader.state().notice,
-            "Moonowl is still busy with the last file. Try again in a moment."
+            "Still recognising text. Try again when it is done, or stop it in the Document menu."
         );
     });
     assert!(text(&*render::open(&copy).unwrap(), 0).contains("scanned pages"));

@@ -246,7 +246,7 @@ impl Viewer {
         // halfway with nothing to show for it. A thread that only writes a
         // file of its own, such as an attachment, does not hold it up.
         if into_file && self.making.is_some() && self.making_reads != Reads::Nothing {
-            self.notice = Self::STILL_BUSY.into();
+            self.notice = self.still_busy().into();
             return true;
         }
         if self.writing.is_some() {
