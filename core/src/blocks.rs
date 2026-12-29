@@ -1842,6 +1842,13 @@ struct Unit {
     code: bool,
 }
 
+impl Unit {
+    /// Whether it is a picture too tall for an equation.
+    fn is_photo(&self) -> bool {
+        self.piece.is_none() && self.area.height() >= 60.0
+    }
+}
+
 /// **The columns of a part of the page, left to right, and what stands above
 /// and below them**, taken apart again and again until each part is one
 /// column.
@@ -1996,6 +2003,116 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
     } else {
         out.push(alone);
     }
+}
+
+/// **The photos that columns go on under**, each row of them with its caption,
+/// taken out of `units`. Photos over some of the columns, or over a part of
+/// their width, cut each of those in two, and its text goes on under them.
+/// That there is text beside the photos shows it. Those with none beside them
+/// stay, since the text over them may be read to its end before the text
+/// under them.
+fn insets(units: &mut Vec<Unit>, body: f64) -> Vec<Vec<Unit>> {
+    let mut out = Vec::new();
+    while let Some(mut held) = (0..units.len())
+        .filter(|&at| units[at].is_photo())
+        .find_map(|at| inset(units, at, body))
+    {
+        held.sort_unstable();
+        out.push(
+            (held.into_iter().rev())
+                .map(|at| units.remove(at))
+                .collect(),
+        );
+    }
+    out
+}
+
+/// The photo at `seed` with its caption and the photos beside it, if columns
+/// go on under it.
+fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
+    let near = 5.0 * body;
+    let middle = |unit: &Unit| (unit.area.top + unit.area.bottom) / 2.0;
+    let crosses = |unit: &Unit, x: f64| unit.area.left < x && x < unit.area.right;
+    let level = |a: &Area, b: &Area| a.top < b.bottom && b.top < a.bottom;
+    let over = |unit: &Unit, area: &Area| {
+        unit.area.right.min(area.right) - unit.area.left.max(area.left) > body
+    };
+    let lines = || units.iter().filter(|unit| unit.piece.is_some());
+    // Where the space between two of the columns may be: right after a line
+    // over the photo or under it, and not in any line over it.
+    let Area { top, bottom, .. } = units[seed].area;
+    let above: Vec<&Unit> = (lines())
+        .filter(|line| (top - near..top).contains(&middle(line)))
+        .collect();
+    let mut gutters: Vec<f64> = (lines())
+        .filter(|line| (top - near..bottom + 2.0 * near).contains(&middle(line)))
+        .map(|line| line.area.right + 0.3 * body)
+        .filter(|&x| !above.iter().any(|line| crosses(line, x)))
+        .collect();
+    gutters.sort_by(f64::total_cmp);
+    gutters.dedup_by(|a, b| (*a - *b).abs() < 0.1 * body);
+    gutters.into_iter().find_map(|gutter| {
+        let mut held = vec![seed];
+        let mut area = units[seed].area;
+        // A line right under the photo is its caption if it is across the
+        // space between the columns, or if nothing is beside it and it is
+        // apart from what is under it. Every photo that the caption is under
+        // belongs to it.
+        let mut foot = bottom;
+        while let Some(at) = (0..units.len()).find(|at| {
+            let unit = &units[*at];
+            if held.contains(at) || !over(unit, &area) {
+                return false;
+            }
+            if unit.piece.is_none() {
+                return unit.is_photo() && level(&unit.area, &area);
+            }
+            let gap = unit.area.top - foot;
+            let alone = || {
+                let others = || lines().filter(|other| over(other, &area));
+                let under = (others())
+                    .map(|other| other.area.top - unit.area.bottom)
+                    .filter(|under| *under > -0.25 * body)
+                    .fold(f64::MAX, f64::min);
+                others()
+                    .filter(|other| level(&other.area, &unit.area))
+                    .count()
+                    == 1
+                    && gap.max(0.6 * body) < under
+            };
+            (-0.5 * body..2.0 * body).contains(&gap)
+                && unit.area.bottom < bottom + near
+                && (crosses(unit, gutter) || alone())
+        }) {
+            area = area.with(units[at].area);
+            foot = area.bottom;
+            held.push(at);
+        }
+        let parted = |rows: std::ops::Range<f64>| {
+            let rows: Vec<&Unit> = (lines())
+                .filter(|line| rows.contains(&middle(line)) && over(line, &area))
+                .collect();
+            rows.iter().any(|line| line.area.right <= gutter)
+                && rows.iter().any(|line| line.area.left >= gutter)
+                && !rows.iter().any(|line| crosses(line, gutter))
+        };
+        // Whether there is text beside the photo from its top to its foot.
+        let beside = |on_side: &dyn Fn(&Area) -> bool| {
+            (0..((bottom - top) / near).max(1.0) as usize).all(|nth| {
+                let from = top + nth as f64 * near;
+                lines()
+                    .any(|line| (from..from + near).contains(&middle(line)) && on_side(&line.area))
+            })
+        };
+        // The photo may also be where the columns begin, with nothing over it.
+        let begins = !above.iter().any(|line| over(line, &area));
+        let goes_on = held.iter().any(|&at| crosses(&units[at], gutter))
+            && (begins || parted(area.top - near..area.top))
+            && parted(area.bottom..area.bottom + near)
+            && (beside(&|line| (area.left - 2.0 * near..=area.left).contains(&line.right))
+                || beside(&|line| (area.right..=area.right + 2.0 * near).contains(&line.left)));
+        goes_on.then_some(held)
+    })
 }
 
 /// A line of one column.
@@ -2631,8 +2748,29 @@ pub fn blocks(
             code: !typewritten && is_code(text, set, piece),
         });
     }
+    let insets = insets(&mut units, body);
     let mut parts = Vec::new();
     columns(units, body, 0, &mut parts);
+    let mut parts: Vec<(Vec<Unit>, bool)> = parts.into_iter().map(|part| (part, false)).collect();
+    // Photos that columns go on under are read after the first of those, and
+    // before it if it begins under them.
+    for inset in insets {
+        let area = (inset.iter().map(|unit| unit.area)).reduce(Area::with);
+        let area = area.unwrap_or(page);
+        let has = |part: &[Unit], side: &dyn Fn(&Area) -> bool| {
+            part.iter().any(|unit| {
+                let Area { left, right, .. } = unit.area;
+                let over = unit.piece.is_some() && left < area.right && area.left < right;
+                over && side(&unit.area)
+            })
+        };
+        let under = |part: &[Unit]| has(part, &|line| line.bottom > area.bottom);
+        let at = (parts.iter())
+            .position(|(part, _)| under(part) && has(part, &|line| line.top < area.top))
+            .map(|at| at + 1)
+            .or_else(|| parts.iter().position(|(part, _)| under(part)));
+        parts.insert(at.unwrap_or(parts.len()), (inset, true));
+    }
 
     let mut words = Words::of(text);
     words.beside = near.iter().map(|(_, text)| Words::of(text)).collect();
@@ -2640,8 +2778,15 @@ pub fn blocks(
     let mut notes: Vec<Block> = Vec::new();
     // Whether what is read now is in the list of references.
     let mut references = false;
-    for part in parts {
+    for (part, inset) in parts {
         let mut items = lines_of(&part, &pieces);
+        if inset {
+            // The photos of a row are read from left to right, then the caption.
+            items.sort_by(|a, b| match (a, b) {
+                (Item::Picture(a), Item::Picture(b)) => a.left.total_cmp(&b.left),
+                (a, b) => matches!(a, Item::Line(_)).cmp(&matches!(b, Item::Line(_))),
+            });
+        }
         if !typewritten {
             items = programs(items, text, set, &pieces);
         }
@@ -2651,7 +2796,10 @@ pub fn blocks(
         .map(|paragraph| {
             let first = (paragraph.lines.first())
                 .map(|line| (line.area.left, mark_of(text, line, &pieces)));
-            let block = block(text, &words, set, &odd, &signs, &pieces, paragraph, body);
+            let mut block = block(text, &words, set, &odd, &signs, &pieces, paragraph, body);
+            if inset && block.kind != Kind::Picture {
+                block.kind = Kind::Caption;
+            }
             (block, first)
         })
         .unzip();
@@ -3429,6 +3577,71 @@ mod tests {
             .collect();
         let column = |first: usize| (0..6).map(|nth| Some(2 * nth + first)).collect();
         assert_eq!(parts, [vec![None], column(0), column(1)]);
+    }
+
+    /// A row of photos with one caption, over two columns of three, does not
+    /// end the two: each goes on under it, as the first one does beside it.
+    /// So it is if the two begin under the photos. Across all the columns it
+    /// may end them, and what is over it is read before what is under it.
+    #[test]
+    fn columns_go_on_under_photos_that_another_runs_past() {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        // One sentence, column after column, with no line like another.
+        let line = |column: usize, row: usize| {
+            let word = |by: usize| words[(row + by) % 7];
+            let part = ["first", "second", "third"][column];
+            format!("{part} {} {} {}", word(0), word(row / 7 + 1), word(3))
+        };
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        for (first, photos, name) in [
+            (1, 14..23, "photos-beside"),
+            (1, 0..9, "photos-first"),
+            (0, 14..23, "photos-across"),
+        ] {
+            let lefts = [60.0, 230.0, 400.0];
+            let mut stream = String::from("0.6 g\n");
+            // Each photo is a little higher than the one to the left of it.
+            for (nth, left) in lefts[first..].iter().enumerate() {
+                let up = up(photos.end - 2) + nth as f64;
+                stream += &format!("{} {up} 140 84 re f\n", left + 5.0);
+            }
+            stream += "0 g\n";
+            let caption = "On the left: one of the photos. On the right: another one, as large";
+            stream += &lines_at(&[("F1", caption, lefts[first], up(photos.end - 1))]);
+            let mut said = [const { String::new() }; 6];
+            for (column, left) in lefts.into_iter().enumerate() {
+                for row in 0..40 {
+                    if column >= first && photos.contains(&row) {
+                        continue;
+                    }
+                    let line = line(column, row);
+                    stream += &lines_at(&[("F1", &line, left, up(row))]);
+                    // Over the photos, or under them.
+                    let part = &mut said[column + 3 * (row >= photos.end) as usize];
+                    *part += &format!("{line} ");
+                }
+            }
+            let blocks = drawn(name, &stream);
+            let text: Vec<String> = (blocks.iter())
+                .filter(|block| block.kind == Kind::Text)
+                .map(Block::text)
+                .collect();
+            let order: &[usize] = match first {
+                1 => &[0, 3, 1, 4, 2, 5],
+                _ => &[0, 1, 2, 3, 4, 5],
+            };
+            let whole: String = order.iter().map(|&part| said[part].as_str()).collect();
+            let read = text.join(" ").replace(&format!("{caption} "), "");
+            assert_eq!(read, whole.trim_end(), "{name}");
+            if first == 1 {
+                let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+                let photo = Kind::Picture;
+                assert_eq!(kinds, [Kind::Text, photo, photo, Kind::Caption]);
+                assert!(blocks[1].area.left < blocks[2].area.left, "{name}");
+            }
+        }
     }
 
     /// The file of this page has its two columns line by line in turn. In
