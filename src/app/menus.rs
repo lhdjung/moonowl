@@ -544,8 +544,6 @@ pub(super) fn CopyMenu(viewer: Signal<Viewer>, clip: Clip) -> Element {
     }
 }
 
-/// Whether a press is a right-click: the right button, or ⌃ and the left on
-/// a Mac, which is the same thing there.
 /// Keep a wheel for a box whose own content scrolls. The root never hears
 /// that wheel, so the box itself ends the stationary scroll and stops the
 /// page scrolling by itself, as any other wheel does.
@@ -556,6 +554,8 @@ pub(crate) fn keep_wheel(mut viewer: Signal<Viewer>, event: &WheelEvent) {
     }
 }
 
+/// Whether a press is a right-click: the right button, or ⌃ and the left on
+/// a Mac, which is the same thing there.
 pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
     use dioxus::html::input_data::MouseButton;
     match event.trigger_button() {
@@ -563,6 +563,15 @@ pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
         Some(MouseButton::Primary) => cfg!(target_os = "macos") && event.modifiers().ctrl(),
         _ => false,
     }
+}
+
+/// Whether a key asks for the menu a right-click opens: the menu key and
+/// Shift+F10 on Windows and Linux, and ⌃Enter on macOS.
+pub(crate) fn asks_for_menu(event: &KeyboardEvent) -> bool {
+    let (key, with) = (event.key(), event.modifiers());
+    key == Key::ContextMenu
+        || key == Key::F10 && with == Modifiers::SHIFT
+        || key == Key::Enter && with == Modifiers::CONTROL
 }
 
 /// A menu row's height and a rule's, as `.menu-item` and `.menu-rule` come

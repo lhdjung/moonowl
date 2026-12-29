@@ -2127,6 +2127,48 @@ fn pages_of_a_locked_document_are_saved_without_a_password_only_when_agreed() {
     assert_eq!(render::open(&to).unwrap().pages(), 3);
 }
 
+/// A page's menu opens with the keys that open such a menu, and the arrows
+/// go through it.
+#[test]
+fn a_page_menu_is_opened_and_used_with_the_keyboard() {
+    let dir = folder("menu-keys");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    reader.press("ArrowRight");
+    let open = |reader: &Reader| reader.harness.query(".sheet-menu").is_some();
+    let keys = [
+        ("ContextMenu", Modifiers::empty()),
+        ("F10", Modifiers::SHIFT),
+        ("Enter", Modifiers::CONTROL),
+    ];
+    for (key, with) in keys {
+        reader.press_with(key, with);
+        assert!(open(&reader), "{key}");
+        // Enter with nothing in the menu chosen does not save.
+        reader.press("Enter");
+        reader.settle();
+        assert!(reader.dialogs().is_empty(), "{key}");
+        reader.press("Escape");
+        assert!(!open(&reader), "{key}");
+    }
+    assert_eq!(picked(&reader), ["1"]);
+    reader.press("ContextMenu");
+    // The third item is "Duplicate".
+    for _ in 0..3 {
+        reader.press("ArrowDown");
+    }
+    reader.press("Enter");
+    reader.settle();
+    assert!(!open(&reader));
+    assert_eq!(reader.text_all(".sheet-label").len(), 7);
+    // A new file begun from the menu puts the menu away too.
+    reader.press("ContextMenu");
+    reader.click("[data-item=menu-cut]");
+    reader.settle();
+    assert!(!open(&reader));
+    assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
+}
+
 /// A file's name is not what the Select menu then offers to select.
 #[test]
 fn a_file_name_typed_is_not_in_the_select_menu() {

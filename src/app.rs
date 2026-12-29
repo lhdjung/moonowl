@@ -8535,6 +8535,10 @@ pub fn Reader(
                     event.key(),
                     Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Enter
                 );
+            if asks_for_menu(&event) && viewer.read().organiser_hears() {
+                viewer.write().open_picked_menu();
+                return;
+            }
             if organiser_key
                 && viewer.read().organiser_hears()
                 && viewer
@@ -11719,7 +11723,7 @@ use dialogs::{DetailsWindow, PasswordWindow, ProtectWindow, ReportWindow, SignWi
 use disk::{Reads, Stoppable};
 pub use markup::{highlights_as, HighlightFormat};
 pub use menus::note_selection;
-pub(crate) use menus::{asks_for_context, keep_wheel, window_menu};
+pub(crate) use menus::{asks_for_context, asks_for_menu, keep_wheel, window_menu};
 use menus::{
     context_menu, copy_selection, document_items, mark_menu_rows, pages_menu, title_menu, CopyMenu,
     MarkMenu, QUOTED,

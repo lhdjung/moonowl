@@ -1174,15 +1174,10 @@ fn Thumb(
                     viewer.write().open_pages_menu(number, (at.x, at.y));
                 }
             },
-            // The keys that open such a menu: its own key and Shift+F10 on
-            // Windows and Linux, and ⌃Enter on macOS. It opens at the
-            // middle of the thumbnail.
+            // The keys that open such a menu open it at the middle of the
+            // thumbnail.
             onkeydown: move |event| {
-                let (key, with) = (event.key(), event.modifiers());
-                let asked = key == Key::ContextMenu
-                    || key == Key::F10 && with == Modifiers::SHIFT
-                    || key == Key::Enter && with == Modifiers::CONTROL;
-                if asked {
+                if crate::app::asks_for_menu(&event) {
                     event.stop_propagation();
                     let mut viewer = viewer.write();
                     let (above, panel) = (viewer.chrome() + TABS, viewer.thumb_panel());

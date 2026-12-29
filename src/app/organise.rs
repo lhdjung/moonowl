@@ -261,8 +261,10 @@ impl Viewer {
             Key::ArrowRight => (1, 0),
             Key::ArrowUp => (0, -1),
             Key::ArrowDown => (0, 1),
+            // With a page's menu open and none of its items focused, Enter
+            // is not about saving.
+            Key::Enter if organiser.popup.is_some() => return true,
             Key::Enter => {
-                organiser.popup = None;
                 self.save_arranged();
                 return true;
             }
@@ -337,6 +339,22 @@ impl Viewer {
             }
             organiser.popup = Some(Popup::Sheet(at, pointer));
         }
+    }
+
+    /// A page's menu asked for with a key: at the middle of the first page
+    /// selected, which is brought into view.
+    pub fn open_picked_menu(&mut self) {
+        let Some(organiser) = self.organiser.as_mut() else {
+            return;
+        };
+        let Some(&at) = organiser.picked.first() else {
+            return;
+        };
+        organiser.reveal(at);
+        let place = organiser.grid.places[at];
+        let down = place.y + place.height / 2.0 - organiser.scroll;
+        let middle = (place.x + place.width / 2.0, crate::organiser::BAR + down);
+        self.open_sheet_menu(at, middle);
     }
 
     /// A double-click on page `at`: the reader goes to it. A draft with
@@ -612,6 +630,8 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
+        // A page's menu stays open for this, unlike for the rest of what is
+        // in it, since a page upside down is turned twice.
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.turn(quarters);
         }
@@ -622,6 +642,7 @@ impl Viewer {
             return;
         }
         if let Some(organiser) = self.organiser.as_mut() {
+            organiser.popup = None;
             organiser.cut();
         }
     }
