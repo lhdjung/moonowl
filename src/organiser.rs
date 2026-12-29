@@ -2429,8 +2429,12 @@ mod tests {
         assert!(shown(&organiser, 120), "in a wider window");
         // With no page selected, the first page in view is.
         organiser.picked.clear();
-        organiser.grow(false);
-        assert!(shown(&organiser, 120) || organiser.grid.row_of(120).unwrap().pages.start > 80);
+        for larger in [false, true, true] {
+            let first = (0..200).find(|&at| shown(&organiser, at)).unwrap();
+            assert!(first > 80, "far from the top");
+            organiser.grow(larger);
+            assert!(shown(&organiser, first), "at {}", organiser.grid.size);
+        }
         // At the top, it stays the top.
         let mut organiser = draft(200, &[]);
         organiser.grow(true);
