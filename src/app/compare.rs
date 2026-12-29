@@ -87,14 +87,27 @@ pub struct ReportFile {
     pub password: Option<String>,
 }
 
-/// The file at `path`, opened to be compared with another, or what the
-/// reader is told when it cannot be opened.
+/// Why a comparison, or a report of one, was not made.
+enum Unmade {
+    /// The file at this path is locked, and the password it was opened with,
+    /// if any, is not the right one.
+    Locked(String),
+    /// What the reader is told.
+    Said(String),
+}
+
+impl From<String> for Unmade {
+    fn from(said: String) -> Self {
+        Unmade::Said(said)
+    }
+}
+
+/// The file at `path`, opened to be compared with another, or why it cannot
+/// be opened.
 fn open_to_compare(
     path: &str,
     password: Option<&str>,
-) -> Result<Arc<dyn crate::render::PageSource>, String> {
-    // ponytail: a file chosen in a dialog is never asked for its password;
-    // a prompt of its own would let a locked file be chosen there too.
+) -> Result<Arc<dyn crate::render::PageSource>, Unmade> {
     // On Windows a file held open cannot be replaced, so there the file is
     // read into memory, and a highlight written meanwhile does not wait.
     // Elsewhere pdfium reads from the disk as it needs to, since a whole
@@ -105,12 +118,8 @@ fn open_to_compare(
     };
     let opened = opened.map(|document| Arc::new(document) as Arc<dyn crate::render::PageSource>);
     opened.map_err(|refused| match refused {
-        crate::render::Refusal::Locked => format!(
-            "{} is locked with a password. Open it, then compare it from there \
-             with Compare with… in the Document menu.",
-            crate::store::file_name(path)
-        ),
-        refused => refused.to_string(),
+        crate::render::Refusal::Locked => Unmade::Locked(path.to_string()),
+        refused => Unmade::Said(refused.to_string()),
     })
 }
 
@@ -237,17 +246,59 @@ impl Viewer {
             );
             return;
         };
-        self.report_options = None;
+        let options = self.report_options.take();
         // The two already compared are not compared again, unless one of
         // them has changed since.
         if !self.compared_with(&other.path) || !self.comparison_holds() {
-            self.compare_going(other.path, other.password, None);
+            self.compare_going(other.path, other.password, None, options);
+        }
+    }
+
+    /// The comparison window again, with what was chosen in it, and over it
+    /// the question for the password of the file at `path`, which is locked.
+    /// `then` goes on once it is typed ([`Self::unlock_compared`]).
+    fn ask_to_compare(&mut self, path: String, options: ReportOptions, then: Compares) {
+        let key = crate::windows::same_file_key;
+        let wrong = (options.files.iter().flatten())
+            .any(|file| key(&file.path) == key(&path) && file.password.is_some());
+        self.report_options = Some(options);
+        // An empty window with a question in it is not one to open a
+        // document in. See [`Viewer::opened`].
+        if self.empty() {
+            self.frame.ask(Ask::Showing {
+                path: path.clone(),
+                title: crate::store::called(&path, ""),
+            });
+        }
+        self.locked = Some(Locked {
+            path,
+            typed: String::new(),
+            wrong,
+            compares: Some(then),
+        });
+    }
+
+    /// The password of a file being compared has been typed: the comparison
+    /// goes on with it, and asks again if it is not the right one.
+    pub(super) fn unlock_compared(&mut self, path: &str, password: String, then: Compares) {
+        self.stop_unlocking();
+        let key = crate::windows::same_file_key;
+        for file in (self.report_options.iter_mut()).flat_map(|o| o.files.iter_mut().flatten()) {
+            if key(&file.path) == key(path) {
+                file.password = Some(password.clone());
+            }
+        }
+        match then {
+            Compares::Show => self.show_differences(),
+            Compares::Report(to) => self.write_report(to),
         }
     }
 
     /// Compare the document with the file at `path`, opened with
     /// `password`, on a thread, and show the changes in the Differences tab,
-    /// going to the change at `at` in the document once they are found.
+    /// going to the change at `at` in the document once they are found. If
+    /// a file cannot be opened, the comparison window comes back with
+    /// `options`.
     ///
     /// The thread opens the document from the disk, as it opens the other
     /// file, so a highlight or a form filled in meanwhile is written without
@@ -257,6 +308,7 @@ impl Viewer {
         path: String,
         password: Option<String>,
         at: Option<(usize, usize, usize)>,
+        options: Option<ReportOptions>,
     ) {
         let path = crate::config::absolute(&path);
         let key = crate::windows::same_file_key;
@@ -269,6 +321,18 @@ impl Viewer {
         }
         let here = self.document.path().to_string();
         let password_here = self.document.password().map(str::to_string);
+        let options = options.unwrap_or_else(|| {
+            let file = |path: &str, password: &Option<String>| {
+                Some(ReportFile {
+                    path: path.to_string(),
+                    password: password.clone(),
+                })
+            };
+            ReportOptions {
+                files: [file(&path, &password), file(&here, &password_here)],
+                colours: REPORT_COLOURS.map(|key| self.store.text(key)),
+            }
+        });
         let name = crate::store::file_name(&path);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
@@ -297,7 +361,7 @@ impl Viewer {
                     crate::report::File,
                     crate::compare::Bare,
                 ),
-                String,
+                Unmade,
             >| {
                 // The document compared has been put down.
                 if viewer.opened != opened {
@@ -318,7 +382,13 @@ impl Viewer {
                             viewer.go_to_change_at(at);
                         }
                     }
-                    Err(said) => viewer.notice = said,
+                    Err(Unmade::Locked(path)) => {
+                        viewer.ask_to_compare(path, options, Compares::Show)
+                    }
+                    Err(Unmade::Said(said)) => {
+                        viewer.report_options = Some(options);
+                        viewer.notice = said;
+                    }
                 }
             }
         };
@@ -589,6 +659,10 @@ impl Viewer {
         if self.report_options.is_none() {
             return false;
         }
+        // The question for a password is over the window, and goes first.
+        if (self.locked.as_ref()).is_some_and(|locked| locked.compares.is_some()) {
+            return self.stop_unlocking();
+        }
         if self.picking.take().is_none() {
             self.report_options = None;
         }
@@ -747,6 +821,10 @@ impl Viewer {
                 None => return,
             },
         };
+        let options = ReportOptions {
+            files: files.clone().map(Some),
+            colours: colours.clone(),
+        };
         let key = crate::windows::same_file_key;
         if (files.iter()).any(|file| key(&file.path) == key(&crate::config::absolute(&to))) {
             self.notice = "Choose a new name. The report compares that file, so it cannot \
@@ -796,6 +874,7 @@ impl Viewer {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let stopped = Arc::clone(&stop);
+        let again = Compares::Report(to.clone());
         // The thread reads the files from the disk, and the report checks
         // that each is still the file that was compared. A highlight written
         // meanwhile would make it refuse, so a highlight waits for it.
@@ -826,7 +905,7 @@ impl Viewer {
                             there.release();
                             here.release();
                             if stopped() {
-                                return Err(REPORT_STOPPED.to_string());
+                                return Err(Unmade::Said(REPORT_STOPPED.into()));
                             }
                             let (changes, [bare_here, bare_there]) = changes?;
                             (files.0.bare, files.1.bare) = (bare_there, bare_here);
@@ -834,7 +913,7 @@ impl Viewer {
                         }
                     };
                     if stopped() {
-                        return Err(REPORT_STOPPED.to_string());
+                        return Err(Unmade::Said(REPORT_STOPPED.into()));
                     }
                     let saved = crate::report::save(crate::report::Asked {
                         there,
@@ -850,7 +929,7 @@ impl Viewer {
                     // window that asked has closed.
                     if stopped() {
                         let _ = std::fs::remove_file(&to);
-                        return Err(REPORT_STOPPED.to_string());
+                        return Err(Unmade::Said(REPORT_STOPPED.into()));
                     }
                     Ok(saved)
                 }
@@ -883,7 +962,8 @@ impl Viewer {
                     }
                     viewer.frame.ask(Ask::SendOn(to));
                 }
-                Err(said) => viewer.notice = said,
+                Err(Unmade::Locked(path)) => viewer.ask_to_compare(path, options, again),
+                Err(Unmade::Said(said)) => viewer.notice = said,
             },
         );
         if taken {
@@ -910,7 +990,7 @@ impl Viewer {
                     self.go_to_change_at(at);
                 }
             }
-            None => self.compare_going(swap.compare_with, swap.password, swap.at),
+            None => self.compare_going(swap.compare_with, swap.password, swap.at, None),
         }
     }
 }

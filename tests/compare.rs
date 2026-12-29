@@ -410,6 +410,90 @@ fn the_other_file_is_shown_beside_a_locked_document() {
     );
 }
 
+/// **A locked file is compared once its password is typed**, also when the
+/// document has a password of its own. Until then the comparison window is
+/// there with what was chosen, and a password that is not right is asked
+/// for again.
+#[test]
+fn a_locked_file_is_asked_for_its_password() {
+    let dir = std::env::temp_dir().join(format!("moonowl-both-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
+    std::fs::copy(fixture::locked_pdf(), &copy).unwrap();
+    let mut reader = Reader::locked(&fixture::locked_pdf());
+    reader.type_text(fixture::LOCKED_PASSWORD);
+    reader.press("Enter");
+    compare_with(&mut reader, copy);
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".ask-window .window-title"),
+        ["copy.pdf is locked"]
+    );
+    reader.type_text("wrong");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".ask-window .pane-lede"),
+        ["That password was not right. Try again."]
+    );
+    // Put away, the window under it still has both files.
+    reader.press("Escape");
+    assert!(reader.harness.query(".ask-window").is_none());
+    assert_eq!(
+        reader.text_all(".report-file"),
+        ["copy.pdf", "moonowl-locked.pdf"]
+    );
+    reader.click(".report-show");
+    reader.settle();
+    reader.type_text(fixture::LOCKED_PASSWORD);
+    reader.press("Enter");
+    reader.settle();
+    assert!(
+        reader
+            .state()
+            .notice
+            .starts_with("No differences from copy.pdf."),
+        "told {:?}",
+        reader.state().notice
+    );
+    assert!(reader.harness.query(".report-window").is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// A report of two locked files, from the start screen, asks for one
+/// password and then for the other.
+#[test]
+fn a_report_asks_for_both_passwords() {
+    let dir = std::env::temp_dir().join(format!("moonowl-report-locked-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
+    std::fs::copy(fixture::locked_pdf(), &copy).unwrap();
+    let to = dir.join("report.pdf");
+    let mut reader = Reader::empty(moonowl::harness::Options::default());
+    reader.click(".start-compare");
+    choose_sides(&mut reader, copy, fixture::locked_pdf());
+    reader.click(".report-save");
+    reader.deliver(News {
+        event: Event::Chosen(
+            Choosing::SaveReport,
+            vec![to.to_string_lossy().into_owned()],
+        ),
+        target: None,
+    });
+    for name in ["copy.pdf", "moonowl-locked.pdf"] {
+        reader.settle();
+        assert_eq!(
+            reader.text_all(".ask-window .window-title"),
+            [format!("{name} is locked")]
+        );
+        reader.type_text(fixture::LOCKED_PASSWORD);
+        reader.press("Enter");
+    }
+    reader.settle();
+    assert!(to.exists(), "told {:?}", reader.state().notice);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// "Show in …" waits while a report is being written, which still reads
 /// the document the window would put down.
 #[test]

@@ -52,5 +52,7 @@ Scans have no words to compare until you
 [recognize their text](@/docs/scanned-pages.md). Even then, expect some
 differences that are only reading mistakes.
 
-If the other file is locked with a password, open that file first and start
-the comparison from there.
+## Files with a password
+
+If a file you compare is locked, Moonowl asks for its password when you press
+"Show differences" or save the report. The report itself has no password.

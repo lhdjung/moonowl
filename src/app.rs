@@ -1777,6 +1777,19 @@ pub struct Locked {
     /// Whether an answer has already been given and refused, which is the
     /// difference between the two sentences over the field.
     pub wrong: bool,
+    /// What goes on with the password, where the document is to be compared
+    /// and not opened.
+    pub compares: Option<Compares>,
+}
+
+/// What a comparison that met a locked file goes on with once it has the
+/// password. See [`Viewer::ask_to_compare`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Compares {
+    /// "Show differences".
+    Show,
+    /// "Save as a report…", with the path the report goes to.
+    Report(String),
 }
 
 /// The sentence being read aloud: on page `page` (one-based), its place among
@@ -5647,7 +5660,10 @@ impl Viewer {
         let Some(locked) = self.locked.clone() else {
             return;
         };
-        self.open_here_with(&locked.path, Some(&locked.typed));
+        match locked.compares {
+            Some(then) => self.unlock_compared(&locked.path, locked.typed, then),
+            None => self.open_here_with(&locked.path, Some(&locked.typed)),
+        }
     }
 
     /// What the document says about itself, in its own order — see
@@ -8445,6 +8461,7 @@ pub fn Reader(
                 path,
                 typed: String::new(),
                 wrong: false,
+                compares: None,
             });
         }
         viewer

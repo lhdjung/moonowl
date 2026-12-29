@@ -595,6 +595,19 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
     let Some((asking, ink, danger)) = shown() else {
         return rsx! {};
     };
+    // A file to be compared is not the one on screen, so it is named.
+    let (title, needs, go) = match asking.compares {
+        Some(_) => (
+            format!("{} is locked", crate::store::file_name(&asking.path)),
+            "It needs a password before it can be compared.",
+            "Continue",
+        ),
+        None => (
+            "This document is locked".to_string(),
+            "It needs a password before it can be opened.",
+            "Open",
+        ),
+    };
     rsx! {
         div {
             class: "window-scrim",
@@ -605,13 +618,13 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                 class: "window ask-window",
                 role: "dialog",
                 "aria-modal": "true",
-                "aria-label": "This document is locked",
+                "aria-label": "{title}",
                 onmousedown: move |event| {
                     event.stop_propagation();
                     window_menu(viewer, &event);
                 },
                 div { class: "window-bar",
-                    span { class: "window-title", "This document is locked" }
+                    span { class: "window-title", "{title}" }
                     button {
                         class: "chip window-close",
                         "aria-label": "Close",
@@ -625,7 +638,7 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                         {if asking.wrong {
                             "That password was not right. Try again."
                         } else {
-                            "It needs a password before it can be opened."
+                            needs
                         }}
                     }
                     {password_field(viewer, asking.typed.clone(), Password::Unlock)}
@@ -644,7 +657,7 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                                     viewer.write().unlock();
                                 }
                             },
-                            "Open"
+                            "{go}"
                         }
                     }
                 }

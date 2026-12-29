@@ -1075,6 +1075,7 @@ impl Viewer {
                     path: path.to_string(),
                     typed: String::new(),
                     wrong: with_password,
+                    compares: None,
                 });
                 // **An empty window that is asking is showing, as far as the
                 // desk is concerned.** A window down as empty is where the
