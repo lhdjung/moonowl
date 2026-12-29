@@ -67,6 +67,14 @@ impl Viewer {
         )
     }
 
+    /// An organiser for the window as it is, with the pages of `sources`.
+    fn new_organiser(&self, sources: Vec<Source>) -> Organiser {
+        let (width, height) = self.organiser_room();
+        let mut organiser = Organiser::new(sources, width, height, self.organiser_size());
+        organiser.call_by(self.numbering_printed());
+        organiser
+    }
+
     /// "Arrange pages…": the organiser on the document, with `page` (one-
     /// based) selected and in view.
     pub fn open_organiser(&mut self, page: usize) {
@@ -101,8 +109,7 @@ impl Viewer {
             Chosen::new(self.palette()),
             false,
         );
-        let (width, height) = self.organiser_room();
-        let mut organiser = Organiser::new(vec![own], width, height, self.organiser_size());
+        let mut organiser = self.new_organiser(vec![own]);
         if (1..=organiser.sheets.len()).contains(&page) {
             organiser.click(page - 1, false, false);
             organiser.reveal(page - 1);
@@ -120,13 +127,7 @@ impl Viewer {
         if self.refuses_job(super::Reads::Nothing) {
             return;
         }
-        let (width, height) = self.organiser_room();
-        self.organiser = Some(Organiser::new(
-            Vec::new(),
-            width,
-            height,
-            self.organiser_size(),
-        ));
+        self.organiser = Some(self.new_organiser(Vec::new()));
         self.choose.ask(Choosing::AddFiles, None);
     }
 
@@ -371,13 +372,14 @@ impl Viewer {
             return;
         };
         let typed = organiser.typed.clone();
-        if organiser.pick_typed(&typed) {
-            organiser.popup = None;
-            if let Some(&first) = organiser.picked.first() {
-                organiser.reveal(first);
+        match organiser.pick_typed(&typed) {
+            Ok(()) => {
+                organiser.popup = None;
+                if let Some(&first) = organiser.picked.first() {
+                    organiser.reveal(first);
+                }
             }
-        } else {
-            self.notice = "Type which pages to select, like 3, 5-8 or 10-.".into();
+            Err(missing) => self.notice = no_such_pages(&missing, "select"),
         }
     }
 
@@ -391,11 +393,12 @@ impl Viewer {
             return;
         };
         let typed = organiser.typed.clone();
-        if organiser.pick_typed(&typed) {
-            organiser.popup = None;
-            organiser.keep_only();
-        } else {
-            self.notice = "Type which pages to keep, like 3, 5-8 or 10-.".into();
+        match organiser.pick_typed(&typed) {
+            Ok(()) => {
+                organiser.popup = None;
+                organiser.keep_only();
+            }
+            Err(missing) => self.notice = no_such_pages(&missing, "keep"),
         }
     }
 
@@ -407,18 +410,15 @@ impl Viewer {
         let Some(organiser) = self.organiser.as_mut() else {
             return;
         };
-        let page = organiser.moving_to.trim().parse().unwrap_or(0);
-        if organiser.move_to_page(page) {
+        let to = organiser.page_called(&organiser.moving_to);
+        if to.is_some_and(|at| organiser.move_to_page(at + 1)) {
             organiser.popup = None;
             organiser.moving_to.clear();
             if let Some(&first) = organiser.picked.first() {
                 organiser.reveal(first);
             }
-        } else {
-            self.notice = format!(
-                "Type the page to move them to, from 1 to {}.",
-                organiser.sheets.len() + 1 - organiser.picked.len()
-            );
+        } else if let Some((first, last)) = organiser.moves_between() {
+            self.notice = format!("Type the page to move them to, from {first} to {last}.");
         }
     }
 
@@ -499,13 +499,7 @@ impl Viewer {
         }
         if self.organiser.is_none() {
             if self.empty() {
-                let (width, height) = self.organiser_room();
-                self.organiser = Some(Organiser::new(
-                    Vec::new(),
-                    width,
-                    height,
-                    self.organiser_size(),
-                ));
+                self.organiser = Some(self.new_organiser(Vec::new()));
             } else {
                 self.open_organiser(self.page());
             }
@@ -1147,6 +1141,17 @@ impl Viewer {
         if self.may_edit(&edit) {
             self.edit_in_place(edit, false);
         }
+    }
+}
+
+/// What the Select menu says about pages typed to `select` or `keep` that
+/// are not in the draft: `missing` is the part that names none.
+fn no_such_pages(missing: &str, what: &str) -> String {
+    let number = missing.contains(|c: char| c.is_ascii_digit());
+    match (number, missing.contains('-')) {
+        (true, false) => format!("There is no page {missing} here."),
+        (true, true) => format!("Pages {missing} are not all here."),
+        _ => format!("Type which pages to {what}, like 3, 5-8 or 10-."),
     }
 }
 

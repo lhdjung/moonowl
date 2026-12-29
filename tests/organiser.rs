@@ -414,7 +414,7 @@ fn files_are_combined_from_the_start_screen() {
     assert_eq!(reader.text_all(".organiser-count"), ["8 of 8 selected"]);
     assert_eq!(
         reader.text_all(".sheet[data-sheet='6'] .sheet-label"),
-        ["draft.pdf · 1"]
+        ["7 (page 1, draft.pdf)"]
     );
     reader.click("[data-item=save-as]");
     reader.settle();
@@ -1128,6 +1128,56 @@ fn a_page_moves_to_the_page_typed_in_its_menu() {
     assert_eq!(words(&path), wanted);
 }
 
+/// The pages of a book with numbers of its own are typed by those numbers,
+/// which are what the grid shows under them.
+#[test]
+fn pages_are_typed_as_the_grid_calls_them() {
+    let dir = folder("typed-labels");
+    let path = path_of(&dir, "links.pdf");
+    std::fs::copy(fixture::links_pdf(), &path).unwrap();
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    assert_eq!(
+        reader.text_all(".sheet-label"),
+        ["i", "ii", "iii", "1", "2", "3"]
+    );
+    let (x, y) = sheet(&mut reader, 0);
+    reader.right_click_at(x, y);
+    reader.click(".organiser-move");
+    reader.type_text("9");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "Type the page to move them to, from i to 3."
+    );
+    reader.press("Escape");
+    reader.click("[data-item=select]");
+    reader.click(".organiser-typed");
+    reader.type_text("1-9");
+    reader.click("[data-item=keep-typed]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Pages 1-9 are not all here.");
+    reader.press_chord("mod+a");
+    reader.type_text("1-3");
+    reader.click("[data-item=keep-typed]");
+    reader.settle();
+    assert_eq!(reader.text_all(".sheet-label"), ["1", "2", "3"]);
+    // Called by their places in the file, as the reader can choose.
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            settings: vec![("page_numbering".into(), "position".into())],
+            ..Options::default()
+        },
+    );
+    arrange(&mut reader);
+    assert_eq!(
+        reader.text_all(".sheet-label"),
+        ["1", "2", "3", "4", "5", "6"]
+    );
+}
+
 /// The short way to a few pages of a document: type them, keep them, save.
 #[test]
 fn keep_only_beside_the_pages_typed_keeps_them() {
@@ -1204,6 +1254,7 @@ fn the_select_menu_picks_odd_even_and_typed_pages() {
     );
     reader.click("[data-item=select]");
     reader.click(".organiser-typed");
+    reader.press_chord("mod+a");
     reader.type_text("x");
     reader.press("Enter");
     reader.settle();

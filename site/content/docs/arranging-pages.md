@@ -20,6 +20,10 @@ quicker. Type something like `3, 5-8, 10-` and press Select. The last part,
 `10-`, means page 10 and everything after it. The same menu has odd pages and
 even pages.
 
+Type the numbers you see under the pages. They are the page numbers of your
+document until you move pages or add another file. From then on the pages are
+counted from 1, with the old number beside the new one.
+
 ## Moving, turning and removing
 
 Drag the selected pages to where you want them. If that is hundreds of pages

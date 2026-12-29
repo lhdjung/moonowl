@@ -4183,6 +4183,9 @@ impl Viewer {
     pub fn set_page_numbering(&mut self, printed: bool) {
         self.store
             .set_page_numbering(if printed { "printed" } else { "position" });
+        if let Some(organiser) = self.organiser.as_mut() {
+            organiser.call_by(printed);
+        }
     }
 
     /// Whether this document has numbers of its own to show — which is when

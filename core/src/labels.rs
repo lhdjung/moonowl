@@ -190,6 +190,13 @@ pub fn numbers_on(label: &str) -> bool {
     reading(label.trim()).style.is_some()
 }
 
+/// The number in a page's label, as it is printed: 12 for "12", 4 for "iv"
+/// and 3 for "A-3". "Cover" has none.
+pub fn number_in(label: &str) -> Option<u32> {
+    let reading = reading(label.trim());
+    reading.style.map(|_| reading.first)
+}
+
 /// The ways `label` could begin a range, the likeliest first: as a number
 /// in each style after a prefix, and as a prefix alone.
 fn readings(label: &str) -> Vec<Range> {

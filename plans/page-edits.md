@@ -141,9 +141,12 @@ but nobody has asked for them; `roadmap.md` lists them.
   how many pages it has. With one file there is one section. A section
   after the first has "Join with the file above", and with several, each
   heading's name can be typed.
-- **Under each page**, what the page is called in its own file, and the
-  file's name when pages come from more than one file. A blank page is
-  called "Blank page", and comes from no file.
+- **Under each page**, what the page is called in its own file, while the
+  draft is one file's pages in their order. A blank page is called "Blank
+  page", and comes from no file. Once pages have moved, are in the draft
+  twice or come from several files, they are numbered from 1, with what the
+  page is called in its file beside it, and the file's name when there are
+  several. A page is always typed as the number under it.
 - **A turned page is shown turned.**
 
 ### Working in it
@@ -153,8 +156,8 @@ but nobody has asked for them; `roadmap.md` lists them.
   page from the last one clicked, and ⌘A selects every page. The arrows
   move the selection a page along or a row up or down, and with Shift grow
   it. **Select** in the bar offers every page, the odd pages, the even
-  pages, and a field for pages by number ("3, 5-8, 10-", positions in the
-  grid) with "Select" and "Keep only" beside it, so that a few pages of a
+  pages, and a field for pages by number ("3, 5-8, 10-", as the pages are
+  called in the grid) with "Select" and "Keep only" beside it, so that a few pages of a
   document are typed, kept and saved. Escape closes a menu, then clears
   the selection, and then closes the organiser.
 - **Left, Right and Remove** act on the selection. Delete (and ⌘⌫ on a Mac)

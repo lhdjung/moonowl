@@ -316,6 +316,14 @@ pub struct Organiser {
     redo: Vec<Step>,
     /// The sheets as the organiser opened, to tell whether anything changed.
     opened: Vec<Sheet>,
+    /// Whether pages are called by their printed numbers, as the reading
+    /// view calls them, and not by their places in the file.
+    printed: bool,
+    /// What each page is typed as in "Pages" and "Move to page". It is
+    /// always the number shown under it, and empty for a page without one.
+    numbers: Vec<String>,
+    /// What is shown under each page.
+    captions: Vec<String>,
     pub scroll: f64,
     pub grid: Grid,
     /// How wide and tall the grid is.
@@ -367,6 +375,21 @@ pub enum Popup {
     Name(usize),
 }
 
+/// `typed` with every kind of dash a hyphen, and no spaces around it.
+fn one_dash(typed: &str) -> String {
+    (typed.split([
+        '-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2212}',
+    ]))
+    .map(str::trim)
+    .collect::<Vec<_>>()
+    .join("-")
+}
+
+/// What a page is called, for comparing it with what is typed.
+fn plain(called: &str) -> String {
+    one_dash(called).to_lowercase()
+}
+
 /// Pages being dragged to a new place.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Drag {
@@ -398,6 +421,9 @@ impl Organiser {
             picked_from: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            printed: true,
+            numbers: Vec::new(),
+            captions: Vec::new(),
             scroll: 0.0,
             grid: Grid::default(),
             width,
@@ -439,6 +465,51 @@ impl Organiser {
             .collect();
         self.grid = Grid::new(&shapes, &begins, self.width, size);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        self.call_pages();
+    }
+
+    /// Call pages by their printed numbers, or by their places in the file.
+    pub fn call_by(&mut self, printed: bool) {
+        self.printed = printed;
+        self.call_pages();
+    }
+
+    /// What each page is called. While the pages are those of one file in
+    /// their order, each has the number it has there. Pages moved, put in
+    /// twice or taken from several files are numbered from 1 instead, or a
+    /// number typed could mean two pages, and what a page is called in its
+    /// file is said beside the number.
+    fn call_pages(&mut self) {
+        let blank = |sheet: &Sheet| self.sources[sheet.source].file == BLANK;
+        let own = |sheet: &Sheet| match self.printed {
+            true => self.sources[sheet.source].label(sheet.page),
+            false => (sheet.page + 1).to_string(),
+        };
+        let pages: Vec<&Sheet> = self.sheets.iter().filter(|sheet| !blank(sheet)).collect();
+        let mut seen = BTreeSet::new();
+        let as_in_file = (pages.windows(2))
+            .all(|two| two[0].source == two[1].source && two[0].page < two[1].page)
+            && pages.iter().all(|sheet| seen.insert(plain(&own(sheet))));
+        let file = |sheet: &Sheet| &self.sources[sheet.source].file;
+        let one_file = pages.windows(2).all(|two| file(two[0]) == file(two[1]));
+        let called = |(at, sheet): (usize, &Sheet)| {
+            let number = (at + 1).to_string();
+            let own = own(sheet);
+            match (as_in_file, blank(sheet)) {
+                (true, true) => (String::new(), "Blank page".to_string()),
+                (true, false) => (own.clone(), own),
+                (false, true) => (number.clone(), format!("{number} (blank page)")),
+                (false, false) if one_file && own == number => (number.clone(), number),
+                (false, false) if one_file => (number.clone(), format!("{number} (page {own})")),
+                // The page first: a long name is cut off at its end.
+                (false, false) => {
+                    let name = &self.sources[sheet.source].name;
+                    (number.clone(), format!("{number} (page {own}, {name})"))
+                }
+            }
+        };
+        let called: Vec<(String, String)> = self.sheets.iter().enumerate().map(called).collect();
+        (self.numbers, self.captions) = called.into_iter().unzip();
     }
 
     pub fn resize(&mut self, width: f64, height: f64) {
@@ -541,21 +612,22 @@ impl Organiser {
 
     /// What page `index` of the draft is called under its picture.
     pub fn label(&self, index: usize) -> String {
-        let sheet = &self.sheets[index];
-        let source = &self.sources[sheet.source];
-        if source.file == BLANK {
-            return source.name.clone();
-        }
-        let label = source.label(sheet.page);
-        // Only a draft with pages from more than one file names the file. A
-        // blank page comes from no file.
-        let one_file = (self.sheets.iter())
-            .map(|other| &self.sources[other.source].file)
-            .all(|file| *file == source.file || file == BLANK);
-        match one_file {
-            true => label,
-            false => format!("{} · {label}", source.name),
-        }
+        self.captions[index].clone()
+    }
+
+    /// The page called `typed` under its picture, in capitals or not.
+    pub fn page_called(&self, typed: &str) -> Option<usize> {
+        let typed = plain(typed);
+        (self.numbers.iter()).position(|number| !typed.is_empty() && plain(number) == typed)
+    }
+
+    /// The first and the last page the selection can be moved to
+    /// ([`Self::move_to_page`]), as they are called.
+    pub fn moves_between(&self) -> Option<(&str, &str)> {
+        let places = self.numbers.get(..=self.sheets.len() - self.picked.len())?;
+        let mut called = (places.iter()).filter(|number| !number.is_empty());
+        let first = called.next()?;
+        Some((first, called.next_back().unwrap_or(first)))
     }
 
     /* ------------------------------------------------------------ steps */
@@ -659,38 +731,58 @@ impl Organiser {
         self.picked_from = self.picked.first().copied();
     }
 
-    /// Every odd page of the draft selected, or every even one, counting
-    /// from 1 as the grid does.
+    /// Every page with an odd number under it selected, or every page with
+    /// an even one. A page without a number counts by its place.
     pub fn pick_parity(&mut self, odd: bool) {
-        self.picked = (0..self.sheets.len())
-            .filter(|at| (at % 2 == 0) == odd)
+        self.picked = (self.numbers.iter().enumerate())
+            .filter(|(at, number)| {
+                let number = crate::labels::number_in(number).unwrap_or(*at as u32 + 1);
+                (number % 2 == 1) == odd
+            })
+            .map(|(at, _)| at)
             .collect();
         self.picked_from = self.picked.first().copied();
     }
 
-    /// The pages `typed` names selected: positions in the grid, counted
-    /// from 1, as "3", "5-8" or "10-" (to the end), separated by commas or
-    /// spaces. Answers `false` when it names nothing.
-    pub fn pick_typed(&mut self, typed: &str) -> bool {
-        let count = self.sheets.len();
+    /// The pages `typed` names selected, by the numbers under them, as "3",
+    /// "5-8" or "10-" (to the end), separated by commas or spaces. When some
+    /// of it names no page here, nothing is selected and that part is the
+    /// answer, or nothing where nothing was typed.
+    pub fn pick_typed(&mut self, typed: &str) -> Result<(), String> {
+        let typed = one_dash(typed);
         let mut picked = BTreeSet::new();
-        for part in typed.split([',', ' ']).filter(|part| !part.is_empty()) {
-            let (from, to) = match part.split_once('-') {
-                Some((from, "")) => (from.trim().parse::<usize>(), Ok(count)),
-                Some((from, to)) => (from.trim().parse(), to.trim().parse()),
-                None => (part.trim().parse(), part.trim().parse()),
-            };
-            let (Ok(from), Ok(to)) = (from, to) else {
-                return false;
-            };
-            picked.extend((from.max(1)..=to.min(count)).map(|page| page - 1));
+        for part in typed.split(',').map(str::trim) {
+            // The whole of it first, since a page can be called "Plate 2".
+            if let Some(run) = self.run_called(part) {
+                picked.extend(run);
+                continue;
+            }
+            for word in part.split_whitespace() {
+                picked.extend(self.run_called(word).ok_or(word)?);
+            }
         }
         if picked.is_empty() {
-            return false;
+            return Err(String::new());
         }
         self.picked = picked;
         self.picked_from = self.picked.first().copied();
-        true
+        Ok(())
+    }
+
+    /// The pages `typed` names: one page, or a range from either end. A page
+    /// may have a dash in its own number, as "A-1" has.
+    fn run_called(&self, typed: &str) -> Option<std::ops::RangeInclusive<usize>> {
+        if let Some(at) = self.page_called(typed) {
+            return Some(at..=at);
+        }
+        typed.match_indices('-').find_map(|(dash, _)| {
+            let from = self.page_called(&typed[..dash])?;
+            let to = match &typed[dash + 1..] {
+                "" => self.sheets.len() - 1,
+                to => self.page_called(to)?,
+            };
+            Some(from.min(to)..=from.max(to))
+        })
     }
 
     /// An arrow key: the selection moves one page along, or one row up or
@@ -2047,7 +2139,8 @@ mod tests {
         let mut organiser = draft(2, &[]);
         assert_eq!(organiser.label(0), "1");
         organiser.add(vec![source("other.pdf", 1, false)]);
-        assert_eq!(organiser.label(0), "draft.pdf · 1");
+        assert_eq!(organiser.label(0), "1 (page 1, draft.pdf)");
+        assert_eq!(organiser.label(2), "3 (page 1, other.pdf)");
         organiser.undo();
         assert_eq!(organiser.label(0), "1");
     }
@@ -2348,14 +2441,93 @@ mod tests {
     #[test]
     fn only_pages_from_several_files_are_named_after_their_file() {
         let mut organiser = draft(2, &[]);
-        let mut blank = source(BLANK, 1, false);
-        blank.name = "Blank page".into();
-        organiser.add(vec![blank, source("draft.pdf", 2, false)]);
-        assert_eq!(organiser.label(2), "Blank page");
-        assert!(!organiser.label(0).contains('·'), "{}", organiser.label(0));
-        assert!(!organiser.label(3).contains('·'), "{}", organiser.label(3));
+        organiser.add(vec![source(BLANK, 1, false)]);
+        assert_eq!(called(&organiser), ["1", "2", "Blank page"]);
+        organiser.add(vec![source("draft.pdf", 2, false)]);
+        assert_eq!(
+            called(&organiser),
+            ["1", "2", "3 (blank page)", "4 (page 1)", "5 (page 2)"]
+        );
         organiser.add(vec![source("other.pdf", 1, false)]);
-        assert!(organiser.label(0).starts_with("draft.pdf · "));
+        assert_eq!(organiser.label(0), "1 (page 1, draft.pdf)");
+    }
+
+    fn called(organiser: &Organiser) -> Vec<String> {
+        (0..organiser.sheets.len())
+            .map(|at| organiser.label(at))
+            .collect()
+    }
+
+    /// A page is typed as it is called under its picture, whether that is
+    /// its number in the file or its place in the draft.
+    #[test]
+    fn a_page_is_typed_as_it_is_called() {
+        let mut organiser = draft(6, &[]);
+        organiser.sources[0].labels = ["i", "ii", "A-1", "A-2", "1", "2"]
+            .map(String::from)
+            .to_vec();
+        organiser.relayout(100.0);
+        let typed = |organiser: &mut Organiser, typed: &str| {
+            let answer = organiser.pick_typed(typed);
+            answer.map(|()| organiser.picked.iter().copied().collect::<Vec<_>>())
+        };
+        assert_eq!(typed(&mut organiser, "1-2"), Ok(vec![4, 5]));
+        assert_eq!(typed(&mut organiser, "II, a-1"), Ok(vec![1, 2]));
+        assert_eq!(typed(&mut organiser, "A-1-A-2 1-"), Ok(vec![2, 3, 4, 5]));
+        assert_eq!(typed(&mut organiser, "3"), Err("3".into()));
+        organiser.pick_parity(true);
+        assert_eq!(organiser.picked, BTreeSet::from([0, 2, 4]));
+        // By their places, if that is how the reading view calls them.
+        organiser.printed = false;
+        organiser.relayout(100.0);
+        assert_eq!(typed(&mut organiser, "3"), Ok(vec![2]));
+        organiser.printed = true;
+        // A page taken out leaves the others their numbers.
+        pick(&mut organiser, &[1]);
+        organiser.remove();
+        assert_eq!(called(&organiser), ["i", "A-1", "A-2", "1", "2"]);
+        // Moved, the pages are numbered from 1.
+        pick(&mut organiser, &[4]);
+        organiser.move_to(0, false);
+        assert_eq!(
+            called(&organiser),
+            [
+                "1 (page 2)",
+                "2 (page i)",
+                "3 (page A-1)",
+                "4 (page A-2)",
+                "5 (page 1)"
+            ]
+        );
+        assert_eq!(typed(&mut organiser, "5"), Ok(vec![4]));
+        assert_eq!(typed(&mut organiser, "i"), Err("i".into()));
+        organiser.pick_parity(false);
+        assert_eq!(organiser.picked, BTreeSet::from([1, 3]));
+        // Two pages of one name are told apart by their places.
+        let mut organiser = draft(2, &[]);
+        organiser.sources[0].labels = vec!["1".into(), "1".into()];
+        organiser.relayout(100.0);
+        assert_eq!(called(&organiser), ["1", "2 (page 1)"]);
+    }
+
+    #[test]
+    fn a_range_is_typed_either_way_round_and_with_any_dash() {
+        let mut organiser = draft(8, &[]);
+        for typed in ["4-6", "6-4", "4 - 6", "4\u{2013}6", "4 5 6", "4,5, 6"] {
+            organiser.picked.clear();
+            assert_eq!(organiser.pick_typed(typed), Ok(()), "{typed}");
+            assert_eq!(organiser.picked, BTreeSet::from([3, 4, 5]), "{typed}");
+        }
+        // What is not here is said, and nothing else is selected without it.
+        for (typed, missing) in [
+            ("2, 40", "40"),
+            ("2, 5-40", "5-40"),
+            ("x", "x"),
+            (" , ", ""),
+        ] {
+            assert_eq!(organiser.pick_typed(typed), Err(missing.into()), "{typed}");
+            assert_eq!(organiser.picked, BTreeSet::from([3, 4, 5]), "{typed}");
+        }
     }
 
     #[test]
