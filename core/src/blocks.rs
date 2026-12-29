@@ -2687,7 +2687,22 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     // The last paragraph, and whether only what floats has come since.
     let mut last: Option<usize> = None;
-    for block in blocks {
+    // Whether each is a picture that has a caption over or under it, with no
+    // more than other pictures between the two.
+    let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+    let named = |mut kinds: std::slice::Iter<Kind>, back: bool| {
+        let other = |kind: &&Kind| **kind != Kind::Picture;
+        let next = if back {
+            kinds.rfind(other)
+        } else {
+            kinds.find(other)
+        };
+        next == Some(&Kind::Caption)
+    };
+    let floats: Vec<bool> = (0..kinds.len())
+        .map(|nth| named(kinds[..nth].iter(), true) || named(kinds[nth..].iter(), false))
+        .collect();
+    for (nth, block) in blocks.into_iter().enumerate() {
         match block.kind {
             Kind::Text => {
                 let first = block.letters.first().map_or(' ', |letter| letter.c);
@@ -2731,8 +2746,8 @@ fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
                 out.push(block);
             }
             // An equation stands inside a sentence: what follows it is read
-            // after it.
-            Kind::Picture if block.area.height < 60.0 => {
+            // after it. A figure or a table with a caption does not.
+            Kind::Picture if !floats[nth] => {
                 last = None;
                 out.push(block);
             }
@@ -3458,6 +3473,29 @@ mod tests {
         };
         assert!(at("Charles Palmer") < at("cpalmer@"), "{said}");
         assert!(at("cpalmer@") < at("John Smith"), "{said}");
+    }
+
+    /// A small table with a caption is not an equation: the sentence goes on
+    /// on the other side of it.
+    #[test]
+    fn a_sentence_goes_on_after_a_small_table() {
+        let first = "This sentence is cut in two by a table that has nothing to do with";
+        let lines = [
+            ("F1", first, 72.0, 700.0),
+            ("F1", "Table 1: The numbers.", 72.0, 670.0),
+            ("F1", "One", 90.0, 650.0),
+            ("F1", "Two", 190.0, 650.0),
+            ("F1", "Three", 290.0, 650.0),
+            ("F1", "the words around it, and then it ends.", 72.0, 610.0),
+        ];
+        let rules = "0.5 w 72 662 m 372 662 l S 72 644 m 372 644 l S\n";
+        let blocks = drawn("small-table", &(lines_at(&lines) + rules));
+        assert_eq!(
+            blocks[0].text(),
+            format!("{first} the words around it, and then it ends.")
+        );
+        let kinds: Vec<Kind> = blocks[1..].iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Caption, Kind::Picture]);
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
