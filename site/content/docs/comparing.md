@@ -42,6 +42,11 @@ read the report, orange and blue are a safer choice.
 Moonowl compares words. If someone replaced a picture, changed the font or
 moved a margin, the comparison doesn't show it.
 
+It also passes over capital letters, accents, whether a number is raised, and
+what only one of the files has in the margins of its first page, where a journal
+prints its name and the dates. So "no differences" doesn't mean that two files
+are the same in every detail.
+
 Scans have no words to compare until you
 [recognize their text](@/docs/scanned-pages.md). Even then, expect some
 differences that are only reading mistakes.

@@ -324,7 +324,10 @@ impl Viewer {
     ) {
         let found = match changes.len() {
             0 if crate::compare::all_bare(bare, other.bare) => String::new(),
-            0 => format!("The text is the same as in {name}. "),
+            0 => format!(
+                "No differences from {name}. {} ",
+                crate::compare::MAY_DIFFER
+            ),
             1 => format!("1 difference from {name}. "),
             n => format!("{n} differences from {name}. "),
         };

@@ -1402,7 +1402,8 @@ fn pages_without_text_are_not_said_to_be_the_same() {
         ),
         (
             mixed,
-            "The text is the same as in copy.pdf. 1 page has no text and was not compared.",
+            "No differences from copy.pdf. Capitals, accents and the margins of the first page \
+             are not compared. 1 page has no text and was not compared.",
         ),
     ] {
         let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
@@ -1436,10 +1437,11 @@ fn pages_without_text_are_not_said_to_be_the_same() {
         let text: String = (text.iter().collect::<String>().split_whitespace())
             .collect::<Vec<_>>()
             .join(" ");
-        let same = text.contains("The text of the two files is the same.");
-        assert_eq!(same, !said.starts_with("Neither"), "{text}");
-        let last = said.split_once(". ").unwrap().1;
+        let none = text.contains("No differences were found.");
+        assert_eq!(none, !said.starts_with("Neither"), "{text}");
+        let last = said.rsplit_once(". ").unwrap().1;
         assert!(text.contains(last), "{text}");
+        assert!(text.contains("capital letters, accents"), "{text}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -272,6 +272,11 @@ pub fn compare(document: &dyn PageSource, other: &dyn PageSource) -> Result<Vec<
     compare_until(document, other, &Default::default()).map(|(changes, _)| changes)
 }
 
+/// What is said where no difference was found, since the files may still
+/// differ in what a reader could take for one.
+pub const MAY_DIFFER: &str =
+    "Capitals, accents and the margins of the first page are not compared.";
+
 /// How many pages of a file have no text, and how many it has.
 pub type Bare = (usize, usize);
 
