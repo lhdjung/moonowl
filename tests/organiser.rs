@@ -538,6 +538,33 @@ fn each_chapter_is_saved_as_a_file_named_after_it() {
     );
 }
 
+/// A book put into the organiser from the start screen is split at its
+/// chapters as an open one is.
+#[test]
+fn a_file_added_is_split_at_its_chapters() {
+    let dir = folder("split-added");
+    let book = path_of(&dir, "book.pdf");
+    std::fs::copy(fixture::contents_pdf(), &book).unwrap();
+    let mut reader = Reader::empty(Options {
+        chooses: vec![vec![book]],
+        ..Options::default()
+    });
+    reader.click(".start-combine");
+    reader.settle();
+    reader.click("[data-item=split]");
+    reader.click("[data-item=split-chapters]");
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".organiser-head-name"),
+        [
+            "Front matter · 2 pages",
+            "Chapter One · 5 pages",
+            "Chapter Two · 3 pages",
+            "Index · 2 pages"
+        ]
+    );
+}
+
 #[test]
 fn a_page_where_a_chapter_begins_partway_down_goes_into_both_chapters() {
     let dir = folder("split-midpage");

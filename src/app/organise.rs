@@ -695,19 +695,29 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
-        let chapters = self.chapters();
         let Some(organiser) = self.organiser.as_mut() else {
             return;
         };
         organiser.popup = None;
-        if chapters.len() < 2 {
+        let split: Vec<_> = (organiser.with_chapters().into_iter())
+            .map(|at| {
+                let source = &organiser.sources[at];
+                (at, source.document.clone(), source.chapters.clone())
+            })
+            .collect();
+        if split.is_empty() {
             self.notice = NO_CHAPTERS.into();
             return;
         }
         organiser.reading = true;
-        let document = self.document.clone();
         let taken = self.on_thread(
-            move || crate::arrange::cuts(&*document, chapters),
+            move || {
+                (split.into_iter())
+                    .map(|(at, document, chapters)| {
+                        (at, crate::arrange::cuts(&*document, chapters))
+                    })
+                    .collect::<Vec<_>>()
+            },
             |viewer, chapters| {
                 // An organiser closed meanwhile, or opened again since, is
                 // not the one that asked.

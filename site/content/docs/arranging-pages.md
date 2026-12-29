@@ -61,7 +61,8 @@ The Split menu can do it for you, either every so many pages or, if the
 document has a table of contents, at each chapter. Chapters often begin
 halfway down a page. When the previous chapter ends on that same page, the
 page goes into both files, so neither one is missing anything. You see where
-the cuts are before you save, and can move them.
+the cuts are before you save, and can move them. If you added several files with
+chapters, each of them is split at its own.
 
 When you save, Moonowl asks for a folder and puts all the files in it. If one
 of the names is already taken there, it stops and writes nothing.

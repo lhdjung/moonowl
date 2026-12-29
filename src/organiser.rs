@@ -43,6 +43,11 @@ const STEPS: usize = 100;
 /// when the step is taken again.
 type Step = (Vec<Sheet>, BTreeSet<usize>, BTreeSet<usize>);
 
+/// The chapters of a source: each its title, its first page (one-based), and
+/// whether that page is also the last page of the chapter before, which then
+/// goes into both files.
+pub type Cuts = Vec<(String, usize, bool)>;
+
 /// What a blank page's source says it comes from.
 pub const BLANK: &str = "blank";
 
@@ -64,6 +69,9 @@ pub struct Source {
     /// thumbnails use.
     pub chosen: Chosen,
     labels: Vec<String>,
+    /// Its chapters, for "At each chapter": fewer than two if there is
+    /// nothing to split it by.
+    pub chapters: Vec<crate::arrange::Chapter>,
     /// The PDF made from a picture, which goes when the organiser does.
     made: bool,
 }
@@ -80,6 +88,7 @@ impl Source {
     ) -> Source {
         chosen.show(document.clone());
         let labels = document.labels();
+        let chapters = crate::arrange::chapters(&document.outline(), document.pages());
         Source {
             name: crate::store::file_name(&file),
             file,
@@ -89,6 +98,7 @@ impl Source {
             document,
             chosen,
             labels,
+            chapters,
             made,
         }
     }
@@ -1303,19 +1313,31 @@ impl Organiser {
         }
     }
 
-    /// A new file at each chapter of the window's document, in place of the
-    /// files there were. Each chapter is its title, its first page (one-
-    /// based), and whether that page is also the last page of the chapter
-    /// before, which then goes into both files.
-    pub fn split_at(&mut self, chapters: &[(String, usize, bool)]) {
-        let Some(own) = self.own() else {
-            return;
-        };
+    /// The sources with pages in the draft that have chapters to split at.
+    pub fn with_chapters(&self) -> Vec<usize> {
+        (0..self.sources.len())
+            .filter(|&at| self.sources[at].chapters.len() > 1)
+            .filter(|&at| self.sheets.iter().any(|sheet| sheet.source == at))
+            .collect()
+    }
+
+    /// A new file at each chapter of the sources that have some, in place
+    /// of the files there were. The pages of a source with none stay in the
+    /// file of the page before them.
+    pub fn split_at(&mut self, sources: &[(usize, Cuts)]) {
         self.step();
         for sheet in &mut self.sheets {
             sheet.begins = None;
         }
         self.unshare();
+        for (source, chapters) in sources {
+            self.cut_source(*source, chapters);
+        }
+        self.changed_to(BTreeSet::new());
+    }
+
+    /// A new file at each of the `chapters` of source `own`.
+    fn cut_source(&mut self, own: usize, chapters: &Cuts) {
         // A chapter whose first page is not in the draft begins at the
         // first of its other pages that is.
         for (index, (title, first, _)) in chapters.iter().enumerate() {
@@ -1352,7 +1374,6 @@ impl Organiser {
                 self.sheets.insert(at, copy);
             }
         }
-        self.changed_to(BTreeSet::new());
     }
 
     /// A step towards larger or smaller pages. Answers the new size.
@@ -1502,7 +1523,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
     let can_keep = picked > 0 && picked < count;
     let can_reverse = count > 1;
     let joins = organiser.cut_joins();
-    let chapters = organiser.own().is_some() && held.chapters().len() > 1;
+    let chapters = !organiser.with_chapters().is_empty();
     let busy = organiser.busy;
     let reading = organiser.reading;
     let empty = count == 0;
@@ -2448,7 +2469,7 @@ mod tests {
         let mut organiser = draft(4, &[]);
         pick(&mut organiser, &[1]);
         organiser.duplicate();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let split = files(&organiser);
         assert_eq!(
             split,
@@ -2457,15 +2478,34 @@ mod tests {
                 ("Two".to_string(), vec![2, 3])
             ]
         );
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(files(&organiser), split);
+    }
+
+    /// Each file added is split at its own chapters.
+    #[test]
+    fn every_source_is_split_at_its_own_chapters() {
+        let mut organiser = draft(3, &[]);
+        organiser.add(vec![source("other.pdf", 3, false)]);
+        let one = vec![("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
+        let other = vec![("A".to_string(), 1, false), ("B".to_string(), 2, false)];
+        organiser.split_at(&[(0, one), (1, other)]);
+        assert_eq!(
+            files(&organiser),
+            [
+                ("One".to_string(), vec![0, 1, 2]),
+                ("Two".to_string(), vec![2]),
+                ("A".to_string(), vec![0]),
+                ("B".to_string(), vec![1, 2])
+            ]
+        );
     }
 
     #[test]
     fn splitting_again_keeps_a_shared_page_whose_other_copy_was_taken_out() {
         let chapters = [("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
         let mut organiser = draft(4, &[]);
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(
             files(&organiser),
             [
@@ -2475,7 +2515,7 @@ mod tests {
         );
         pick(&mut organiser, &[3, 4]);
         organiser.remove();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let pages: Vec<usize> = organiser.sheets.iter().map(|sheet| sheet.page).collect();
         assert!(
             pages.contains(&2),
@@ -2487,7 +2527,7 @@ mod tests {
     fn splitting_every_few_pages_takes_out_a_chapters_second_copy() {
         let chapters = [("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
         let mut organiser = draft(4, &[]);
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(organiser.sheets.len(), 5);
         organiser.split_every(2);
         let pages: Vec<usize> = organiser.sheets.iter().map(|sheet| sheet.page).collect();
@@ -2597,7 +2637,7 @@ mod tests {
         let mut organiser = draft(6, &[]);
         pick(&mut organiser, &[2]);
         organiser.remove();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let names: Vec<String> = files(&organiser)
             .into_iter()
             .map(|(name, _)| name)

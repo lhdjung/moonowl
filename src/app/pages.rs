@@ -99,12 +99,6 @@ impl Viewer {
         }
     }
 
-    /// The document's chapters, read off its contents. See
-    /// [`crate::arrange::chapters`].
-    pub fn chapters(&self) -> Vec<crate::arrange::Chapter> {
-        crate::arrange::chapters(&self.headings, self.document.pages())
-    }
-
     /// "Save the page as a picture…": asks where page `page` (one-based)
     /// goes.
     pub fn save_picture(&mut self, page: usize) {
@@ -1071,8 +1065,7 @@ const LINKS_TO_PAGES_LEFT_OUT: &str =
     " Links on the pages put in that lead to pages left out do not work.";
 
 /// Said when the contents give no chapters to save as files.
-pub(super) const NO_CHAPTERS: &str =
-    "The contents of this document have no chapters to split it by.";
+pub(super) const NO_CHAPTERS: &str = "The contents have no chapters to split at.";
 
 /// What "Save the text as a file…" says about a document with no text.
 const NO_TEXT: &str = "This document has no text to save. A scan has none until it has \
