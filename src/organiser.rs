@@ -600,20 +600,21 @@ impl Organiser {
         self.sources.iter().position(|source| source.own)
     }
 
-    /// Whether the draft can be written into the window's document: it was
-    /// opened on one, it is one file, no page of the document is in it
-    /// twice, and its pages are not laid out two to a sheet, which only
-    /// "Save as…" writes.
-    pub fn fits_document(&self) -> bool {
-        let Some(own) = self.own() else {
-            return false;
-        };
+    /// Why only "Save as…" can write the draft, and not "Save", which
+    /// writes one file, one page to a sheet and each page of the document
+    /// once. `None` when "Save" can.
+    pub fn only_new_files(&self) -> Option<&'static str> {
         let mut seen = BTreeSet::new();
-        self.layout == crate::arrange::Layout::One
-            && self.parts().len() == 1
-            && (self.sheets.iter())
-                .filter(|sheet| sheet.source == own)
-                .all(|sheet| seen.insert(sheet.page))
+        if self.layout != Layout::One {
+            return Some("The pages are laid out two to a sheet");
+        }
+        if self.parts().len() > 1 {
+            return Some("The pages are split into several files");
+        }
+        let twice = (self.sheets.iter())
+            .filter(|sheet| self.sources[sheet.source].own)
+            .any(|sheet| !seen.insert(sheet.page));
+        twice.then_some("A page of the document is in here twice")
     }
 
     /// The draft as `arrange` writes it.
@@ -1490,7 +1491,8 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
         grid.line(before, leads, drag.at.1 - BAR + scroll)
     });
     let lifted = (organiser.drag.as_ref()).map(|drag| (drag.at, picked.max(1)));
-    let into = organiser.fits_document();
+    let into = organiser.own().is_some();
+    let kept_from = held.why_not_into();
     let popup = organiser.popup.clone();
     let splitting = popup == Some(Popup::Split);
     let selecting = popup == Some(Popup::Select);
@@ -1797,9 +1799,13 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         "Cancel"
                     }
                     if into {
+                        // Always there, so that it does not come and go
+                        // with the draft. Where it cannot write the draft, it
+                        // is grey, and a click says why.
                         button {
-                            class: "chip action",
+                            class: if kept_from.is_some() { "chip action off" } else { "chip action" },
                             "data-item": "save-into",
+                            "aria-disabled": kept_from.is_some().then_some("true"),
                             disabled: (busy || reading).then_some("true"),
                             onclick: move |_| viewer.write().save_into_document(),
                             "Save"

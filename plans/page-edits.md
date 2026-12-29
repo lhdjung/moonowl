@@ -217,9 +217,10 @@ but nobody has asked for them; `roadmap.md` lists them.
   the first file (`paper-part-1.pdf`, or `paper-part-01.pdf` with ten files or more). The organiser closes, and a window
   that had no document open opens the new file when there is one.
 - **"Save"** writes the arrangement into the document itself, with undo in
-  the reading view (⌘Z puts the whole file back). It is offered when the
-  organiser was opened on a document, there is one section, no page of
-  the document is in it twice, and the pages are one to a sheet. Writing into the document follows the rules
+  the reading view (⌘Z puts the whole file back). It is there when the
+  organiser was opened on a document, and grey when there are several
+  sections, a page of the document is in it twice, the pages are two to a
+  sheet, or the document cannot be changed. A click on it then says which. Writing into the document follows the rules
   every write of the reader's own follows: a read-only, encrypted,
   certified or very large document refuses, a signed one asks once first
   (the change is appended after the signed bytes, but most programs will

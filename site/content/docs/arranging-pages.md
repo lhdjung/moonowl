@@ -87,13 +87,14 @@ fields, but what you filled in is still there to read.
 ## Saving
 
 "Save as…" writes a new file and leaves your document alone. "Save" changes
-the document itself. A new file made from a document with a password has no
-password, and Moonowl asks before it saves one. You only see Save when that is possible, so not while the
-pages are split into several files, laid out on sheets, or in there twice.
+the document itself. Save is grey when it is not possible, and a click on it
+says why. For example, the pages may be split into several files, laid out on
+sheets, or in there twice.
 
 A new file keeps the title and the author of the document it was made from,
 unless it was made from more than one. Files attached to the document are left
-out.
+out. A new file made from a document with a password has no password, and
+Moonowl asks before it saves one.
 
 After Save, ⌘Z puts the old version back, until you close the window. The
 table of contents, the bookmarks and your highlights move with their pages.

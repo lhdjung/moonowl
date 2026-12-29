@@ -1769,6 +1769,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .organiser-count { flex: 0 0 auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .organiser-tools { flex: 1 0 auto; display: flex; align-items: center; gap: 6px; justify-content: center; }
 .organiser-ends { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+.organiser-ends .chip.off { opacity: 0.45; }
 .chip.organiser-remove:hover { color: var(--negative); }
 .organiser-split { position: relative; display: flex; align-items: center; }
 .menu.organiser-split-menu { top: calc(100% + 8px); left: 0; min-width: 260px; }

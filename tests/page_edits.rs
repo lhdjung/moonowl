@@ -1599,7 +1599,7 @@ fn a_read_only_document_is_not_saved_into() {
     save_into(&mut reader);
     assert_eq!(
         reader.state().notice,
-        "This document is read-only, so its pages cannot be changed."
+        "This document is read-only, so its pages cannot be changed. Use “Save as…” instead."
     );
     assert_eq!(pages(&path), 6);
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));

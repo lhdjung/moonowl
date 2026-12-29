@@ -449,7 +449,12 @@ fn every_few_pages_is_a_file_of_its_own() {
     reader.press("Enter");
     reader.settle();
     assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
-    assert!(reader.harness.query("[data-item=save-into]").is_none());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "The pages are split into several files. Use “Save as 2 files…” instead."
+    );
     assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as 2 files…"]);
     reader.click("[data-item=save-as]");
     reader.settle();
@@ -590,7 +595,7 @@ fn a_page_where_a_chapter_begins_partway_down_goes_into_both_chapters() {
         reader.settle();
     }
     assert!(
-        reader.harness.query("[data-item=save-into]").is_none(),
+        reader.harness.query("[data-item=save-into].off").is_some(),
         "a page in it twice cannot be written into the document"
     );
     reader.click("[data-item=save-as]");
@@ -1121,7 +1126,7 @@ fn the_page_menu_duplicates_keeps_and_reverses_and_undo_reselects() {
     assert_eq!(reader.text_all(".organiser-count"), ["1 of 7 selected"]);
     assert_eq!(picked(&reader), ["2"], "the copy");
     assert!(
-        reader.harness.query("[data-item=save-into]").is_none(),
+        reader.harness.query("[data-item=save-into].off").is_some(),
         "a page in it twice cannot be written into the document"
     );
     reader.press_chord("mod+z");
@@ -1834,15 +1839,15 @@ fn a_blank_page_saved_into_the_document_is_said_to_be_blank() {
     );
 }
 
-/// "Save" writes pages one to a sheet, so it is not offered once the pages
-/// are laid out two to a sheet.
+/// "Save" writes pages one to a sheet, so it is grey once the pages are laid
+/// out two to a sheet, and says why.
 #[test]
-fn save_is_not_offered_for_pages_two_to_a_sheet() {
+fn save_does_not_write_pages_two_to_a_sheet() {
     let dir = folder("two-to-a-sheet");
     let path = prose_in(&dir);
     let mut reader = Reader::open(&path);
     arrange(&mut reader);
-    assert!(reader.harness.query("[data-item=save-into]").is_some());
+    assert!(reader.harness.query("[data-item=save-into].off").is_none());
     reader.click("[data-item=layout]");
     reader.click("[data-item=layout-two]");
     reader.settle();
@@ -1852,7 +1857,31 @@ fn save_is_not_offered_for_pages_two_to_a_sheet() {
     assert!(reader.harness.query(".ask-window").is_some());
     reader.press("Escape");
     reader.settle();
-    assert!(reader.harness.query("[data-item=save-into]").is_none());
+    assert!(reader.harness.query("[data-item=save-into].off").is_some());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "The pages are laid out two to a sheet. Use “Save as…” instead."
+    );
+    assert!(reader.harness.query(".organiser").is_some());
+}
+
+/// A document that takes no page edit says so before any page is arranged.
+#[test]
+fn save_is_grey_on_a_document_that_cannot_be_changed() {
+    let dir = folder("restricted");
+    let path = path_of(&dir, "restricted.pdf");
+    std::fs::copy(fixture::restricted_pdf(), &path).unwrap();
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    assert!(reader.harness.query("[data-item=save-into].off").is_some());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "This document is encrypted, so its pages cannot be changed. Use “Save as…” instead."
+    );
 }
 
 /// A draft of blank pages only is offered a name beside the window's

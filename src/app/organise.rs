@@ -1190,13 +1190,28 @@ impl Viewer {
         }
     }
 
+    /// Why "Save" cannot write the draft into the document, and what can:
+    /// the document takes no page edit, or the draft is not one of it.
+    pub fn why_not_into(&self) -> Option<String> {
+        let organiser = self.organiser.as_ref()?;
+        organiser.own()?;
+        let why =
+            (self.pages_refused()).or_else(|| Some(format!("{}.", organiser.only_new_files()?)))?;
+        let label = match organiser.parts().len() {
+            0 | 1 => "Save as…".to_string(),
+            n => format!("Save as {n} files…"),
+        };
+        Some(format!("{why} Use “{label}” instead."))
+    }
+
     /// "Save": the draft written into the document itself,
     /// with undo in the reading view.
     pub fn save_into_document(&mut self) {
         let Some(organiser) = (self.organiser.as_ref()).filter(|o| !o.busy && !o.reading) else {
             return;
         };
-        if !organiser.fits_document() {
+        if let Some(why) = self.why_not_into() {
+            self.notice = why;
             return;
         }
         // A draft that differs only in a file's name writes nothing into

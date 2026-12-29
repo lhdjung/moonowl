@@ -766,19 +766,25 @@ impl Viewer {
         if edit.moves_nothing(self.document.pages()) {
             return false;
         }
-        // No certification allows a page edit, so nothing is asked first.
-        if self.document.certified().is_some() {
-            self.notice = format!(
-                "{}, so its pages cannot be changed.",
-                crate::markup::CERTIFIED_BY
-            );
-            return false;
-        }
-        if self.document.encrypted() || self.standing.large {
-            self.notice = format!("{}, so its pages cannot be changed.", self.standing.refused);
+        if let Some(why) = self.pages_refused() {
+            self.notice = why;
             return false;
         }
         true
+    }
+
+    /// Why the pages of the document cannot be changed, if they cannot. No
+    /// certification allows a page edit, so nothing is asked about one.
+    pub(super) fn pages_refused(&self) -> Option<String> {
+        let standing = &self.standing;
+        let why = if self.document.certified().is_some() {
+            crate::markup::CERTIFIED_BY
+        } else if !standing.into_file || standing.large || self.document.encrypted() {
+            &standing.refused
+        } else {
+            return None;
+        };
+        Some(format!("{why}, so its pages cannot be changed."))
     }
 
     /// An edit into the document itself, with what is asked first: whether
