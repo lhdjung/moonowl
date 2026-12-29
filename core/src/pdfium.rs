@@ -2057,6 +2057,10 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
     let mut out = Vec::with_capacity(count.max(0) as usize);
     let mut high = None;
     let mut run = (std::ptr::null_mut(), 0u8, 0u8);
+    // Whether the name of the run's font says that it is bold, and not only
+    // its weight, and which characters are in such a font.
+    let mut by_name = false;
+    let mut named = Vec::with_capacity(out.capacity());
     let mut last_box = [0.0f64; 4];
     // The characters whose shape is not theirs, and how many were asked.
     let (mut wrong, mut asked) = (Vec::new(), 0);
@@ -2103,6 +2107,7 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
                 false => 0,
             };
             run = (object, font_flags(&name, flags, weight), borrowed);
+            by_name = font_flags(&name, flags, 0) & Set::BOLD != 0;
         }
         let mut flags = run.1;
         let borrowed = run.2 == 1 && matches!(c, '\u{a1}'..='\u{bf}' | 'Æ' | 'ð' | 'þ' | 'Þ' | 'ł' | 'Ł')
@@ -2154,6 +2159,7 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
         last_box = [left, right, bottom, top];
         let (mut x, mut y) = (0.0, 0.0);
         unsafe { bindings.FPDFText_GetCharOrigin(text, at, &mut x, &mut y) };
+        named.push(by_name);
         out.push(Set {
             size,
             base: space.point_down(x, y).1 as f32,
@@ -2166,12 +2172,23 @@ fn read_set(page: &PdfPage) -> Vec<crate::render::Set> {
     if wrong.len() * 5 < asked {
         wrong.iter().for_each(|&at| out[at].flags |= Set::UNSURE);
     }
-    // A page that is all bold is in a font whose weight is not told rightly.
-    let bold = out.iter().filter(|how| how.is(Set::BOLD)).count();
-    if bold * 2 > out.len() {
-        out.iter_mut().for_each(|how| how.flags &= !Set::BOLD);
-    }
+    unbolden(&mut out, &named);
     out
+}
+
+/// A page that is mostly bold is in a font whose weight is not told rightly,
+/// so there only the characters in a font `named` as bold are: its headings.
+/// Where those are most of the page, bold says nothing.
+fn unbolden(set: &mut [crate::render::Set], named: &[bool]) {
+    use crate::render::Set;
+    for by_name in [true, false] {
+        let bold = set.iter().filter(|how| how.is(Set::BOLD)).count();
+        if bold * 2 > set.len() {
+            (set.iter_mut().zip(named))
+                .filter(|(_, &named)| !(named && by_name))
+                .for_each(|(how, _)| how.flags &= !Set::BOLD);
+        }
+    }
 }
 
 /// Whether a character cannot be the one pdfium says it is, since it is drawn
@@ -2214,13 +2231,15 @@ fn font_flags(name: &str, flags: i32, weight: i32) -> u8 {
     // Computer Modern's bold and its text italic are named by letters.
     if weight >= 600
         || any(&["bold", "black", "heavy", "semibold", "demi"])
-        || starts(&["cmbx", "sfbx", "cmssbx"])
+        || starts(&["cmb1", "cmbx", "cmssbx", "sfbx", "sfbi", "sfbl", "sfsx"])
     {
         out |= Set::BOLD;
     }
     if flags & (1 << 6) != 0
         || any(&["italic", "oblique", "slanted"])
-        || starts(&["cmti", "cmsl", "sfti", "sfsl"])
+        || starts(&[
+            "cmti", "cmsl", "cmbxti", "cmbxsl", "cmssi", "sfti", "sfsl", "sfbi", "sfbl",
+        ])
     {
         out |= Set::ITALIC;
     }
@@ -2633,6 +2652,33 @@ pub fn field_named(name: Option<&str>) -> u64 {
 
 #[cfg(test)]
 mod tests {
+    /// Some files say that Computer Modern's upright letters are as heavy as
+    /// its bold ones, and the headings are still in bold.
+    #[test]
+    fn a_wrong_weight_does_not_hide_the_bold_fonts() {
+        use crate::render::Set;
+        let page = |fonts: &[(&str, usize)]| {
+            let (mut set, mut named) = (Vec::new(), Vec::new());
+            for &(font, letters) in fonts {
+                let flags = super::font_flags(font, 0, 744);
+                let bold = super::font_flags(font, 0, 0) & Set::BOLD != 0;
+                let how = Set {
+                    size: 10.0,
+                    base: 0.0,
+                    flags,
+                };
+                set.extend(std::iter::repeat_n(how, letters));
+                named.extend(std::iter::repeat_n(bold, letters));
+            }
+            super::unbolden(&mut set, &named);
+            let bold = |at: usize| set[at].is(Set::BOLD);
+            (bold(0), bold(set.len() - 1))
+        };
+        assert_eq!(page(&[("CMR10", 90), ("ABCDEF+CMB10", 10)]), (false, true));
+        assert_eq!(page(&[("CMR10", 90), ("CMBX12", 10)]), (false, true));
+        assert_eq!(page(&[("CMR10", 10), ("CMBX12", 90)]), (false, false));
+    }
+
     /// A character that comes in two halves is one, and half of one is none.
     #[test]
     fn two_halves_are_one_character() {
