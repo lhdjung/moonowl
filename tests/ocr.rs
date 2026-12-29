@@ -305,6 +305,19 @@ fn a_document_of_text_has_nothing_to_recognise() {
     assert!(!std::path::Path::new(&copy).exists());
 }
 
+/// A blank page in a document of text is no scan, while a page with only a
+/// line drawn on it is looked at.
+#[test]
+fn a_blank_page_is_not_a_scan() {
+    let words = "BT /F1 12 Tf 72 700 Td (Some words on this page.) Tj ET";
+    for (name, stream, scans) in [("blank", "", 0), ("hairline", "72 72 200 0.2 re f", 1)] {
+        let document = render::open(&fixture::drawn_pdf(name, &[words, stream])).unwrap();
+        let read = |_: &[u8], _, _, _, _: &_| Ok(Vec::new());
+        let found = ocr::recognise_with(&*document, &Default::default(), read).unwrap();
+        assert_eq!(found.pages.len(), scans, "{name}");
+    }
+}
+
 /// A certified document is signed, and a copy with text written into its
 /// pages would break the signature, so none is offered.
 #[test]

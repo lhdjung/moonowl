@@ -105,6 +105,46 @@ pub fn refused(document: &dyn PageSource) -> Option<String> {
     document.mistyped().map(crate::pdfium::mistyped_refusal)
 }
 
+/// The text page `index` of `document` has, and the parts of the page to
+/// recognise: all of it if it has no text, and otherwise its pictures, if
+/// they cover enough of it. A page that shows nothing has none, so that a
+/// blank page in a document of text is not taken for a scan.
+fn parts_to_read(
+    document: &dyn PageSource,
+    index: usize,
+) -> Result<(crate::render::PageText, Vec<Crop>), String> {
+    let text = (document.text_aside(index)).ok_or(crate::export::CLOSED_WHILE_READ.to_string())?;
+    let size = document.size_of(index);
+    let pictures = document.pictures_aside(index);
+    let parts = if text.chars.iter().any(|c| !c.is_whitespace()) {
+        let covered: f64 = pictures.iter().map(|(_, area)| area).sum();
+        match covered < PICTURED * size.width * size.height {
+            true => Vec::new(),
+            false => parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size),
+        }
+    } else if pictures.is_empty() && blank(document, index) {
+        Vec::new()
+    } else {
+        vec![Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        }]
+    };
+    Ok((text, parts))
+}
+
+/// Whether page `index` is one colour all over. Even a hairline shows in a
+/// drawing this small, as a lighter grey.
+fn blank(document: &dyn PageSource, index: usize) -> bool {
+    let size = document.size_of(index);
+    let scale = (1000.0 / size.width.max(size.height)).min(0.5);
+    let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
+    let drawn = document.grey_aside(index, pixels(size.width), pixels(size.height), None);
+    drawn.is_ok_and(|grey| grey.iter().all(|&pixel| pixel == grey[0]))
+}
+
 /// The words on the pages of `document` that are not text already. A page
 /// is recognised if it has no text, or if pictures cover some of it: a scan
 /// with a line stamped on it, a scan recognised only in part, or a page of
@@ -230,26 +270,11 @@ fn recognise_on(
                 if missing.load(Ordering::Relaxed) {
                     break;
                 }
-                let text = (document.text_aside(index))
-                    .ok_or(crate::export::CLOSED_WHILE_READ.to_string())?;
-                let typed = text.chars.iter().any(|c| !c.is_whitespace());
+                let (text, parts) = parts_to_read(document, index)?;
+                if parts.is_empty() {
+                    continue;
+                }
                 let size = document.size_of(index);
-                let parts = match typed {
-                    false => vec![Crop {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }],
-                    true => {
-                        let pictures = document.pictures_aside(index);
-                        let covered: f64 = pictures.iter().map(|(_, area)| area).sum();
-                        if covered < PICTURED * size.width * size.height {
-                            continue;
-                        }
-                        parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size)
-                    }
-                };
                 let over = |cell: &crate::render::Cell, part: &Crop| {
                     let (left, top) = (part.x * size.width, part.y * size.height);
                     let (right, bottom) = (
