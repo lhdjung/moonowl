@@ -508,7 +508,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
 - **Each page is a sheet on the surround**, as tall as its text, with the
   space between pages that Settings gives. The box of a page in `Layout` is
   its text alone, and the sheet is an element of its own under it (`.text-sheet`),
-  `layout::SHEET` larger on every side. A theme that leaves pages as printed
+  `layout::SHEET` larger on every side, or as little as `SHEET_LEAST` in a
+  window that has no room for more beside the lines. A theme that leaves pages as printed
   has black text on white there, and its pictures as they are
   (`Palette::as_text`).
 - **A font is asked whether it can be drawn** (`typeset::drawable`), since

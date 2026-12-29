@@ -49,7 +49,7 @@ use serde_json::json;
 
 use crate::emit::Event;
 use crate::keymap::{Action, Keymap, Press};
-use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread, SHEET};
+use crate::layout::{Anchor, Fit, Layout, Mode, Size, Spread};
 use crate::page::{Chosen, PageWidget};
 use crate::palette::Palette;
 use crate::render::{Heading, Link, PageSource, PageText, Pin, Rect, Target};
@@ -8332,9 +8332,17 @@ struct AsText {
     /// What the page is called, which stands in the margin.
     number: String,
     zoom: f64,
+    /// The margin of its sheet. See [`Layout::sheet`].
+    margin: f64,
 }
 
 impl AsText {
+    /// The part of the left margin that its number may take. A wide margin
+    /// has more space between the number and the lines.
+    fn number_width(&self) -> f64 {
+        self.margin - (self.margin - 30.0 * self.zoom).clamp(6.0 * self.zoom, 26.0 * self.zoom)
+    }
+
     /// The pictures in it: where each is, and the part of the page it shows.
     fn pictures(&self) -> Vec<(Rect, Rect)> {
         let flow = self.leaf.as_ref().map(|leaf| Arc::clone(&leaf.flow));
@@ -9797,6 +9805,7 @@ pub fn Reader(
                                 paper: placed.paper,
                                 number: placed.number,
                                 zoom: text_zoom,
+                                margin: sheet,
                             }),
                             top: placed.top - scroll_top,
                             left: placed.left - scroll_left,
@@ -11055,7 +11064,7 @@ fn Page(
             if let Some(text) = &text {
                 div {
                     class: "page-number",
-                    style: "position: absolute; top: {text.number_top()}px; left: {-SHEET * text.zoom}px; width: {(SHEET - 26.0) * text.zoom}px; height: {20.0 * text.zoom}px; line-height: {20.0 * text.zoom}px; font-size: {12.5 * text.zoom}px;",
+                    style: "position: absolute; top: {text.number_top()}px; left: {-text.margin}px; width: {text.number_width()}px; height: {20.0 * text.zoom}px; line-height: {20.0 * text.zoom}px; font-size: {12.5 * text.zoom}px;",
                     "{text.number}"
                 }
                 // A click on a picture goes to it on the page.

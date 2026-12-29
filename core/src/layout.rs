@@ -126,10 +126,13 @@ pub const PAD_X: f64 = 20.0;
 pub const PAD_Y: f64 = 20.0;
 
 /// The margin around the text of a page in the text view, on all four sides of
-/// its sheet, at a zoom of 1. See [`Layout::sheet`]. The number of the page stands in the left one. A page's box is
-/// its text alone, and `.as-text .page` in the app's `styles.rs` draws the
-/// sheet around it, by this number.
+/// its sheet, at a zoom of 1. The number of the page stands in the left one. A
+/// page's box is its text alone, and the app draws the sheet around it.
 pub const SHEET: f64 = 64.0;
+
+/// The same in a window with no room for more beside the lines, which is
+/// enough for the page's number. See [`Layout::sheet`].
+pub const SHEET_LEAST: f64 = 36.0;
 
 /// How much beyond the viewport is kept in the document, as a fraction of a
 /// screen either way. Blitz paints every widget in the document every frame,
@@ -379,9 +382,13 @@ impl Layout {
     }
 
     /// The margin around the text of a page in the text view, as large as it
-    /// is shown. Pages have none.
+    /// is shown. Pages have none. It gives way to the lines in a narrow window.
     pub fn sheet(&self) -> f64 {
-        (self.column.as_ref()).map_or(0.0, |column| (SHEET * column.zoom).round())
+        let Some(column) = &self.column else {
+            return 0.0;
+        };
+        let beside = (self.viewport.width - column.width) / 2.0;
+        (beside.clamp(SHEET_LEAST, SHEET) * column.zoom).round()
     }
 
     /// How wide the text view's column is at a zoom of 1: as wide as the reader chose, or
@@ -389,7 +396,7 @@ impl Layout {
     pub fn text_width(&self) -> f64 {
         let wanted = self.column.as_ref().map_or(0.0, |column| column.width);
         wanted
-            .min(self.viewport.width - SHEET * 2.0)
+            .min(self.viewport.width - SHEET_LEAST * 2.0)
             .max(120.0)
             .round()
     }
@@ -1351,6 +1358,15 @@ mod tests {
         };
         assert!(layout.places_on(2, rect).is_empty());
         assert_eq!(layout.places_on(3, rect).len(), 4);
+
+        // In a narrow window the margins give way to the lines.
+        let wide = layout.viewport.width;
+        assert_eq!((layout.sheet(), layout.text_width()), (SHEET, 600.0));
+        layout.viewport.width = 690.0;
+        assert_eq!((layout.sheet(), layout.text_width()), (45.0, 600.0));
+        layout.viewport.width = 480.0;
+        assert_eq!((layout.sheet(), layout.text_width()), (SHEET_LEAST, 408.0));
+        layout.viewport.width = wide;
 
         // Zoomed, everything on a sheet is as much larger, and a sheet wider
         // than the window can be moved across under it.
