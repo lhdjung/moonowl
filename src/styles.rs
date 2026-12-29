@@ -1760,7 +1760,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    reaches up under the bar, and Blitz gives a click to what it finds there
    although the grid does not show it. */
 .organiser-bar {
-  position: relative; z-index: 1;
+  position: relative; z-index: 2;
   display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
   height: 52px; box-sizing: border-box; padding: 0 12px 0 18px;
   background: var(--surface); border-bottom: 1px solid var(--line);
@@ -1798,6 +1798,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    not, as the thumbnail column does: only the rows in view are drawn. */
 .organiser-grid { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .organiser-sheets { position: absolute; left: 0; right: 0; }
+/* Over the pages, and under the menus. */
+.organiser .scrollbar { z-index: 1; }
 .organiser-empty {
   position: absolute; top: 80px; left: 0; right: 0; margin: 0;
   text-align: center; color: var(--surround-muted);

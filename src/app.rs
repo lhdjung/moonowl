@@ -556,6 +556,16 @@ pub const CHROME: f64 = TOOLBAR + HAIRLINE;
 /// How far one press of an arrow moves the page.
 const LINE: f64 = 60.0;
 
+/// What the scrollbar moves: how far it scrolls, how tall its window and its
+/// content are, where it is, and what is above it in the window.
+struct Rolled {
+    room: f64,
+    track: f64,
+    content: f64,
+    at: f64,
+    above: f64,
+}
+
 /// How wide the scrollbar is, and the shortest its thumb is allowed to be.
 /// The width is in `styles.rs` as well, and has to be: the bar is drawn by
 /// CSS and positioned by arithmetic — the page count sits to its left.
@@ -6976,7 +6986,8 @@ impl Viewer {
     /// arrived. That is why the setting is off by default: what it is there
     /// for is answered by the bar.
     pub fn pill_shown(&self) -> bool {
-        self.pill_up || self.dragging_bar()
+        // The page count is the document's, not the organiser's.
+        self.pill_up || self.dragging_bar() && self.organiser.is_none()
     }
 
     /// What the pill says: the page, and how many there are. A document that
@@ -7886,15 +7897,47 @@ impl Viewer {
     /// honest height for one page of four hundred is two pixels, which is not
     /// something a pointer can catch.
     pub fn bar_thumb(&self) -> Option<(f64, f64)> {
-        let room = self.layout.max_scroll();
-        let track = self.layout.viewport.height;
+        let Rolled {
+            room,
+            track,
+            content,
+            at,
+            ..
+        } = self.rolled();
         if room <= 0.5 || track <= MIN_THUMB {
             return None;
         }
-        let content = self.layout.content_height().max(1.0);
-        let thumb = (track * track / content).clamp(MIN_THUMB, track);
-        let top = (self.scroll_top / room) * (track - thumb);
+        let thumb = (track * track / content.max(1.0)).clamp(MIN_THUMB, track);
+        let top = (at / room) * (track - thumb);
         Some((top.clamp(0.0, track - thumb), thumb))
+    }
+
+    /// What the scrollbar moves: the organiser's grid while it is open, and
+    /// the document otherwise.
+    fn rolled(&self) -> Rolled {
+        match self.organiser.as_ref() {
+            Some(organiser) => Rolled {
+                room: organiser.max_scroll(),
+                track: organiser.height,
+                content: organiser.grid.total,
+                at: organiser.scroll,
+                above: crate::organiser::BAR,
+            },
+            None => Rolled {
+                room: self.layout.max_scroll(),
+                track: self.layout.viewport.height,
+                content: self.layout.content_height(),
+                at: self.scroll_top,
+                above: self.chrome(),
+            },
+        }
+    }
+
+    fn roll_to(&mut self, to: f64) {
+        match self.organiser.as_mut() {
+            Some(organiser) => organiser.scroll_by(to - organiser.scroll),
+            None => _ = self.scroll_to(to),
+        }
     }
 
     /// The bar was pressed at this `client_y`.
@@ -7907,15 +7950,15 @@ impl Viewer {
         let Some((top, thumb)) = self.bar_thumb() else {
             return;
         };
-        let y = client_y - self.chrome();
+        let rolled = self.rolled();
+        let y = client_y - rolled.above;
         if !(top..top + thumb).contains(&y) {
-            let track = self.layout.viewport.height - thumb;
-            let room = self.layout.max_scroll();
+            let track = rolled.track - thumb;
             if track > 0.0 {
-                self.scroll_to((y - thumb / 2.0) / track * room);
+                self.roll_to((y - thumb / 2.0) / track * rolled.room);
             }
         }
-        self.bar_from = Some((client_y, self.scroll_top));
+        self.bar_from = Some((client_y, self.rolled().at));
     }
 
     /// The pointer has moved to `client_y`. A no-op outside a drag, which is
@@ -7928,11 +7971,12 @@ impl Viewer {
         let Some((_, thumb)) = self.bar_thumb() else {
             return;
         };
-        let track = self.layout.viewport.height - thumb;
+        let rolled = self.rolled();
+        let track = rolled.track - thumb;
         if track <= 0.0 {
             return;
         }
-        self.scroll_to(was + (client_y - from) * self.layout.max_scroll() / track);
+        self.roll_to(was + (client_y - from) * rolled.room / track);
     }
 
     pub fn drop_bar(&mut self) {
@@ -8479,11 +8523,15 @@ pub fn Reader(
                 )
             };
             // The organiser's arrows and Enter, which the keymap does not
-            // own: Shift with an arrow has to be seen as such.
-            let organiser_key = matches!(
-                event.key(),
-                Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Enter
-            );
+            // own: Shift with an arrow has to be seen as such. With another
+            // key held they are chords, such as the ⌘↓ that goes to the end.
+            let organiser_key = !event
+                .modifiers()
+                .intersects(Modifiers::CONTROL | Modifiers::ALT | Modifiers::META)
+                && matches!(
+                    event.key(),
+                    Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown | Key::Enter
+                );
             if organiser_key
                 && viewer.read().organiser_hears()
                 && viewer

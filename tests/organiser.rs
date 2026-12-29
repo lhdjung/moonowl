@@ -1966,6 +1966,64 @@ fn a_file_name_typed_is_kept_without_enter() {
     );
 }
 
+/// The keys that scroll the document scroll the organiser's grid, and so does
+/// its scrollbar.
+#[test]
+fn the_grid_of_a_long_document_scrolls_by_keys_and_by_its_scrollbar() {
+    let dir = folder("scrolling");
+    let path = path_of(&dir, "long.pdf");
+    fixture::draft(std::path::Path::new(&path), 200);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    let down = |reader: &Reader| -> f64 {
+        reader.attribute_all(".organiser-grid", "data-scroll")[0]
+            .parse()
+            .unwrap()
+    };
+    let shown = |reader: &Reader, at: usize| {
+        !reader
+            .attribute_all(&format!(".sheet[data-sheet='{at}']"), "data-sheet")
+            .is_empty()
+    };
+    reader.press("PageDown");
+    reader.settle();
+    let screen = down(&reader);
+    assert!(screen > 500.0, "{screen}");
+    reader.press("PageUp");
+    reader.settle();
+    assert_eq!(down(&reader), 0.0);
+    reader.press("End");
+    reader.settle();
+    assert!(shown(&reader, 199) && !shown(&reader, 0));
+    assert_eq!(
+        picked(&reader).len(),
+        0,
+        "the selected page is out of sight"
+    );
+    reader.press("Home");
+    reader.settle();
+    assert_eq!(picked(&reader), ["0"], "and still selected");
+    // The middle of the scrollbar is the middle of the document.
+    reader.click(".organiser .scrollbar");
+    reader.settle();
+    assert!(shown(&reader, 100), "at {}", down(&reader));
+    assert_eq!(reader.state().scroll, 0.0, "the document behind stays");
+    // The thumb goes with the pointer, and no page is selected by it.
+    let half = down(&reader);
+    let (x, y, w, h) = reader.box_of(".organiser .bar-thumb").unwrap();
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    reader.harness.mouse_down_at(x, y);
+    reader.carry(x - 300.0, y + 100.0);
+    reader.harness.mouse_up_at(x - 300.0, y + 100.0);
+    reader.settle();
+    assert!(down(&reader) > half + 1000.0);
+    assert!(picked(&reader).is_empty());
+    // A document that fits has no scrollbar.
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    assert!(reader.harness.query(".organiser .scrollbar").is_none());
+}
+
 /// A file's name is not what the Select menu then offers to select.
 #[test]
 fn a_file_name_typed_is_not_in_the_select_menu() {

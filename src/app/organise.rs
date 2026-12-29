@@ -213,6 +213,15 @@ impl Viewer {
             Action::DuplicatePages => self.duplicate_sheets(),
             Action::ZoomIn => self.grow_sheets(true),
             Action::ZoomOut => self.grow_sheets(false),
+            // The keys that scroll the document scroll the grid.
+            Action::ScrollDown => organiser.scroll_by(LINE),
+            Action::ScrollUp => organiser.scroll_by(-LINE),
+            Action::HalfScreenDown => organiser.scroll_by((organiser.height - OVERLAP) / 2.0),
+            Action::HalfScreenUp => organiser.scroll_by((OVERLAP - organiser.height) / 2.0),
+            Action::ScreenDown => organiser.scroll_by(organiser.height - OVERLAP),
+            Action::ScreenUp => organiser.scroll_by(OVERLAP - organiser.height),
+            Action::FirstPage => organiser.scroll = 0.0,
+            Action::LastPage => organiser.scroll = organiser.max_scroll(),
             Action::Undo if !organiser.busy && !organiser.reading => {
                 organiser.undo();
             }

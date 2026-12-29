@@ -1377,6 +1377,8 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
     let reading = organiser.reading;
     let empty = count == 0;
     let total = grid.total;
+    let thumb = held.bar_thumb();
+    let on_bar = held.dragging_bar();
     let save_label = match parts {
         // None is a draft with no pages left, which cannot be saved.
         0 | 1 => "Save as…".to_string(),
@@ -1754,6 +1756,21 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     }
                     if let Some((x, y, height)) = line {
                         div { class: "organiser-drop", style: "left: {x}px; top: {y}px; height: {height}px;" }
+                    }
+                }
+                // The document's scrollbar, for the grid. It stays while
+                // there is more than fits, since nothing else here says how
+                // far down a long document the grid is.
+                if let Some((top, height)) = thumb {
+                    div {
+                        class: "scrollbar",
+                        onmousedown: move |event| {
+                            viewer.write().press_bar(event.client_coordinates().y);
+                        },
+                        div {
+                            class: if on_bar { "bar-thumb held" } else { "bar-thumb" },
+                            style: "top: {top}px; height: {height}px;",
+                        }
                     }
                 }
             }
