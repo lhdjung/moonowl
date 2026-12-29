@@ -1942,6 +1942,16 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
         while from < end && parted[from].is_some_and(|(_, right)| right == 0) {
             from += 1;
         }
+        // So is a line on the right alone, if it is nearer to what is above
+        // it than to what is below.
+        while from > 0
+            && from + 1 < end
+            && parted[from].is_some_and(|(left, _)| left == 0)
+            && bands[from].0.top - bands[from - 1].0.bottom
+                < bands[from + 1].0.top - bands[from].0.bottom
+        {
+            from += 1;
+        }
         let both: usize = (from..end)
             .filter_map(|band| parted[band])
             .map(|(left, right)| left.min(right))
@@ -3412,6 +3422,42 @@ mod tests {
         let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
         assert_eq!(kinds, [Kind::Text, Kind::Picture, Kind::Text]);
         assert!(blocks[1].area.left < 180.0, "{:?}", blocks[1].area);
+    }
+
+    /// An author's last line belongs to the names over it, and not to the
+    /// ones in the next row, which stand in other columns.
+    #[test]
+    fn a_grid_of_authors_is_read_name_by_name() {
+        let mut lines = Vec::new();
+        for (middle, name) in [
+            (140.0, "Aparna Patel"),
+            (306.0, "Huifen Chan"),
+            (470.0, "Charles Palmer"),
+        ] {
+            lines.push(("F1", name, middle - 30.0, 700.0));
+            lines.push(("F1", "A Laboratory for Sciences", middle - 58.0, 688.0));
+            lines.push(("F1", "A Town in a Country", middle - 45.0, 676.0));
+        }
+        lines.push(("F1", "cpalmer@example.com", 420.0, 664.0));
+        for (middle, name) in [(223.0, "John Smith"), (388.0, "Julius Kumquat")] {
+            lines.push(("F1", name, middle - 25.0, 640.0));
+            lines.push(("F1", "The Consortium for Research", middle - 63.0, 628.0));
+        }
+        for row in 0..4 {
+            for left in [72.0, 330.0] {
+                let said = "The paper itself is in two columns of text.";
+                lines.push(("F1", said, left, 590.0 - 12.0 * row as f64));
+            }
+        }
+        let said: String = (drawn("authors", &lines_at(&lines)).iter())
+            .map(|block| block.text() + "\n")
+            .collect();
+        let at = |words: &str| {
+            said.find(words)
+                .unwrap_or_else(|| panic!("{words} in {said}"))
+        };
+        assert!(at("Charles Palmer") < at("cpalmer@"), "{said}");
+        assert!(at("cpalmer@") < at("John Smith"), "{said}");
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
