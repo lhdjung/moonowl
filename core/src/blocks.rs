@@ -2039,7 +2039,7 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
     };
     let lines = || units.iter().filter(|unit| unit.piece.is_some());
     // Where the space between two of the columns may be: right after a line
-    // over the photo or under it, and not in any line over it.
+    // over the photo or under it.
     let Area { top, bottom, .. } = units[seed].area;
     let above: Vec<&Unit> = (lines())
         .filter(|line| (top - near..top).contains(&middle(line)))
@@ -2047,7 +2047,6 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
     let mut gutters: Vec<f64> = (lines())
         .filter(|line| (top - near..bottom + 2.0 * near).contains(&middle(line)))
         .map(|line| line.area.right + 0.3 * body)
-        .filter(|&x| !above.iter().any(|line| crosses(line, x)))
         .collect();
     gutters.sort_by(f64::total_cmp);
     gutters.dedup_by(|a, b| (*a - *b).abs() < 0.1 * body);
@@ -2080,13 +2079,24 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
                     == 1
                     && gap.max(0.6 * body) < under
             };
-            (-0.5 * body..2.0 * body).contains(&gap)
+            gap > -0.5 * body
                 && unit.area.bottom < bottom + near
-                && (crosses(unit, gutter) || alone())
+                && (crosses(unit, gutter) || gap < 2.0 * body && alone())
         }) {
             area = area.with(units[at].area);
             foot = area.bottom;
             held.push(at);
+        }
+        // What the next line follows closely is no caption but the text.
+        let follows = |said: &Unit| {
+            let apart = |line: &Unit| line.area.top - foot;
+            lines().any(|line| {
+                over(line, &said.area) && (-0.25 * body..0.6 * body).contains(&apart(line))
+            })
+        };
+        let mut said = held.iter().map(|&at| &units[at]);
+        if said.any(|unit| unit.piece.is_some() && follows(unit)) {
+            return None;
         }
         let parted = |rows: std::ops::Range<f64>| {
             let rows: Vec<&Unit> = (lines())
@@ -2104,8 +2114,10 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
                     .any(|line| (from..from + near).contains(&middle(line)) && on_side(&line.area))
             })
         };
-        // The photo may also be where the columns begin, with nothing over it.
-        let begins = !above.iter().any(|line| over(line, &area));
+        // The photo may also be where the columns begin, with nothing over it
+        // but a heading.
+        let begins = (above.iter().filter(|line| over(line, &area)))
+            .all(|line| crosses(line, gutter) && line.area.height() > 1.15 * body);
         let goes_on = held.iter().any(|&at| crosses(&units[at], gutter))
             && (begins || parted(area.top - near..area.top))
             && parted(area.bottom..area.bottom + near)
@@ -3622,16 +3634,18 @@ mod tests {
             format!("{part} {} {} {}", word(0), word(row / 7 + 1), word(3))
         };
         let up = |row: usize| 700.0 - 12.0 * row as f64;
-        for (first, photos, name) in [
-            (1, 14..23, "photos-beside"),
-            (1, 0..9, "photos-first"),
-            (0, 14..23, "photos-across"),
+        // `drop` is how many lines further down than usual the caption is.
+        for (first, photos, drop, name) in [
+            (1, 14..23, 0, "photos-beside"),
+            (1, 14..25, 2, "photos-caption-apart"),
+            (1, 0..9, 0, "photos-first"),
+            (0, 14..23, 0, "photos-across"),
         ] {
             let lefts = [60.0, 230.0, 400.0];
             let mut stream = String::from("0.6 g\n");
             // Each photo is a little higher than the one to the left of it.
             for (nth, left) in lefts[first..].iter().enumerate() {
-                let up = up(photos.end - 2) + nth as f64;
+                let up = up(photos.end - 2 - drop) + nth as f64;
                 stream += &format!("{} {up} 140 84 re f\n", left + 5.0);
             }
             stream += "0 g\n";
@@ -3640,7 +3654,8 @@ mod tests {
             let mut said = [const { String::new() }; 6];
             for (column, left) in lefts.into_iter().enumerate() {
                 for row in 0..40 {
-                    if column >= first && photos.contains(&row) {
+                    // The caption has a clear space under it.
+                    if column >= first && (photos.start..=photos.end).contains(&row) {
                         continue;
                     }
                     let line = line(column, row);
