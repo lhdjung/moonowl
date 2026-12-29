@@ -285,10 +285,15 @@ impl Grid {
         Some((x - 1.5, row.top, self.size))
     }
 
+    /// The row page `index` is in.
+    fn row_of(&self, index: usize) -> Option<&Row> {
+        self.rows.iter().find(|row| row.pages.contains(&index))
+    }
+
     /// The scroll that brings page `index` into a view `height` tall, or
     /// `None` when it is in view already.
     pub fn reveal(&self, index: usize, scroll: f64, height: f64) -> Option<f64> {
-        let row = self.rows.iter().find(|row| row.pages.contains(&index))?;
+        let row = self.row_of(index)?;
         if row.top >= scroll && row.bottom <= scroll + height {
             return None;
         }
@@ -434,9 +439,28 @@ impl Organiser {
     }
 
     pub fn resize(&mut self, width: f64, height: f64) {
-        self.width = width;
-        self.height = height;
-        self.relayout(self.grid.size);
+        self.refit(width, height, self.grid.size);
+    }
+
+    /// Lay the grid out for a window or for pages of another size, and keep
+    /// what is on screen there: the first selected page in view, or else the
+    /// first page in view, stays as far down the window as it was.
+    fn refit(&mut self, width: f64, height: f64, size: f64) {
+        let (top, bottom) = (self.scroll, self.scroll + self.height);
+        let mut shown = (self.grid.rows.iter()).filter(|row| row.top < bottom && row.bottom > top);
+        let held = (shown.clone())
+            .find_map(|row| self.picked.range(row.pages.clone()).next())
+            .copied()
+            .or_else(|| shown.next().map(|row| row.pages.start));
+        let down = held.and_then(|at| Some(self.grid.row_of(at)?.top - top));
+        (self.width, self.height) = (width, height);
+        self.relayout(size);
+        if let (Some(at), Some(down)) = (held, down) {
+            if let Some(row) = self.grid.row_of(at) {
+                self.scroll = (row.top - down).clamp(0.0, self.max_scroll());
+            }
+            self.reveal(at);
+        }
     }
 
     pub fn max_scroll(&self) -> f64 {
@@ -1209,7 +1233,7 @@ impl Organiser {
             true => self.grid.size + STEP,
             false => self.grid.size - STEP,
         };
-        self.relayout(size.clamp(SMALLEST, LARGEST));
+        self.refit(self.width, self.height, size.clamp(SMALLEST, LARGEST));
         self.grid.size
     }
 
@@ -2164,6 +2188,34 @@ mod tests {
                 ("One".to_string(), vec![2])
             ]
         );
+    }
+
+    /// The pages on screen stay on screen when their size or the window's
+    /// changes, and the selected page before the others.
+    #[test]
+    fn pages_of_another_size_are_the_same_pages() {
+        let mut organiser = draft(200, &[]);
+        let shown = |organiser: &Organiser, at: usize| {
+            let row = organiser.grid.row_of(at).unwrap();
+            row.top >= organiser.scroll && row.bottom <= organiser.scroll + organiser.height
+        };
+        organiser.click(120, false, false);
+        organiser.reveal(120);
+        for larger in [false, true, true, true, false] {
+            organiser.grow(larger);
+            assert!(shown(&organiser, 120), "at {}", organiser.grid.size);
+        }
+        organiser.resize(organiser.width * 2.0, organiser.height);
+        assert!(shown(&organiser, 120), "in a wider window");
+        // With no page selected, the first page in view is.
+        organiser.picked.clear();
+        organiser.grow(false);
+        assert!(shown(&organiser, 120) || organiser.grid.row_of(120).unwrap().pages.start > 80);
+        // At the top, it stays the top.
+        let mut organiser = draft(200, &[]);
+        organiser.grow(true);
+        organiser.grow(false);
+        assert_eq!(organiser.scroll, 0.0);
     }
 
     /// Going through a scan page by page and removing some of them, the
