@@ -2726,7 +2726,7 @@ pub fn blocks(
             }
         }
     }
-    let mut out = joined(text, &words, &pieces, out);
+    let mut out = joined(text, &words, out);
     out.extend(notes);
     // A word that the page's end broke keeps its hyphen, since its other half
     // is somewhere else.
@@ -2822,7 +2822,7 @@ fn size_of(set: &[Set], block: &Block) -> f64 {
 
 /// A paragraph that stops in the middle of a sentence goes on in the next one
 /// of its own kind: over a column's end, or on the other side of a figure.
-fn joined(text: &PageText, words: &Words, pieces: &[Piece], blocks: Vec<Block>) -> Vec<Block> {
+fn joined(text: &PageText, words: &Words, blocks: Vec<Block>) -> Vec<Block> {
     let mut out: Vec<Block> = Vec::new();
     // The last paragraph, and whether only what floats has come since.
     let mut last: Option<usize> = None;
@@ -2840,9 +2840,10 @@ fn joined(text: &PageText, words: &Words, pieces: &[Piece], blocks: Vec<Block>) 
     };
     let is = |nth: usize, kind: Kind| kinds.get(nth) == Some(&kind);
     // Whether a picture stands apart from the text, so that a sentence goes
-    // on past it. **A low one may be an equation, which stands inside of a
-    // sentence**, so the caption has to be right beside it, and no other
-    // picture's.
+    // on past it. One with no caption does not, even a photo: in a newspaper,
+    // what comes after it is often the text of another column. **A low one
+    // may be an equation, which stands inside of a sentence**, so the caption
+    // has to be right beside it, and no other picture's.
     let floats: Vec<bool> = (blocks.iter().enumerate())
         .map(|(nth, block)| {
             if block.area.height < 60.0 {
@@ -2850,14 +2851,7 @@ fn joined(text: &PageText, words: &Words, pieces: &[Piece], blocks: Vec<Block>) 
                 return is(over, Kind::Caption) && !is(nth.wrapping_sub(2), Kind::Picture)
                     || is(under, Kind::Caption) && !is(nth + 2, Kind::Picture);
             }
-            // One with no words in it is no equation and no table.
-            let area = Area::of(block.area);
-            let mut inside = pieces
-                .iter()
-                .filter(|piece| piece.area.inside(&area) > 0.35);
-            block.runs.is_empty() && inside.next().is_none()
-                || named(kinds[..nth].iter(), true)
-                || named(kinds[nth..].iter(), false)
+            named(kinds[..nth].iter(), true) || named(kinds[nth..].iter(), false)
         })
         .collect();
     for (nth, block) in blocks.into_iter().enumerate() {
@@ -3813,22 +3807,16 @@ mod tests {
         assert!(!goes_on("It ends here.", "R-project.org/package is next."));
     }
 
-    /// A figure with no caption does not end the sentence it stands in, but
-    /// one with words may be a table that the sentence is about.
+    /// What comes after a photo with no caption may be another column's text,
+    /// so it is not put together with the sentence before it.
     #[test]
-    fn a_sentence_goes_on_after_a_figure_with_no_caption() {
-        let first = "This sentence is cut in two by a figure that has nothing to do with";
-        let rest = "the words around it, and then it ends.";
-        let figure = "0.5 w 150 500 200 130 re S 150 500 m 350 630 l S\n";
-        for (name, words, parts) in [("bare-figure", None, 1), ("worded-figure", Some("One"), 2)] {
-            let mut lines = vec![("F1", first, 72.0, 700.0), ("F1", rest, 72.0, 430.0)];
-            lines.extend(words.map(|word| ("F1", word, 240.0, 600.0)));
-            let blocks = drawn(name, &(lines_at(&lines) + figure));
-            let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
-            assert!(kinds.contains(&Kind::Picture), "{name}");
-            let text = kinds.iter().filter(|kind| **kind == Kind::Text);
-            assert_eq!(text.count(), parts, "{name}");
-        }
+    fn a_sentence_does_not_go_on_past_a_figure_with_no_caption() {
+        let first = "This sentence stops at a photo, and nothing says that it goes on with";
+        let rest = "the words that come after it on the page.";
+        let lines = lines_at(&[("F1", first, 72.0, 700.0), ("F1", rest, 72.0, 430.0)]);
+        let blocks = drawn("bare-figure", &(lines + "0.7 g 150 500 200 130 re f\n"));
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Text, Kind::Picture, Kind::Text]);
     }
 
     /// An equation stays inside its sentence, also right over a figure with
