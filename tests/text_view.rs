@@ -316,6 +316,31 @@ fn a_picture_is_turned_with_the_pages() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A turned picture is drawn as it is turned: a black square in its top left
+/// corner goes from corner to corner, to the right.
+#[test]
+fn a_turned_picture_is_drawn_turned() {
+    let stream = "0.5 w 150 300 300 400 re S 155 595 100 100 re f";
+    let mut reader = open(&fixture::drawn_pdf("corner", &[stream]));
+    for corner in [(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)] {
+        let (left, top, wide, tall) = reader.box_of(".cut").expect("a figure");
+        let shot = reader.screenshot();
+        let black: Vec<(u32, u32)> = [(0, 0), (1, 0), (1, 1), (0, 1)]
+            .into_iter()
+            .filter(|&(x, y)| {
+                let at = |side: f32, long: f32, end: u32| match end {
+                    0 => side + 0.15 * long,
+                    _ => side + 0.85 * long,
+                };
+                shot.at(at(left, wide, x) as u32, at(top, tall, y) as u32)[0] < 100
+            })
+            .collect();
+        assert_eq!(black, [corner]);
+        reader.press_chord("mod+r");
+        reader.settle();
+    }
+}
+
 /// A box and a drawing are shown on words too, which are in other lines, and
 /// a drawing's bar opens it. What the highlighter went over is highlighted.
 #[test]
