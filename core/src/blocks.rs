@@ -2101,6 +2101,7 @@ fn lines_around(
     pieces: &[Piece],
     column: &[usize],
     regions: &[Area],
+    rules: &[Area],
     ink: &Ink,
     paper: i32,
 ) -> Vec<(usize, usize)> {
@@ -2111,9 +2112,12 @@ fn lines_around(
     }
     let mut out = Vec::new();
     for (nth, region) in regions.iter().enumerate() {
-        // The lines of a table are drawn as well, but they are few.
+        // The lines of a table are drawn as well, but they are few, or two of
+        // them are as long as it is wide.
         let (all, drawn) = ink.drawn(*region, paper);
-        if drawn * 25 < all {
+        let across =
+            |rule: &&Area| rule.inside(region) > 0.9 && rule.width() > 0.8 * region.width();
+        if drawn * 25 < all || rules.iter().filter(across).count() >= 2 {
             continue;
         }
         let within = |at: &usize| pieces[*at].area.inside(region) > most_outside(column[*at]);
@@ -3346,7 +3350,7 @@ pub fn blocks(
         });
 
         let mut boxes = set_into_columns(&pieces, column, &regions, &rules, body);
-        let wrapped = lines_around(&pieces, column, &regions, ink, paper);
+        let wrapped = lines_around(&pieces, column, &regions, &rules, ink, paper);
         for nth in (0..regions.len()).rev() {
             if wrapped.iter().any(|&(_, of)| of == nth) {
                 boxes.push(regions.remove(nth));
@@ -4700,6 +4704,60 @@ mod tests {
         let blocks = drawn("table-of-words", &stream);
         let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
         assert_eq!(kinds, [Kind::Picture]);
+    }
+
+    /// The lines of a table may be so many that they cover as much of it as a
+    /// pale photo would. Its cells are still no lines that run around a photo.
+    #[test]
+    fn a_table_with_many_lines_is_no_photo() {
+        let places = [76.0, 160.0];
+        let rows: [&[&str]; 6] = [
+            &[
+                "Spring",
+                "Crocus, tulip, violet, primrose, anemone, cowslip, hyacinth",
+            ],
+            &[
+                "Summer",
+                "Poppy, cornflower, foxglove, lavender, campion, lupin, rose",
+            ],
+            &[
+                "Autumn",
+                "Dahlia, aster, heather, sedum, cyclamen, saffron, colchicum",
+            ],
+            &[
+                "Winter",
+                "Snowdrop, hellebore, aconite, camellia, jasmine, mahonia",
+            ],
+            &[
+                "Woods",
+                "Bluebell, ramson, sorrel, woodruff, celandine, hepatica",
+            ],
+            &[
+                "Water",
+                "Iris, marigold, lotus, rush, sedge, reed, lily, watercress",
+            ],
+        ];
+        let mut stream = String::from("1 w 72 712 m 480 712 l S\n");
+        let mut up = 700.0;
+        for (nth, row) in rows.iter().enumerate() {
+            stream += &rows_at(&[row], &places, up);
+            // One has a second line, and passes for text.
+            if nth == 1 {
+                up -= 12.0;
+                stream += &rows_at(
+                    &[&["", "and chamomile, knapweed, betony, larkspur, sweet pea"]],
+                    &places,
+                    up,
+                );
+            }
+            stream += &format!("72 {} m 480 {} l S\n", up - 4.0, up - 4.0);
+            up -= 15.0;
+        }
+        let said = text_of(&drawn("table-many-lines", &stream));
+        assert!(
+            !said.contains("aconite") && !said.contains("sedge"),
+            "{said}"
+        );
     }
 
     /// The entries of a timeline stand beside each other and are too short to
