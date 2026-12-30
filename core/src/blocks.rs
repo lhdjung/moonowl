@@ -3849,13 +3849,12 @@ fn address_goes_on(before: &[Letter], after: &[char]) -> bool {
         !word.ends_with(char::is_alphanumeric)
             || next.starts_with(char::is_uppercase) && !(next.contains('/') && next.contains('.'))
     });
-    (word.contains("://")
-        || ["www.", "doi:"]
-            .iter()
-            .any(|begins| word.starts_with(begins)))
-        && word.ends_with(sign)
-        && next.contains(sign)
-        && !sentence_ends
+    let address = |word: &str| {
+        let begins = ["www.", "doi:"];
+        word.contains("://") || begins.iter().any(|begins| word.starts_with(begins))
+    };
+    // An address right under another one, as in two footnotes, is its own.
+    address(word) && !address(next) && word.ends_with(sign) && next.contains(sign) && !sentence_ends
 }
 
 /// Second halves that nearly always follow a hyphen: "evidence-based".
@@ -5649,6 +5648,16 @@ mod tests {
         }
         assert!(!goes_on(&format!("({data}/)."), "3.5 points were"));
         assert!(!goes_on("It ends here.", "R-project.org/package is next."));
+        for next in [
+            "http://www.fit.vutbr.cz/",
+            "www.fit.vutbr.cz/",
+            "doi:10.1/2",
+        ] {
+            assert!(
+                !goes_on("http://metaoptimize.com/projects/", next),
+                "{next}"
+            );
+        }
     }
 
     /// What comes after a photo with no caption may be another column's text,
