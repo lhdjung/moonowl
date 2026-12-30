@@ -1157,10 +1157,14 @@ impl Viewer {
         }
         let document = self.document.clone();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stopping = Arc::clone(&stop);
+        let (stopping, stopped) = (Arc::clone(&stop), Arc::clone(&stop));
         let taken = self.on_thread_reading(
             move || crate::ocr::has_scans(&*document, &stopping),
-            |viewer, scans| match scans {
+            move |viewer, scans| match scans {
+                // Stop came after the thread had looked.
+                Ok(_) if stopped.load(std::sync::atomic::Ordering::Relaxed) => {
+                    viewer.notice = crate::ocr::STOPPED.into()
+                }
                 Ok(true) => {
                     let path = viewer.document.path();
                     let suggested = crate::arrange::beside(path, "searchable");
@@ -1181,7 +1185,7 @@ impl Viewer {
     fn write_recognised(&mut self, to: String) {
         let document = self.document.clone();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-        let stopping = Arc::clone(&stop);
+        let (stopping, stopped) = (Arc::clone(&stop), Arc::clone(&stop));
         let post = self.post.clone();
         let at = move |page| {
             post.send(crate::emit::News {
@@ -1193,6 +1197,9 @@ impl Viewer {
             move || crate::ocr::recognise_telling(&*document, &stopping, at),
             move |viewer, found| match found {
                 Err(said) => viewer.notice = said,
+                Ok(_) if stopped.load(std::sync::atomic::Ordering::Relaxed) => {
+                    viewer.notice = crate::ocr::STOPPED.into()
+                }
                 Ok(found) if found.pages.iter().all(|(_, words)| words.is_empty()) => {
                     viewer.notice = match found.failed {
                         0 => crate::ocr::nothing_found(&found).into(),

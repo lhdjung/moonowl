@@ -343,6 +343,37 @@ fn the_search_for_a_scanned_page_can_be_stopped() {
     assert!(reader.dialogs().is_empty());
 }
 
+/// A stop that comes when the thread has its answer already is a stop too: no
+/// name is asked for, and no copy is saved.
+#[test]
+fn a_stop_after_the_last_page_counts() {
+    let path = scan_in("late-stop");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let mut reader = Reader::open(&path);
+    let stop = |reader: &mut Reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=recognise]");
+        assert_eq!(reader.state().notice, "Stopping\u{2026}");
+    };
+    reader.while_answering(|reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=recognise]");
+        stop(reader);
+    });
+    assert!(reader.dialogs().is_empty());
+    assert_eq!(reader.state().notice, ocr::STOPPED);
+    if !can_recognise() {
+        return;
+    }
+    ask_to_recognise(&mut reader);
+    reader.while_writing(|reader| {
+        name_copy(reader, &copy);
+        stop(reader);
+    });
+    assert_eq!(reader.state().notice, ocr::STOPPED);
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
 /// A blank page in a document of text is no scan, while a page with only a
 /// line drawn on it is looked at.
 #[test]
