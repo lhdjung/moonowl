@@ -644,6 +644,9 @@ pub fn fold(input: &[char], case_sensitive: bool) -> Fold {
                 return;
             }
             joining = false;
+            // The "Δ" of a font made for LaTeX is often read as the sign for
+            // an increment, and that of other fonts as the Greek letter.
+            let piece = if piece == '\u{2206}' { 'Δ' } else { piece };
             if case_sensitive {
                 text.push(piece);
                 origin.push(source as u32);
@@ -918,6 +921,14 @@ mod tests {
     #[test]
     fn a_final_sigma_is_a_sigma() {
         assert_eq!(folded("ΟΔΟΣ"), folded("οδός"));
+    }
+
+    /// The increment sign and the Greek capital look the same on the page.
+    #[test]
+    fn an_increment_sign_is_a_delta() {
+        assert_eq!(folded("\u{2206}x"), folded("\u{394}x"));
+        let exact = |text: &str| fold(&chars(text), true).text;
+        assert_eq!(exact("\u{2206}x"), exact("\u{394}x"));
     }
 
     /// The three things that stand between a typed word and the same word in
