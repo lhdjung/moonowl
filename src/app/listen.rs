@@ -137,6 +137,7 @@ pub(super) async fn listen(
                     viewer.write().ink_drawn();
                 }
             }
+            Event::ChangeClicked => viewer.write().open_clicked_change(),
             Event::Spoken(token, read) => viewer.write().spoken(token, read),
             Event::ReadOut => viewer.write().read_out = true,
             Event::ShowOnPage(page, band) => viewer.write().show_band(page, band),

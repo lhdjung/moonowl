@@ -599,17 +599,32 @@ impl Viewer {
 
     /// A click on change number `number` on its page: the Differences tab
     /// shows it, and the page stays where it is.
+    ///
+    /// Opening the sidebar moves the page, so a sidebar that is shut waits
+    /// until the click cannot be the first of two, which select the word.
     pub fn show_change(&mut self, number: usize) {
         self.open_change(number);
-        if !self.sidebar_open {
-            self.set_sidebar(true, false);
-            // It is shut again with the comparison, like one that brought
-            // it up.
-            if let Some((_, shut)) = self.before_changes.as_mut() {
-                *shut = true;
-            }
-        }
         self.tab = Tab::Changes;
+        if let (false, Some((when, _, _, 1))) = (self.sidebar_open, self.pressed) {
+            let left = DOUBLE_CLICK.saturating_sub(since(when));
+            crate::emit::after(left, self.post.clone(), Event::ChangeClicked);
+        }
+    }
+
+    /// The sidebar for a change clicked with [`Viewer::show_change`], unless
+    /// the reader has pressed on a page again since, or the click has opened
+    /// a highlight's colours, which would move away with the page.
+    pub fn open_clicked_change(&mut self) {
+        let alone = (self.pressed)
+            .is_some_and(|(when, _, _, count)| count == 1 && since(when) >= DOUBLE_CLICK);
+        if self.sidebar_open || self.comparing.is_none() || self.mark_open.is_some() || !alone {
+            return;
+        }
+        self.set_sidebar(true, false);
+        // It is shut again with the comparison, like one that brought it up.
+        if let Some((_, shut)) = self.before_changes.as_mut() {
+            *shut = true;
+        }
     }
 
     /// Go to change number `number`, from the Differences tab.

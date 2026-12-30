@@ -64,6 +64,9 @@ pub enum Event {
     /// written into the file, or it was written long enough ago that its
     /// strokes go from every page. See `Viewer::ink_drawn`.
     InkDrawn(u64),
+    /// A difference was clicked on its page long enough ago that the click is
+    /// not the first of two. See `Viewer::show_change`.
+    ChangeClicked,
     /// The voice has finished the sentence with this token: read it, or
     /// failed, with why for the notice where the voice can say better than
     /// the window, and nothing where it cannot. See `Viewer::read_aloud`.

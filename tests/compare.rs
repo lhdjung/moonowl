@@ -313,11 +313,26 @@ fn a_difference_on_the_page_is_clicked() {
     reader.click("[aria-label='Sidebar']");
     assert_eq!(tab_shown(&mut reader), None);
     reader.click("[data-shows='1']");
+    reader.later(0.5);
     assert_eq!(change_open(&mut reader).as_deref(), Some("1"));
     reader.click("[data-shows='0']");
     assert_eq!(change_open(&mut reader).as_deref(), Some("0"));
     reader.click(".changes-stop");
     assert_eq!(tab_shown(&mut reader), None);
+}
+
+/// Two clicks on a difference select its word, also when the sidebar is shut:
+/// it does not open after the first and move the page away under the second.
+#[test]
+fn two_clicks_on_a_difference_select_its_word() {
+    let mut reader = comparing();
+    reader.click("[aria-label='Sidebar']");
+    let (left, top, width, height) = reader.box_of("[data-shows='0']").unwrap();
+    reader.double_click_at(left + width / 2.0, top + height / 2.0);
+    reader.later(1.0);
+    assert_eq!(tab_shown(&mut reader), None);
+    reader.press_chord("mod+c");
+    assert_eq!(reader.copied(), ["red"]);
 }
 
 /// The sidebar goes back to how it was once the comparison is put away,
