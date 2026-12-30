@@ -17,7 +17,9 @@ is the best reason for an academic to try Moonowl the first time.
 
 **Status, 30 December 2026.** The part on comparing two versions was added
 later the same day, after trying it on published papers. Some points were
-fixed then as well; they are marked *done*.
+fixed then as well; they are marked *done*. The new nightly build and the
+website went online that evening, so what is said about them above and in the
+tables is how it was before.
 
 All numbers were collected on 30 December 2026. What the rivals can do is
 taken from their own READMEs and websites. None of them was installed or
@@ -231,12 +233,14 @@ In the order they matter:
    checks, and CI has failed on every run on `dev` since 25 December, each
    time over the same clippy lint in `core/src/blocks.rs`. It went unnoticed
    because CI uses Rust 1.98.1, and the newer Rust on the Mac no longer
-   reports it. *Done:* the loop is rewritten.
+   reports it. *Done:* the loop is rewritten, CI passes on all three systems,
+   and a new nightly build came out on 30 December. A numbered release is
+   still missing.
 2. **The website is not online.** `https://lhdjung.github.io/moonowl` answers
    404, because GitHub Pages was not turned on for the repository, and `main`
    does not have the website yet. The repository names no homepage either.
-   *Partly done:* Pages is turned on, and the site goes online when `dev` is
-   merged into `main`.
+   *Done:* the website is online, and its download links work. The
+   repository still names no homepage.
 3. **The downloads are not signed.** Many people stop at such a warning, and
    it closes channels too. Homebrew disabled Sioyek's cask because it fails
    the Gatekeeper check: it had 2,466 installs in the past year and none in
