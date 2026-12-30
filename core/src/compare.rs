@@ -1629,6 +1629,16 @@ fn accent(character: char) -> bool {
     )
 }
 
+/// A character of a page as it is compared. The "Δ" of a font made for LaTeX
+/// is often the sign for an increment, which is not a letter, so it is taken
+/// for the Greek letter it looks like.
+fn as_letter(character: char) -> char {
+    match character {
+        '\u{2206}' => 'Δ',
+        _ => character,
+    }
+}
+
 /// Whether a character belongs to a word rather than being punctuation of
 /// its own.
 fn in_word(character: char) -> bool {
@@ -1734,7 +1744,7 @@ fn words_on(
     vocabulary: &mut Vocabulary,
     out: &mut Vec<Word>,
 ) -> bool {
-    let chars = &text.chars;
+    let chars: Vec<char> = text.chars.iter().copied().map(as_letter).collect();
     let blank = |at: usize| chars[at].is_whitespace() || skip.get(at) == Some(&true);
     let first = out.len();
     let lifted = raised(text);
@@ -1960,7 +1970,7 @@ fn raised(text: &PageText) -> Vec<bool> {
     // How many letters or digits come right before, with no space between,
     // and how many of the last of those are letters.
     let (mut run, mut letters) = (0, 0);
-    for (at, &character) in text.chars.iter().enumerate() {
+    for (at, character) in text.chars.iter().copied().map(as_letter).enumerate() {
         if character == '\r' || character == '\n' {
             (base, run, letters) = (None, 0, 0);
             continue;
@@ -2103,6 +2113,16 @@ mod tests {
             keys("\"cut\" -- it's")
         );
         assert_ne!(keys("practice, it"), keys("practice it"));
+    }
+
+    /// A manuscript made with LaTeX and the journal's proofs often have two
+    /// different characters for the same "Δ".
+    #[test]
+    fn an_increment_sign_is_the_same_as_a_delta() {
+        assert_eq!(
+            keys("eliminate \u{2206}+, leading"),
+            keys("eliminate \u{394}+, leading")
+        );
     }
 
     /// A minus sign is the same as a hyphen, and is still compared.
