@@ -3074,7 +3074,12 @@ pub fn blocks(
     // The parts of the page in the order they are read, the photos that columns
     // go on under, and all the photos.
     let taken_apart = |column: &[usize]| {
-        let mut regions = regions(text, &pieces, column, &rules, rest.clone(), body);
+        // The lines over and under a quote are not those of a table that would
+        // reach from one quote to the next.
+        let quotes = set_into_columns(&pieces, column, &[], &rules, body);
+        let mut free = rules.clone();
+        free.retain(|rule| !quotes.iter().any(|quote| rule.inside(quote) > 0.9));
+        let mut regions = regions(text, &pieces, column, &free, rest.clone(), body);
         // Type set sideways in the margin is the publisher's stamp. Anywhere
         // else it is shown as it is printed.
         let mut sideways: Vec<Area> = Vec::new();
@@ -4264,6 +4269,43 @@ mod tests {
         let heading = |block: &Block| matches!(block.kind, Kind::Heading(_));
         let heading = blocks.iter().find(|block| heading(block)).unwrap();
         assert_eq!(heading.text(), "A heading that is two lines long");
+    }
+
+    /// The lines over and under two quotes begin and end at the same places. What
+    /// is between the quotes is the end of one article and the title of the next,
+    /// and no table.
+    #[test]
+    fn what_is_between_two_quotes_is_no_table() {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let (mut stream, mut said) = (String::new(), String::new());
+        for (rows, quote) in [(0..20, 8), (26..46, 34)] {
+            for nth in 0..2 {
+                for row in rows.clone() {
+                    let beside = (quote..quote + 6).contains(&row);
+                    let line: Vec<&str> = (0..if beside { 2 } else { 4 })
+                        .map(|by| words[(row + nth + by * (row / 7 + 1)) % 7])
+                        .collect();
+                    let line = format!("{nth}{}", line.join(" "));
+                    let left = [60.0, if beside { 265.0 } else { 200.0 }][nth];
+                    stream += &lines_at(&[("F1", &line, left, up(row))]);
+                    said += &format!("{line} ");
+                }
+            }
+            for up in [up(quote) + 3.0, up(quote + 5)] {
+                stream += &format!("0.5 w 140 {up} m 255 {up} l S\n");
+            }
+            stream += &lines_at(&[("F1", "Set into the two", 150.0, up(quote + 2))]);
+        }
+        for (word, left) in [("Two", 145), ("so", 212)] {
+            stream += &format!("BT /F1 20 Tf {left} {} Td ({word}) Tj ET\n", up(23));
+        }
+        let blocks = drawn("two-quotes", &stream);
+        assert_eq!(text_of(&blocks), said);
+        let pictures = blocks.iter().filter(|block| block.kind == Kind::Picture);
+        assert_eq!(pictures.count(), 2);
     }
 
     /// A photo behind the text, which the lines cut into pieces, is no figure,
