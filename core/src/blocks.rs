@@ -7,8 +7,10 @@
 //! things turn a part of the page into a [`Kind::Picture`] of that part: ink
 //! that no character on the page explains, which is a figure, a rule or the
 //! bar of a fraction; characters the font does not name; and text set in a
-//! table's cells or as displayed mathematics. Nothing on the page is left out
-//! but its running head, its page number and type set sideways in its margin.
+//! table's cells or as displayed mathematics. Little of the page is left out:
+//! its running head, its page number, the numbers of numbered lines, type set
+//! sideways in its margin, text that the page does not show, and the pieces that
+//! the lines leave of a photo behind them.
 //!
 //! Every letter keeps the place in [`PageText`] it came from, so that
 //! whatever is done to the text is done to the page.
