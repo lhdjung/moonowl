@@ -940,6 +940,13 @@ impl Viewer {
         true
     }
 
+    /// Whether a comment is offered on selected words. Until the highlights are
+    /// read, nothing is known about whether the document takes one, so it is
+    /// offered and asks to wait.
+    pub(super) fn offers_comment(&self) -> bool {
+        self.standing.into_file || self.markup_reading.is_some()
+    }
+
     /// "Remove comment": the mark stays, its words go.
     pub fn remove_comment(&mut self) {
         if let Some((_, _, MarkKey::InFile(page, index), _)) = self.mark_open.clone() {

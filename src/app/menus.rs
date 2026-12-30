@@ -1092,7 +1092,7 @@ pub(super) fn context_menu(
     // right-click menu is where many readers look for it.
     let bar_away = !held.toolbar_up() && !held.presenting;
     let key_bar = key(Action::Toolbar);
-    let commentable = held.standing.into_file;
+    let commentable = held.offers_comment();
     let quoted = if over == Over::Selection {
         held.find_label()
     } else {

@@ -9078,7 +9078,7 @@ pub fn Reader(
         _ => &line_colours,
     };
     let offered_colours = colours_for(held.marking_style()).clone();
-    let commentable = held.standing.into_file;
+    let commentable = held.offers_comment();
     let lookup = held.markup_at.and_then(|_| held.word_to_look_up());
     let style = held.markup_style();
     let styles_open = held.markup_styles;

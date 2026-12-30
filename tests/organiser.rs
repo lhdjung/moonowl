@@ -2455,3 +2455,24 @@ fn save_waits_until_the_highlights_are_read() {
     assert!(!tall(&path));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// Nor is it refused then for the reason that the document before had.
+#[test]
+fn save_does_not_give_the_reason_of_the_document_before() {
+    let dir = folder("marks-before");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&fixture::restricted_pdf());
+    reader.settle();
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&path);
+        arrange(reader);
+        reader.click("[data-item=turn-right]");
+        assert!(reader.harness.query("[data-item=save-into].off").is_none());
+        reader.click("[data-item=save-into]");
+        assert_eq!(
+            reader.state().notice,
+            "Still reading this document's highlights. Try again in a moment."
+        );
+    });
+    let _ = std::fs::remove_dir_all(&dir);
+}

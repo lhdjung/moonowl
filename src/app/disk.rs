@@ -1337,6 +1337,8 @@ impl Viewer {
         self.forget_texts();
         self.read_markup();
         self.said_standing = false;
+        // Until its highlights are read, nothing is known about this one.
+        self.standing = crate::markup::Standing::default();
         self.close_asking_of_document();
         // Its Save would write the last document's details into this one.
         self.close_details();
