@@ -1855,8 +1855,9 @@ const DEEPEST: usize = 20;
 
 /// **The columns of a part of the page, left to right, and what stands above
 /// and below them**, taken apart again and again until each part is one
-/// column.
-fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit>>) {
+/// column. `known` are the gutters of what this was a part of. A few lines
+/// that a photo or a title has cut off have too few letters to show a gutter.
+fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &mut Vec<Vec<Unit>>) {
     if units.is_empty() {
         return;
     }
@@ -1921,6 +1922,7 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
     }
     tried.sort_by(f64::total_cmp);
     tried.dedup_by(|a, b| (*a - *b).abs() < 1.5);
+    tried.extend(known);
     // A band with nothing but code on both sides may be a row of a program's
     // output, whose gaps are between the cells of a table and are no gutter.
     let score = |at: f64| -> usize {
@@ -1937,6 +1939,24 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
         left.min(right)
     };
     let crosses = |unit: &Unit, at: f64| unit.area.left < at && at < unit.area.right;
+    // How many letters a gutter needs on both of its sides.
+    let needed = |at: f64| if known.contains(&at) { 20 } else { 80 };
+    let gutters: Vec<(usize, f64)> = (tried.iter())
+        .map(|&at| (score(at), at))
+        .filter(|&(score, at)| score >= needed(at))
+        .collect();
+    // Those that more text is beside than across, not counting headings and
+    // pictures. In a column that runs over one, a wide space between two words
+    // could pass for it.
+    let shown: Vec<f64> = (gutters.iter())
+        .filter(|&&(score, at)| {
+            let across = (units.iter()).filter(|unit| {
+                unit.piece.is_some() && unit.area.height() < 1.15 * body && crosses(unit, at)
+            });
+            across.map(|unit| unit.letters).sum::<usize>() < score
+        })
+        .map(|&(_, at)| at)
+        .collect();
     // A heading or a picture over some of the columns, under a clear space
     // across the page that ends other columns, begins another article. The one
     // above it is read to its end first.
@@ -1956,8 +1976,8 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
     if let Some(nth) = (1..bands.len()).find(begins).filter(|_| depth < DEEPEST) {
         let below: Vec<Unit> = (bands.drain(nth..)).flat_map(|(_, band)| band).collect();
         let above: Vec<Unit> = bands.into_iter().flat_map(|(_, band)| band).collect();
-        columns(above, body, depth + 1, out);
-        columns(below, body, depth + 1, out);
+        columns(above, body, &shown, depth + 1, out);
+        columns(below, body, &shown, depth + 1, out);
         return;
     }
     // How many letters are beside something that is across a gutter, such as a
@@ -1970,13 +1990,11 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
             .map(|unit| unit.letters)
             .sum()
     };
-    let best = (tried.into_iter())
-        .filter(|at| {
+    let best = (gutters.into_iter())
+        .filter(|(_, at)| {
             let least = (0.13 * whole.width()).max(5.0 * body);
-            at - whole.left > least && whole.right - at > least
+            at - whole.left > least && whole.right - at > least && depth < DEEPEST
         })
-        .map(|at| (score(at), at))
-        .filter(|(score, _)| *score >= 80 && depth < DEEPEST)
         // A date in the running head may be beside what is across. That is
         // no column.
         .map(|(score, at)| (torn(at), score, at))
@@ -2016,7 +2034,7 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
             .filter_map(|band| parted[band])
             .map(|(left, right)| left.min(right))
             .sum();
-        if from == end || both < 40 {
+        if from == end || both < needed(gutter).min(40) {
             // No columns here: the stretch, and the band after it that the
             // gutter does not run through.
             let end = (end + 1).min(bands.len());
@@ -2033,16 +2051,16 @@ fn columns(mut units: Vec<Unit>, body: f64, depth: usize, out: &mut Vec<Vec<Unit
                 .iter()
                 .flat_map(|(_, band)| band.iter().copied()),
         );
-        columns(std::mem::take(&mut alone), body, depth + 1, out);
+        columns(std::mem::take(&mut alone), body, &shown, depth + 1, out);
         let (left, right): (Vec<Unit>, Vec<Unit>) = (bands[from..end].iter())
             .flat_map(|(_, band)| band.iter().copied())
             .partition(|unit| unit.area.right <= gutter);
-        columns(left, body, depth + 1, out);
-        columns(right, body, depth + 1, out);
+        columns(left, body, &shown, depth + 1, out);
+        columns(right, body, &shown, depth + 1, out);
         at = end;
     }
     if alone.len() < units.len() {
-        columns(alone, body, depth + 1, out);
+        columns(alone, body, &shown, depth + 1, out);
     } else {
         out.push(alone);
     }
@@ -2832,7 +2850,7 @@ pub fn blocks(
     }
     let insets = insets(&mut units, body);
     let mut parts = Vec::new();
-    columns(units, body, 0, &mut parts);
+    columns(units, body, &[], 0, &mut parts);
     let mut parts: Vec<(Vec<Unit>, bool)> = parts.into_iter().map(|part| (part, false)).collect();
     // Photos that columns go on under are read after the first of those, and
     // before it if it begins under them.
@@ -3653,7 +3671,7 @@ mod tests {
             units.push(unit(310.0, 540.0, top + 5.0, top + 14.6, Some(at + 1)));
         }
         let mut parts = Vec::new();
-        columns(units, 10.0, 0, &mut parts);
+        columns(units, 10.0, &[], 0, &mut parts);
         let parts: Vec<Vec<_>> = (parts.iter())
             .map(|part| part.iter().map(|unit| unit.piece).collect())
             .collect();
@@ -3809,6 +3827,31 @@ mod tests {
             order("title-under", &under.concat()),
             ["one", "two", "three", "A", "four", "five", "six"]
         );
+    }
+
+    /// Under a box across two of three columns are two more lines of each. That
+    /// is too little text to show the space between the two, but the text over
+    /// the box has shown it.
+    #[test]
+    fn the_last_lines_of_two_columns_are_not_mixed() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let mut stream = format!("0.6 g 225 {} 325 40 re f 0 g\n", up(33));
+        for (column, part) in ["one", "two", "three"].into_iter().enumerate() {
+            for row in (0..37).filter(|row| column == 0 || !(29..35).contains(row)) {
+                let line = format!("{part} {} goes on", ["amber", "birch", "cedar"][row % 3]);
+                let left = [60.0, 230.0, 400.0][column];
+                stream += &lines_at(&[("F1", &line, left, up(row))]);
+            }
+        }
+        let blocks = drawn("last-lines", &stream);
+        let text: Vec<String> = blocks.iter().map(Block::text).collect();
+        let text = text.join(" ");
+        let mut order: Vec<&str> = (text.split(' '))
+            .filter(|word| ["one", "two", "three"].contains(word))
+            .collect();
+        order.dedup();
+        // The lines over the box are read before those under it.
+        assert_eq!(order, ["one", "two", "three", "two", "three"]);
     }
 
     /// The file of this page has its two columns line by line in turn. In
