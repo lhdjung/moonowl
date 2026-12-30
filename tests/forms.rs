@@ -1204,17 +1204,18 @@ fn a_list_low_in_the_window_opens_above_its_field() {
 }
 
 /// **Words refused for good let their field be closed**: written again,
-/// they would be refused again.
+/// they would be refused again. The character is a cuneiform sign, since the
+/// font used on Linux, DejaVu Sans, has many of the emoji.
 #[test]
 fn words_no_font_has_can_be_let_go_of() {
     let path = form_in("no-font");
     let mut reader = Reader::open(&path);
     reader.right_click_on_page(1, (0.2, 0.8));
     reader.click(".menu.context [data-item='add-text']");
-    reader.type_text("Done \u{1F600}");
+    reader.type_text("Done \u{12000}");
     reader.press("Enter");
     reader.settle();
-    assert_eq!(reader.field(".form-field"), "Done \u{1F600}");
+    assert_eq!(reader.field(".form-field"), "Done \u{12000}");
     reader.press("Escape");
     reader.settle();
     assert!(
