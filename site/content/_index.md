@@ -22,7 +22,9 @@ Every feature is included.
 
 Moonowl compares two documents word by word, marks what changed on the pages,
 and lists every meaningful difference in the sidebar. You can save the comparison
-as a PDF report to send to someone.
+as a PDF report to send to someone. It is a quick way to
+[check a journal's proofs](@/docs/comparing.md#checking-the-proofs-of-a-paper)
+against your manuscript.
 
 ## Arrange, combine, and split pages
 

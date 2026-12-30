@@ -54,6 +54,13 @@ it too, and it is still there if you move or email the file. You can add a
 comment to a highlight, change its colour, or undo it. Highlight colours come
 in palettes, which you can edit.
 
+**It shows what somebody changed in your text.** Give Moonowl two versions of
+a document, such as your manuscript and the proofs the journal sends back, and
+it marks every word that differs, on the pages and in a list. It compares the
+words and not the layout, so a new font, other line breaks, page numbers and
+the journal's own margin notes do not count as changes. The result can be
+saved as a PDF report, for a co-author or the publisher.
+
 **It is small and quick.** The whole app, PDF engine included, is about
 27 MB. It uses Chrome's PDF engine to draw pages, so documents look as they do
 in Chrome. When you are not doing anything, it uses no processor time at all.

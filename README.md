@@ -1,10 +1,11 @@
 <p align="center"><img src="icons/256x256.png" alt="" width="128"></p>
 
-# Moonowl: free and user-friendly PDF reader
+# Moonowl: a calm PDF reader for people who read a lot
 
-Calm and spacious reading experience. Tidy interface, rich color themes,
-and flexible options. Respect for user experience and preferences.
-No cluttered UI, no paywall. Written in Rust.
+Made for papers, books and reports. The page takes the colors of your theme,
+and the figures keep theirs. Any document can become one column in your own
+font. And when a journal sends you the proofs of your paper, Moonowl shows
+you which words are different.
 
 ![A paper in the default light theme](./site/static/images/themes/moonowl-light.webp)
 ![The same page in the default dark theme, with its chart in its own colors](./site/static/images/themes/moonowl-dark.webp)
@@ -31,7 +32,8 @@ For working with a document:
   readers show them too
 - Fill in forms and sign
 - Remove, rotate, and reorder pages, and combine or split files
-- Compare two versions word by word
+- Compare two versions word by word, such as your manuscript and the
+  journal's proofs, and save the result as a report
 - Make scanned pages searchable
 - Black out parts of a copy, so that the words are gone and not just covered
 

@@ -41,6 +41,23 @@ files. Red
 and green are hard to tell apart for many people. If you don't know who will
 read the report, orange and blue are a safer choice.
 
+## Checking the proofs of a paper
+
+After a paper is accepted, the journal edits it, sets it in its own layout and
+sends you the proofs. To see what was changed, compare your last manuscript, as
+A, with the proofs, as B. If you wrote the paper in Word, save it as a PDF
+first, without tracked changes.
+
+What the layout alone changes is not marked: line breaks and the hyphens they
+bring, running heads, page numbers, the line numbers of a manuscript, and
+footnotes that are now on another page. What is left is mostly the work of the
+copy editor, along with what the journal adds, such as links and a list of
+who did what.
+
+Check the formulas yourself. The fonts of many journals don't say which
+character each sign stands for, so a formula can be marked although it looks
+the same in both files.
+
 ## What it doesn't notice
 
 Moonowl compares words. If someone replaced a picture, changed the font or
