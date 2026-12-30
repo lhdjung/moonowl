@@ -77,6 +77,10 @@ fn a_new_file_keeps_the_title_and_the_author_of_its_document() {
     let title = Some("Chapter One");
     arrange::assemble_new(None, &one, arrange::Layout::One, &part, &[], title).unwrap();
     assert_eq!(said(&part), ("Chapter One".into(), Some("Someone".into())));
+    // A part that nobody has named keeps the document's title.
+    let part = path_of(&dir, "part-2.pdf");
+    arrange::assemble_new(None, &one, arrange::Layout::One, &part, &[], Some("")).unwrap();
+    assert_eq!(said(&part).0, "A Study of Owls");
     let two = [sheet(&path, 1), sheet(&other, 1)];
     arrange::assemble(None, &two, arrange::Layout::One, &to).unwrap();
     assert_eq!(said(&to), (String::new(), None));

@@ -1157,7 +1157,8 @@ pub fn assemble_drafted(
 
 /// [`assemble_drafted`], but never over a file, even one that appears at
 /// `to` while the new one is being made. One file of several has a `title`
-/// of its own, such as its chapter's, which can be empty.
+/// of its own, such as its chapter's. Without one, or with an empty one, it
+/// keeps the document's.
 pub fn assemble_new(
     document: Option<(&str, Option<&str>)>,
     sheets: &[Sheet],
@@ -1317,7 +1318,7 @@ fn assemble_with(
         1 => told.remove(0),
         _ => crate::objects::Details::default(),
     };
-    if let Some(title) = title {
+    if let Some(title) = title.filter(|title| !title.is_empty()) {
         details.title = title.to_string();
     }
     let details = Some(details).filter(|details| *details != Default::default());
