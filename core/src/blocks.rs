@@ -3368,8 +3368,17 @@ pub fn blocks(
     // go on under, and all the photos.
     let taken_apart = |column: &[usize]| {
         // The lines over and under a quote are not those of a table that would
-        // reach from one quote to the next.
-        let quotes = set_into_columns(&pieces, column, &[], &rules, body);
+        // reach from one quote to the next. A quote has two of them, and a small
+        // table that the text runs around has a third under its header.
+        let mut quotes = set_into_columns(&pieces, column, &[], &rules, body);
+        quotes.retain(|quote| {
+            let near = quote.grown(4.0 * body);
+            let held = || rules.iter().filter(|rule| rule.inside(&near) > 0.9);
+            let level = |a: &Area, b: &Area| {
+                (a.left - b.left).abs() < 5.0 && (a.right - b.right).abs() < 5.0
+            };
+            !held().any(|one| held().filter(|other| level(one, other)).count() >= 3)
+        });
         let mut free = rules.clone();
         free.retain(|rule| !quotes.iter().any(|quote| rule.inside(quote) > 0.9));
         let mut regions = regions(text, &pieces, column, &free, rest.clone(), body);
@@ -4613,6 +4622,45 @@ mod tests {
         let heading = |block: &Block| matches!(block.kind, Kind::Heading(_));
         let heading = blocks.iter().find(|block| heading(block)).unwrap();
         assert_eq!(heading.text(), "A heading that is two lines long");
+    }
+
+    /// A small table that the text runs around has a line over it, one under its
+    /// header and one at its foot. What is between two of them is no quote, and
+    /// the table is whole.
+    #[test]
+    fn a_table_that_the_text_runs_around_is_whole() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let long = "The words of this paragraph go on over the whole width of the page, as they do";
+        let short = "Beside the table they have less room than";
+        let mut stream = String::new();
+        for row in 0..24 {
+            let said = if (8..15).contains(&row) { short } else { long };
+            stream += &lines_at(&[("F1", said, 72.0, up(row))]);
+        }
+        for line in [up(8) + 8.0, up(10) + 8.0, up(13) + 8.0] {
+            stream += &format!("0.8 w 300 {line} m 440 {line} l S\n");
+        }
+        for (row, cells) in [
+            (9, ["Alg.", "Temp 0", "Temp 1"]),
+            (11, ["DPO", "0.36", "0.31"]),
+            (12, ["PPO", "0.26", "0.23"]),
+        ] {
+            for (cell, left) in cells.into_iter().zip([305.0, 345.0, 395.0]) {
+                stream += &lines_at(&[("F1", cell, left, up(row))]);
+            }
+        }
+        let blocks = drawn("table-beside", &stream);
+        let said: Vec<String> = (blocks.iter())
+            .filter(|block| block.kind != Kind::Picture)
+            .map(Block::text)
+            .collect();
+        assert!(!said.iter().any(|said| said.contains("DPO")), "{said:?}");
+        let table = blocks.iter().find(|block| block.kind == Kind::Picture);
+        assert!(
+            table.unwrap().area.height > 55.0,
+            "{:?}",
+            table.unwrap().area
+        );
     }
 
     /// The lines over and under two quotes begin and end at the same places. What
