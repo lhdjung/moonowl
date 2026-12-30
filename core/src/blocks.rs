@@ -2499,16 +2499,19 @@ fn columns(
 
 /// **Short texts beside each other**, as the entries of a timeline are: the
 /// place of each row of them, and its texts from left to right. They have too
-/// few letters for `columns` to go by, so a row is a single unit there. The file
+/// few letters for `columns` to go by, so a row is a single unit there. `part` is
+/// the part of the page that they would be read across in, and `units` all of
+/// the page. The file
 /// has the texts one after the other, and the rows of a table line by line.
 fn short_texts(
+    part: &[Unit],
     units: &[Unit],
     pieces: &[Piece],
     column: &[usize],
     text: &PageText,
     body: f64,
 ) -> Vec<(Area, Vec<Vec<Unit>>)> {
-    let mut lines: Vec<(usize, Unit)> = (units.iter())
+    let mut lines: Vec<(usize, Unit)> = (part.iter())
         .filter_map(|unit| Some((unit.piece?, *unit)))
         .filter(|&(at, _)| column[at] == 0)
         .collect();
@@ -2552,7 +2555,8 @@ fn short_texts(
     }) {
         let (mut row, lines) = texts.swap_remove(seed);
         let mut beside = vec![(row, lines)];
-        while let Some(next) = texts.iter().position(|(area, _)| near(area, &row)) {
+        // One further away is in the row as well, or it would be read after it.
+        while let Some(next) = texts.iter().position(|(area, _)| level(area, &row)) {
             let (area, lines) = texts.swap_remove(next);
             row = row.with(area);
             // What is under another text is a part of it.
@@ -3408,14 +3412,10 @@ pub fn blocks(
         let rows: Vec<Area> = insets.iter().filter_map(around).collect();
         let mut parts = Vec::new();
         columns(units.clone(), body, &[], &rows, 0, &mut parts);
-        // Rows of short texts are only looked at where two of a row's texts are
-        // in the same part, and would be read across.
-        let mut short = short_texts(&units, &pieces, column, text, body);
+        let short: Vec<_> = (parts.iter())
+            .flat_map(|part| short_texts(part, &units, &pieces, column, text, body))
+            .collect();
         let holds = |all: &[Unit], one: &Unit| all.iter().any(|unit| unit.piece == one.piece);
-        short.retain(|(_, texts)| {
-            let of = |part: &[Unit]| (texts.iter()).filter(|text| holds(part, &text[0])).count();
-            parts.iter().any(|part| of(part) >= 2)
-        });
         if !short.is_empty() {
             for (area, texts) in &short {
                 units.retain(|unit| !texts.iter().any(|text| holds(text, unit)));
@@ -4797,6 +4797,28 @@ mod tests {
         assert_eq!(read("timeline", by_entry), entries.concat().join(" "));
         let by_row = (0..12).map(|at| line(at % 3, at / 3)).collect();
         assert!(read("timeline-rows", by_row).starts_with("1987 1992 2006"));
+    }
+
+    /// An entry that stands further away from the others is still read in its
+    /// turn.
+    #[test]
+    fn a_short_text_further_away_is_read_in_its_turn() {
+        let entries: [&[&str]; 3] = [
+            &["1987", "The first of them", "is a new paper", "in town"],
+            &["1992", "A second name", "is on its cover", "from now"],
+            &["2006", "Number hundred", "is printed with", "colours"],
+        ];
+        let stream: String = (entries.iter().zip([90.0, 230.0, 340.0]))
+            .flat_map(|(lines, left)| {
+                let rows = (lines.iter().enumerate()).map(move |(row, line)| (row, line, left));
+                rows.map(|(row, line, left)| {
+                    lines_at(&[("F1", line, left, 600.0 - 12.0 * row as f64)])
+                })
+            })
+            .collect();
+        let blocks = drawn("timeline-apart", &stream);
+        let said: Vec<String> = blocks.iter().map(|block| block.text()).collect();
+        assert_eq!(said.join(" "), entries.concat().join(" "));
     }
 
     /// Lines that follow the outline of a photo are in the rectangle around it,
