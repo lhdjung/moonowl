@@ -917,9 +917,9 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
     // "fi". English has none of these letters before another.
     let words: String = text.chars.iter().collect();
     if words.matches(" the ").count() >= 3 {
-        for at in 0..text.chars.len().saturating_sub(1) {
+        for (odd, pair) in out.iter_mut().zip(text.chars.windows(2)) {
             let ligature = matches!(
-                text.chars[at],
+                pair[0],
                 '\u{fb}'
                     | '\u{ae}'
                     | '\u{af}'
@@ -929,7 +929,7 @@ fn odd(text: &PageText, set: &[Set], rules: &[Area]) -> (Vec<bool>, Vec<Set>) {
                     | '\u{f0}'
                     | '\u{ff}'
             );
-            out[at] |= ligature && text.chars[at + 1].is_alphabetic();
+            *odd |= ligature && pair[1].is_alphabetic();
         }
         // And "<best,=" is "best," in quotation marks from such a font.
         for at in 1..text.chars.len().saturating_sub(2) {
