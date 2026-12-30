@@ -1464,11 +1464,11 @@ fn without_backdrop(
     rest: &mut Vec<Patch>,
     added: &[Rect],
     ink: &Ink,
+    paper: i32,
     pieces: &[Piece],
     column: &[usize],
     body: f64,
 ) {
-    let paper = paper_of(ink.bare);
     let drawn = |area: Area| ink.drawn(area, paper);
     let on = (pieces.iter().zip(column)).filter(|(piece, &column)| {
         let (all, drawn) = drawn(piece.area);
@@ -2031,8 +2031,13 @@ fn lines_around(
     column: &[usize],
     regions: &[Area],
     ink: &Ink,
+    paper: i32,
 ) -> Vec<(usize, usize)> {
-    let paper = paper_of(ink.bare);
+    let mut widths: HashMap<usize, Area> = HashMap::new();
+    for (piece, &of) in pieces.iter().zip(column) {
+        let all = widths.entry(of).or_insert(piece.area);
+        *all = all.with(piece.area);
+    }
     let mut out = Vec::new();
     for (nth, region) in regions.iter().enumerate() {
         // The lines of a table are drawn as well, but they are few.
@@ -2056,13 +2061,11 @@ fn lines_around(
         // A narrow line has wide spaces, and what is after one of those is a
         // piece of its own. It is no wider than its column, as a caption beside
         // the line would be.
-        let width = |at: usize| -> Area {
-            (pieces.iter().zip(column))
-                .filter(|(_, &of)| of == column[at])
-                .fold(pieces[at].area, |all, (piece, _)| all.with(piece.area))
+        let level = |&&at: &&usize| {
+            pieces[at].area.top < region.bottom && region.top < pieces[at].area.bottom
         };
-        let mut rows: Vec<(usize, Area)> = (outside.iter().chain(&found))
-            .map(|&at| (at, width(at)))
+        let mut rows: Vec<(usize, Area)> = (outside.iter().chain(&found).filter(level))
+            .map(|&at| (at, widths[&column[at]]))
             .collect();
         while let Some((last, width)) = rows.pop() {
             let next: Vec<usize> = (0..pieces.len())
@@ -3089,7 +3092,8 @@ pub fn blocks(
     }
     let mut pieces = pieces(text, &level, furniture, &odd);
     let mut column = in_columns(&pieces, body);
-    without_backdrop(&mut rest, added, ink, &pieces, &column, body);
+    let paper = paper_of(ink.bare);
+    without_backdrop(&mut rest, added, ink, paper, &pieces, &column, body);
     // A small sign drawn in a line of text, as "⊥⊥" often is, is shown with
     // the character it covers, or with the one nearest to it.
     let (signs, rest): (Vec<Patch>, Vec<Patch>) = rest.into_iter().partition(|patch| {
@@ -3189,7 +3193,7 @@ pub fn blocks(
         });
 
         let mut boxes = set_into_columns(&pieces, column, &regions, &rules, body);
-        let wrapped = lines_around(&pieces, column, &regions, ink);
+        let wrapped = lines_around(&pieces, column, &regions, ink, paper);
         for nth in (0..regions.len()).rev() {
             if wrapped.iter().any(|&(_, of)| of == nth) {
                 boxes.push(regions.remove(nth));
@@ -4513,7 +4517,7 @@ mod tests {
             hollow: false,
         };
         let mut rest = vec![patch(cut), patch(put)];
-        without_backdrop(&mut rest, &[put], &ink, &pieces, &[1; 12], 10.0);
+        without_backdrop(&mut rest, &[put], &ink, 255, &pieces, &[1; 12], 10.0);
         let left: Vec<Area> = rest.iter().map(|patch| patch.area).collect();
         assert_eq!(left, [Area::of(put)]);
     }
