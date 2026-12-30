@@ -2171,7 +2171,8 @@ pub struct Viewer {
     pub layout: Layout,
     pub scroll_top: f64,
     /// Where the window sits across the document, as the fraction of the
-    /// content its middle is over. Half, always, until somebody pans.
+    /// content its middle is over. `None` until the reader moves it, which
+    /// shows the middle of a page, and the beginning of lines in Reflow.
     ///
     /// **A fraction rather than an offset, and that is what keeps the page
     /// centred.** The pages are placed absolutely, so centring is arithmetic,
@@ -2179,7 +2180,7 @@ pub struct Viewer {
     /// places that relay the document out. [`Viewer::scroll_left`] resolves a fraction against
     /// whatever the content is now, which is the answer for a zoom step and
     /// for a window made narrower alike.
-    across: f64,
+    across: Option<f64>,
     /// Where the pointer last was over the window, in client pixels — what a
     /// pinch zooms around, since the gesture itself arrives with no position.
     /// A `Cell` so the move that records it is not a render.
@@ -3011,7 +3012,7 @@ impl Viewer {
         let mut viewer = Viewer {
             layout: Layout::new(sizes),
             scroll_top: 0.0,
-            across: 0.5,
+            across: None,
             pointer: Default::default(),
             sidebar_open: false,
             results_borrowed: false,
@@ -7359,11 +7360,8 @@ impl Viewer {
             .map_or(0.0, |page| page.top + anchor.offset * page.height);
         self.scroll_top = (top - y).clamp(0.0, self.layout.max_scroll());
         let width = self.layout.content_width().max(1.0);
-        self.across = if self.layout.max_scroll_x() > 0.0 {
-            (across * width - x + viewport.width / 2.0) / width
-        } else {
-            0.5
-        };
+        self.across = (self.layout.max_scroll_x() > 0.0)
+            .then(|| (across * width - x + viewport.width / 2.0) / width);
         self.relaid_at = self.scroll_top;
         self.generation += 1;
     }
@@ -7449,11 +7447,12 @@ impl Viewer {
             self.panel_width() + self.layout.viewport.width / 2.0,
             self.chrome() + self.layout.viewport.height / 2.0,
         );
-        // Lines nobody has moved sideways are still shown from their beginning.
-        let unmoved = self.as_text() && self.across == 0.5;
+        // Lines nobody has moved sideways are still shown from their
+        // beginning, and a page from its middle.
+        let unmoved = self.across.is_none();
         let written = self.zoom_around(next, Some(middle));
         if unmoved {
-            self.across = 0.5;
+            self.across = None;
         }
         self.store.set(written);
     }
@@ -7885,16 +7884,18 @@ impl Viewer {
         if room <= 0.0 {
             return 0.0;
         }
+        let window = self.layout.viewport.width;
+        if let Some(across) = self.across {
+            return (across * self.layout.content_width() - window / 2.0).clamp(0.0, room);
+        }
         // Until the reader moves it, the middle of a page is shown, and the
         // beginning of lines that are longer than the window is wide.
-        let text = (self.layout.boxes().first().copied().flatten()).filter(|_| self.as_text());
-        if let Some(text) = text.filter(|text| {
-            self.across == 0.5 && text.width + 2.0 * PAD_X > self.layout.viewport.width
-        }) {
-            return (text.left - PAD_X).clamp(0.0, room);
+        let text = (self.layout.boxes().first().copied().flatten())
+            .filter(|text| self.as_text() && text.width + 2.0 * PAD_X > window);
+        match text {
+            Some(text) => (text.left - PAD_X).clamp(0.0, room),
+            None => room / 2.0,
         }
-        (self.across * self.layout.content_width() - self.layout.viewport.width / 2.0)
-            .clamp(0.0, room)
     }
 
     /// Move the document across under the window, which is what a trackpad's
@@ -7905,14 +7906,14 @@ impl Viewer {
     pub fn pan(&mut self, delta: f64) {
         let room = self.layout.max_scroll_x();
         if room <= 0.0 {
-            self.across = 0.5;
+            self.across = None;
             return;
         }
         if delta == 0.0 {
             return;
         }
         let to = (self.scroll_left() + delta).clamp(0.0, room);
-        self.across = (to + self.layout.viewport.width / 2.0) / self.layout.content_width();
+        self.across = Some((to + self.layout.viewport.width / 2.0) / self.layout.content_width());
     }
 
     /// Bring a stretch of the content's width into view, centred, unless it
@@ -7924,7 +7925,7 @@ impl Viewer {
         {
             return;
         }
-        self.across = (from + to) / 2.0 / self.layout.content_width();
+        self.across = Some((from + to) / 2.0 / self.layout.content_width());
     }
 
     /// Where the reader would end up, clamped, in CSS pixels.
@@ -8277,7 +8278,7 @@ impl Viewer {
                     ((self.scroll_left() + across).clamp(0.0, room) - self.scroll_left()).abs()
                         >= 0.01
                 }
-                false => self.across != 0.5,
+                false => self.across.is_some(),
             };
         let scrolls =
             down != 0.0 && ((self.scroll_by(down) - self.scroll_top).abs() >= 0.01 || self.glide);

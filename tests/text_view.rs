@@ -175,6 +175,9 @@ fn zoomed_lines_are_shown_from_where_they_begin() {
     // They go on where the reader moves them.
     reader.wheel_across(100.0);
     assert_eq!(reader.box_of(".page").expect("a page").0, -80.0);
+    // The exact middle is a place like any other.
+    reader.wheel_across(26.0);
+    assert_eq!(reader.box_of(".page").expect("a page").0, -106.0);
 }
 
 /// The size of the text is what sets the lines anew, and the zoom stays.
