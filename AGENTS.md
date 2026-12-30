@@ -471,7 +471,7 @@ sets it with Parley, and `leaf.rs` draws the letters.
   stay text (`lines_around`).
   Short texts beside each other, such as the entries of a timeline, are read
   one by one if the file has them one by one (`short_texts`). A table has its
-  rows line by line there.
+  rows line by line there, or its cells right under each other.
   Left out are running heads, page numbers, text that the page does not show
   (`unseen`), the numbers of numbered lines (`line_numbers`), and the pieces
   that the lines leave of a photo behind them (`without_backdrop`).

@@ -2501,8 +2501,8 @@ fn columns(
 /// place of each row of them, and its texts from left to right. They have too
 /// few letters for `columns` to go by, so a row is a single unit there. `part` is
 /// the part of the page that they would be read across in, and `units` all of
-/// the page. The file
-/// has the texts one after the other, and the rows of a table line by line.
+/// the page. The file has the texts one after the other. It mostly has a table line
+/// by line, and one that it has column by column is told by its cells.
 fn short_texts(
     part: &[Unit],
     units: &[Unit],
@@ -2546,6 +2546,24 @@ fn short_texts(
         lines.len() >= 3 && letters >= 8 * lines.len() && words.count() * 2 > letters
     };
     let near = |a: &Area, b: &Area| level(a, b) && a.meets(&b.grown(5.0 * body));
+    // Cells begin right under each other and are level with those beside them.
+    // None of them goes on in the next one, as a sentence does.
+    let table = |texts: &[(Area, Vec<Unit>)]| {
+        let base = |unit: &Unit| unit.piece.map_or(0.0, |at| pieces[at].base);
+        let small =
+            |unit: &Unit| (unit.piece).is_some_and(|at| text.chars[pieces[at].from].is_lowercase());
+        let most = texts.iter().max_by_key(|(_, lines)| lines.len());
+        texts.iter().all(|(area, lines)| {
+            lines
+                .iter()
+                .all(|line| (line.area.left - area.left).abs() < 3.0)
+                && !lines.iter().skip(1).any(small)
+                && lines.iter().all(|line| {
+                    let beside = |other: &Unit| (base(other) - base(line)).abs() < 0.3 * body;
+                    most.is_some_and(|(_, lines)| lines.iter().any(beside))
+                })
+        })
+    };
     let mut out = Vec::new();
     while let Some(seed) = (0..texts.len()).find(|&one| {
         long(&texts[one].1)
@@ -2573,7 +2591,7 @@ fn short_texts(
             unit.piece.is_some() && held.any(|line| line.piece == unit.piece)
         };
         let other = |unit: &&Unit| unit.area.meets(&row) && !of_the_row(unit);
-        if units.iter().any(|unit| other(&unit)) {
+        if units.iter().any(|unit| other(&unit)) || table(&beside) {
             continue;
         }
         beside.sort_by(|a, b| a.0.left.total_cmp(&b.0.left));
@@ -4819,6 +4837,38 @@ mod tests {
         let blocks = drawn("timeline-apart", &stream);
         let said: Vec<String> = blocks.iter().map(|block| block.text()).collect();
         assert_eq!(said.join(" "), entries.concat().join(" "));
+    }
+
+    /// A few programs write a table column by column. Its cells begin right under
+    /// each other, and none goes on in the next one.
+    #[test]
+    fn a_table_written_column_by_column_is_a_picture() {
+        let columns: [&[&str]; 3] = [
+            &["Country", "Germany", "Portugal", "Argentina", "Australia"],
+            &[
+                "Capital city",
+                "Berlin",
+                "Lisbon",
+                "Buenos Aires",
+                "Canberra",
+            ],
+            &[
+                "Main language",
+                "German",
+                "Portuguese",
+                "Spanish",
+                "English",
+            ],
+        ];
+        let mut stream = String::new();
+        for (cells, left) in columns.iter().zip([100.0, 180.0, 260.0]) {
+            for (row, cell) in cells.iter().enumerate() {
+                stream += &lines_at(&[("F1", cell, left, 600.0 - 13.0 * row as f64)]);
+            }
+        }
+        let blocks = drawn("table-by-column", &stream);
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture]);
     }
 
     /// Lines that follow the outline of a photo are in the rectangle around it,
