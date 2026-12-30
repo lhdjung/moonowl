@@ -1431,8 +1431,12 @@ struct Patch {
 
 impl Ink<'_> {
     /// How many pixels there are in an area without the page's text, and how
-    /// many of them are drawn. `paper` is the shade that most of it has.
+    /// many of them are drawn. `paper` is the shade that most of the page has.
     fn drawn(&self, area: Area, paper: i32) -> (usize, usize) {
+        self.shaded(area, paper, FAINT)
+    }
+    /// The same with those that are `more` than so far from the paper's shade.
+    fn shaded(&self, area: Area, paper: i32, more: i32) -> (usize, usize) {
         let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64) as usize;
         let (left, right) = [area.left, area.right]
             .map(|at| edge(at, self.across, self.width))
@@ -1445,7 +1449,7 @@ impl Ink<'_> {
                 .get(row * self.width + left..row * self.width + right)
         };
         let count = (top..bottom).filter_map(row).flatten();
-        let count = count.filter(|&&grey| (grey as i32 - paper).abs() > FAINT);
+        let count = count.filter(|&&grey| (grey as i32 - paper).abs() > more);
         ((right - left) * (bottom - top), count.count())
     }
 }
@@ -1484,9 +1488,16 @@ fn without_backdrop(
         .map(|piece| piece.area)
         .collect();
     rest.retain(|patch| {
-        // One as large as this is a photo in a column.
+        // One as large as this is a photo in a column, and no piece.
         let large = patch.area.width().max(patch.area.height()) > 12.0 * body;
         if large || added.iter().any(|area| Area::of(*area) == patch.area) {
+            return true;
+        }
+        // Nor is one on the bare paper with no text over it, though a box of text
+        // is close to it. Its own edge may be blurred.
+        let [inner, outer] = [1.0, 2.0].map(|by| ink.shaded(patch.area.grown(by), paper, 6));
+        let bare = (outer.1 - inner.1) * 20 < outer.0 - inner.0;
+        if bare && !lines.iter().any(|line| line.meets(&patch.area)) {
             return true;
         }
         let near = patch.area.grown(body);
@@ -4853,6 +4864,20 @@ mod tests {
             .map(|block| block.area.left.round())
             .collect();
         assert_eq!(pictures, [397.0]);
+    }
+
+    /// A small figure close to text in a coloured box is no piece of a photo.
+    #[test]
+    fn a_figure_beside_a_coloured_box_stays() {
+        let words = "amber birch cedar delta ember";
+        let mut stream = String::from("0.8 g 50 440 170 312 re f 50 200 170 180 re f 0 g\n");
+        stream += "1 0 0 RG 2 w 70 385 m 70 435 l 150 435 l 70 395 m 100 420 l 150 400 l S\n";
+        for row in (0..24).chain(31..44) {
+            stream += &lines_at(&[("F1", words, 60.0, 740.0 - 12.0 * row as f64)]);
+        }
+        let blocks = drawn("figure-and-box", &stream);
+        let pictures = blocks.iter().filter(|block| block.kind == Kind::Picture);
+        assert_eq!(pictures.count(), 1);
     }
 
     /// What was put on a page is shown, also where a photo is behind it.
