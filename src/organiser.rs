@@ -573,9 +573,9 @@ impl Organiser {
     }
 
     /// Whether the draft differs from what the organiser opened with, or a
-    /// booklet or two pages to a sheet were chosen and not saved.
+    /// booklet or two pages to a sheet were chosen for its pages and not saved.
     pub fn changed(&self) -> bool {
-        self.sheets != self.opened || self.layout != Layout::One
+        self.sheets != self.opened || self.layout != Layout::One && !self.sheets.is_empty()
     }
 
     /// The files that will be written: each a run of sheets.

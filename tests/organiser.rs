@@ -678,6 +678,26 @@ fn a_document_without_chapters_offers_no_split_at_chapters() {
     assert!(reader.harness.query("[data-item=split-chapters]").is_none());
 }
 
+/// With no pages there is nothing to lose, also where a layout had been chosen
+/// for some that were taken back, so nothing is asked.
+#[test]
+fn an_emptied_draft_closes_without_a_question() {
+    let dir = folder("emptied");
+    let mut reader = Reader::empty(Options {
+        chooses: vec![vec![prose_in(&dir)]],
+        ..Options::default()
+    });
+    reader.click(".start-combine");
+    reader.settle();
+    reader.click("[data-item=layout]");
+    reader.click("[data-item=layout-booklet]");
+    // The files added are taken back.
+    reader.press_chord("mod+z");
+    assert!(reader.text_all(".sheet-label").is_empty());
+    reader.click("[data-item=cancel]");
+    assert!(reader.harness.query(".organiser").is_none());
+}
+
 /// A file is "combined" when its pages come from several files, not when
 /// another file was added and then taken out again.
 #[test]
