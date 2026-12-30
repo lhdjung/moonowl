@@ -1956,7 +1956,15 @@ const DEEPEST: usize = 20;
 /// and below them**, taken apart again and again until each part is one
 /// column. `known` are the gutters of what this was a part of. A few lines
 /// that a photo or a title has cut off have too few letters to show a gutter.
-fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &mut Vec<Vec<Unit>>) {
+/// `insets` are the photos that were taken out, since columns go on under them.
+fn columns(
+    mut units: Vec<Unit>,
+    body: f64,
+    known: &[f64],
+    insets: &[Area],
+    depth: usize,
+    out: &mut Vec<Vec<Unit>>,
+) {
     if units.is_empty() {
         return;
     }
@@ -2061,7 +2069,13 @@ fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &m
     // above it is read to its end first.
     let begins = |nth: &usize| {
         let (area, band) = &bands[*nth];
-        area.top - bands[nth - 1].0.bottom > 0.8 * body
+        let over = bands[nth - 1].0.bottom;
+        let photo = |inset: &Area| {
+            let across = inset.left < whole.right && whole.left < inset.right;
+            across && inset.top < area.top && over < inset.bottom
+        };
+        area.top - over > 0.8 * body
+            && !insets.iter().any(photo)
             && tried.iter().any(|&at| {
                 let above = bands[..*nth].iter().filter_map(|(_, band)| sides(band, at));
                 (band.iter())
@@ -2075,17 +2089,18 @@ fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &m
     if let Some(nth) = (1..bands.len()).find(begins).filter(|_| depth < DEEPEST) {
         let below: Vec<Unit> = (bands.drain(nth..)).flat_map(|(_, band)| band).collect();
         let above: Vec<Unit> = bands.into_iter().flat_map(|(_, band)| band).collect();
-        columns(above, body, &shown, depth + 1, out);
-        columns(below, body, &shown, depth + 1, out);
+        columns(above, body, &shown, insets, depth + 1, out);
+        columns(below, body, &shown, insets, depth + 1, out);
         return;
     }
     // How many letters are beside something that is across a gutter, such as a
     // title over some of the columns. To part the page there would end the
     // columns those are in.
-    let torn = |at: f64| -> usize {
+    let torn = |at: f64, photos: bool| -> usize {
         (bands.iter())
             .filter(|(_, band)| band.iter().any(|unit| crosses(unit, at)))
             .flat_map(|(_, band)| band.iter().filter(|unit| !crosses(unit, at)))
+            .filter(|unit| photos || !unit.is_photo())
             .map(|unit| unit.letters)
             .sum()
     };
@@ -2094,10 +2109,12 @@ fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &m
             let least = (0.13 * whole.width()).max(5.0 * body);
             at - whole.left > least && whole.right - at > least && depth < DEEPEST
         })
-        // A date in the running head may be beside what is across. That is
-        // no column.
-        .map(|(score, at)| (torn(at), score, at))
-        .map(|(torn, score, at)| ((torn < 40, score as isize - torn as isize), at))
+        // A date in the running head may be beside what is across, or a photo
+        // beside the title. Those are no columns.
+        .map(|(score, at)| {
+            let none = torn(at, false) < 40;
+            ((none, score as isize - torn(at, true) as isize), at)
+        })
         .max_by(|a, b| a.0.cmp(&b.0).then(b.1.total_cmp(&a.1)));
     let Some((_, gutter)) = best else {
         out.push(units);
@@ -2154,16 +2171,23 @@ fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &m
                 .iter()
                 .flat_map(|(_, band)| band.iter().copied()),
         );
-        columns(std::mem::take(&mut alone), body, &shown, depth + 1, out);
+        columns(
+            std::mem::take(&mut alone),
+            body,
+            &shown,
+            insets,
+            depth + 1,
+            out,
+        );
         let (left, right): (Vec<Unit>, Vec<Unit>) = (bands[from..end].iter())
             .flat_map(|(_, band)| band.iter().copied())
             .partition(|unit| unit.area.right <= gutter);
-        columns(left, body, &shown, depth + 1, out);
-        columns(right, body, &shown, depth + 1, out);
+        columns(left, body, &shown, insets, depth + 1, out);
+        columns(right, body, &shown, insets, depth + 1, out);
         at = end;
     }
     if alone.len() < units.len() {
-        columns(alone, body, &shown, depth + 1, out);
+        columns(alone, body, &shown, insets, depth + 1, out);
     } else {
         out.push(alone);
     }
@@ -2962,15 +2986,18 @@ pub fn blocks(
             .map(|unit| unit.area)
             .collect();
         let insets = insets(&mut units, body);
+        // A row of them counts as one, with its caption.
+        let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
+        let rows: Vec<Area> = insets.iter().filter_map(around).collect();
         let mut parts = Vec::new();
-        columns(units, body, &[], 0, &mut parts);
-        (parts, insets, photos)
+        columns(units, body, &[], &rows, 0, &mut parts);
+        (parts, insets, rows, photos)
     };
     // Where two columns cannot be told apart beside a photo, or text is printed
     // over one, their lines may be a part of it after all: no text is better
     // than sentences that run into each other.
     let mut column = in_columns(&pieces, body);
-    let (parts, insets, mut photos) = loop {
+    let (parts, insets, rows, mut photos) = loop {
         let apart = taken_apart(&column);
         let mixed = mixed_columns(&apart.0, &pieces, &column, body);
         if mixed.is_empty() {
@@ -2981,12 +3008,10 @@ pub fn blocks(
         }
     };
     let mut parts: Vec<(Vec<Unit>, bool)> = parts.into_iter().map(|part| (part, false)).collect();
+    // A line beside none of them may be beside a row of them, or its caption.
+    photos.extend(&rows);
     // Photos that columns go on under are read after the first of those, and
     // before it if it begins under them.
-    let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
-    // A line beside none of them may be beside a row of them, or its caption.
-    let rows: Vec<Area> = insets.iter().filter_map(around).collect();
-    photos.extend(&rows);
     for (inset, area) in insets.into_iter().zip(rows) {
         let has = |part: &[Unit], side: &dyn Fn(&Area) -> bool| {
             part.iter().any(|unit| {
@@ -3810,7 +3835,7 @@ mod tests {
             units.push(unit(310.0, 540.0, top + 5.0, top + 14.6, Some(at + 1)));
         }
         let mut parts = Vec::new();
-        columns(units, 10.0, &[], 0, &mut parts);
+        columns(units, 10.0, &[], &[], 0, &mut parts);
         let parts: Vec<Vec<_>> = (parts.iter())
             .map(|part| part.iter().map(|unit| unit.piece).collect())
             .collect();
@@ -3884,6 +3909,70 @@ mod tests {
                 assert!(blocks[1].area.left < blocks[2].area.left, "{name}");
             }
         }
+    }
+
+    /// The columns of a page as they are to be read: each with its left edge,
+    /// the row it begins in, and the one before which it ends. Its text is what the lines say in order.
+    fn columns_drawn(columns: &[(f64, usize, usize)]) -> (String, String) {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        let (mut stream, mut said) = (String::new(), String::new());
+        for (nth, &(left, from, to)) in columns.iter().enumerate() {
+            for row in from..to {
+                let word = |by: usize| words[(row + by) % 7];
+                let line = format!("{nth}{} {} {}", word(0), word(row / 7 + 1), word(3));
+                stream += &lines_at(&[("F1", &line, left, 740.0 - 12.0 * row as f64)]);
+                said += &format!("{line} ");
+            }
+        }
+        (stream, said)
+    }
+
+    /// The text of a page without its headings and its pictures.
+    fn text_of(blocks: &[Block]) -> String {
+        (blocks.iter())
+            .filter(|block| block.kind == Kind::Text)
+            .map(|block| block.text() + " ")
+            .collect()
+    }
+
+    /// A column that runs down the whole page is read to its end, before those
+    /// beside it, over which another article begins. A photo beside the title
+    /// is no column that would be cut there.
+    #[test]
+    fn a_column_beside_two_articles_is_read_whole() {
+        let (text, said) = columns_drawn(&[
+            (60.0, 21, 55),
+            (230.0, 21, 32),
+            (400.0, 21, 32),
+            (230.0, 37, 55),
+            (400.0, 37, 55),
+        ]);
+        let mut stream = String::from("0.6 g 400 500 140 230 re f 0 g\n");
+        stream += "BT /F1 26 Tf 60 700 Td (A title over two of them) Tj ET\n";
+        stream += "BT /F1 26 Tf 230 320 Td (Another over the others) Tj ET\n";
+        let blocks = drawn("column-whole", &(stream + &text));
+        assert_eq!(text_of(&blocks), said);
+    }
+
+    /// The space that a photo leaves in the columns that go on under it is not
+    /// the end of an article, also where a picture begins beside it.
+    #[test]
+    fn a_picture_beside_a_photo_does_not_end_the_columns_that_go_on() {
+        let (text, said) = columns_drawn(&[
+            (30.0, 0, 50),
+            (142.0, 0, 14),
+            (142.0, 26, 50),
+            (254.0, 0, 14),
+            (254.0, 26, 50),
+            (366.0, 0, 19),
+            (478.0, 0, 19),
+        ]);
+        let mut stream = String::from("0.6 g 145 445 200 120 re f\n");
+        stream += "0.4 g 366 150 210 340 re f 0 g\n";
+        let blocks = drawn("photo-and-picture", &(stream + &text));
+        assert_eq!(text_of(&blocks), said);
     }
 
     /// The lines of a narrow column are as short as a figure's labels. They are
