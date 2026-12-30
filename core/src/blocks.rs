@@ -1154,11 +1154,33 @@ fn struck(text: &PageText, set: &[Set], ink: &Ink, body: f64) -> Vec<usize> {
     (0..text.chars.len()).filter(through).collect()
 }
 
+/// The accent that a character is when it is drawn by itself over a letter. A
+/// sign that is no accent, and would not be what it says over a letter, is a 0.
+fn accent_of(c: char) -> Option<char> {
+    Some(match c {
+        '`' | '\u{2cb}' => '\u{300}',
+        '\u{b4}' | '\u{2ca}' => '\u{301}',
+        '^' | '\u{2c6}' => '\u{302}',
+        '~' | '\u{2dc}' => '\u{303}',
+        '\u{af}' | '\u{2c9}' => '\u{304}',
+        '\u{2d8}' => '\u{306}',
+        '\u{2d9}' => '\u{307}',
+        '\u{a8}' => '\u{308}',
+        '\u{2da}' => '\u{30a}',
+        '\u{2dd}' => '\u{30b}',
+        '\u{2c7}' => '\u{30c}',
+        '\u{b8}' => '\u{327}',
+        '\u{300}'..='\u{36f}' => c,
+        c if !c.is_alphanumeric() && !c.is_whitespace() && c > '\u{7e}' => '\0',
+        _ => return None,
+    })
+}
+
 /// **An accent drawn by itself over a letter**, as TeX's older fonts do it,
 /// and the letter it belongs to: "H¨unermund" is one name with an "ü". The
 /// two are one character where there is one, and a small picture of the page
 /// where there is not, as for the mean "x̄". Some files draw the accent only
-/// after the rest of the word.
+/// after the rest of the word, or in the middle of it.
 fn accents(
     text: &PageText,
     set: &[Set],
@@ -1166,23 +1188,8 @@ fn accents(
 ) -> std::collections::HashMap<usize, Option<char>> {
     let mut out = std::collections::HashMap::new();
     for at in 0..text.chars.len() {
-        let mark = match text.chars[at] {
-            '`' | '\u{2cb}' => '\u{300}',
-            '\u{b4}' | '\u{2ca}' => '\u{301}',
-            '^' | '\u{2c6}' => '\u{302}',
-            '~' | '\u{2dc}' => '\u{303}',
-            '\u{af}' | '\u{2c9}' => '\u{304}',
-            '\u{2d8}' => '\u{306}',
-            '\u{2d9}' => '\u{307}',
-            '\u{a8}' => '\u{308}',
-            '\u{2da}' => '\u{30a}',
-            '\u{2dd}' => '\u{30b}',
-            '\u{2c7}' => '\u{30c}',
-            '\u{b8}' => '\u{327}',
-            c @ '\u{300}'..='\u{36f}' => c,
-            // Any other sign over a letter is not what it says.
-            c if !c.is_alphanumeric() && !c.is_whitespace() && c > '\u{7e}' => '\0',
-            _ => continue,
+        let Some(mark) = accent_of(text.chars[at]) else {
+            continue;
         };
         let cell = text.boxes[at];
         if cell.width <= 0.0 {
@@ -1216,7 +1223,20 @@ fn accents(
                 // after an accent that has another before it.
                 let blank = |at: &usize| text.chars.get(*at).is_some_and(|c| c.is_whitespace());
                 let between = at.min(under) + 1..at.max(under);
-                if between.clone().all(|at| blank(&at)) {
+                // Where the letters before the accent and after it touch, it
+                // is in the middle of a word, and none of the spaces is one.
+                let letter = |at: &usize| !blank(at) && accent_of(text.chars[*at]).is_none();
+                let before = (at.saturating_sub(8)..at).rev().find(letter);
+                let after = (at + 1..(at + 9).min(text.chars.len())).find(letter);
+                let word = before.zip(after).filter(|&(one, two)| {
+                    let (a, b) = (text.glyph(one), text.glyph(two));
+                    (b.left - a.left - a.width).abs() < 0.1 * set[one].size as f64
+                        && (set[one].base - set[two].base).abs() < 0.1 * set[one].size
+                });
+                if let Some((one, two)) = word {
+                    let spaces = (one + 1..two).filter(blank);
+                    spaces.for_each(|at| _ = out.insert(at, None));
+                } else if between.clone().all(|at| blank(&at)) {
                     between.for_each(|at| _ = out.insert(at, None));
                 } else if at > 0 && blank(&(at - 1)) && blank(&(at + 1)) {
                     out.insert(at + 1, None);
@@ -5339,6 +5359,27 @@ mod tests {
             [format!(
                 "See Ruc{PRINTED}er and all of the others who have written about it since."
             )]
+        );
+    }
+
+    /// Some files draw an accent in the middle of its word, after other letters
+    /// of it, and pdfium puts a space on both sides. The word stays one.
+    #[test]
+    fn an_accent_drawn_in_the_middle_of_its_word_does_not_part_it() {
+        let show = |said: &str, left: f64| format!("BT /F1 10 Tf {left} 700 Td ({said}) Tj ET ");
+        // The accent of the "u" comes after the "l", and that of the "e" after it.
+        let stream = show("See Ruckl", 72.0)
+            + &show("\\310", 100.9)
+            + &show("e and others", 117.58)
+            + &show("\\302", 118.6)
+            + &show("who have written about all of it since.", 180.0);
+        let (page, blocks) = read_first(&crate::fixture::drawn_pdf("accent-within", &[&stream]));
+        let raw: String = page.chars.iter().collect();
+        assert!(raw.contains("Ruckl "), "pdfium parts it: {raw:?}");
+        let said: Vec<String> = blocks.iter().map(Block::text).collect();
+        assert_eq!(
+            said,
+            ["See Rücklé and others who have written about all of it since."]
         );
     }
 
