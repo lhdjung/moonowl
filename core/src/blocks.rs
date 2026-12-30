@@ -2363,9 +2363,11 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
         if said.any(|unit| unit.piece.is_some() && follows(unit)) {
             return None;
         }
+        // A column that the photo reaches into by a hair counts as well.
         let parted = |rows: std::ops::Range<f64>| {
             let rows: Vec<&Unit> = (lines())
-                .filter(|line| rows.contains(&middle(line)) && over(line, &area))
+                .filter(|line| rows.contains(&middle(line)))
+                .filter(|line| line.area.left < area.right && area.left < line.area.right)
                 .collect();
             rows.iter().any(|line| line.area.right <= gutter)
                 && rows.iter().any(|line| line.area.left >= gutter)
@@ -4077,6 +4079,19 @@ mod tests {
         ]);
         let stream = String::from("0.6 g 125 402 128 168 re f 0 g\n");
         let blocks = drawn("photo-in-the-middle", &(stream + &text));
+        assert_eq!(text_of(&blocks), said);
+
+        // Into the next column as well, whose lines beside it are indented.
+        let (text, said) = columns_drawn(&[
+            (30.0, 0, 50),
+            (142.0, 0, 14),
+            (142.0, 30, 50),
+            (254.0, 0, 14),
+            (268.0, 14, 30),
+            (254.0, 30, 50),
+        ]);
+        let stream = String::from("0.6 g 125 402 136 168 re f 0 g\n");
+        let blocks = drawn("photo-in-the-next", &(stream + &text));
         assert_eq!(text_of(&blocks), said);
     }
 
