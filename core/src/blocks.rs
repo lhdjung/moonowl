@@ -2042,12 +2042,14 @@ fn columns(
         .iter()
         .skip(1)
         .fold(units[0].area, |all, unit| all.with(unit.area));
+    // A photo may reach a little into the space between two columns.
+    let into = |unit: &Unit| if unit.is_photo() { 0.8 * body } else { 0.0 };
     let sides = |band: &[Unit], at: f64| -> Option<(usize, usize)> {
         let (mut left, mut right) = (0, 0);
         for unit in band {
-            if unit.area.right <= at {
+            if unit.area.right - into(unit) <= at {
                 left += unit.letters;
-            } else if unit.area.left >= at {
+            } else if unit.area.left + into(unit) >= at {
                 right += unit.letters;
             } else {
                 return None;
@@ -2092,7 +2094,9 @@ fn columns(
         }
         left.min(right)
     };
-    let crosses = |unit: &Unit, at: f64| unit.area.left < at && at < unit.area.right;
+    let crosses = |unit: &Unit, at: f64| {
+        unit.area.left + into(unit) < at && at < unit.area.right - into(unit)
+    };
     // How many letters a gutter needs on both of its sides.
     let needed = |at: f64| if known.contains(&at) { 20 } else { 80 };
     let gutters: Vec<(usize, f64)> = (tried.iter())
@@ -2228,7 +2232,7 @@ fn columns(
         );
         let (left, right): (Vec<Unit>, Vec<Unit>) = (bands[from..end].iter())
             .flat_map(|(_, band)| band.iter().copied())
-            .partition(|unit| unit.area.right <= gutter);
+            .partition(|unit| unit.area.right - into(unit) <= gutter);
         columns(left, body, &shown, insets, depth + 1, out);
         columns(right, body, &shown, insets, depth + 1, out);
         at = end;
@@ -4028,6 +4032,26 @@ mod tests {
         let mut stream = String::from("0.6 g 145 445 200 120 re f\n");
         stream += "0.4 g 366 150 210 340 re f 0 g\n";
         let blocks = drawn("photo-and-picture", &(stream + &text));
+        assert_eq!(text_of(&blocks), said);
+    }
+
+    /// A photo that reaches a little into the space between two columns does not
+    /// stop them from being read one after the other.
+    #[test]
+    fn a_photo_may_reach_into_the_space_between_columns() {
+        let (text, said) = columns_drawn(&[(30.0, 0, 50), (142.0, 0, 50), (254.0, 0, 30)]);
+        let stream = String::from("0.6 g 237 150 117 228 re f 0 g\n");
+        let blocks = drawn("photo-at-the-foot", &(stream + &text));
+        assert_eq!(text_of(&blocks), said);
+
+        let (text, said) = columns_drawn(&[
+            (30.0, 0, 50),
+            (142.0, 0, 14),
+            (142.0, 30, 50),
+            (254.0, 0, 50),
+        ]);
+        let stream = String::from("0.6 g 125 402 128 168 re f 0 g\n");
+        let blocks = drawn("photo-in-the-middle", &(stream + &text));
         assert_eq!(text_of(&blocks), said);
     }
 
