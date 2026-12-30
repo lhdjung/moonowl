@@ -2020,6 +2020,10 @@ fn columns(mut units: Vec<Unit>, body: f64, known: &[f64], depth: usize, out: &m
         while from < end && parted[from].is_some_and(|(_, right)| right == 0) {
             from += 1;
         }
+        // Many of them are columns, and those on the right begin further down.
+        if from > at && bands[from - 1].0.bottom - bands[at].0.top > 5.0 * body {
+            from = at;
+        }
         // So is a line on the right alone, if it is nearer to what is above
         // it than to what is below.
         while from > 0
@@ -3852,6 +3856,32 @@ mod tests {
         order.dedup();
         // The lines over the box are read before those under it.
         assert_eq!(order, ["one", "two", "three", "two", "three"]);
+    }
+
+    /// The third column begins further down than the two beside it, as it does
+    /// under a photo. The two are not cut there. A box further down cuts them.
+    #[test]
+    fn columns_are_not_cut_where_the_next_one_begins() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let mut stream = format!("0.6 g 55 {} 300 40 re f 0 g\n", up(33));
+        for (column, part) in ["one", "two", "three"].into_iter().enumerate() {
+            for row in 0..45 {
+                if (29..35).contains(&row) && column < 2 || row < 15 && column == 2 {
+                    continue;
+                }
+                let line = format!("{part} {} goes on", ["amber", "birch", "cedar"][row % 3]);
+                let left = [60.0, 230.0, 400.0][column];
+                stream += &lines_at(&[("F1", &line, left, up(row))]);
+            }
+        }
+        let blocks = drawn("begins-further-down", &stream);
+        let text: Vec<String> = blocks.iter().map(Block::text).collect();
+        let text = text.join(" ");
+        let mut order: Vec<&str> = (text.split(' '))
+            .filter(|word| ["one", "two", "three"].contains(word))
+            .collect();
+        order.dedup();
+        assert_eq!(order, ["one", "two", "one", "two", "three"]);
     }
 
     /// The file of this page has its two columns line by line in turn. In
