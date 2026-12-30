@@ -1429,14 +1429,81 @@ struct Patch {
     hollow: bool,
 }
 
+/// The shade that most of a page has.
+fn paper_of(grey: &[u8]) -> i32 {
+    let mut shades = [0usize; 256];
+    grey.iter().for_each(|&grey| shades[grey as usize] += 1);
+    (0..256).max_by_key(|&shade| shades[shade]).unwrap_or(255) as i32
+}
+
+/// **Takes out the parts of a photo that lies behind the text**, which the lines
+/// cut into small pieces. They are no figures, and would part the lines and
+/// the columns that they lie between.
+fn without_backdrop(
+    rest: &mut Vec<Patch>,
+    added: &[Rect],
+    ink: &Ink,
+    pieces: &[Piece],
+    column: &[usize],
+    body: f64,
+) {
+    let paper = paper_of(ink.bare);
+    // How many pixels there are in an area without the page's text, and how
+    // many of them are drawn.
+    let drawn = |area: Area| -> (usize, usize) {
+        let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64) as usize;
+        let across =
+            edge(area.left, ink.across, ink.width)..edge(area.right, ink.across, ink.width);
+        let rows = edge(area.top, ink.down, ink.height)..edge(area.bottom, ink.down, ink.height);
+        let pixels = (rows.clone()).filter_map(|row| {
+            ink.bare
+                .get(row * ink.width + across.start..row * ink.width + across.end)
+        });
+        let count = pixels
+            .flatten()
+            .filter(|&&grey| (grey as i32 - paper).abs() > FAINT);
+        (across.len() * rows.len(), count.count())
+    };
+    let on = (pieces.iter().zip(column)).filter(|(piece, &column)| {
+        let (all, drawn) = drawn(piece.area);
+        column != 0 && drawn * 5 > all
+    });
+    if on.count() < 10 {
+        return;
+    }
+    // Lines of text and the headings between them. A title may have a coloured
+    // bar of its own behind it.
+    let lines: Vec<Area> = (pieces.iter())
+        .filter(|piece| !piece.turned && piece.size < 1.3 * body)
+        .map(|piece| piece.area)
+        .collect();
+    rest.retain(|patch| {
+        // One as large as this is a photo in a column.
+        let large = patch.area.width().max(patch.area.height()) > 12.0 * body;
+        if large || added.iter().any(|area| Area::of(*area) == patch.area) {
+            return true;
+        }
+        let near = patch.area.grown(body);
+        let (mut all, mut behind) = (0, 0);
+        for line in lines.iter().filter(|line| line.meets(&near)) {
+            let part = drawn(Area {
+                left: line.left.max(near.left),
+                top: line.top.max(near.top),
+                right: line.right.min(near.right),
+                bottom: line.bottom.min(near.bottom),
+            });
+            (all, behind) = (all + part.0, behind + part.1);
+        }
+        behind * 5 <= all
+    });
+}
+
 fn patches(ink: &Ink, text: &PageText, body: f64) -> Vec<Patch> {
     let (width, height) = (ink.width, ink.height);
     if ink.grey.len() < width * height || width == 0 {
         return Vec::new();
     }
-    let mut shades = [0usize; 256];
-    ink.grey.iter().for_each(|&grey| shades[grey as usize] += 1);
-    let paper = (0..256).max_by_key(|&shade| shades[shade]).unwrap_or(255) as i32;
+    let paper = paper_of(ink.grey);
     let mut left: Vec<bool> = (ink.grey.iter())
         .map(|&grey| (grey as i32 - paper).abs() > FAINT)
         .collect();
@@ -2944,6 +3011,8 @@ pub fn blocks(
         odd[at] |= index;
     }
     let mut pieces = pieces(text, &level, furniture, &odd);
+    let mut column = in_columns(&pieces, body);
+    without_backdrop(&mut rest, added, ink, &pieces, &column, body);
     // A small sign drawn in a line of text, as "⊥⊥" often is, is shown with
     // the character it covers, or with the one nearest to it.
     let (signs, rest): (Vec<Patch>, Vec<Patch>) = rest.into_iter().partition(|patch| {
@@ -3083,7 +3152,6 @@ pub fn blocks(
     // Where two columns cannot be told apart beside a photo, or text is printed
     // over one, their lines may be a part of it after all: no text is better
     // than sentences that run into each other.
-    let mut column = in_columns(&pieces, body);
     let (parts, insets, rows, mut photos) = loop {
         let apart = taken_apart(&column);
         let mixed = mixed_columns(&apart.0, &pieces, &column, body);
@@ -4196,6 +4264,79 @@ mod tests {
         let heading = |block: &Block| matches!(block.kind, Kind::Heading(_));
         let heading = blocks.iter().find(|block| heading(block)).unwrap();
         assert_eq!(heading.text(), "A heading that is two lines long");
+    }
+
+    /// A photo behind the text, which the lines cut into pieces, is no figure,
+    /// and does not mix the columns. One that has no text over it is.
+    #[test]
+    fn a_photo_behind_the_text_is_left_out() {
+        let (text, said) = columns_drawn(&[(60.0, 0, 40), (170.0, 0, 40)]);
+        let mut behind = String::from("0.6 g\n");
+        for (across, down) in (0..5).flat_map(|across| (0..10).map(move |down| (across, down))) {
+            let (left, up) = (50 + 40 * across, 260 + 48 * down);
+            behind += &format!("{left} {up} 33 37 re f\n");
+        }
+        behind += "400 500 60 60 re f 0 g\n";
+        let blocks = drawn("photo-behind", &(behind + &text));
+        assert_eq!(text_of(&blocks), said);
+        let pictures: Vec<f64> = (blocks.iter())
+            .filter(|block| block.kind == Kind::Picture)
+            .map(|block| block.area.left.round())
+            .collect();
+        assert_eq!(pictures, [397.0]);
+    }
+
+    /// What was put on a page is shown, also where a photo is behind it.
+    #[test]
+    fn what_is_put_on_a_photo_behind_the_text_stays() {
+        let pieces: Vec<Piece> = (0..12)
+            .map(|from| (from, 100.0 + 12.0 * from as f64))
+            .map(|(from, top)| Piece {
+                from,
+                to: from + 1,
+                area: Area {
+                    left: 60.0,
+                    top,
+                    right: 260.0,
+                    bottom: top + 9.6,
+                },
+                base: top + 7.4,
+                size: 10.0,
+                letters: 40,
+                bold: 0,
+                italic: 0,
+                maths: 0,
+                odd: 0,
+                turned: false,
+            })
+            .collect();
+        // White around the lines, so that the paper is not the photo's shade.
+        let mut bare = vec![255u8; 600 * 800];
+        for row in bare.chunks_mut(600).skip(90).take(170) {
+            row[50..300].fill(80);
+        }
+        let ink = Ink {
+            grey: &bare,
+            bare: &bare,
+            width: 600,
+            height: 800,
+            across: 1.0,
+            down: 1.0,
+        };
+        let [cut, put] = [100.0, 150.0].map(|left| Rect {
+            left,
+            top: 140.0,
+            width: 20.0,
+            height: 12.0,
+        });
+        let patch = |area| Patch {
+            area: Area::of(area),
+            hollow: false,
+        };
+        let mut rest = vec![patch(cut), patch(put)];
+        without_backdrop(&mut rest, &[put], &ink, &pieces, &[1; 12], 10.0);
+        let left: Vec<Area> = rest.iter().map(|patch| patch.area).collect();
+        assert_eq!(left, [Area::of(put)]);
     }
 
     /// The lines of a narrow column are as short as a figure's labels. They are

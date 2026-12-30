@@ -468,7 +468,8 @@ sets it with Parley, and `leaf.rs` draws the letters.
   (`PageSource::bare_aside`, `struck`).
   So is a quote or a list that columns run around (`set_into_columns`).
   Left out are running heads, page numbers, text that the page does not show
-  (`unseen`) and the numbers of numbered lines (`line_numbers`).
+  (`unseen`), the numbers of numbered lines (`line_numbers`), and the pieces
+  that the lines leave of a photo behind them (`without_backdrop`).
   What annotations put on the page (`PageSource::added_to`:
   filled-in fields, words, pictures, signatures) is a figure as anything
   drawn is, and keeps its labels. A PDF does not say whether a hyphen at a line's
