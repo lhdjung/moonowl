@@ -1734,7 +1734,8 @@ fn regions(
             && between.height() < 4.0 * body
             && !inside.iter().any(|&at| running[at] || captions[at]);
         // Not every table has a line at its foot. The rows under the last line
-        // are three cells or more, none of them a line of the text.
+        // are three cells or more, none of them a line of the text, unless they
+        // begin where the cells over them do.
         while table || header {
             let under: Vec<usize> = (0..pieces.len())
                 .filter(|&at| {
@@ -1745,12 +1746,20 @@ fn regions(
                         && area.left < rule.right
                 })
                 .collect();
+            let over = held(&between);
+            let begins = |at: usize| {
+                let left = |at: usize| pieces[at].area.left;
+                over.iter()
+                    .any(|&other| (left(other) - left(at)).abs() < 3.0)
+            };
+            let aligned = under.iter().filter(|&&at| begins(at)).count() >= 3;
             let cell = |&at: &usize| {
                 let piece = &pieces[at];
                 let level = (piece.base - pieces[under[0]].base).abs() < 0.4 * body;
                 let within =
                     piece.area.left > rule.left - 5.0 && piece.area.right < rule.right + 5.0;
-                level && within && column[at] == 0 && !running[at] && !piece.turned
+                let apart = column[at] == 0 || aligned;
+                level && within && apart && !running[at] && !piece.turned
             };
             if under.len() < 3 || !under.iter().all(cell) {
                 break;
@@ -4671,6 +4680,26 @@ mod tests {
         let blocks = drawn("two-tables", &stream);
         let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
         assert_eq!(kinds, [Kind::Picture, Kind::Caption, Kind::Picture]);
+    }
+
+    /// The rows under the last line of a table may be words, with no number to
+    /// tell them from text. They begin where the cells over them do.
+    #[test]
+    fn a_table_of_words_with_no_line_at_its_foot_is_whole() {
+        let places = [76.0, 220.0, 300.0];
+        let mut stream = String::from("72 700 m 400 700 l S 72 684 m 400 684 l S\n");
+        stream += &rows_at(&[&["Method", "Contact", "Notes"]], &places, 689.0);
+        let rows: [&[&str]; 5] = [
+            &["Way of asking people", "By letter", "Slow but cheap"],
+            &["Telephone interview", "By phone", "Quick and dear"],
+            &["Personal interview", "At home", "Slow and dear"],
+            &["Online questionnaire", "By mail", "Quick and cheap"],
+            &["Panel of households", "By diary", "Slow and exact"],
+        ];
+        stream += &rows_at(&rows, &places, 672.0);
+        let blocks = drawn("table-of-words", &stream);
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture]);
     }
 
     /// The entries of a timeline stand beside each other and are too short to
