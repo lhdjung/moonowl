@@ -633,6 +633,62 @@ fn details_refused_are_still_in_the_information_window() {
     assert_eq!(reader.field("[data-detail='1']"), "A Reader");
 }
 
+/// **Another document never takes the Information window over**, or Save
+/// would write the first one's details into it. The window closes with its
+/// document, and with details typed in it, its document stays.
+#[test]
+fn another_document_does_not_take_over_the_information_window() {
+    let picked = fixture::contents_pdf();
+    for typed in [false, true] {
+        let options = Options {
+            picks: vec![picked.clone()],
+            ..Options::default()
+        };
+        let mut reader = Reader::open_with(&fixture::titled_pdf("An old title"), options);
+        reader.while_opening(|reader| {
+            reader.press_chord("mod+o");
+            reader.click(".chip.title");
+            reader.click("[data-item='information']");
+            if typed {
+                reader.click("[data-detail='1']");
+                reader.type_text("Ada Lovelace");
+            }
+        });
+        let open = reader.harness.query(".details-window").is_some();
+        assert_eq!(open, typed);
+        assert_eq!(reader.state().title == "An old title", typed);
+        if typed {
+            assert_eq!(reader.field("[data-detail='1']"), "Ada Lovelace");
+            let notice = reader.state().notice;
+            assert!(notice.contains("not saved yet"), "{notice}");
+        }
+    }
+}
+
+/// **Details typed and not saved are not thrown away** by a press beside the
+/// window, and closing the reader's window asks about them.
+#[test]
+fn details_typed_are_asked_about_before_they_go() {
+    use moonowl::app::Ask;
+    let mut reader = Reader::open(&fixture::titled_pdf("An old title"));
+    reader.click(".chip.title");
+    reader.click("[data-item='information']");
+    reader.click_at(10.0, 890.0);
+    assert!(reader.harness.query(".details-window").is_none());
+
+    reader.click(".chip.title");
+    reader.click("[data-item='information']");
+    reader.click("[data-detail='1']");
+    reader.type_text("Ada Lovelace");
+    reader.click_at(10.0, 890.0);
+    assert_eq!(reader.field("[data-detail='1']"), "Ada Lovelace");
+
+    reader.close_asked(false);
+    assert!(reader.asks().is_empty(), "it asks first");
+    reader.click(".ask-go");
+    assert_eq!(reader.asks(), [Ask::Close]);
+}
+
 /// **Every theme, all on screen at once, where the window has room.** The
 /// menu is as tall as the window less the toolbar and a margin, and the list
 /// of themes is cut short only when the actions under it would otherwise not
@@ -805,5 +861,62 @@ fn as_printed_shares_the_names_baseline() {
     assert!(
         name.abs_diff(note) <= 1,
         "the name's baseline is at {name}, the note's at {note}"
+    );
+}
+
+/// The list of themes scrolls under the switches, and a click on a switch is
+/// not one on a theme that has been scrolled out of sight behind it.
+#[test]
+fn a_scrolled_list_of_themes_leaves_the_switches_their_clicks() {
+    let mut reader = Reader::open_with(
+        &Reader::book(),
+        Options {
+            width: 1300,
+            height: 420,
+            ..Options::default()
+        },
+    );
+    reader.click(".chip.theme");
+    let worn = reader.text_all(".theme-list .on");
+    reader.wheel_over(".theme-list", 400.0);
+    let (left, top, width, _) = reader.box_of(".theme-list").expect("the themes");
+    // Between the switches and the list, where there is nothing to press.
+    reader.click_at(left + width / 2.0, top - 4.0);
+    assert_eq!(reader.text_all(".theme-list .on"), worn);
+    // "Follow the system", which leaves the theme as it is here.
+    reader.click_at(left + 60.0, top - 30.0);
+    assert_eq!(reader.text_all(".theme-list .on"), worn);
+}
+
+/// While a document's highlights are still being read, the Information
+/// window does not say that its details can never be changed.
+#[test]
+fn the_details_can_be_changed_once_the_document_has_been_read() {
+    let mut reader = Reader::empty(Options::default());
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&fixture::titled_pdf("A title"));
+        reader.click(".chip.title");
+        reader.click("[data-item='information']");
+        let says = reader.harness.text_content(".details-window");
+        assert!(!says.contains("cannot be changed"), "{says}");
+        assert!(says.contains("still being read"), "{says}");
+    });
+    assert!(reader.harness.query(".details-field").is_some());
+}
+
+/// "Trim the margins" switched on with no document open changes the setting
+/// and says nothing about a document.
+#[test]
+fn trimming_with_no_document_says_nothing() {
+    let mut reader = Reader::empty(Options::default());
+    reader.press_chord("mod+,");
+    let flips = reader.text_all(".field-label.flips");
+    let at = (flips.iter().position(|label| label == "Trim the margins")).expect("the switch");
+    reader.click_nth(".field-label.flips", at);
+    assert_eq!(reader.state().notice, "");
+    reader.flush();
+    assert_eq!(
+        moonowl::settings::load(&reader.config).get("trim_margins"),
+        Some(&serde_json::json!(true))
     );
 }

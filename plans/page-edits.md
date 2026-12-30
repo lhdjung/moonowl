@@ -141,9 +141,12 @@ but nobody has asked for them; `roadmap.md` lists them.
   how many pages it has. With one file there is one section. A section
   after the first has "Join with the file above", and with several, each
   heading's name can be typed.
-- **Under each page**, what the page is called in its own file, and the
-  file's name when pages come from more than one file. A blank page is
-  called "Blank page", and comes from no file.
+- **Under each page**, what the page is called in its own file, while the
+  draft is one file's pages in their order. A blank page is called "Blank
+  page", and comes from no file. Once pages have moved, are in the draft
+  twice or come from several files, they are numbered from 1, with what the
+  page is called in its file beside it, and the file's name when there are
+  several. A page is always typed as the number under it.
 - **A turned page is shown turned.**
 
 ### Working in it
@@ -153,8 +156,8 @@ but nobody has asked for them; `roadmap.md` lists them.
   page from the last one clicked, and ⌘A selects every page. The arrows
   move the selection a page along or a row up or down, and with Shift grow
   it. **Select** in the bar offers every page, the odd pages, the even
-  pages, and a field for pages by number ("3, 5-8, 10-", positions in the
-  grid) with "Select" and "Keep only" beside it, so that a few pages of a
+  pages, and a field for pages by number ("3, 5-8, 10-", as the pages are
+  called in the grid) with "Select" and "Keep only" beside it, so that a few pages of a
   document are typed, kept and saved. Escape closes a menu, then clears
   the selection, and then closes the organiser.
 - **Left, Right and Remove** act on the selection. Delete (and ⌘⌫ on a Mac)
@@ -171,12 +174,18 @@ but nobody has asked for them; `roadmap.md` lists them.
   reads that page; with changes in the draft it asks first.
 - **⌘+ and ⌘−** size the pages, as the − and + buttons do.
 - **Enter** is "Save as…".
+- **The keys that scroll the document** (Page Up and Down, Space, Home, End
+  and the rest) scroll the grid, which has the document's scrollbar.
+- **The menu key, Shift+F10 and ⌃Enter** open the selected page's menu, and
+  the arrows go through it.
 - **Dragging** a page more than a few pixels lifts it, or the selection,
   and a line shows where it will land. Near the top or bottom of the grid,
   the grid scrolls. Escape, or letting go outside the grid, puts it back.
   A click never moves a page.
 - **"Add files…"** asks for PDFs or pictures (JPEG, PNG; each picture is one
   page) and puts their pages after the last selected page, or at the end.
+  The page selected as the organiser opens does not count until the reader
+  selects it.
   An encrypted file is refused, since its password is not known. A PDF
   or picture dropped on the window while the organiser is open is added
   the same way, never opened over the document behind. A picture's page is
@@ -189,7 +198,7 @@ but nobody has asked for them; `roadmap.md` lists them.
   the button is "Join files" and takes the cut back. With several files, a click on
   a file's heading types its name, which is the file's name when it is saved
   ("02-Appendix.pdf"). **Split** offers "At each
-  chapter" (for a document with chapters) and "Every … pages",
+  chapter" (when a file in the draft has chapters) and "Every … pages",
   with a field for the number. Both replace the cuts that were there.
   Where a chapter begins and ends is decided as AGENTS.md says under
   "Split at each chapter".
@@ -209,12 +218,13 @@ but nobody has asked for them; `roadmap.md` lists them.
   section (`1-Introduction.pdf`, and `2-part-2.pdf` for one with no
   name), so that the files sort in order; with ten files or more the
   numbers have two digits (`01-Introduction.pdf`); otherwise they are numbered after
-  the first file (`paper-part-1.pdf`). The organiser closes, and a window
+  the first file (`paper-part-1.pdf`, or `paper-part-01.pdf` with ten files or more). The organiser closes, and a window
   that had no document open opens the new file when there is one.
 - **"Save"** writes the arrangement into the document itself, with undo in
-  the reading view (⌘Z puts the whole file back). It is offered when the
-  organiser was opened on a document, there is one section, no page of
-  the document is in it twice, and the pages are one to a sheet. Writing into the document follows the rules
+  the reading view (⌘Z puts the whole file back). It is there when the
+  organiser was opened on a document, and grey when there are several
+  sections, a page of the document is in it twice, the pages are two to a
+  sheet, or the document cannot be changed. A click on it then says which. Writing into the document follows the rules
   every write of the reader's own follows: a read-only, encrypted,
   certified or very large document refuses, a signed one asks once first
   (the change is appended after the signed bytes, but most programs will

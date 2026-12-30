@@ -33,6 +33,11 @@ pub struct Bitmap<'a> {
     pub drew_in: f64,
 }
 
+/// How light a pixel of blue, green, red and alpha is.
+pub(crate) fn shade([b, g, r, _]: &[u8; 4]) -> u8 {
+    ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8
+}
+
 /// A [`Bitmap`] with a buffer of its own. See [`PageSource::render_owned`].
 pub struct Rendered {
     pub width: u32,
@@ -199,6 +204,19 @@ pub struct Rect {
     pub height: f64,
 }
 
+impl Rect {
+    /// The smallest rectangle that both are in.
+    pub fn around(self, other: Rect) -> Rect {
+        let (left, top) = (self.left.min(other.left), self.top.min(other.top));
+        Rect {
+            left,
+            top,
+            width: (self.left + self.width).max(other.left + other.width) - left,
+            height: (self.top + self.height).max(other.top + other.height) - top,
+        }
+    }
+}
+
 /// Where one of the document's own links goes.
 ///
 /// Two cases and no third, because opening a link is either a thing
@@ -235,7 +253,10 @@ pub struct Attached {
 /// pixels and a fraction would be two.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Link {
+    /// Where it is clicked: what the file says, and all of its words.
     pub rect: Rect,
+    /// What a theme tints: the same, but only as tall as its words.
+    pub tint: Rect,
     pub target: Target,
 }
 
@@ -289,8 +310,26 @@ pub struct Field {
     pub rect: Rect,
     pub spot: Spot,
     pub kind: FieldKind,
-    /// What a text field holds.
+    /// What a text field holds, or the choices made in a list, as
+    /// [`chosen`] writes them.
     pub value: String,
+    /// What a list offers, in its order. Empty for any other field.
+    pub choices: Vec<Choice>,
+}
+
+/// One line of a list in a form.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Choice {
+    pub label: String,
+    /// Whether it is chosen in the document.
+    pub on: bool,
+}
+
+/// The labels of the choices at `picked`, as one line of words.
+pub fn chosen(choices: &[Choice], picked: &[usize]) -> String {
+    let labels = picked.iter().filter_map(|&at| choices.get(at));
+    let labels: Vec<&str> = labels.map(|choice| choice.label.as_str()).collect();
+    labels.join(", ")
 }
 
 /// Which annotation of its page a field is: its place in the order the page
@@ -314,6 +353,12 @@ pub enum FieldKind {
     Check(bool),
     /// A radio button, and whether it is the one chosen in its group.
     Radio(bool),
+    /// A drop-down list or a list box: whether several choices can be made
+    /// in it, and whether words that are not in the list can be typed.
+    List {
+        several: bool,
+        typed: bool,
+    },
 }
 
 /// A page's text, and where every character of it is.
@@ -325,6 +370,35 @@ pub enum FieldKind {
 pub struct PageText {
     pub chars: Vec<char>,
     pub boxes: Vec<Cell>,
+}
+
+/// How one character is set, beside its box in [`PageText`]. See
+/// [`PageSource::set_aside`].
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Set {
+    /// The type size, in points as the page shows it.
+    pub size: f32,
+    /// How far down the page its baseline is.
+    pub base: f32,
+    /// Any of the flags below.
+    pub flags: u8,
+}
+
+impl Set {
+    pub const BOLD: u8 = 1;
+    pub const ITALIC: u8 = 2;
+    pub const MONO: u8 = 4;
+    /// It is in a font made for mathematics.
+    pub const MATH: u8 = 8;
+    /// The font does not say which character it is, so what pdfium answers
+    /// is a guess.
+    pub const UNSURE: u8 = 16;
+    /// It does not stand upright on the page as shown.
+    pub const TURNED: u8 = 32;
+
+    pub fn is(&self, flag: u8) -> bool {
+        self.flags & flag != 0
+    }
 }
 
 /// A character's box as [`PageText`] keeps it: a [`Rect`] in `f32`.
@@ -513,10 +587,23 @@ pub trait PageSource: Send + Sync {
         let drawn = self.render_aside(index, width, height, view)?;
         let colour = drawn.bgra.as_chunks::<4>().0;
         let mut grey = Pixels::zeroed(colour.len());
-        for (grey, [b, g, r, _]) in grey.iter_mut().zip(colour) {
-            *grey = ((*r as u32 * 299 + *g as u32 * 587 + *b as u32 * 114) / 1000) as u8;
+        for (grey, pixel) in grey.iter_mut().zip(colour) {
+            *grey = shade(pixel);
         }
         Ok(grey)
+    }
+
+    /// The whole of page `index` as [`PageSource::grey_aside`] draws it, but
+    /// with none of its text: what lies behind the letters and over them.
+    fn bare_aside(&self, _index: usize, _width: u32, _height: u32) -> Result<Pixels, String> {
+        Err("This document cannot be drawn without its text.".into())
+    }
+
+    /// Where page `index` has something on it that is neither its own content
+    /// nor a mark of the reader's: what is filled into its form, words and
+    /// pictures added to it, and signatures.
+    fn added_to(&self, _index: usize) -> Vec<Rect> {
+        Vec::new()
     }
 
     /// Where the document was opened from.
@@ -607,6 +694,14 @@ pub trait PageSource: Send + Sync {
     /// again afterwards cannot hide.
     fn text_aside(&self, index: usize) -> Option<PageText> {
         Some(self.text_of(index))
+    }
+
+    /// A page's text with how each character is set, one [`Set`] for each
+    /// character, waiting its turn as [`PageSource::text_aside`] does.
+    fn set_aside(&self, index: usize) -> Option<(PageText, Vec<Set>)> {
+        let text = self.text_aside(index)?;
+        let set = vec![Set::default(); text.chars.len()];
+        Some((text, set))
     }
 
     /// The pictures on page `index`: where each is on the page as drawn,

@@ -67,6 +67,14 @@ impl Viewer {
         )
     }
 
+    /// An organiser for the window as it is, with the pages of `sources`.
+    fn new_organiser(&self, sources: Vec<Source>) -> Organiser {
+        let (width, height) = self.organiser_room();
+        let mut organiser = Organiser::new(sources, width, height, self.organiser_size());
+        organiser.call_by(self.numbering_printed());
+        organiser
+    }
+
     /// "Arrange pages…": the organiser on the document, with `page` (one-
     /// based) selected and in view.
     pub fn open_organiser(&mut self, page: usize) {
@@ -101,12 +109,12 @@ impl Viewer {
             Chosen::new(self.palette()),
             false,
         );
-        let (width, height) = self.organiser_room();
-        let mut organiser = Organiser::new(vec![own], width, height, self.organiser_size());
+        let mut organiser = self.new_organiser(vec![own]);
         if (1..=organiser.sheets.len()).contains(&page) {
-            organiser.click(page - 1, false, false);
-            organiser.reveal(page - 1);
+            organiser.open_at(page - 1);
         }
+        // Areas boxed to black out, or a drawing the document refused.
+        self.drawing = None;
         self.organiser = Some(organiser);
     }
 
@@ -114,17 +122,18 @@ impl Viewer {
     /// asked for at once.
     pub fn combine_files(&mut self) {
         self.close_menu();
-        let (width, height) = self.organiser_room();
-        self.organiser = Some(Organiser::new(
-            Vec::new(),
-            width,
-            height,
-            self.organiser_size(),
-        ));
+        // The files would be refused once they were chosen.
+        if self.refuses_job(super::Reads::Nothing) {
+            return;
+        }
+        self.organiser = Some(self.new_organiser(Vec::new()));
         self.choose.ask(Choosing::AddFiles, None);
     }
 
     pub fn add_files(&mut self) {
+        if self.refuses_job(super::Reads::Nothing) {
+            return;
+        }
         self.choose.ask(Choosing::AddFiles, None);
     }
 
@@ -137,7 +146,8 @@ impl Viewer {
     /// asks first, and nothing happens if the reader keeps arranging. A
     /// draft being saved stays until it is, so that a failed save can still
     /// give it back.
-    fn discarding(&mut self, then: impl FnOnce(&mut Viewer) + 'static) {
+    pub(super) fn discarding(&mut self, then: impl FnOnce(&mut Viewer) + 'static) {
+        self.keep_typed_name();
         let saving = (self.organiser.as_ref())
             .is_some_and(|o| o.busy || (o.own().is_some() && self.writing.is_some()));
         if saving {
@@ -160,32 +170,6 @@ impl Viewer {
                 then(viewer);
             }),
         });
-    }
-
-    /// Before the window goes, or the app: a draft with changes is asked
-    /// about first, and `then` is asked of the window once the reader
-    /// closes without saving. A draft being saved keeps the window until it
-    /// is. Answers whether the window stays for now.
-    pub(super) fn asks_before_closing(&mut self, then: Ask) -> bool {
-        // A Quit does not ask `writing_own`, so the words typed into a form
-        // are written here.
-        if self.keeps_typed_words() {
-            return true;
-        }
-        // A draft being saved is waited for, or a set of files would be
-        // left half written. Chapters being read are not: the cuts are then
-        // not made.
-        let saving = (self.organiser.as_ref())
-            .is_some_and(|o| o.busy || (o.own().is_some() && self.writing.is_some()));
-        if saving {
-            self.notice = self.why_busy().into();
-            return true;
-        }
-        if !self.organiser.as_ref().is_some_and(|o| o.changed()) {
-            return false;
-        }
-        self.discarding(move |viewer| viewer.frame.ask(then));
-        true
     }
 
     /// Escape in the organiser: a menu or field, then a drag, then the
@@ -212,6 +196,9 @@ impl Viewer {
 
     /// Answer `action` in the organiser, if it is one of the organiser's.
     pub fn organiser_action(&mut self, action: Action) -> bool {
+        if action != Action::Dismiss {
+            self.keep_typed_name();
+        }
         let Some(organiser) = self.organiser.as_mut() else {
             return false;
         };
@@ -226,6 +213,15 @@ impl Viewer {
             Action::DuplicatePages => self.duplicate_sheets(),
             Action::ZoomIn => self.grow_sheets(true),
             Action::ZoomOut => self.grow_sheets(false),
+            // The keys that scroll the document scroll the grid.
+            Action::ScrollDown => organiser.scroll_by(LINE),
+            Action::ScrollUp => organiser.scroll_by(-LINE),
+            Action::HalfScreenDown => organiser.scroll_by((organiser.height - OVERLAP) / 2.0),
+            Action::HalfScreenUp => organiser.scroll_by((OVERLAP - organiser.height) / 2.0),
+            Action::ScreenDown => organiser.scroll_by(organiser.height - OVERLAP),
+            Action::ScreenUp => organiser.scroll_by(OVERLAP - organiser.height),
+            Action::FirstPage => organiser.scroll = 0.0,
+            Action::LastPage => organiser.scroll = organiser.max_scroll(),
             Action::Undo if !organiser.busy && !organiser.reading => {
                 organiser.undo();
             }
@@ -264,8 +260,10 @@ impl Viewer {
             Key::ArrowRight => (1, 0),
             Key::ArrowUp => (0, -1),
             Key::ArrowDown => (0, 1),
+            // With a page's menu open and none of its items focused, Enter
+            // is not about saving.
+            Key::Enter if organiser.popup.is_some() => return true,
             Key::Enter => {
-                organiser.popup = None;
                 self.save_arranged();
                 return true;
             }
@@ -291,8 +289,20 @@ impl Viewer {
         busy
     }
 
+    /// A file's name being typed is kept, as Enter keeps it. Only Escape
+    /// drops it.
+    fn keep_typed_name(&mut self) {
+        if matches!(
+            self.organiser.as_ref().and_then(|o| o.popup.as_ref()),
+            Some(Popup::Name(_))
+        ) {
+            self.name_section();
+        }
+    }
+
     /// Whatever is open over the grid is put away.
     pub fn close_popup(&mut self) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.popup = None;
         }
@@ -300,6 +310,7 @@ impl Viewer {
 
     /// `popup` opened, or put away if it was the one open.
     pub fn toggle_popup(&mut self, popup: Popup) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.popup = match organiser.popup == Some(popup.clone()) {
                 true => None,
@@ -319,13 +330,31 @@ impl Viewer {
     /// A right-click on page `at`: its menu, over the selection, which
     /// becomes that page alone unless it is part of it.
     pub fn open_sheet_menu(&mut self, at: usize, pointer: (f64, f64)) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.press = None;
+            organiser.own_selection();
             if !organiser.picked.contains(&at) {
                 organiser.click(at, false, false);
             }
             organiser.popup = Some(Popup::Sheet(at, pointer));
         }
+    }
+
+    /// A page's menu asked for with a key: at the middle of the first page
+    /// selected, which is brought into view.
+    pub fn open_picked_menu(&mut self) {
+        let Some(organiser) = self.organiser.as_mut() else {
+            return;
+        };
+        let Some(&at) = organiser.picked.first() else {
+            return;
+        };
+        organiser.reveal(at);
+        let place = organiser.grid.places[at];
+        let down = place.y + place.height / 2.0 - organiser.scroll;
+        let middle = (place.x + place.width / 2.0, crate::organiser::BAR + down);
+        self.open_sheet_menu(at, middle);
     }
 
     /// A double-click on page `at`: the reader goes to it. A draft with
@@ -361,13 +390,14 @@ impl Viewer {
             return;
         };
         let typed = organiser.typed.clone();
-        if organiser.pick_typed(&typed) {
-            organiser.popup = None;
-            if let Some(&first) = organiser.picked.first() {
-                organiser.reveal(first);
+        match organiser.pick_typed(&typed) {
+            Ok(()) => {
+                organiser.popup = None;
+                if let Some(&first) = organiser.picked.first() {
+                    organiser.reveal(first);
+                }
             }
-        } else {
-            self.notice = "Type which pages to select, like 3, 5-8 or 10-.".into();
+            Err(missing) => self.notice = no_such_pages(&missing, "select"),
         }
     }
 
@@ -381,11 +411,12 @@ impl Viewer {
             return;
         };
         let typed = organiser.typed.clone();
-        if organiser.pick_typed(&typed) {
-            organiser.popup = None;
-            organiser.keep_only();
-        } else {
-            self.notice = "Type which pages to keep, like 3, 5-8 or 10-.".into();
+        match organiser.pick_typed(&typed) {
+            Ok(()) => {
+                organiser.popup = None;
+                organiser.keep_only();
+            }
+            Err(missing) => self.notice = no_such_pages(&missing, "keep"),
         }
     }
 
@@ -397,25 +428,23 @@ impl Viewer {
         let Some(organiser) = self.organiser.as_mut() else {
             return;
         };
-        let page = organiser.moving_to.trim().parse().unwrap_or(0);
-        if organiser.move_to_page(page) {
+        let to = organiser.page_called(&organiser.moving_to);
+        if to.is_some_and(|at| organiser.move_to_page(at + 1)) {
             organiser.popup = None;
             organiser.moving_to.clear();
             if let Some(&first) = organiser.picked.first() {
                 organiser.reveal(first);
             }
-        } else {
-            self.notice = format!(
-                "Type the page to move them to, from 1 to {}.",
-                organiser.sheets.len() + 1 - organiser.picked.len()
-            );
+        } else if let Some((first, last)) = organiser.moves_between() {
+            self.notice = format!("Type the page to move them to, from {first} to {last}.");
         }
     }
 
     /// A click on a file's heading: a field with its name.
     pub fn open_name_field(&mut self, first: usize) {
+        self.keep_typed_name();
         if let Some(organiser) = self.organiser.as_mut() {
-            organiser.typed = (organiser.sheets.get(first))
+            organiser.naming = (organiser.sheets.get(first))
                 .and_then(|sheet| sheet.begins.clone())
                 .unwrap_or_default();
             organiser.popup = Some(Popup::Name(first));
@@ -429,8 +458,8 @@ impl Viewer {
         }
         if let Some(organiser) = self.organiser.as_mut() {
             if let Some(Popup::Name(first)) = organiser.popup.take() {
-                let typed = organiser.typed.clone();
-                organiser.name(first, &typed);
+                let name = organiser.naming.clone();
+                organiser.name(first, &name);
             }
         }
     }
@@ -481,15 +510,14 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
+        // The answer could put the draft away, and the files with it.
+        if self.asking.is_some() {
+            self.notice = "Answer the question first, and then drop the files again.".into();
+            return;
+        }
         if self.organiser.is_none() {
             if self.empty() {
-                let (width, height) = self.organiser_room();
-                self.organiser = Some(Organiser::new(
-                    Vec::new(),
-                    width,
-                    height,
-                    self.organiser_size(),
-                ));
+                self.organiser = Some(self.new_organiser(Vec::new()));
             } else {
                 self.open_organiser(self.page());
             }
@@ -576,9 +604,14 @@ impl Viewer {
 
     /* ---------------------------------------------------------- editing */
 
+    /// A click on page `at` of the grid, unless it is the release that ended
+    /// a drag. The keys and the right-click select pages through
+    /// [`Organiser::click`], so that a drag before them does not matter.
     pub fn click_sheet(&mut self, at: usize, adding: bool, extending: bool) {
         if let Some(organiser) = self.organiser.as_mut() {
-            organiser.click(at, adding, extending);
+            if !std::mem::take(&mut organiser.dragged) {
+                organiser.click(at, adding, extending);
+            }
         }
     }
 
@@ -597,6 +630,8 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
+        // A page's menu stays open for this, unlike for the rest of what is
+        // in it, since a page upside down is turned twice.
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.turn(quarters);
         }
@@ -607,11 +642,13 @@ impl Viewer {
             return;
         }
         if let Some(organiser) = self.organiser.as_mut() {
+            organiser.popup = None;
             organiser.cut();
         }
     }
 
     pub fn join_sheets(&mut self, first: usize) {
+        self.keep_typed_name();
         if self.saving_pages() {
             return;
         }
@@ -636,6 +673,13 @@ impl Viewer {
             return;
         };
         match organiser.every.trim().parse::<usize>() {
+            // The files there are would become one again, which is no split.
+            Ok(every) if every >= organiser.pages() => {
+                self.notice = match organiser.pages() {
+                    1 => "There is only 1 page here.".into(),
+                    n => format!("There are only {n} pages here. Type a smaller number."),
+                };
+            }
             Ok(every) if every > 0 => {
                 organiser.popup = None;
                 organiser.split_every(every);
@@ -651,19 +695,29 @@ impl Viewer {
         if self.saving_pages() {
             return;
         }
-        let chapters = self.chapters();
         let Some(organiser) = self.organiser.as_mut() else {
             return;
         };
         organiser.popup = None;
-        if chapters.len() < 2 {
+        let split: Vec<_> = (organiser.with_chapters().into_iter())
+            .map(|at| {
+                let source = &organiser.sources[at];
+                (at, source.document.clone(), source.chapters.clone())
+            })
+            .collect();
+        if split.is_empty() {
             self.notice = NO_CHAPTERS.into();
             return;
         }
         organiser.reading = true;
-        let document = self.document.clone();
         let taken = self.on_thread(
-            move || crate::arrange::cuts(&*document, chapters),
+            move || {
+                (split.into_iter())
+                    .map(|(at, document, chapters)| {
+                        (at, crate::arrange::cuts(&*document, chapters))
+                    })
+                    .collect::<Vec<_>>()
+            },
             |viewer, chapters| {
                 // An organiser closed meanwhile, or opened again since, is
                 // not the one that asked.
@@ -883,6 +937,36 @@ impl Viewer {
         if organiser.sheets.is_empty() {
             return;
         }
+        // A new file has no password, even when its pages come from a
+        // document that opens only with one.
+        let locked =
+            (drawn_from(organiser).into_iter()).any(|at| organiser.sources[at].password.is_some());
+        if !locked {
+            self.choose_where_to_save();
+            return;
+        }
+        let says = match organiser.parts().len() {
+            1 => "The new file",
+            _ => "Each new file",
+        };
+        self.asking = Some(Asking {
+            title: "Save without a password?".into(),
+            says: format!(
+                "This document opens only with a password. {says} opens without one, so \
+                 anybody who has it can read these pages."
+            ),
+            go: "Save without a password",
+            of_document: true,
+            other: Other::Keep("Cancel"),
+            then: Box::new(|viewer| viewer.choose_where_to_save()),
+        });
+    }
+
+    /// The dialog that asks where the draft is saved.
+    fn choose_where_to_save(&mut self) {
+        let Some(organiser) = self.organiser.as_ref() else {
+            return;
+        };
         if organiser.parts().len() > 1 {
             self.choose.ask(Choosing::SaveParts, None);
             return;
@@ -968,19 +1052,16 @@ impl Viewer {
                     }
                     let name = crate::store::file_name(&to);
                     let pages = if count == 1 { "page" } else { "pages" };
+                    let lost = left_behind(lost);
                     // A window with nothing in it opens the new file, which
-                    // says what happened by itself, but not that links were
-                    // lost.
+                    // says what happened by itself, but not what was lost.
                     if viewer.empty() {
-                        if lost {
-                            let said =
-                                "Links in this document to pages that were left out do not work.";
+                        if !lost.is_empty() {
                             let to = crate::config::absolute(&to);
-                            viewer.said_once_open = Some((to, said.into()));
+                            viewer.said_once_open = Some((to, format!("Saved {name}.{lost}")));
                         }
                         viewer.open_here(&to);
                     } else {
-                        let lost = if lost { LINKS_LEFT_BEHIND } else { "" };
                         let said = format!("Saved {name}, {count} {pages}.{lost}");
                         viewer.offer_open(said, to);
                     }
@@ -1018,7 +1099,7 @@ impl Viewer {
             .file
             .clone();
         let digits = parts.len().to_string().len();
-        let written: Vec<(Vec<crate::arrange::Sheet>, String)> = (parts.iter().zip(&names))
+        let written: Vec<(Vec<crate::arrange::Sheet>, String, String)> = (parts.iter().zip(&names))
             .enumerate()
             .map(|(at, (part, name))| {
                 let file = match named {
@@ -1032,9 +1113,11 @@ impl Viewer {
                     false => crate::store::file_name(&crate::arrange::beside(&first, name)),
                 };
                 let to = std::path::Path::new(&folder).join(file);
+                let title = organiser.sheets[part.start].begins.clone();
                 (
                     organiser.arranged(part.clone()),
                     to.to_string_lossy().into_owned(),
+                    title.unwrap_or_default(),
                 )
             })
             .collect();
@@ -1046,8 +1129,8 @@ impl Viewer {
             move || {
                 // A file the pages come from is in the folder too, so this
                 // finds it.
-                if let Some((_, taken)) =
-                    (written.iter()).find(|(_, to)| std::path::Path::new(to).exists())
+                if let Some((_, taken, _)) =
+                    (written.iter()).find(|(_, to, _)| std::path::Path::new(to).exists())
                 {
                     return Err(format!(
                         "{} is already in that folder. Choose another folder.",
@@ -1055,25 +1138,28 @@ impl Viewer {
                     ));
                 }
                 let document = (document.as_ref()).map(|(p, w)| (p.as_str(), w.as_deref()));
-                let mut lost = false;
-                for (saved, (sheets, to)) in written.iter().enumerate() {
+                let mut lost = crate::arrange::Lost::default();
+                for (saved, (sheets, to, title)) in written.iter().enumerate() {
+                    let title = Some(title.as_str());
                     // Never over a file, even one put in the folder while
                     // the set is written, which would then be taken away
                     // with the rest.
-                    match crate::arrange::assemble_new(document, sheets, layout, to, &drafted) {
+                    match crate::arrange::assemble_new(
+                        document, sheets, layout, to, &drafted, title,
+                    ) {
                         Ok(left) => lost |= left,
                         // The files written before this one go again, so
                         // that no half of the set is left in the folder and
                         // the draft can be saved into it again.
                         Err(said) => {
-                            for (_, to) in &written[..saved] {
+                            for (_, to, _) in &written[..saved] {
                                 let _ = std::fs::remove_file(to);
                             }
                             return Err(said);
                         }
                     }
                 }
-                Ok::<bool, String>(lost)
+                Ok::<_, String>(lost)
             },
             move |viewer, saved| {
                 // A failure keeps the draft, so it can be saved again.
@@ -1090,7 +1176,7 @@ impl Viewer {
                 }
                 viewer.notice = match saved {
                     Ok(lost) => {
-                        let lost = if lost { LINKS_LEFT_BEHIND } else { "" };
+                        let lost = left_behind(lost);
                         format!("Saved {count} files in {into}.{lost}")
                     }
                     Err(said) => said,
@@ -1104,13 +1190,28 @@ impl Viewer {
         }
     }
 
+    /// Why "Save" cannot write the draft into the document, and what can:
+    /// the document takes no page edit, or the draft is not one of it.
+    pub fn why_not_into(&self) -> Option<String> {
+        let organiser = self.organiser.as_ref()?;
+        organiser.own()?;
+        let why =
+            (self.pages_refused()).or_else(|| Some(format!("{}.", organiser.only_new_files()?)))?;
+        let label = match organiser.parts().len() {
+            0 | 1 => "Save as…".to_string(),
+            n => format!("Save as {n} files…"),
+        };
+        Some(format!("{why} Use “{label}” instead."))
+    }
+
     /// "Save": the draft written into the document itself,
     /// with undo in the reading view.
     pub fn save_into_document(&mut self) {
         let Some(organiser) = (self.organiser.as_ref()).filter(|o| !o.busy && !o.reading) else {
             return;
         };
-        if !organiser.fits_document() {
+        if let Some(why) = self.why_not_into() {
+            self.notice = why;
             return;
         }
         // A draft that differs only in a file's name writes nothing into
@@ -1128,6 +1229,17 @@ impl Viewer {
         if self.may_edit(&edit) {
             self.edit_in_place(edit, false);
         }
+    }
+}
+
+/// What the Select menu says about pages typed to `select` or `keep` that
+/// are not in the draft: `missing` is the part that names none.
+fn no_such_pages(missing: &str, what: &str) -> String {
+    let number = missing.contains(|c: char| c.is_ascii_digit());
+    match (number, missing.contains('-')) {
+        (true, false) => format!("There is no page {missing} here."),
+        (true, true) => format!("Pages {missing} are not all here."),
+        _ => format!("Type which pages to {what}, like 3, 5-8 or 10-."),
     }
 }
 
@@ -1205,9 +1317,20 @@ fn let_go((_, _, document, _made): Taken) {
     document.release();
 }
 
-/// Said after a save, when a page had a link to a page that did not come
-/// along.
-const LINKS_LEFT_BEHIND: &str = " Links in them to pages that were left out do not work.";
+/// What a save says when something on the pages did not come along.
+fn left_behind(lost: crate::arrange::Lost) -> String {
+    let mut said = String::new();
+    if lost.links {
+        said += " Links to pages that were left out do not work.";
+    }
+    if lost.fields {
+        said += " The form fields could not be brought along.";
+    }
+    if lost.files {
+        said += " The attached files were left out.";
+    }
+    said
+}
 
 #[cfg(test)]
 mod tests {

@@ -68,13 +68,7 @@ struct Scribe {
 enum Job {
     /// Where the reader is in one document, superseding whatever was pending
     /// for it.
-    Place {
-        dir: PathBuf,
-        file: String,
-        page: u32,
-        offset: f64,
-        label: String,
-    },
+    Place { dir: PathBuf, file: String, at: At },
     /// A setting that moves continuously — the zoom during a pinch — held until
     /// it stops moving, because one write per frame of a gesture is one
     /// whole-file rewrite per frame, and only the value the gesture ends on
@@ -129,7 +123,7 @@ impl Scribe {
 /// continuous scroll cost one write — and means that a scroll which never
 /// pauses is not written down until something asks for a flush.
 fn run(inbox: Receiver<Job>) {
-    let mut pending: BTreeMap<(PathBuf, String), (u32, f64, String)> = BTreeMap::new();
+    let mut pending: BTreeMap<(PathBuf, String), At> = BTreeMap::new();
     let mut settings_pending: BTreeMap<(PathBuf, String), Value> = BTreeMap::new();
     loop {
         let job = if pending.is_empty() && settings_pending.is_empty() {
@@ -138,14 +132,8 @@ fn run(inbox: Receiver<Job>) {
             inbox.recv_timeout(SETTLE)
         };
         match job {
-            Ok(Job::Place {
-                dir,
-                file,
-                page,
-                offset,
-                label,
-            }) => {
-                pending.insert((dir, file), (page, offset, label));
+            Ok(Job::Place { dir, file, at }) => {
+                pending.insert((dir, file), at);
             }
             Ok(Job::Setting { dir, key, value }) => {
                 settings_pending.insert((dir, key), value);
@@ -174,17 +162,28 @@ fn run(inbox: Receiver<Job>) {
     }
 }
 
-fn write_out(pending: &mut BTreeMap<(PathBuf, String), (u32, f64, String)>) {
-    for ((dir, file), (page, offset, label)) in std::mem::take(pending) {
+/// What waits to be written about where the reader is in a document.
+enum At {
+    /// The page, how far down it, what the page is called, and the character
+    /// for a document read as text.
+    Place(u32, f64, String, Option<u32>),
+    /// Only whether the document is read as text.
+    View(bool),
+}
+
+fn write_out(pending: &mut BTreeMap<(PathBuf, String), At>) {
+    for ((dir, file), at) in std::mem::take(pending) {
         // A library that cannot be written is a reader who loses their place,
         // which is worth nothing at all on a thread with nowhere to say it.
         // The notice for that case is raised at open, where the same file is
         // written by `touch` and somebody is looking at the screen.
-        refused(
-            &dir,
-            "library",
-            library::remember(&dir, &file, page, offset, &label),
-        );
+        let written = match at {
+            At::Place(page, offset, label, text) => {
+                library::remember(&dir, &file, page, offset, &label, text)
+            }
+            At::View(as_text) => library::remember_view(&dir, &file, as_text),
+        };
+        refused(&dir, "library", written);
     }
 }
 
@@ -284,6 +283,7 @@ fn same_journal(a: &[Highlight], b: &[Highlight]) -> bool {
                 && x.page == y.page
                 && x.quads == y.quads
                 && x.color == y.color
+                && x.style == y.style
                 && x.quote == y.quote
                 && x.note == y.note
                 && x.annotation_id == y.annotation_id
@@ -533,6 +533,8 @@ pub struct Store {
     journal_rev: u64,
     /// The margins last measured off this document, as the library has them.
     crop: Option<[f64; 4]>,
+    /// See [`Store::as_text`].
+    as_text: Option<usize>,
     /// The shelf as last read, with the library file's modification time it
     /// was read at. See [`Store::recents`].
     recents: std::cell::RefCell<Option<(Option<std::time::SystemTime>, Vec<Recent>)>>,
@@ -582,6 +584,7 @@ impl Store {
             journal_written: Arc::default(),
             journal_rev: 0,
             crop: None,
+            as_text: None,
             recents: std::cell::RefCell::new(None),
             title: String::new(),
             outside: None,
@@ -709,6 +712,13 @@ impl Store {
         tell(&self.dir, crate::emit::Event::SettingsChanged);
     }
 
+    /// One of the settings of reflowed text, written and said to every
+    /// window, each of which sets its pages anew.
+    pub fn set_text_setting(&mut self, key: &str, value: serde_json::Value) {
+        self.set(vec![(key.into(), value)]);
+        tell(&self.dir, crate::emit::Event::SettingsChanged);
+    }
+
     /// How pages are numbered, written and said to every window: each draws
     /// its numbers from it only when it next renders.
     pub fn set_page_numbering(&mut self, value: &str) {
@@ -750,6 +760,20 @@ impl Store {
         self.wear_as(index, true)
     }
 
+    /// Wear the half the system asks for. While `settings.toml` cannot be
+    /// read this is for the run only: nobody chose the theme, and a write held
+    /// until the file is fixed would then replace the one that was chosen.
+    pub fn follow(&mut self, index: usize) -> Worn {
+        if crate::settings::problem(&self.dir).is_none() {
+            return self.wear_half(index);
+        }
+        self.wear_for_now(index);
+        Worn {
+            name: self.theme().name.clone(),
+            overruled: false,
+        }
+    }
+
     fn wear_as(&mut self, index: usize, switched: bool) -> Worn {
         let Some(theme) = self.themes.get(index) else {
             return Worn::default();
@@ -773,16 +797,20 @@ impl Store {
         let dark = self.is_dark(theme);
         let slot = if dark { "dark_theme" } else { "light_theme" };
         let held = self.text(slot);
-        let stands_in = switched
-            && !held.is_empty()
-            && held != id
-            && !self.themes.iter().any(|theme| theme.id == held)
-            && self.other_half(dark) == Some(index);
+        // A pair read while `settings.toml` has a mistake in it may be the
+        // defaults' and not the reader's, so ⌘D writes neither half of it.
+        let unread = switched && crate::settings::problem(&self.dir).is_some();
+        let stands_in = unread
+            || switched
+                && !held.is_empty()
+                && held != id
+                && !self.themes.iter().any(|theme| theme.id == held)
+                && self.other_half(dark) == Some(index);
         let mut moving = vec![("theme".into(), json!(id))];
         if !stands_in {
             moving.push((slot.into(), json!(id)));
         }
-        if theme.built_in {
+        if theme.built_in && !unread {
             let last = if dark {
                 "last_built_in_dark"
             } else {
@@ -981,9 +1009,10 @@ impl Store {
             return None;
         }
         Some(format!(
-            "{} names {} the renderer cannot read — colours are #abc, #abcd, #aabbcc or #aabbccdd",
+            "The {} {} of the theme {} cannot be read. Write colours like #1a2b3c.",
+            bad.join(" and ").replace('_', " "),
+            if bad.len() == 1 { "colour" } else { "colours" },
             theme.name,
-            bad.join(" and "),
         ))
     }
 
@@ -1027,6 +1056,7 @@ impl Store {
         self.marks_written = Arc::default();
         self.journal_written = Arc::default();
         self.crop = None;
+        self.as_text = None;
         // The place the reader just left the last document at is still with
         // the scribe, and this document's may be too — a return within the
         // settle read the place before. See `close_document`, which waits for
@@ -1040,6 +1070,11 @@ impl Store {
                     self.marks_written = Arc::new(Mutex::new(entry.marks.clone()));
                     self.journal_written = Arc::new(Mutex::new(entry.highlights.clone()));
                     self.crop = entry.crop;
+                    // That it was read as text is kept without its place too.
+                    let place_kept = self.flag("remember_position");
+                    self.as_text = entry
+                        .text
+                        .map(|at| if place_kept { at as usize } else { 0 });
                     place = Some(Anchor {
                         page: entry.page.max(1) as usize,
                         offset: entry.offset,
@@ -1264,17 +1299,29 @@ impl Store {
     ///
     /// `label` is what the page is called — "vii", "2681" — so that Recently
     /// read can say what the toolbar said, without opening the document.
-    pub fn remember(&self, at: Anchor, label: String) {
-        if self.file.is_empty() || !self.flag("remember_position") {
+    ///
+    /// `text` is the character at the top of the window of a document read as
+    /// text, and `None` for one read as pages. Which of the two it is is
+    /// written also where the place is not to be kept.
+    pub fn remember(&self, at: Anchor, label: String, text: Option<usize>) {
+        if self.file.is_empty() {
             return;
         }
+        let at = match self.flag("remember_position") {
+            true => At::Place(at.page as u32, at.offset, label, text.map(|at| at as u32)),
+            false => At::View(text.is_some()),
+        };
         let _ = Scribe::get().jobs.send(Job::Place {
             dir: self.dir.clone(),
             file: self.file.clone(),
-            page: at.page as u32,
-            offset: at.offset,
-            label,
+            at,
         });
+    }
+
+    /// Whether this document was last read as text, and the character that
+    /// was at the top of the window.
+    pub fn as_text(&self) -> Option<usize> {
+        self.as_text
     }
 
     /// The pages the reader has put a pin in, by page number, in page order.
@@ -1737,6 +1784,45 @@ mod tests {
         store.wear(store.other_half(true).expect("a dark theme"));
         assert_eq!(store.theme().id, "tokyo-night");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// **A mistake in `settings.toml` does not cost the reader their theme.**
+    /// While it is there the settings are the defaults, and the system's dark
+    /// then wears the default dark theme. Written once the file is right
+    /// again, that would replace the one the reader chose.
+    #[test]
+    fn a_theme_worn_while_the_settings_cannot_be_read_replaces_none() {
+        for by_hand in [false, true] {
+            let dir = scratch(&format!("mistake-{by_hand}"));
+            std::fs::create_dir_all(&dir).expect("a directory");
+            let file = dir.join("settings.toml");
+            let chosen = "theme = \"nord\"\ndark_theme = \"nord\"\n";
+            std::fs::write(&file, format!("{chosen}zoom = = 2\n")).expect("written");
+            let mut store = Store::at(&dir);
+            store.set_outside(Some(true));
+            let dark = store.following().expect("the default is light");
+            match by_hand {
+                true => store.wear_half(dark),
+                false => store.follow(dark),
+            };
+            assert_eq!(store.theme().id, theme::DEFAULT_DARK, "it is dark");
+
+            // The write of the theme is refused first. It could otherwise read
+            // the file while it is empty, halfway through being put right.
+            flush();
+            std::fs::write(&file, chosen).expect("put right");
+            store.set(vec![("sidebar_width".into(), json!(300.0))]);
+            flush();
+            let now = std::fs::read_to_string(&file).expect("read");
+            assert!(now.contains("sidebar_width"), "{now}");
+            assert!(now.contains("dark_theme = \"nord\""), "{now}");
+            assert!(!now.contains("last_built_in"), "{now}");
+            // ⌘D is the reader's, so the theme it wore is kept.
+            let theme = now.lines().find(|line| line.starts_with("theme ="));
+            let worn = if by_hand { theme::DEFAULT_DARK } else { "nord" };
+            assert_eq!(theme, Some(format!("theme = \"{worn}\"").as_str()), "{now}");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     /// The machine's own light and dark, and the three ways of answering

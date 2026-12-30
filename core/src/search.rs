@@ -618,6 +618,12 @@ pub fn fold(input: &[char], case_sensitive: bool) -> Fold {
     // break after it goes too: "typo-" and "graphy" are one word.
     let mut joining = false;
     for (source, &character) in input.iter().enumerate() {
+        if own_hyphen(input, source) {
+            text.push('-');
+            origin.push(source as u32);
+            joining = true;
+            continue;
+        }
         // NFKD splits the ligatures into their letters and the accented
         // letters into a letter plus its marks; the marks are then dropped.
         // Done a character at a time so that every piece of the result knows
@@ -638,6 +644,9 @@ pub fn fold(input: &[char], case_sensitive: bool) -> Fold {
                 return;
             }
             joining = false;
+            // The "Δ" of a font made for LaTeX is often read as the sign for
+            // an increment, and that of other fonts as the Greek letter.
+            let piece = if piece == '\u{2206}' { 'Δ' } else { piece };
             if case_sensitive {
                 text.push(piece);
                 origin.push(source as u32);
@@ -711,6 +720,16 @@ pub(crate) fn hyphen(character: char) -> bool {
     matches!(character as u32, 0x0002 | 0x00ad | 0xfffe)
 }
 
+/// Whether the hyphen at `at`, which pdfium takes for one that only ended a
+/// line, is the word's own: before a digit it is, as in "COVID-19", since no
+/// word is broken there.
+pub(crate) fn own_hyphen(chars: &[char], at: usize) -> bool {
+    matches!(chars.get(at), Some('\u{2}' | '\u{fffe}'))
+        && (chars[at + 1..].iter())
+            .find(|c| !c.is_whitespace())
+            .is_some_and(char::is_ascii_digit)
+}
+
 /// Letters, digits and the underscore: what "whole words" counts as being part
 /// of a word, in every alphabet rather than only the Latin one.
 fn word(character: char) -> bool {
@@ -776,6 +795,104 @@ pub fn locate(page: &Fold, needle: &[char], number: usize, whole_words: bool) ->
     found
 }
 
+/// Where a quoted passage is, starting from the page `near` and working
+/// outwards, as its page and the rectangles of its characters, in the
+/// page's points from the top left. `text_of` answers a page's text by its
+/// index from nought, so that a caller looking for many quotes can read
+/// each page once. The reader uses it to put back highlights a rebuilt
+/// document lost, and `moonowl annotations add` to mark a list of findings.
+///
+/// Through [`fold`], which is what makes it work at all: a
+/// passage that moved has very often been re-typeset on the way, so its
+/// ligatures and soft hyphens are not the ones it had.
+///
+/// **Whole words first**: "the" is inside "other" long before it is itself,
+/// so the nearest occurrence standing on its own wins, and the nearest one
+/// inside a longer word is kept only in case there is none.
+pub fn find_quote<T: std::borrow::Borrow<PageText>>(
+    pages: usize,
+    text_of: impl Fn(usize) -> T,
+    near: usize,
+    quote: &str,
+) -> Option<(usize, Vec<Rect>)> {
+    let wanted = folded(quote);
+    if wanted.is_empty() {
+        return None;
+    }
+    let mut order: Vec<usize> = (1..=pages).collect();
+    order.sort_by_key(|page| page.abs_diff(near));
+    let mut inside_a_word = None;
+    for page in order {
+        let text = text_of(page - 1);
+        let text = text.borrow();
+        if text.chars.is_empty() {
+            continue;
+        }
+        let folded = fold(&text.chars, false);
+        // Whitespace is flattened on both sides, because a passage that
+        // moved has often been re-broken as well as re-set. Each character
+        // of the flattened text remembers where in the folded text it came
+        // from, so the answer is still a range of the page's own
+        // characters — the trick `fold` plays one level down.
+        let mut flat = String::with_capacity(folded.text.len());
+        let mut back = Vec::with_capacity(folded.text.len());
+        for (at, &character) in folded.text.iter().enumerate() {
+            if character.is_whitespace() {
+                if flat.ends_with(' ') || flat.is_empty() {
+                    continue;
+                }
+                flat.push(' ');
+            } else {
+                flat.push(character);
+            }
+            back.push(at);
+        }
+        let whole = |at: usize| {
+            let before = flat[..at].chars().next_back();
+            let after = flat[at + wanted.len()..].chars().next();
+            !before.is_some_and(char::is_alphanumeric) && !after.is_some_and(char::is_alphanumeric)
+        };
+        // Byte offset into character offset, which is what `back` — and
+        // through it `origin` — is indexed by.
+        let quads_at = |at: usize| {
+            let from = flat[..at].chars().count();
+            let to = from + wanted.chars().count();
+            let (start, end) = (
+                *folded.origin.get(*back.get(from)?)? as usize,
+                back.get(to)
+                    .and_then(|at| folded.origin.get(*at))
+                    .map(|&at| at as usize)
+                    .unwrap_or(text.chars.len()),
+            );
+            Some(text.quads(start, end)).filter(|quads| !quads.is_empty())
+        };
+        let mut found = flat.match_indices(&wanted).map(|(at, _)| at).peekable();
+        let Some(&first) = found.peek() else {
+            continue;
+        };
+        if let Some(quads) = found.find(|&at| whole(at)).and_then(quads_at) {
+            return Some((page, quads));
+        }
+        if inside_a_word.is_none() {
+            inside_a_word = quads_at(first).map(|quads| (page, quads));
+        }
+    }
+    inside_a_word
+}
+
+/// The same text, in the form a passage is looked up by: folded, with its
+/// whitespace made single spaces. See [`fold`].
+pub fn folded(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    fold(&chars, false)
+        .text
+        .into_iter()
+        .collect::<String>()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -796,6 +913,7 @@ mod tests {
         assert_eq!(folded("needle\r\nagain  and"), "needle again and");
         assert_eq!(folded("typo\u{2}\r\ngraphy"), "typography");
         assert_eq!(folded("typo\u{ad}graphy"), "typography");
+        assert_eq!(folded("COVID\u{2}\r\n19 and"), "covid-19 and");
     }
 
     /// A Greek word is found whether it is in capitals or not, although
@@ -803,6 +921,14 @@ mod tests {
     #[test]
     fn a_final_sigma_is_a_sigma() {
         assert_eq!(folded("ΟΔΟΣ"), folded("οδός"));
+    }
+
+    /// The increment sign and the Greek capital look the same on the page.
+    #[test]
+    fn an_increment_sign_is_a_delta() {
+        assert_eq!(folded("\u{2206}x"), folded("\u{394}x"));
+        let exact = |text: &str| fold(&chars(text), true).text;
+        assert_eq!(exact("\u{2206}x"), exact("\u{394}x"));
     }
 
     /// The three things that stand between a typed word and the same word in

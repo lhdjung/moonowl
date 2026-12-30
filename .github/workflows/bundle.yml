@@ -27,7 +27,7 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # A new tag wants new sums in scripts/pdfium.sha256.
-  PDFIUM_TAG: "chromium%2F8021"
+  PDFIUM_TAG: "chromium%2F8230"
 
 jobs:
   package:
@@ -307,6 +307,62 @@ jobs:
               ;;
           esac
 
+      # **The command-line tool, as an archive of its own**, so that using it
+      # does not mean installing Rust. It is built after the app, whose build
+      # has already compiled the core. The archive holds one folder,
+      # `moonowl-cli`, with the tool renamed to `moonowl`, pdfium beside it,
+      # where `library_dir()` looks first, and the same licence texts the
+      # app carries. The tool is not in the installers, because on Windows
+      # `moonowl.exe` and the app's `Moonowl.exe` cannot share a folder.
+      #
+      # Like the app, it is opened on a document before it is published: the
+      # fault worth catching is a tool that cannot find its pdfium.
+      - name: The command-line tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release -p moonowl-cli --target ${{ matrix.target }}
+          release="target/${{ matrix.target }}/release"
+          # Put together one level down, since the built binary is called
+          # `moonowl-cli` too.
+          stage="$release/cli"
+          folder="$stage/moonowl-cli"
+          rm -rf "$stage"
+          mkdir -p "$folder/licenses/pdfium-binaries"
+          case "${{ runner.os }}" in
+            Windows) exe=.exe; library=pdfium/bin/pdfium.dll ;;
+            macOS) exe=; library=pdfium/lib/libpdfium.dylib ;;
+            Linux) exe=; library=pdfium/lib/libpdfium.so ;;
+          esac
+          cp "$release/moonowl-cli$exe" "$folder/moonowl$exe"
+          cp "$library" "$folder/"
+          cp LICENSE THIRD-PARTY.md licenses/rust-crates.txt "$folder/licenses/"
+          cp pdfium/LICENSE "$folder/licenses/pdfium-binaries/"
+          cp pdfium/licenses/* "$folder/licenses/"
+
+          # The smoke test's document, five pages.
+          document="$PWD/smoke.pdf"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            document=$(cygpath -w "$document")
+          fi
+          if [ "${{ matrix.target }}" = "x86_64-apple-darwin" ]; then
+            echo "an Intel build cannot be run on this runner; not smoke tested"
+          else
+            "$folder/moonowl$exe" info "$document" --json | tee cli.json
+            grep -q '"pages":5' cli.json
+          fi
+
+          system=$(echo "${{ runner.os }}" | tr '[:upper:]' '[:lower:]')
+          name="moonowl-cli-$system-${{ matrix.arch }}"
+          cd "$stage"
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a -tzip "../$name.zip" moonowl-cli
+          else
+            # Without macOS's `._` files beside each one.
+            COPYFILE_DISABLE=1 tar czf "../$name.tar.gz" moonowl-cli
+          fi
+          ls -lh ../moonowl-cli-*
+
       # `--clobber` rather than a plain upload, because a re-run lands on a
       # release that already has the asset.
       - name: Publish
@@ -317,7 +373,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "target/${{ matrix.target }}/release"
-          gh release upload "${{ inputs.tag }}" Moonowl-* --clobber
+          gh release upload "${{ inputs.tag }}" Moonowl-* moonowl-cli-* --clobber
 
   notes:
     name: The download links
@@ -382,12 +438,23 @@ jobs:
               have Moonowl-linux-x86_64.rpm && printf ' · %s' "$(link .rpm Moonowl-linux-x86_64.rpm)" || true
               echo
             fi
+            tools=()
+            have moonowl-cli-macos-arm64.tar.gz && tools+=("$(link 'macOS, Apple silicon' moonowl-cli-macos-arm64.tar.gz)") || true
+            have moonowl-cli-macos-x64.tar.gz && tools+=("$(link 'macOS, Intel' moonowl-cli-macos-x64.tar.gz)") || true
+            have moonowl-cli-linux-x86_64.tar.gz && tools+=("$(link Linux moonowl-cli-linux-x86_64.tar.gz)") || true
+            have moonowl-cli-windows-x64.zip && tools+=("$(link Windows moonowl-cli-windows-x64.zip)") || true
+            if [ ${#tools[@]} -gt 0 ]; then
+              printf -- '- The command-line tool, `moonowl`: %s' "${tools[0]}"
+              for tool in "${tools[@]:1}"; do printf ' · %s' "$tool"; done
+              echo
+            fi
             echo
             echo "### First launch"
             echo
             echo "- **macOS**: the app is refused as being from an unidentified developer. Open \`System Settings\` → \`Privacy & Security\`, scroll down and click \`Open Anyway\`. The first PDF opened with Moonowl asks the same again; answer it the same way."
             echo "- **Windows**: SmartScreen says the app is unrecognised. Click \`More info\`, then \`Run anyway\`."
             echo "- **Linux**: the AppImage needs \`chmod +x\` before it runs; the \`.deb\` and \`.rpm\` install like any other package."
+            echo "- **The command-line tool**: unpack it and put the \`moonowl-cli\` folder on your \`PATH\`. On macOS, run \`xattr -dr com.apple.quarantine moonowl-cli\` once first."
             echo
             echo "$end"
             printf '%s\n' "$body"

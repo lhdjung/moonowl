@@ -287,6 +287,9 @@ textarea { font-family: inherit; }
   .toolbar .title-name { display: none; }
   .toolbar .title-chevron { margin-left: -3px; }
 }
+@media (max-width: 640px) {
+  .toolbar:not(.empty) .chip { padding: 0 3px; }
+}
 
 .chip {
   display: flex; align-items: center; gap: 7px;
@@ -369,18 +372,37 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    bar, which would otherwise run off it. */
 .menu.document, .menu.open, .menu.view { left: 0; }
 .menu.theme, .menu.settings { right: 0; }
+/* The buttons right of the zoom are only symbols here, which leaves less room
+   beside it than its menu is wide. */
+@media (max-width: 1200px) { .menu.view { left: auto; right: 0; } }
 /* Every menu here is taller than a short window — the theme list, the
    settings — and rows past the window's bottom cannot be reached. The height
    is set on the element, from the window's. */
-.menu.document, .menu.open, .menu.view, .menu.settings {
+.menu.open, .menu.view, .menu.settings {
   overflow: scroll; scrollbar-width: thin; }
+/* The Document menu and the right-click menu on a page, whose rows are in a
+   box of their own. See `.scroll-clip`. Where they do not all fit, they fade
+   out at the bottom. The fade reaches the words of the last row in view even
+   where a rule under it is what the menu is cut off at, which shows that there
+   are more. At the end of the list, only empty space is under the fade, as in
+   `.settings-pane`. */
+.menu.context { display: flex; flex-direction: column; }
+.menu-rows { flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+.menu-rows.cut { mask-image: linear-gradient(to bottom, #000 calc(100% - 48px), transparent); }
+.menu-rows-end { height: 42px; }
 /* In the theme menu only the list of themes scrolls, so the switches above it
    and the actions below it are always in view. The list gives up height
    first; everything else keeps its own. */
 .menu.theme { display: flex; flex-direction: column; overflow: hidden; }
 .menu.theme > * { flex: none; }
-.menu.theme > .theme-list {
+.menu.theme > .scroll-clip { flex: 0 1 auto; min-height: 0; }
+.menu.theme .theme-list {
   flex: 0 1 auto; min-height: 0; overflow-y: scroll; scrollbar-width: thin; }
+/* **A list that scrolls is in a box of its own if anything stands above it.**
+   Blitz gives a scrolled list the clicks as far above its top as it has been
+   scrolled, so a click on what is there would land on a row out of sight. It
+   does not look into this box for a click that is outside of it. */
+.scroll-clip { display: flex; flex-direction: column; }
 /* Wide enough for "Show page number while scrolling" and its note beside a
    switch, which is the widest row any menu here has. */
 .menu.settings { min-width: 330px; }
@@ -457,6 +479,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 }
 .chip.action.menu-pages-save, .chip.action.menu-export-format {
   height: 26px; line-height: 24px; padding: 0 10px; font-size: 12.5px; }
+/* How the pages are typed, under the field for them. */
+.menu-pages-hint { padding: 0 10px 6px; font-size: 13px; color: var(--note); }
 /* "Export highlights as", with the three formats in a line under it. */
 .menu-export-label { display: flex; align-items: center; gap: 10px; }
 /* A row with a note under its label keeps its symbol on the label's line. */
@@ -667,10 +691,14 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .change.moved { background: var(--accent); opacity: 0.3; }
 .change.moved.bar { opacity: 0.85; }
 .change.current { outline: 2px solid var(--accent); outline-offset: 1px; }
+/* The same places, for a click. A link over one comes first. */
+.change-hit { z-index: 1; cursor: pointer; }
 /* The Differences tab: the count, "Stop comparing" under it, and each change
    as the words removed, struck through, and the words added. */
-.changes-head { margin-bottom: 6px; }
-.changes-stop, .changes-report { margin: 0 4px; }
+.changes-head { position: relative; z-index: 1; flex: 0 0 auto; padding: 4px 8px 6px 8px; }
+.changes-stop, .changes-report { margin: 0 4px 4px 4px; }
+.changes-steps { display: flex; gap: 6px; margin: 0 4px 6px 4px; }
+.changes-steps .chip.action { display: flex; flex: 1 1 0; align-items: center; justify-content: center; gap: 4px; }
 .change-removed { color: var(--negative); text-decoration: line-through; }
 .change-added { color: var(--positive); }
 /* Words that are in both files, in different places. */
@@ -712,6 +740,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    cross-reference, following the link is the gesture that meant something. */
 .link { z-index: 2; cursor: pointer; }
 
+/* What a screen reader reads on a page. See `words.rs`. */
+.says { position: absolute; pointer-events: none; }
+
 /* **A note somebody left in the document.** pdfium paints the annotation's
    own appearance into the page — a sticky note arrives as the little icon it
    was drawn as — so nothing is painted here: this is the hit area over it,
@@ -723,15 +754,18 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .form-spot { z-index: 3; cursor: pointer; border-radius: 2px; }
 .form-spot.text { cursor: text; }
 .form-spot:hover { background: var(--accent-soft); }
+/* A list's choices, under its field. Its height is set on the element. */
+.menu.form-list { box-sizing: border-box; overflow-y: auto; scrollbar-width: thin; }
+.menu.form-list .menu-item { width: 100%; }
 .form-field {
   z-index: 4; box-sizing: border-box; margin: 0; padding: 0 3px;
   border: 2px solid var(--accent); border-radius: 2px;
   background: var(--paper); color: var(--text); font-family: inherit; resize: none;
 }
-/* Where a link leads, shown while the pointer rests on the link. Only its
-   strip takes the pointer: the strip keeps the card up, and a click on it goes
-   where the link leads. The rest lets presses through to the text under it.
-   See `Viewer::glance_card`. */
+/* Where a link leads, shown while the pointer rests on the link or on the
+   card. Only its strip takes the pointer, and a click on it goes where the
+   link leads. The rest lets presses through to the text under it. See
+   `Viewer::glance_card` and `Viewer::glance_hold_changes`. */
 .glance {
   position: absolute; z-index: 6; overflow: hidden; pointer-events: none;
   display: flex; flex-direction: column;
@@ -960,6 +994,9 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tabs.tight .tab-label {
   mask-image: linear-gradient(to right, #000 calc(100% - 10px), transparent calc(100% - 2px));
 }
+/* Where only the open tab says its word, it takes the room the word needs
+   from the other two, which are icons alone. */
+.tabs.crowded .tab.on { flex: 1 0 auto; padding: 0 8px; }
 .tab:hover { background: var(--hover); color: var(--text); }
 /* **The tint carries the theme, here as in the bar**: the accent at a fifth
    of its strength with the accent written on it, as `.chip.on` has. Which tab
@@ -1018,6 +1055,19 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   pointer-events: none;
 }
 .outline-item.nowhere:hover .outline-tip { display: block; }
+/* The same for a button of the organiser's bar: what it does while its words
+   are not shown, and why "Save" is grey. */
+.organiser-bar .chip { position: relative; }
+.organiser-tip {
+  display: none; position: absolute; top: calc(100% + 8px); left: 0; z-index: 3;
+  padding: 6px 10px; border-radius: 8px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: 0 2px 8px rgba(0,0,0,0.12);
+  color: var(--text); font-size: 13px; font-weight: 400; line-height: 1.4; white-space: nowrap;
+  pointer-events: none;
+}
+.organiser-ends .organiser-tip { left: auto; right: 0; width: 240px; white-space: normal; text-align: left; }
+.organiser-size .chip:hover .organiser-tip, .organiser-ends .chip:hover .organiser-tip { display: block; }
 .outline-nowhere { margin: 8px 8px 2px 8px; color: var(--faint); font-size: 13px; }
 
 /* The results list. A row is two lines' worth of text on one line, cut off at
@@ -1351,7 +1401,31 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 /* `--page`, not white. A page whose texture has not arrived draws as this
    and nothing else, and every re-key — a zoom step, a jump, a theme, a turn —
    makes a page whose texture has not arrived. See `variables` above. */
-.page { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+.page, .text-sheet { background: var(--page); box-shadow: 0 1px 3px rgba(0,0,0,0.16), 0 8px 24px rgba(0,0,0,0.10); }
+
+/* The document as text: a sheet for each page, with the page's number in the
+   margin beside its first line. The page's box is the text alone, and the
+   sheet is a box of its own under it, `layout::SHEET` larger on every side.
+   As a shadow of the page it would go when the text has left the window,
+   since Blitz does not paint a box that is out of sight. */
+.text-sheet { position: absolute; pointer-events: none; }
+.as-text .page { background: none; box-shadow: none; }
+.page-number {
+  text-align: right; color: var(--faint); white-space: nowrap; pointer-events: none;
+}
+/* A box around words and a drawing on them, which are in other lines here. */
+.boxed-words { box-sizing: border-box; border: 2px solid; border-radius: 3px; pointer-events: none; }
+.drawn-beside { cursor: pointer; }
+.drawn-bar { width: 3px; height: 100%; border-radius: 2px; pointer-events: none; }
+.cut { cursor: pointer; }
+.fonts { display: flex; flex-direction: column; gap: 6px; width: 240px; }
+.font-find { display: flex; align-items: center; gap: 8px; }
+.font-search { flex: 1 1 auto; }
+.font-none { padding: 6px 10px; color: var(--note); }
+.font-list {
+  width: 240px; height: 190px; overflow-x: hidden; overflow-y: scroll;
+  border: 1px solid var(--line); border-radius: 9px; padding: 4px;
+}
 
 /* A document being dragged over the window — the half of "or drop a PDF here"
    that makes the sentence true. Over the whole window rather than over the
@@ -1706,7 +1780,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   display: flex; flex-direction: column;
   background: var(--surround); color: var(--text);
 }
+/* **Over the pages for a click too.** The sheet of pages, once scrolled,
+   reaches up under the bar, and Blitz gives a click to what it finds there
+   although the grid does not show it. */
 .organiser-bar {
+  position: relative; z-index: 2;
   display: flex; align-items: center; gap: 12px; flex: 0 0 auto;
   height: 52px; box-sizing: border-box; padding: 0 12px 0 18px;
   background: var(--surface); border-bottom: 1px solid var(--line);
@@ -1715,24 +1793,31 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .organiser-count { flex: 0 0 auto; color: var(--muted); font-size: 13px; white-space: nowrap; }
 .organiser-tools { flex: 1 0 auto; display: flex; align-items: center; gap: 6px; justify-content: center; }
 .organiser-ends { flex: 0 0 auto; display: flex; align-items: center; gap: 8px; }
+/* The colour, and not the opacity, which would grey the tip too. */
+.organiser-ends .chip.off, .organiser-ends .chip.off:hover { color: var(--faint); background: transparent; }
 .chip.organiser-remove:hover { color: var(--negative); }
 .organiser-split { position: relative; display: flex; align-items: center; }
 .menu.organiser-split-menu { top: calc(100% + 8px); left: 0; min-width: 260px; }
 .organiser-size { margin-left: 6px; }
 .organiser-size .chip { width: 30px; padding: 0; justify-content: center; font-size: 16px; }
-/* A bar narrower than what it holds loses the count first, then the words
-   of the tools, then the title, and last the turns and the page size, which
-   the keyboard still has, and in the narrowest window the tools stand
-   closer together. The tools never shrink below what they hold, so each
-   step comes where the step before stops fitting, with room for a font that
-   sets the words a tenth wider than the tests' font does. */
-@media (max-width: 1460px) { .organiser-count { display: none; } }
-@media (max-width: 1340px) {
+/* A bar narrower than what it holds loses the title first, then the words
+   of the tools, which leaves room for the title again, then the title and
+   the count, and last the turns and the page size, which the keyboard still
+   has. In the narrowest window the tools stand closer together. The tools
+   never shrink below what they hold, so each step comes where the step
+   before stops fitting, with room for a font that sets the words a tenth
+   wider than the tests' font does. */
+@media (min-width: 1381px) and (max-width: 1520px) { .organiser-title { display: none; } }
+@media (max-width: 1380px) {
   .organiser-tools .chip-label { display: none; }
   .organiser-tools .chip { padding: 0 7px; }
+  .organiser-tools .chip:hover .organiser-tip { display: block; }
 }
-@media (max-width: 800px) { .organiser-title { display: none; } }
-@media (max-width: 660px) {
+/* The menu under a button is in the tip's place. */
+.organiser-tools .chip.on:hover .organiser-tip { display: none; }
+@media (max-width: 980px) { .organiser-title { display: none; } }
+@media (max-width: 850px) { .organiser-count { display: none; } }
+@media (max-width: 720px) {
   .organiser-tools [data-item=turn-left], .organiser-tools [data-item=turn-right],
   .organiser-size { display: none; }
 }
@@ -1744,6 +1829,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    not, as the thumbnail column does: only the rows in view are drawn. */
 .organiser-grid { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
 .organiser-sheets { position: absolute; left: 0; right: 0; }
+/* Over the pages, and under the menus. */
+.organiser .scrollbar { z-index: 1; }
 .organiser-empty {
   position: absolute; top: 80px; left: 0; right: 0; margin: 0;
   text-align: center; color: var(--surround-muted);
@@ -1763,7 +1850,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .organiser-name { width: 280px; height: 28px; }
 /* A page's menu sits under the pointer, in the window; the Select field
    is wide enough for a list of ranges. */
-.organiser .menu.sheet-menu { position: absolute; z-index: 3; width: 280px; }
+.organiser .menu.sheet-menu { position: absolute; z-index: 3; width: 304px; }
 .organiser-typed { width: 130px; }
 .menu-item[disabled] { opacity: 0.45; }
 .sheet {
@@ -1818,6 +1905,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
   height: 48px; padding: 0 10px 0 18px; border-bottom: 1px solid var(--line);
 }
 .window-title { flex: 1 1 auto; font-size: 16px; font-weight: 600; }
+.window-find { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .window-search { flex: 0 0 auto; width: 200px; }
 /* While Settings is searched, every page is shown with its title and its
    matches and nothing else, and a page with no matches is hidden. A heading
@@ -1842,6 +1930,7 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
    ink, the caret is given a colour of its own so that it is still there, and
    the bullets are a span over the top. See the field in `app.rs` for why it is
    this way round and not the obvious one. */
+.ask-label { display: block; margin-bottom: 4px; font-size: 13.5px; color: var(--quiet); }
 .ask-field-wrap { position: relative; display: block; }
 .ask-field {
   width: 100%; height: 32px; color: transparent; caret-color: var(--text);
@@ -1994,6 +2083,8 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .window-nav {
   flex: 0 0 186px; display: flex; flex-direction: column; gap: 2px;
   padding: 10px 8px; border-right: 1px solid var(--line); background: var(--sunk);
+  /* The window's own corner, inside its border. */
+  border-bottom-left-radius: 13px;
 }
 /* `justify-content` beside `text-align` for the reason `.chip.title` names:
    Blitz's user-agent sheet centres a button's flex items as well as its text,
@@ -2128,7 +2219,11 @@ button:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .field-head { display: flex; align-items: center; gap: 18px; }
 .field-label { flex: 1 1 auto; color: var(--text); font-weight: 500; }
 .field-control { flex: 0 0 auto; display: flex; align-items: center; }
-.field-note { margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5; }
+/* A note can name the path of the app, which is one long word. */
+.field-note {
+  margin: 6px 0 0 0; color: var(--note); font-size: 15px; line-height: 1.5;
+  word-break: break-word; overflow-wrap: anywhere;
+}
 /* A narrow window leaves the pane about two hundred pixels, too little for a
    row of segments beside its label. There the control goes under its
    label when the two do not fit side by side, and the nav column gives up a

@@ -190,6 +190,13 @@ pub fn numbers_on(label: &str) -> bool {
     reading(label.trim()).style.is_some()
 }
 
+/// The number in a page's label, as it is printed: 12 for "12", 4 for "iv"
+/// and 3 for "A-3". "Cover" has none.
+pub fn number_in(label: &str) -> Option<u32> {
+    let reading = reading(label.trim());
+    reading.style.map(|_| reading.first)
+}
+
 /// The ways `label` could begin a range, the likeliest first: as a number
 /// in each style after a prefix, and as a prefix alone.
 fn readings(label: &str) -> Vec<Range> {
@@ -391,6 +398,32 @@ pub fn follow(document: &mut Document, moved: &Moved) -> bool {
         })
         .collect();
     write(document, &self::ranges(&now));
+    true
+}
+
+/// Give the pages of a new file `labels`, those they had in the files they
+/// came from. A page whose label is empty is numbered on from the one before
+/// it, as [`follow`] does. If no page had one, the file says nothing about
+/// labels. Answers whether they were written.
+pub fn give(document: &mut Document, labels: &[String]) -> bool {
+    if labels.iter().all(String::is_empty) || labels.len() != document.get_pages().len() {
+        return false;
+    }
+    let mut from: Option<(usize, Range)> = None;
+    let now: Vec<String> = (labels.iter().enumerate())
+        .map(|(at, label)| {
+            if !label.is_empty() {
+                let range = reading(label);
+                from = range.style.is_some().then_some((at, range));
+                return label.clone();
+            }
+            match &from {
+                Some((before, range)) => range.label(at - before),
+                None => (at + 1).to_string(),
+            }
+        })
+        .collect();
+    write(document, &ranges(&now));
     true
 }
 

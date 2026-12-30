@@ -814,6 +814,21 @@ fn the_picker_fits_the_window_and_lines_up() {
     assert_eq!(square.2, grid.2);
 }
 
+/// **A drag in the picker that ends on a button does not press it.** Letting
+/// go over the window's Close would otherwise close it.
+#[test]
+fn a_drag_out_of_the_picker_presses_nothing() {
+    let mut reader = book();
+    editing(&mut reader);
+    reader.click_nth(".color-swatch", 0);
+    let (x, y) = reader.harness.center_of(".color-square");
+    let close = reader.harness.center_of(".window-close");
+    reader.harness.mouse_down_at(x, y);
+    reader.harness.mouse_up_at(close.0, close.1);
+    reader.settle();
+    assert!(reader.harness.query(".color-square").is_some());
+}
+
 /// **A hex field holds what is typed, and complains rather than correcting.**
 /// If it showed the theme's colour and passed on only what parsed, every
 /// keystroke that was not yet a colour would be rewritten under the caret: a
@@ -1853,6 +1868,10 @@ fn an_unreadable_colour_is_shown_and_a_refused_save_does_not_keep_the_window() {
             ..Options::default()
         },
     );
+    assert_eq!(
+        reader.state().notice,
+        "The accent colour of the theme Fake Horse cannot be read. Write colours like #1a2b3c."
+    );
     appearance(&mut reader);
     reader.wheel_over(".window-pane", 600.0);
     reader.click_nth(".pane-actions button", 1);
@@ -1900,4 +1919,37 @@ fn the_sidebar_width_waits_for_the_whole_number() {
     // Border-box, so one pixel over the setting for the border itself.
     let after = reader.state().sidebar_width;
     assert!((after - 300.0).abs() < 2.0, "{after}");
+}
+
+/// The note about jumps from an editor names the app by its whole path,
+/// since `Moonowl` alone also finds the command-line tool on macOS and
+/// Windows. However long the path is, the note stays inside the window.
+#[test]
+fn the_editor_note_names_the_app_by_its_path() {
+    let mut reader = book();
+    reader.press_chord("mod+,");
+    let notes = reader.harness.query_all(".field-note");
+    let said = reader.text_all(".field-note");
+    let at = (said
+        .iter()
+        .position(|note| note.contains("--synctex-forward")))
+    .expect("the note");
+    let program = std::env::current_exe().unwrap().display().to_string();
+    assert!(said[at].contains(&program), "{}", said[at]);
+    let note = reader.harness.layout_rect_of(notes[at]);
+    let pane = reader.harness.layout_rect(".window-pane");
+    assert!(note.x + note.width <= pane.x + pane.width, "{note:?}");
+}
+
+/// **The search in Settings shows what it is.** An empty field alone says
+/// nothing, since Blitz draws no placeholder.
+#[test]
+fn the_search_in_settings_has_a_symbol() {
+    let mut reader = book();
+    reader.press_chord("mod+,");
+    assert!(reader.harness.query(".window-find svg").is_some());
+    assert!(reader
+        .harness
+        .query(".window-find .window-search")
+        .is_some());
 }

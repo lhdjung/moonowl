@@ -12,7 +12,7 @@ use dioxus::html::geometry::WheelDelta;
 use dioxus::prelude::*;
 use dioxus_native::CustomWidgetAttr;
 
-use crate::app::{Icon, Viewer};
+use crate::app::{Icon, Tick, Viewer};
 use crate::arrange::Layout;
 use crate::layout::{Size, View};
 use crate::page::{Chosen, PageWidget};
@@ -43,6 +43,11 @@ const STEPS: usize = 100;
 /// when the step is taken again.
 type Step = (Vec<Sheet>, BTreeSet<usize>, BTreeSet<usize>);
 
+/// The chapters of a source: each its title, its first page (one-based), and
+/// whether that page is also the last page of the chapter before, which then
+/// goes into both files.
+pub type Cuts = Vec<(String, usize, bool)>;
+
 /// What a blank page's source says it comes from.
 pub const BLANK: &str = "blank";
 
@@ -64,6 +69,9 @@ pub struct Source {
     /// thumbnails use.
     pub chosen: Chosen,
     labels: Vec<String>,
+    /// Its chapters, for "At each chapter": fewer than two if there is
+    /// nothing to split it by.
+    pub chapters: Vec<crate::arrange::Chapter>,
     /// The PDF made from a picture, which goes when the organiser does.
     made: bool,
 }
@@ -80,6 +88,7 @@ impl Source {
     ) -> Source {
         chosen.show(document.clone());
         let labels = document.labels();
+        let chapters = crate::arrange::chapters(&document.outline(), document.pages());
         Source {
             name: crate::store::file_name(&file),
             file,
@@ -89,6 +98,7 @@ impl Source {
             document,
             chosen,
             labels,
+            chapters,
             made,
         }
     }
@@ -270,9 +280,14 @@ impl Grid {
     /// Where the line that shows a landing ([`Self::landing`]) is drawn:
     /// its left, top and height, in the grid. Pages that end a file have
     /// the line after that file's last page, not before the next file's
-    /// first.
-    pub fn line(&self, before: usize, leads: bool) -> Option<(f64, f64, f64)> {
-        let ends = !leads && before > 0 && self.heads.iter().any(|head| head.first == before);
+    /// first, and so do pages let go of at the end of a row: `y` is where
+    /// the pointer is in the grid, and the line is in the row under it.
+    pub fn line(&self, before: usize, leads: bool, y: f64) -> Option<(f64, f64, f64)> {
+        let under = (self.rows.iter()).rfind(|row| y >= row.top - ROW_GAP);
+        let ends = !leads
+            && before > 0
+            && (self.heads.iter().any(|head| head.first == before)
+                || under.is_some_and(|row| row.pages.end == before));
         let row = match ends {
             true => None,
             false => self.rows.iter().find(|row| row.pages.contains(&before)),
@@ -285,10 +300,15 @@ impl Grid {
         Some((x - 1.5, row.top, self.size))
     }
 
+    /// The row page `index` is in.
+    fn row_of(&self, index: usize) -> Option<&Row> {
+        self.rows.iter().find(|row| row.pages.contains(&index))
+    }
+
     /// The scroll that brings page `index` into a view `height` tall, or
     /// `None` when it is in view already.
     pub fn reveal(&self, index: usize, scroll: f64, height: f64) -> Option<f64> {
-        let row = self.rows.iter().find(|row| row.pages.contains(&index))?;
+        let row = self.row_of(index)?;
         if row.top >= scroll && row.bottom <= scroll + height {
             return None;
         }
@@ -304,6 +324,10 @@ pub struct Organiser {
     pub picked: BTreeSet<usize>,
     /// The page a ⇧-click selects from.
     picked_from: Option<usize>,
+    /// The page that was selected for the reader as the organiser opened,
+    /// since it was being read. Files added do not go after it unless the
+    /// reader selects it.
+    given: Option<usize>,
     /// Each step of the draft to go back to, with the pages that were
     /// selected then, so that a step undone shows what it changed, and the
     /// pages selected once the step was made, for redoing it.
@@ -311,6 +335,14 @@ pub struct Organiser {
     redo: Vec<Step>,
     /// The sheets as the organiser opened, to tell whether anything changed.
     opened: Vec<Sheet>,
+    /// Whether pages are called by their printed numbers, as the reading
+    /// view calls them, and not by their places in the file.
+    printed: bool,
+    /// What each page is typed as in "Pages" and "Move to page". It is
+    /// always the number shown under it, and empty for a page without one.
+    numbers: Vec<String>,
+    /// What is shown under each page.
+    captions: Vec<String>,
     pub scroll: f64,
     pub grid: Grid,
     /// How wide and tall the grid is.
@@ -329,8 +361,10 @@ pub struct Organiser {
     pub popup: Option<Popup>,
     /// What is typed in "Every … pages".
     pub every: String,
-    /// What is typed in the Select menu's field, or as a file's name.
+    /// What is typed in the Select menu's field.
     pub typed: String,
+    /// What is typed as a file's name.
+    pub naming: String,
     /// What is typed in a page's menu as the page to move the selection to.
     pub moving_to: String,
     /// The files are being written: the draft does not change until they
@@ -358,6 +392,21 @@ pub enum Popup {
     Layout,
     Sheet(usize, (f64, f64)),
     Name(usize),
+}
+
+/// `typed` with every kind of dash a hyphen, and no spaces around it.
+fn one_dash(typed: &str) -> String {
+    (typed.split([
+        '-', '\u{2010}', '\u{2011}', '\u{2012}', '\u{2013}', '\u{2014}', '\u{2212}',
+    ]))
+    .map(str::trim)
+    .collect::<Vec<_>>()
+    .join("-")
+}
+
+/// What a page is called, for comparing it with what is typed.
+fn plain(called: &str) -> String {
+    one_dash(called).to_lowercase()
 }
 
 /// Pages being dragged to a new place.
@@ -389,8 +438,12 @@ impl Organiser {
             sheets,
             picked: BTreeSet::new(),
             picked_from: None,
+            given: None,
             undo: Vec::new(),
             redo: Vec::new(),
+            printed: true,
+            numbers: Vec::new(),
+            captions: Vec::new(),
             scroll: 0.0,
             grid: Grid::default(),
             width,
@@ -402,6 +455,7 @@ impl Organiser {
             popup: None,
             every: String::new(),
             typed: String::new(),
+            naming: String::new(),
             moving_to: String::new(),
             busy: false,
             reading: false,
@@ -431,12 +485,76 @@ impl Organiser {
             .collect();
         self.grid = Grid::new(&shapes, &begins, self.width, size);
         self.scroll = self.scroll.clamp(0.0, self.max_scroll());
+        self.call_pages();
+    }
+
+    /// Call pages by their printed numbers, or by their places in the file.
+    pub fn call_by(&mut self, printed: bool) {
+        self.printed = printed;
+        self.call_pages();
+    }
+
+    /// What each page is called. While the pages are those of one file in
+    /// their order, each has the number it has there. Pages moved, put in
+    /// twice or taken from several files are numbered from 1 instead, or a
+    /// number typed could mean two pages, and what a page is called in its
+    /// file is said beside the number.
+    fn call_pages(&mut self) {
+        let blank = |sheet: &Sheet| self.sources[sheet.source].file == BLANK;
+        let own = |sheet: &Sheet| match self.printed {
+            true => self.sources[sheet.source].label(sheet.page),
+            false => (sheet.page + 1).to_string(),
+        };
+        let pages: Vec<&Sheet> = self.sheets.iter().filter(|sheet| !blank(sheet)).collect();
+        let mut seen = BTreeSet::new();
+        let as_in_file = (pages.windows(2))
+            .all(|two| two[0].source == two[1].source && two[0].page < two[1].page)
+            && pages.iter().all(|sheet| seen.insert(plain(&own(sheet))));
+        let file = |sheet: &Sheet| &self.sources[sheet.source].file;
+        let one_file = pages.windows(2).all(|two| file(two[0]) == file(two[1]));
+        let called = |(at, sheet): (usize, &Sheet)| {
+            let number = (at + 1).to_string();
+            let own = own(sheet);
+            match (as_in_file, blank(sheet)) {
+                (true, true) => (String::new(), "Blank page".to_string()),
+                (true, false) => (own.clone(), own),
+                (false, true) => (number.clone(), format!("{number} (blank page)")),
+                (false, false) if one_file && own == number => (number.clone(), number),
+                (false, false) if one_file => (number.clone(), format!("{number} (page {own})")),
+                // The page first: a long name is cut off at its end.
+                (false, false) => {
+                    let name = &self.sources[sheet.source].name;
+                    (number.clone(), format!("{number} (page {own}, {name})"))
+                }
+            }
+        };
+        let called: Vec<(String, String)> = self.sheets.iter().enumerate().map(called).collect();
+        (self.numbers, self.captions) = called.into_iter().unzip();
     }
 
     pub fn resize(&mut self, width: f64, height: f64) {
-        self.width = width;
-        self.height = height;
-        self.relayout(self.grid.size);
+        self.refit(width, height, self.grid.size);
+    }
+
+    /// Lay the grid out for a window or for pages of another size, and keep
+    /// what is on screen there: the first selected page in view, or else the
+    /// first page in view, stays as far down the window as it was.
+    fn refit(&mut self, width: f64, height: f64, size: f64) {
+        let (top, bottom) = (self.scroll, self.scroll + self.height);
+        let mut shown = (self.grid.rows.iter()).filter(|row| row.top < bottom && row.bottom > top);
+        let held = (shown.clone())
+            .find_map(|row| self.picked.range(row.pages.clone()).next())
+            .copied()
+            .or_else(|| shown.next().map(|row| row.pages.start));
+        let down = held.and_then(|at| Some(self.grid.row_of(at)?.top - top));
+        (self.width, self.height) = (width, height);
+        self.relayout(size);
+        if let (Some(at), Some(down)) = (held, down) {
+            if let Some(row) = self.grid.row_of(at) {
+                self.scroll = (row.top - down).clamp(0.0, self.max_scroll());
+            }
+            self.reveal(at);
+        }
     }
 
     pub fn max_scroll(&self) -> f64 {
@@ -454,9 +572,10 @@ impl Organiser {
         }
     }
 
-    /// Whether the draft differs from what the organiser opened with.
+    /// Whether the draft differs from what the organiser opened with, or a
+    /// booklet or two pages to a sheet were chosen and not saved.
     pub fn changed(&self) -> bool {
-        self.sheets != self.opened
+        self.sheets != self.opened || self.layout != Layout::One
     }
 
     /// The files that will be written: each a run of sheets.
@@ -481,20 +600,21 @@ impl Organiser {
         self.sources.iter().position(|source| source.own)
     }
 
-    /// Whether the draft can be written into the window's document: it was
-    /// opened on one, it is one file, no page of the document is in it
-    /// twice, and its pages are not laid out two to a sheet, which only
-    /// "Save as…" writes.
-    pub fn fits_document(&self) -> bool {
-        let Some(own) = self.own() else {
-            return false;
-        };
+    /// Why only "Save as…" can write the draft, and not "Save", which
+    /// writes one file, one page to a sheet and each page of the document
+    /// once. `None` when "Save" can.
+    pub fn only_new_files(&self) -> Option<&'static str> {
         let mut seen = BTreeSet::new();
-        self.layout == crate::arrange::Layout::One
-            && self.parts().len() == 1
-            && (self.sheets.iter())
-                .filter(|sheet| sheet.source == own)
-                .all(|sheet| seen.insert(sheet.page))
+        if self.layout != Layout::One {
+            return Some("The pages are laid out two to a sheet");
+        }
+        if self.parts().len() > 1 {
+            return Some("The pages are split into several files");
+        }
+        let twice = (self.sheets.iter())
+            .filter(|sheet| self.sources[sheet.source].own)
+            .any(|sheet| !seen.insert(sheet.page));
+        twice.then_some("A page of the document is in here twice")
     }
 
     /// The draft as `arrange` writes it.
@@ -514,21 +634,22 @@ impl Organiser {
 
     /// What page `index` of the draft is called under its picture.
     pub fn label(&self, index: usize) -> String {
-        let sheet = &self.sheets[index];
-        let source = &self.sources[sheet.source];
-        if source.file == BLANK {
-            return source.name.clone();
-        }
-        let label = source.label(sheet.page);
-        // Only a draft with pages from more than one file names the file. A
-        // blank page comes from no file.
-        let one_file = (self.sheets.iter())
-            .map(|other| &self.sources[other.source].file)
-            .all(|file| *file == source.file || file == BLANK);
-        match one_file {
-            true => label,
-            false => format!("{} · {label}", source.name),
-        }
+        self.captions[index].clone()
+    }
+
+    /// The page called `typed` under its picture, in capitals or not.
+    pub fn page_called(&self, typed: &str) -> Option<usize> {
+        let typed = plain(typed);
+        (self.numbers.iter()).position(|number| !typed.is_empty() && plain(number) == typed)
+    }
+
+    /// The first and the last page the selection can be moved to
+    /// ([`Self::move_to_page`]), as they are called.
+    pub fn moves_between(&self) -> Option<(&str, &str)> {
+        let places = self.numbers.get(..=self.sheets.len() - self.picked.len())?;
+        let mut called = (places.iter()).filter(|number| !number.is_empty());
+        let first = called.next()?;
+        Some((first, called.next_back().unwrap_or(first)))
     }
 
     /* ------------------------------------------------------------ steps */
@@ -575,7 +696,9 @@ impl Organiser {
             .into_iter()
             .filter(|&at| at < self.sheets.len())
             .collect();
-        self.picked_from = self.picked.first().copied();
+        // With nothing selected now, the place the selection was at stays,
+        // for the arrows to go on from.
+        self.picked_from = (self.picked.first().copied()).or(self.picked_from);
         self.relayout(self.grid.size);
     }
 
@@ -604,9 +727,7 @@ impl Organiser {
     /// A click on a page: alone, added or taken away (⌘), or every page
     /// from the last one clicked (⇧).
     pub fn click(&mut self, index: usize, adding: bool, extending: bool) {
-        if std::mem::take(&mut self.dragged) {
-            return;
-        }
+        self.given = None;
         if extending {
             let from = self.picked_from.unwrap_or(index);
             self.picked = (from.min(index)..=from.max(index)).collect();
@@ -633,38 +754,60 @@ impl Organiser {
         self.picked_from = self.picked.first().copied();
     }
 
-    /// Every odd page of the draft selected, or every even one, counting
-    /// from 1 as the grid does.
+    /// Every page with an odd number under it selected, or every page with
+    /// an even one. A page without a number counts by its place.
     pub fn pick_parity(&mut self, odd: bool) {
-        self.picked = (0..self.sheets.len())
-            .filter(|at| (at % 2 == 0) == odd)
+        self.given = None;
+        self.picked = (self.numbers.iter().enumerate())
+            .filter(|(at, number)| {
+                let number = crate::labels::number_in(number).unwrap_or(*at as u32 + 1);
+                (number % 2 == 1) == odd
+            })
+            .map(|(at, _)| at)
             .collect();
         self.picked_from = self.picked.first().copied();
     }
 
-    /// The pages `typed` names selected: positions in the grid, counted
-    /// from 1, as "3", "5-8" or "10-" (to the end), separated by commas or
-    /// spaces. Answers `false` when it names nothing.
-    pub fn pick_typed(&mut self, typed: &str) -> bool {
-        let count = self.sheets.len();
+    /// The pages `typed` names selected, by the numbers under them, as "3",
+    /// "5-8" or "10-" (to the end), separated by commas or spaces. When some
+    /// of it names no page here, nothing is selected and that part is the
+    /// answer, or nothing where nothing was typed.
+    pub fn pick_typed(&mut self, typed: &str) -> Result<(), String> {
+        let typed = one_dash(typed);
         let mut picked = BTreeSet::new();
-        for part in typed.split([',', ' ']).filter(|part| !part.is_empty()) {
-            let (from, to) = match part.split_once('-') {
-                Some((from, "")) => (from.trim().parse::<usize>(), Ok(count)),
-                Some((from, to)) => (from.trim().parse(), to.trim().parse()),
-                None => (part.trim().parse(), part.trim().parse()),
-            };
-            let (Ok(from), Ok(to)) = (from, to) else {
-                return false;
-            };
-            picked.extend((from.max(1)..=to.min(count)).map(|page| page - 1));
+        for part in typed.split(',').map(str::trim) {
+            // The whole of it first, since a page can be called "Plate 2".
+            if let Some(run) = self.run_called(part) {
+                picked.extend(run);
+                continue;
+            }
+            for word in part.split_whitespace() {
+                picked.extend(self.run_called(word).ok_or(word)?);
+            }
         }
         if picked.is_empty() {
-            return false;
+            return Err(String::new());
         }
         self.picked = picked;
         self.picked_from = self.picked.first().copied();
-        true
+        self.given = None;
+        Ok(())
+    }
+
+    /// The pages `typed` names: one page, or a range from either end. A page
+    /// may have a dash in its own number, as "A-1" has.
+    fn run_called(&self, typed: &str) -> Option<std::ops::RangeInclusive<usize>> {
+        if let Some(at) = self.page_called(typed) {
+            return Some(at..=at);
+        }
+        typed.match_indices('-').find_map(|(dash, _)| {
+            let from = self.page_called(&typed[..dash])?;
+            let to = match &typed[dash + 1..] {
+                "" => self.sheets.len() - 1,
+                to => self.page_called(to)?,
+            };
+            Some(from.min(to)..=from.max(to))
+        })
     }
 
     /// An arrow key: the selection moves one page along, or one row up or
@@ -674,6 +817,18 @@ impl Organiser {
     pub fn step_to(&mut self, dx: i32, dy: i32, extending: bool) -> Option<usize> {
         if self.sheets.is_empty() {
             return None;
+        }
+        // With nothing selected, as after a removal, the arrows go on from
+        // the place the selection was at: forwards to the page that is there
+        // now, and backwards to the page before it.
+        if let (true, Some(at)) = (self.picked.is_empty(), self.picked_from) {
+            let at = at.min(self.sheets.len() - 1);
+            let to = match dx < 0 || dy < 0 {
+                true => at.saturating_sub(1),
+                false => at,
+            };
+            self.click(to, false, false);
+            return Some(to);
         }
         let anchor = self.picked_from.or_else(|| self.picked.first().copied());
         let from = match extending {
@@ -730,6 +885,7 @@ impl Organiser {
     /// The selected pages taken out, as [`Self::remove`] says, with no step
     /// of undo.
     fn take_out(&mut self) {
+        self.picked_from = self.picked.first().copied();
         let mut kept = Vec::new();
         let mut owed: Option<Option<String>> = None;
         for (at, sheet) in std::mem::take(&mut self.sheets).into_iter().enumerate() {
@@ -1019,13 +1175,26 @@ impl Organiser {
             .collect()
     }
 
-    /// `added` put in after the last selected page, or at the end, and
-    /// selected, as one step of undo.
+    /// The page being read, selected and in view as the organiser opens.
+    pub fn open_at(&mut self, page: usize) {
+        self.click(page, false, false);
+        self.reveal(page);
+        self.given = Some(page);
+    }
+
+    /// The reader asked for something of the pages selected, so that the
+    /// selection is their own.
+    pub fn own_selection(&mut self) {
+        self.given = None;
+    }
+
+    /// `added` put in after the last page the reader selected, or at the
+    /// end, and selected, as one step of undo.
     fn put_in(&mut self, added: Vec<Sheet>) {
         self.step();
-        let at = self
-            .picked
-            .last()
+        let given = self.picked.len() == 1 && self.picked.first() == self.given.as_ref();
+        let at = (self.picked.last())
+            .filter(|_| !given)
             .map_or(self.sheets.len(), |last| last + 1);
         let count = added.len();
         self.sheets.splice(at..at, added);
@@ -1054,16 +1223,16 @@ impl Organiser {
         let Some(at) = self.cut_at() else {
             return;
         };
+        if self.sheets[at].begins.is_some() {
+            return self.join(at);
+        }
         self.step();
-        let sheet = &mut self.sheets[at];
-        sheet.begins = match sheet.begins {
-            Some(_) => None,
-            None => Some(String::new()),
-        };
+        self.sheets[at].begins = Some(String::new());
         self.relayout(self.grid.size);
     }
 
-    /// The file that begins at page `first` joined to the one before it.
+    /// The file that begins at page `first` joined to the one before it. A
+    /// page that Split at each chapter put into both is one page again.
     pub fn join(&mut self, first: usize) {
         if first == 0
             || self
@@ -1075,7 +1244,21 @@ impl Organiser {
         }
         self.step();
         self.sheets[first].begins = None;
+        let (above, page) = (&self.sheets[first - 1], &self.sheets[first]);
+        if above.shared && (above.source, above.page) == (page.source, page.page) {
+            let copy = self.sheets.remove(first - 1);
+            // The copy may be all there is of the file above.
+            self.sheets[first - 1].begins = copy.begins;
+            let moved = |&at: &usize| if at < first { at } else { at - 1 };
+            return self.changed_to(self.picked.iter().map(moved).collect());
+        }
         self.relayout(self.grid.size);
+    }
+
+    /// How many pages the draft has, with one that ends a chapter and begins
+    /// the next counted once.
+    pub fn pages(&self) -> usize {
+        self.sheets.iter().filter(|sheet| !sheet.shared).count()
     }
 
     /// A new file every `every` pages, in place of the files there were.
@@ -1131,19 +1314,31 @@ impl Organiser {
         }
     }
 
-    /// A new file at each chapter of the window's document, in place of the
-    /// files there were. Each chapter is its title, its first page (one-
-    /// based), and whether that page is also the last page of the chapter
-    /// before, which then goes into both files.
-    pub fn split_at(&mut self, chapters: &[(String, usize, bool)]) {
-        let Some(own) = self.own() else {
-            return;
-        };
+    /// The sources with pages in the draft that have chapters to split at.
+    pub fn with_chapters(&self) -> Vec<usize> {
+        (0..self.sources.len())
+            .filter(|&at| self.sources[at].chapters.len() > 1)
+            .filter(|&at| self.sheets.iter().any(|sheet| sheet.source == at))
+            .collect()
+    }
+
+    /// A new file at each chapter of the sources that have some, in place
+    /// of the files there were. The pages of a source with none stay in the
+    /// file of the page before them.
+    pub fn split_at(&mut self, sources: &[(usize, Cuts)]) {
         self.step();
         for sheet in &mut self.sheets {
             sheet.begins = None;
         }
         self.unshare();
+        for (source, chapters) in sources {
+            self.cut_source(*source, chapters);
+        }
+        self.changed_to(BTreeSet::new());
+    }
+
+    /// A new file at each of the `chapters` of source `own`.
+    fn cut_source(&mut self, own: usize, chapters: &Cuts) {
         // A chapter whose first page is not in the draft begins at the
         // first of its other pages that is.
         for (index, (title, first, _)) in chapters.iter().enumerate() {
@@ -1180,7 +1375,6 @@ impl Organiser {
                 self.sheets.insert(at, copy);
             }
         }
-        self.changed_to(BTreeSet::new());
     }
 
     /// A step towards larger or smaller pages. Answers the new size.
@@ -1189,20 +1383,23 @@ impl Organiser {
             true => self.grid.size + STEP,
             false => self.grid.size - STEP,
         };
-        self.relayout(size.clamp(SMALLEST, LARGEST));
+        self.refit(self.width, self.height, size.clamp(SMALLEST, LARGEST));
         self.grid.size
     }
 
     /// What the first file is called when it is saved as one of several,
     /// and what each part is called: its chapter, or "part n".
+    /// The numbers have as many digits as the last one, so that the files
+    /// sort in order.
     pub fn part_names(&self) -> Vec<String> {
-        self.parts()
-            .iter()
+        let parts = self.parts();
+        let digits = parts.len().to_string().len();
+        (parts.iter())
             .enumerate()
             .map(|(at, range)| {
                 let named = self.sheets[range.start].begins.clone().unwrap_or_default();
                 match named.is_empty() {
-                    true => format!("part {}", at + 1),
+                    true => format!("part {:0digits$}", at + 1),
                     false => named,
                 }
             })
@@ -1289,11 +1486,13 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
         })
         .collect();
     let chosen: Vec<Chosen> = organiser.sources.iter().map(|s| s.chosen.clone()).collect();
-    let line = (organiser.drag.as_ref())
-        .and_then(|drag| drag.landing)
-        .and_then(|(before, leads)| grid.line(before, leads));
+    let line = (organiser.drag.as_ref()).and_then(|drag| {
+        let (before, leads) = drag.landing?;
+        grid.line(before, leads, drag.at.1 - BAR + scroll)
+    });
     let lifted = (organiser.drag.as_ref()).map(|drag| (drag.at, picked.max(1)));
-    let into = organiser.fits_document();
+    let into = organiser.own().is_some();
+    let kept_from = held.why_not_into();
     let popup = organiser.popup.clone();
     let splitting = popup == Some(Popup::Split);
     let selecting = popup == Some(Popup::Select);
@@ -1309,28 +1508,33 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
             // Nine items, the "Move to page" row, the rule, and the menu's
             // own padding and border.
             let tall = 9.0 * 35.0 + 44.0 + 11.0 + 14.0;
-            let left = (x + 2.0).min(organiser.width - 280.0 - 8.0).max(8.0);
+            let room = organiser.height - 16.0;
+            let left = (x + 2.0).min(organiser.width - 304.0 - 8.0).max(8.0);
             let top = match y + 2.0 + tall > organiser.height + BAR - 8.0 {
                 true => (y - tall - 4.0).max(BAR + 8.0),
                 false => y + 2.0,
             };
-            Some((at, left, top))
+            Some((at, left, top, room, tall > room))
         }
         _ => None,
     };
     let every = organiser.every.clone();
     let typed = organiser.typed.clone();
+    let named = organiser.naming.clone();
     let moving_to = organiser.moving_to.clone();
     let can_keep = picked > 0 && picked < count;
     let can_reverse = count > 1;
     let joins = organiser.cut_joins();
-    let chapters = organiser.own().is_some() && held.chapters().len() > 1;
+    let chapters = !organiser.with_chapters().is_empty();
     let busy = organiser.busy;
     let reading = organiser.reading;
     let empty = count == 0;
     let total = grid.total;
+    let thumb = held.bar_thumb();
+    let on_bar = held.dragging_bar();
     let save_label = match parts {
-        1 => "Save as…".to_string(),
+        // None is a draft with no pages left, which cannot be saved.
+        0 | 1 => "Save as…".to_string(),
         n => format!("Save as {n} files…"),
     };
     let none = picked == 0;
@@ -1347,6 +1551,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
         div {
             class: "organiser",
             role: "dialog",
+            "aria-modal": "true",
             "aria-label": "Arrange pages",
             onmousedown: move |event| {
                 event.stop_propagation();
@@ -1357,11 +1562,13 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                 span { class: "organiser-count", "{counted}" }
                 div { class: "organiser-tools",
                     button {
+                        "aria-label": "Add files…",
                         class: "chip",
                         "data-item": "add-files",
                         onclick: move |_| viewer.write().add_files(),
                         Icon { name: "plusCircle", stroke: ink.clone() }
                         span { class: "chip-label", "Add files…" }
+                        {tip("Add files…")}
                     }
                     button {
                         class: "chip",
@@ -1371,6 +1578,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().turn_sheets(-1),
                         Icon { name: "rotateLeft", stroke: ink.clone() }
                         span { class: "chip-label", "Left" }
+                        {tip("Turn left")}
                     }
                     button {
                         class: "chip",
@@ -1380,6 +1588,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().turn_sheets(1),
                         Icon { name: "rotateRight", stroke: ink.clone() }
                         span { class: "chip-label", "Right" }
+                        {tip("Turn right")}
                     }
                     button {
                         class: "chip organiser-remove",
@@ -1390,6 +1599,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         Icon { name: "trash", stroke: ink.clone(), class: "rest" }
                         Icon { name: "trash", stroke: danger.clone(), class: "hot" }
                         span { class: "chip-label", "Remove" }
+                        {tip("Remove")}
                     }
                     button {
                         class: "chip",
@@ -1399,16 +1609,19 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         onclick: move |_| viewer.write().cut_sheets(),
                         Icon { name: "pages", stroke: ink.clone() }
                         span { class: "chip-label", if joins { "Join files" } else { "New file here" } }
+                        {tip(if joins { "Join with the file above" } else { "New file here" })}
                     }
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Split",
                             class: if splitting { "chip on" } else { "chip" },
                             "data-item": "split",
                             disabled: empty.then_some("true"),
                             onclick: move |_| viewer.write().toggle_popup(Popup::Split),
-                            Icon { name: "pages", stroke: ink.clone() }
+                            Icon { name: "split", stroke: ink.clone() }
                             span { class: "chip-label", "Split" }
+                            {tip("Split into files")}
                         }
                         if splitting {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1459,12 +1672,14 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Select",
                             class: if selecting { "chip on" } else { "chip" },
                             "data-item": "select",
                             disabled: empty.then_some("true"),
                             onclick: move |_| viewer.write().toggle_popup(Popup::Select),
                             Icon { name: "check", stroke: ink.clone() }
                             span { class: "chip-label", "Select" }
+                            {tip("Select pages")}
                         }
                         if selecting {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1492,7 +1707,6 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         class: "menu-pages-field organiser-typed",
                                         r#type: "text",
                                         value: "{typed}",
-                                        placeholder: "3, 5-8, 10-",
                                         "aria-label": "Pages to select",
                                         "data-keyboard": "pages",
                                         onmounted: move |event| {
@@ -1531,18 +1745,21 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         "Keep only"
                                     }
                                 }
+                                div { class: "menu-pages-hint", "For example 3, 5-8, 10-" }
                             }
                         }
                     }
                     div { class: "organiser-split",
                         onmousedown: move |event| event.stop_propagation(),
                         button {
+                            "aria-label": "Layout",
                             class: if laying { "chip on" } else { "chip" },
                             "data-item": "layout",
                             disabled: empty.then_some("true"),
                             onclick: move |_| viewer.write().toggle_popup(Popup::Layout),
                             Icon { name: "book", stroke: ink.clone() }
                             span { class: "chip-label", "Layout" }
+                            {tip("Pages on each sheet")}
                         }
                         if laying {
                             div { class: "menu organiser-split-menu", role: "menu",
@@ -1555,9 +1772,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         class: if layout == each { "menu-item on" } else { "menu-item" },
                                         "data-item": item,
                                         onclick: move |_| viewer.write().lay_out_sheets(each),
-                                        span { class: "menu-tick",
-                                            if layout == each { Icon { name: "check", stroke: ink.clone() } }
-                                        }
+                                        Tick { on: layout == each, stroke: ink.clone() }
                                         span { class: "menu-label", "{label}" }
                                     }
                                 }
@@ -1571,6 +1786,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             "aria-label": "Smaller pages",
                             onclick: move |_| viewer.write().grow_sheets(false),
                             "−"
+                            {tip("Smaller pages")}
                         }
                         button {
                             class: "chip",
@@ -1578,6 +1794,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                             "aria-label": "Larger pages",
                             onclick: move |_| viewer.write().grow_sheets(true),
                             "+"
+                            {tip("Larger pages")}
                         }
                     }
                 }
@@ -1592,12 +1809,20 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         "Cancel"
                     }
                     if into {
+                        // Always there, so that it does not come and go
+                        // with the draft. Where it cannot write the draft, it
+                        // is grey, and a click says why.
                         button {
-                            class: "chip action",
+                            class: if kept_from.is_some() { "chip action off" } else { "chip action" },
                             "data-item": "save-into",
+                            "aria-label": "Save",
+                            "aria-disabled": kept_from.is_some().then_some("true"),
                             disabled: (busy || reading).then_some("true"),
                             onclick: move |_| viewer.write().save_into_document(),
                             "Save"
+                            if let Some(why) = &kept_from {
+                                {tip(why)}
+                            }
                         }
                     }
                     button {
@@ -1636,7 +1861,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                 input {
                                     class: "menu-pages-field organiser-name",
                                     r#type: "text",
-                                    value: "{typed}",
+                                    value: "{named}",
                                     "aria-label": "Name of this file",
                                     "data-keyboard": "name",
                                     onmounted: move |event| {
@@ -1646,7 +1871,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                     onmousedown: move |event| event.stop_propagation(),
                                     oninput: move |event| {
                                         if let Some(organiser) = viewer.write().organiser.as_mut() {
-                                            organiser.typed = event.value();
+                                            organiser.naming = event.value();
                                         }
                                     },
                                     onkeydown: move |event| match event.key() {
@@ -1656,7 +1881,7 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                                         }
                                         Key::Escape => {
                                             event.stop_propagation();
-                                            viewer.write().close_popup();
+                                            viewer.write().organiser_escape();
                                         }
                                         _ => crate::app::field_keeps(&event),
                                     },
@@ -1704,112 +1929,133 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                         div { class: "organiser-drop", style: "left: {x}px; top: {y}px; height: {height}px;" }
                     }
                 }
+                // The document's scrollbar, for the grid. It stays while
+                // there is more than fits, since nothing else here says how
+                // far down a long document the grid is.
+                if let Some((top, height)) = thumb {
+                    div {
+                        class: "scrollbar",
+                        onmousedown: move |event| {
+                            viewer.write().press_bar(event.client_coordinates().y);
+                        },
+                        div {
+                            class: if on_bar { "bar-thumb held" } else { "bar-thumb" },
+                            style: "top: {top}px; height: {height}px;",
+                        }
+                    }
+                }
             }
-            if let Some((at, left, top)) = sheet_menu {
+            if let Some((at, left, top, room, cut)) = sheet_menu {
                 div { class: "menu context sheet-menu", role: "menu", "aria-label": "Page",
                     onmousedown: move |event| event.stop_propagation(),
-                    style: "top: {top}px; left: {left}px;",
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-turn-left",
-                        onclick: move |_| viewer.write().turn_sheets(-1),
-                        Icon { name: "rotateLeft", stroke: ink.clone() }
-                        span { class: "menu-label", "Turn left" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-turn-right",
-                        onclick: move |_| viewer.write().turn_sheets(1),
-                        Icon { name: "rotateRight", stroke: ink.clone() }
-                        span { class: "menu-label", "Turn right" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "duplicate",
-                        onclick: move |_| viewer.write().duplicate_sheets(),
-                        Icon { name: "copy", stroke: ink.clone() }
-                        span { class: "menu-label", "Duplicate" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "blank",
-                        onclick: move |_| viewer.write().add_blank(at),
-                        Icon { name: "document", stroke: ink.clone() }
-                        span { class: "menu-label", "Add a blank page after" }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "reverse",
-                        disabled: (!can_reverse).then_some("true"),
-                        onclick: move |_| viewer.write().reverse_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if picked > 1 { "Reverse these pages" } else { "Reverse all pages" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "interleave",
-                        disabled: (!can_reverse).then_some("true"),
-                        onclick: move |_| viewer.write().interleave_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if can_keep { "Interleave with the other pages" } else { "Interleave the two halves" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-cut",
-                        disabled: uncut.then_some("true"),
-                        onclick: move |_| viewer.write().cut_sheets(),
-                        Icon { name: "pages", stroke: ink.clone() }
-                        span { class: "menu-label", if joins { "Join with the file above" } else { "New file here" } }
-                    }
-                    // For a long document, where dragging across hundreds
-                    // of pages is slow.
-                    div { class: "menu-row menu-pages",
-                        span { class: "menu-row-label", "Move to page" }
-                        input {
-                            class: "menu-pages-field organiser-move",
-                            r#type: "text",
-                            value: "{moving_to}",
-                            "aria-label": "Page to move to",
-                            "data-keyboard": "pages",
-                            oninput: move |event| {
-                                if let Some(organiser) = viewer.write().organiser.as_mut() {
-                                    organiser.moving_to = event.value();
-                                }
-                            },
-                            onkeydown: move |event| match event.key() {
-                                Key::Enter => {
-                                    event.stop_propagation();
-                                    viewer.write().move_typed_sheets();
-                                }
-                                Key::Escape => {
-                                    event.stop_propagation();
-                                    viewer.write().close_popup();
-                                }
-                                _ => crate::app::field_keeps(&event),
-                            },
+                    style: "top: {top}px; left: {left}px; max-height: {room}px;",
+                    onwheel: move |event| if cut { crate::app::keep_wheel(viewer, &event) },
+                    // In a window too short for all of it, the menu scrolls.
+                    div { class: if cut { "menu-rows cut" } else { "menu-rows" },
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-turn-left",
+                            onclick: move |_| viewer.write().turn_sheets(-1),
+                            Icon { name: "rotateLeft", stroke: ink.clone() }
+                            span { class: "menu-label", "Turn left" }
                         }
                         button {
-                            class: "chip action menu-pages-save",
-                            "data-item": "move-typed",
-                            onclick: move |_| viewer.write().move_typed_sheets(),
-                            "Move"
+                            class: "menu-item",
+                            "data-item": "menu-turn-right",
+                            onclick: move |_| viewer.write().turn_sheets(1),
+                            Icon { name: "rotateRight", stroke: ink.clone() }
+                            span { class: "menu-label", "Turn right" }
                         }
-                    }
-                    div { class: "menu-rule" }
-                    button {
-                        class: "menu-item",
-                        "data-item": "keep-only",
-                        disabled: (!can_keep).then_some("true"),
-                        onclick: move |_| viewer.write().keep_sheets(),
-                        Icon { name: "check", stroke: ink.clone() }
-                        span { class: "menu-label", if picked > 1 { "Keep only these pages" } else { "Keep only this page" } }
-                    }
-                    button {
-                        class: "menu-item",
-                        "data-item": "menu-remove",
-                        onclick: move |_| viewer.write().remove_sheets(),
-                        Icon { name: "trash", stroke: danger.clone() }
-                        span { class: "menu-label", "Remove" }
+                        button {
+                            class: "menu-item",
+                            "data-item": "duplicate",
+                            onclick: move |_| viewer.write().duplicate_sheets(),
+                            Icon { name: "copy", stroke: ink.clone() }
+                            span { class: "menu-label", "Duplicate" }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "blank",
+                            onclick: move |_| viewer.write().add_blank(at),
+                            Icon { name: "document", stroke: ink.clone() }
+                            span { class: "menu-label", "Add a blank page after" }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "reverse",
+                            disabled: (!can_reverse).then_some("true"),
+                            onclick: move |_| viewer.write().reverse_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if picked > 1 { "Reverse these pages" } else { "Reverse all pages" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "interleave",
+                            disabled: (!can_reverse).then_some("true"),
+                            onclick: move |_| viewer.write().interleave_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if can_keep { "Interleave with the other pages" } else { "Interleave the two halves" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-cut",
+                            disabled: uncut.then_some("true"),
+                            onclick: move |_| viewer.write().cut_sheets(),
+                            Icon { name: "pages", stroke: ink.clone() }
+                            span { class: "menu-label", if joins { "Join with the file above" } else { "New file here" } }
+                        }
+                        // For a long document, where dragging across hundreds
+                        // of pages is slow.
+                        div { class: "menu-row menu-pages",
+                            span { class: "menu-row-label", "Move to page" }
+                            input {
+                                class: "menu-pages-field organiser-move",
+                                r#type: "text",
+                                value: "{moving_to}",
+                                "aria-label": "Page to move to",
+                                oninput: move |event| {
+                                    if let Some(organiser) = viewer.write().organiser.as_mut() {
+                                        organiser.moving_to = event.value();
+                                    }
+                                },
+                                onkeydown: move |event| match event.key() {
+                                    Key::Enter => {
+                                        event.stop_propagation();
+                                        viewer.write().move_typed_sheets();
+                                    }
+                                    Key::Escape => {
+                                        event.stop_propagation();
+                                        viewer.write().close_popup();
+                                    }
+                                    _ => crate::app::field_keeps(&event),
+                                },
+                            }
+                            button {
+                                class: "chip action menu-pages-save",
+                                "data-item": "move-typed",
+                                onclick: move |_| viewer.write().move_typed_sheets(),
+                                "Move"
+                            }
+                        }
+                        div { class: "menu-rule" }
+                        button {
+                            class: "menu-item",
+                            "data-item": "keep-only",
+                            disabled: (!can_keep).then_some("true"),
+                            onclick: move |_| viewer.write().keep_sheets(),
+                            Icon { name: "check", stroke: ink.clone() }
+                            span { class: "menu-label", if picked > 1 { "Keep only these pages" } else { "Keep only this page" } }
+                        }
+                        button {
+                            class: "menu-item",
+                            "data-item": "menu-remove",
+                            onclick: move |_| viewer.write().remove_sheets(),
+                            Icon { name: "trash", stroke: danger.clone() }
+                            span { class: "menu-label", "Remove" }
+                        }
+                        if cut {
+                            div { class: "menu-rows-end" }
+                        }
                     }
                 }
             }
@@ -1821,6 +2067,14 @@ pub fn OrganiserView(mut viewer: Signal<Viewer>) -> Element {
                 }
             }
         }
+    }
+}
+
+/// What a button of the bar says while the pointer is on it. A screen
+/// reader has the button's own name.
+fn tip(says: &str) -> Element {
+    rsx! {
+        span { class: "organiser-tip", "aria-hidden": "true", "{says}" }
     }
 }
 
@@ -1886,7 +2140,7 @@ fn Leaf(
                     style: "display: block; pointer-events: none; width: {width}px; height: {height}px;",
                 }
                 if picked {
-                    span { class: "thumb-tick", Icon { name: "check", stroke: on_accent } }
+                    span { class: "thumb-tick", "aria-label": "Chosen", Icon { name: "check", stroke: on_accent } }
                 }
             }
             span { class: "sheet-label", "{label}" }
@@ -1978,7 +2232,8 @@ mod tests {
         let mut organiser = draft(2, &[]);
         assert_eq!(organiser.label(0), "1");
         organiser.add(vec![source("other.pdf", 1, false)]);
-        assert_eq!(organiser.label(0), "draft.pdf · 1");
+        assert_eq!(organiser.label(0), "1 (page 1, draft.pdf)");
+        assert_eq!(organiser.label(2), "3 (page 1, other.pdf)");
         organiser.undo();
         assert_eq!(organiser.label(0), "1");
     }
@@ -2110,12 +2365,7 @@ mod tests {
         organiser.popup = Some(Popup::Sheet(2, (0.0, 0.0)));
         assert!(organiser.undo());
         assert!(organiser.drag.is_none() && organiser.popup.is_none());
-        organiser.click(1, false, false);
-        assert_eq!(
-            organiser.picked,
-            BTreeSet::from([0]),
-            "the release selected a page"
-        );
+        assert!(organiser.dragged, "the release is not a click on a page");
     }
 
     #[test]
@@ -2145,6 +2395,75 @@ mod tests {
                 ("One".to_string(), vec![2])
             ]
         );
+    }
+
+    /// Files numbered 1 to 12 sort in order in a folder.
+    #[test]
+    fn ten_parts_or_more_are_numbered_with_two_digits() {
+        let mut organiser = draft(12, &[]);
+        organiser.split_every(1);
+        let names = organiser.part_names();
+        assert!(names.is_sorted(), "{names:?}");
+        assert_eq!((&*names[0], &*names[11]), ("part 01", "part 12"));
+        organiser.split_every(6);
+        assert_eq!(organiser.part_names(), ["part 1", "part 2"]);
+    }
+
+    /// The pages on screen stay on screen when their size or the window's
+    /// changes, and the selected page before the others.
+    #[test]
+    fn pages_of_another_size_are_the_same_pages() {
+        let mut organiser = draft(200, &[]);
+        let shown = |organiser: &Organiser, at: usize| {
+            let row = organiser.grid.row_of(at).unwrap();
+            row.top >= organiser.scroll && row.bottom <= organiser.scroll + organiser.height
+        };
+        organiser.click(120, false, false);
+        organiser.reveal(120);
+        for larger in [false, true, true, true, false] {
+            organiser.grow(larger);
+            assert!(shown(&organiser, 120), "at {}", organiser.grid.size);
+        }
+        organiser.resize(organiser.width * 2.0, organiser.height);
+        assert!(shown(&organiser, 120), "in a wider window");
+        // With no page selected, the first page in view is.
+        organiser.picked.clear();
+        for larger in [false, true, true] {
+            let first = (0..200).find(|&at| shown(&organiser, at)).unwrap();
+            assert!(first > 80, "far from the top");
+            organiser.grow(larger);
+            assert!(shown(&organiser, first), "at {}", organiser.grid.size);
+        }
+        // At the top, it stays the top.
+        let mut organiser = draft(200, &[]);
+        organiser.grow(true);
+        organiser.grow(false);
+        assert_eq!(organiser.scroll, 0.0);
+    }
+
+    /// Going through a scan page by page and removing some of them, the
+    /// arrows go on from the pages removed, not from the first page.
+    #[test]
+    fn an_arrow_after_a_removal_goes_on_from_there() {
+        let mut organiser = draft(9, &[]);
+        organiser.click(5, false, false);
+        organiser.remove();
+        assert!(organiser.picked.is_empty());
+        assert_eq!(organiser.step_to(1, 0, false), Some(5), "the page after");
+        organiser.remove();
+        assert_eq!(organiser.step_to(-1, 0, false), Some(4), "the page before");
+        // The last page removed leaves the page before it.
+        organiser.click(6, false, false);
+        organiser.remove();
+        assert_eq!(organiser.step_to(0, 1, false), Some(5));
+        // Undone and redone, it is the same place.
+        organiser.click(2, false, false);
+        organiser.remove();
+        organiser.click(0, false, false);
+        organiser.undo();
+        organiser.redo();
+        assert_eq!(organiser.step_to(1, 0, true), Some(2));
+        assert_eq!(organiser.picked, BTreeSet::from([2]));
     }
 
     #[test]
@@ -2181,7 +2500,7 @@ mod tests {
         let mut organiser = draft(4, &[]);
         pick(&mut organiser, &[1]);
         organiser.duplicate();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let split = files(&organiser);
         assert_eq!(
             split,
@@ -2190,15 +2509,34 @@ mod tests {
                 ("Two".to_string(), vec![2, 3])
             ]
         );
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(files(&organiser), split);
+    }
+
+    /// Each file added is split at its own chapters.
+    #[test]
+    fn every_source_is_split_at_its_own_chapters() {
+        let mut organiser = draft(3, &[]);
+        organiser.add(vec![source("other.pdf", 3, false)]);
+        let one = vec![("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
+        let other = vec![("A".to_string(), 1, false), ("B".to_string(), 2, false)];
+        organiser.split_at(&[(0, one), (1, other)]);
+        assert_eq!(
+            files(&organiser),
+            [
+                ("One".to_string(), vec![0, 1, 2]),
+                ("Two".to_string(), vec![2]),
+                ("A".to_string(), vec![0]),
+                ("B".to_string(), vec![1, 2])
+            ]
+        );
     }
 
     #[test]
     fn splitting_again_keeps_a_shared_page_whose_other_copy_was_taken_out() {
         let chapters = [("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
         let mut organiser = draft(4, &[]);
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(
             files(&organiser),
             [
@@ -2208,7 +2546,7 @@ mod tests {
         );
         pick(&mut organiser, &[3, 4]);
         organiser.remove();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let pages: Vec<usize> = organiser.sheets.iter().map(|sheet| sheet.page).collect();
         assert!(
             pages.contains(&2),
@@ -2220,7 +2558,7 @@ mod tests {
     fn splitting_every_few_pages_takes_out_a_chapters_second_copy() {
         let chapters = [("One".to_string(), 1, false), ("Two".to_string(), 3, true)];
         let mut organiser = draft(4, &[]);
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         assert_eq!(organiser.sheets.len(), 5);
         organiser.split_every(2);
         let pages: Vec<usize> = organiser.sheets.iter().map(|sheet| sheet.page).collect();
@@ -2231,14 +2569,93 @@ mod tests {
     #[test]
     fn only_pages_from_several_files_are_named_after_their_file() {
         let mut organiser = draft(2, &[]);
-        let mut blank = source(BLANK, 1, false);
-        blank.name = "Blank page".into();
-        organiser.add(vec![blank, source("draft.pdf", 2, false)]);
-        assert_eq!(organiser.label(2), "Blank page");
-        assert!(!organiser.label(0).contains('·'), "{}", organiser.label(0));
-        assert!(!organiser.label(3).contains('·'), "{}", organiser.label(3));
+        organiser.add(vec![source(BLANK, 1, false)]);
+        assert_eq!(called(&organiser), ["1", "2", "Blank page"]);
+        organiser.add(vec![source("draft.pdf", 2, false)]);
+        assert_eq!(
+            called(&organiser),
+            ["1", "2", "3 (blank page)", "4 (page 1)", "5 (page 2)"]
+        );
         organiser.add(vec![source("other.pdf", 1, false)]);
-        assert!(organiser.label(0).starts_with("draft.pdf · "));
+        assert_eq!(organiser.label(0), "1 (page 1, draft.pdf)");
+    }
+
+    fn called(organiser: &Organiser) -> Vec<String> {
+        (0..organiser.sheets.len())
+            .map(|at| organiser.label(at))
+            .collect()
+    }
+
+    /// A page is typed as it is called under its picture, whether that is
+    /// its number in the file or its place in the draft.
+    #[test]
+    fn a_page_is_typed_as_it_is_called() {
+        let mut organiser = draft(6, &[]);
+        organiser.sources[0].labels = ["i", "ii", "A-1", "A-2", "1", "2"]
+            .map(String::from)
+            .to_vec();
+        organiser.relayout(100.0);
+        let typed = |organiser: &mut Organiser, typed: &str| {
+            let answer = organiser.pick_typed(typed);
+            answer.map(|()| organiser.picked.iter().copied().collect::<Vec<_>>())
+        };
+        assert_eq!(typed(&mut organiser, "1-2"), Ok(vec![4, 5]));
+        assert_eq!(typed(&mut organiser, "II, a-1"), Ok(vec![1, 2]));
+        assert_eq!(typed(&mut organiser, "A-1-A-2 1-"), Ok(vec![2, 3, 4, 5]));
+        assert_eq!(typed(&mut organiser, "3"), Err("3".into()));
+        organiser.pick_parity(true);
+        assert_eq!(organiser.picked, BTreeSet::from([0, 2, 4]));
+        // By their places, if that is how the reading view calls them.
+        organiser.printed = false;
+        organiser.relayout(100.0);
+        assert_eq!(typed(&mut organiser, "3"), Ok(vec![2]));
+        organiser.printed = true;
+        // A page taken out leaves the others their numbers.
+        pick(&mut organiser, &[1]);
+        organiser.remove();
+        assert_eq!(called(&organiser), ["i", "A-1", "A-2", "1", "2"]);
+        // Moved, the pages are numbered from 1.
+        pick(&mut organiser, &[4]);
+        organiser.move_to(0, false);
+        assert_eq!(
+            called(&organiser),
+            [
+                "1 (page 2)",
+                "2 (page i)",
+                "3 (page A-1)",
+                "4 (page A-2)",
+                "5 (page 1)"
+            ]
+        );
+        assert_eq!(typed(&mut organiser, "5"), Ok(vec![4]));
+        assert_eq!(typed(&mut organiser, "i"), Err("i".into()));
+        organiser.pick_parity(false);
+        assert_eq!(organiser.picked, BTreeSet::from([1, 3]));
+        // Two pages of one name are told apart by their places.
+        let mut organiser = draft(2, &[]);
+        organiser.sources[0].labels = vec!["1".into(), "1".into()];
+        organiser.relayout(100.0);
+        assert_eq!(called(&organiser), ["1", "2 (page 1)"]);
+    }
+
+    #[test]
+    fn a_range_is_typed_either_way_round_and_with_any_dash() {
+        let mut organiser = draft(8, &[]);
+        for typed in ["4-6", "6-4", "4 - 6", "4\u{2013}6", "4 5 6", "4,5, 6"] {
+            organiser.picked.clear();
+            assert_eq!(organiser.pick_typed(typed), Ok(()), "{typed}");
+            assert_eq!(organiser.picked, BTreeSet::from([3, 4, 5]), "{typed}");
+        }
+        // What is not here is said, and nothing else is selected without it.
+        for (typed, missing) in [
+            ("2, 40", "40"),
+            ("2, 5-40", "5-40"),
+            ("x", "x"),
+            (" , ", ""),
+        ] {
+            assert_eq!(organiser.pick_typed(typed), Err(missing.into()), "{typed}");
+            assert_eq!(organiser.picked, BTreeSet::from([3, 4, 5]), "{typed}");
+        }
     }
 
     #[test]
@@ -2251,7 +2668,7 @@ mod tests {
         let mut organiser = draft(6, &[]);
         pick(&mut organiser, &[2]);
         organiser.remove();
-        organiser.split_at(&chapters);
+        organiser.split_at(&[(0, chapters.to_vec())]);
         let names: Vec<String> = files(&organiser)
             .into_iter()
             .map(|(name, _)| name)
@@ -2389,6 +2806,13 @@ mod tests {
         );
         // Past the last page of the first row: before the first of the next.
         assert_eq!(grid.landing(1000.0, one.y + 10.0), (3, false));
+        // The line is at the end of the row the pointer is in, or before the
+        // first page of the next row with the pointer there.
+        let (end, start) = (one.y + 10.0, grid.places[3].y + 10.0);
+        let (x, top, _) = grid.line(3, false, end).expect("a line");
+        assert!(x > grid.places[2].x && top == grid.rows[0].top);
+        let (x, top, _) = grid.line(3, false, start).expect("a line");
+        assert!(x < grid.places[3].x && top == grid.rows[1].top);
         let last = grid.places[4];
         assert_eq!(grid.landing(1000.0, last.y + 10.0), (5, false));
     }
@@ -2400,12 +2824,12 @@ mod tests {
         let (one, two) = (grid.places[1], grid.places[2]);
         let end_of_first = grid.landing(1000.0, one.y + 10.0);
         assert_eq!(end_of_first, (2, false));
-        let (x, top, _) = grid.line(2, false).expect("a line");
+        let (x, top, _) = grid.line(2, false, one.y + 10.0).expect("a line");
         assert!(
             x > one.x + one.width && top < two.y,
             "after page 2: {x}, {top}"
         );
-        let (x, top, _) = grid.line(2, true).expect("a line");
+        let (x, top, _) = grid.line(2, true, one.y + 10.0).expect("a line");
         assert!(x < two.x && top > one.y, "before page 3: {x}, {top}");
     }
 

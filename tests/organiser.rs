@@ -354,6 +354,49 @@ fn a_dragged_page_lands_where_the_line_is() {
     );
 }
 
+/// Page `from` dragged to just before page `before`.
+fn drag_sheet(reader: &mut Reader, from: usize, before: usize) {
+    let (x, y) = sheet(reader, from);
+    let picture = reader
+        .harness
+        .layout_rect(&format!(".sheet[data-sheet='{before}'] .sheet-picture"));
+    let target = (picture.x + 4.0, picture.y + 10.0);
+    reader.harness.mouse_down_at(x, y);
+    for step in 1..=4 {
+        let t = step as f32 / 4.0;
+        reader.carry(x + (target.0 - x) * t, y + (target.1 - y) * t);
+    }
+    reader.settle();
+    reader.harness.mouse_up_at(target.0, target.1);
+    reader.settle();
+}
+
+/// After a drag, a right-click is about the page under it, not about the
+/// pages that were dragged, and the first arrow moves the selection.
+#[test]
+fn a_right_click_after_a_drag_is_about_the_page_clicked() {
+    let dir = folder("drag-then-menu");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    drag_sheet(&mut reader, 0, 3);
+    assert_eq!(picked(&reader), ["2"]);
+    reader.press("ArrowRight");
+    reader.settle();
+    assert_eq!(picked(&reader), ["3"], "the first arrow after a drag");
+    drag_sheet(&mut reader, 2, 0);
+    let (x, y) = sheet(&mut reader, 5);
+    reader.right_click_at(x, y);
+    assert_eq!(picked(&reader), ["5"]);
+    reader.click("[data-item=menu-remove]");
+    reader.settle();
+    let labels = reader.text_all(".sheet-label");
+    assert!(
+        labels.iter().any(|label| label.contains('1')) && labels.len() == 5,
+        "the page dragged stays: {labels:?}"
+    );
+}
+
 #[test]
 fn files_are_combined_from_the_start_screen() {
     let dir = folder("combine");
@@ -371,7 +414,7 @@ fn files_are_combined_from_the_start_screen() {
     assert_eq!(reader.text_all(".organiser-count"), ["8 of 8 selected"]);
     assert_eq!(
         reader.text_all(".sheet[data-sheet='6'] .sheet-label"),
-        ["draft.pdf · 1"]
+        ["7 (page 1, draft.pdf)"]
     );
     reader.click("[data-item=save-as]");
     reader.settle();
@@ -406,7 +449,12 @@ fn every_few_pages_is_a_file_of_its_own() {
     reader.press("Enter");
     reader.settle();
     assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
-    assert!(reader.harness.query("[data-item=save-into]").is_none());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "The pages are split into several files. Use “Save as 2 files…” instead."
+    );
     assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as 2 files…"]);
     reader.click("[data-item=save-as]");
     reader.settle();
@@ -495,6 +543,33 @@ fn each_chapter_is_saved_as_a_file_named_after_it() {
     );
 }
 
+/// A book put into the organiser from the start screen is split at its
+/// chapters as an open one is.
+#[test]
+fn a_file_added_is_split_at_its_chapters() {
+    let dir = folder("split-added");
+    let book = path_of(&dir, "book.pdf");
+    std::fs::copy(fixture::contents_pdf(), &book).unwrap();
+    let mut reader = Reader::empty(Options {
+        chooses: vec![vec![book]],
+        ..Options::default()
+    });
+    reader.click(".start-combine");
+    reader.settle();
+    reader.click("[data-item=split]");
+    reader.click("[data-item=split-chapters]");
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".organiser-head-name"),
+        [
+            "Front matter · 2 pages",
+            "Chapter One · 5 pages",
+            "Chapter Two · 3 pages",
+            "Index · 2 pages"
+        ]
+    );
+}
+
 #[test]
 fn a_page_where_a_chapter_begins_partway_down_goes_into_both_chapters() {
     let dir = folder("split-midpage");
@@ -520,7 +595,7 @@ fn a_page_where_a_chapter_begins_partway_down_goes_into_both_chapters() {
         reader.settle();
     }
     assert!(
-        reader.harness.query("[data-item=save-into]").is_none(),
+        reader.harness.query("[data-item=save-into].off").is_some(),
         "a page in it twice cannot be written into the document"
     );
     reader.click("[data-item=save-as]");
@@ -568,6 +643,28 @@ fn every_few_pages_after_a_chapter_split_keeps_the_selection_on_its_page() {
     reader.settle();
     assert!(wide(&mut reader, 5), "the last page is turned");
     assert!(!wide(&mut reader, 4), "and the page before it is not");
+}
+
+/// "Every 50 pages" of six is no split. It says so, and the files there are
+/// stay as they were.
+#[test]
+fn a_split_into_more_pages_than_there_are_is_refused() {
+    let dir = folder("split-too-many");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    click_sheet(&mut reader, 2, Modifiers::empty());
+    reader.click("[data-item=cut]");
+    reader.click("[data-item=split]");
+    reader.click(".organiser-every");
+    reader.press_chord("mod+a");
+    reader.type_text("50");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "There are only 6 pages here. Type a smaller number."
+    );
+    assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
 }
 
 #[test]
@@ -702,11 +799,19 @@ fn added_files_come_after_the_selection_and_turned_pages_are_written_turned() {
     let mut reader = Reader::open_with(
         &path,
         Options {
-            chooses: vec![vec![other.clone()]],
+            chooses: vec![vec![other.clone()], vec![other.clone()]],
             ..Options::default()
         },
     );
     arrange(&mut reader);
+    // The page being read is selected as the organiser opens. The files go
+    // after it only once the reader has selected it.
+    reader.click("[data-item=add-files]");
+    reader.settle();
+    assert_eq!(picked(&reader), ["6", "7"], "at the end, and selected");
+    reader.press_chord("mod+z");
+    reader.settle();
+    click_sheet(&mut reader, 0, Modifiers::empty());
     reader.click("[data-item=add-files]");
     reader.settle();
     assert_eq!(picked(&reader), ["1", "2"], "after page 1, and selected");
@@ -867,9 +972,8 @@ fn a_page_saved_without_the_page_its_link_leads_to_says_so() {
     reader.settle();
     let notice = reader.state().notice;
     assert!(
-        notice.starts_with(
-            "Saved first.pdf, 1 page. Links in them to pages that were left out do not work."
-        ),
+        notice
+            .starts_with("Saved first.pdf, 1 page. Links to pages that were left out do not work."),
         "{notice}"
     );
 }
@@ -891,7 +995,7 @@ fn pages_put_into_the_document_without_the_page_their_link_leads_to_say_so() {
     reader.click("[data-item=add-files]");
     reader.settle();
     // Only the first page of links.pdf stays, and it links to its fifth.
-    click_sheet(&mut reader, 1, command());
+    click_sheet(&mut reader, 6, command());
     reader.press("Delete");
     reader.click("[data-item=save-into]");
     reader.settle();
@@ -976,6 +1080,26 @@ fn the_page_menu_stays_inside_the_window() {
         menu.y + menu.height
     );
     assert!(menu.y < y, "it opened above the pointer at {y}");
+    // With no room for all of it, it scrolls to its last row.
+    reader.press("Escape");
+    reader.resize(900, 420);
+    reader.settle();
+    let (x, y) = sheet(&mut reader, 0);
+    reader.right_click_at(x, y);
+    assert!(reader.harness.query(".menu-rows.cut").is_some());
+    let bottom = |reader: &Reader, of: &str| {
+        let (_, y, _, height) = reader.box_of(of).unwrap();
+        y + height
+    };
+    assert!(bottom(&reader, ".sheet-menu") <= 420.0);
+    // The scrollbar's room does not cut the longest row off.
+    let right = |of: &str| reader.box_of(of).map(|(x, _, w, _)| x + w).unwrap();
+    assert!(right("[data-item=interleave] .menu-label") <= right("[data-item=interleave]"));
+    reader.wheel_over(".sheet-menu", 2000.0);
+    assert!(bottom(&reader, "[data-item=menu-remove]") < bottom(&reader, ".sheet-menu") - 40.0);
+    reader.click("[data-item=menu-remove]");
+    reader.settle();
+    assert_eq!(reader.text_all(".sheet-label").len(), 5);
 }
 
 #[test]
@@ -1002,7 +1126,7 @@ fn the_page_menu_duplicates_keeps_and_reverses_and_undo_reselects() {
     assert_eq!(reader.text_all(".organiser-count"), ["1 of 7 selected"]);
     assert_eq!(picked(&reader), ["2"], "the copy");
     assert!(
-        reader.harness.query("[data-item=save-into]").is_none(),
+        reader.harness.query("[data-item=save-into].off").is_some(),
         "a page in it twice cannot be written into the document"
     );
     reader.press_chord("mod+z");
@@ -1086,6 +1210,56 @@ fn a_page_moves_to_the_page_typed_in_its_menu() {
     assert_eq!(words(&path), wanted);
 }
 
+/// The pages of a book with numbers of its own are typed by those numbers,
+/// which are what the grid shows under them.
+#[test]
+fn pages_are_typed_as_the_grid_calls_them() {
+    let dir = folder("typed-labels");
+    let path = path_of(&dir, "links.pdf");
+    std::fs::copy(fixture::links_pdf(), &path).unwrap();
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    assert_eq!(
+        reader.text_all(".sheet-label"),
+        ["i", "ii", "iii", "1", "2", "3"]
+    );
+    let (x, y) = sheet(&mut reader, 0);
+    reader.right_click_at(x, y);
+    reader.click(".organiser-move");
+    reader.type_text("9");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "Type the page to move them to, from i to 3."
+    );
+    reader.press("Escape");
+    reader.click("[data-item=select]");
+    reader.click(".organiser-typed");
+    reader.type_text("1-9");
+    reader.click("[data-item=keep-typed]");
+    reader.settle();
+    assert_eq!(reader.state().notice, "Pages 1-9 are not all here.");
+    reader.press_chord("mod+a");
+    reader.type_text("1-3");
+    reader.click("[data-item=keep-typed]");
+    reader.settle();
+    assert_eq!(reader.text_all(".sheet-label"), ["1", "2", "3"]);
+    // Called by their places in the file, as the reader can choose.
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            settings: vec![("page_numbering".into(), "position".into())],
+            ..Options::default()
+        },
+    );
+    arrange(&mut reader);
+    assert_eq!(
+        reader.text_all(".sheet-label"),
+        ["1", "2", "3", "4", "5", "6"]
+    );
+}
+
 /// The short way to a few pages of a document: type them, keep them, save.
 #[test]
 fn keep_only_beside_the_pages_typed_keeps_them() {
@@ -1104,6 +1278,36 @@ fn keep_only_beside_the_pages_typed_keeps_them() {
     reader.click("[data-item=save-into]");
     reader.settle();
     assert_eq!(words(&path), all[1..3]);
+}
+
+/// **The Select menu says how pages are typed**, in words that are on the
+/// screen.
+#[test]
+fn the_select_menu_says_how_pages_are_typed() {
+    let dir = folder("select-hint");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    reader.click("[data-item=select]");
+    let said = reader.harness.text_content(".organiser-split-menu");
+    assert!(said.contains("For example 3, 5-8"), "{said}");
+}
+
+/// **A draft with no pages offers no number of files**, and the buttons that
+/// are only symbols in a narrow window have different ones.
+#[test]
+fn a_draft_with_no_pages_offers_no_number_of_files() {
+    let dir = folder("no-pages");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    let symbol = |reader: &Reader, item: &str| {
+        let shapes = format!("[data-item={item}] svg path, [data-item={item}] svg rect");
+        reader.attribute_all(&shapes, "d")
+    };
+    assert_ne!(symbol(&reader, "cut"), symbol(&reader, "split"));
+    reader.press_chord("mod+a");
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as…"]);
 }
 
 #[test]
@@ -1132,6 +1336,7 @@ fn the_select_menu_picks_odd_even_and_typed_pages() {
     );
     reader.click("[data-item=select]");
     reader.click(".organiser-typed");
+    reader.press_chord("mod+a");
     reader.type_text("x");
     reader.press("Enter");
     reader.settle();
@@ -1285,7 +1490,7 @@ fn a_file_dropped_on_the_organiser_is_added_to_it() {
     reader.drop_document(&two);
     reader.settle();
     assert_eq!(reader.text_all(".organiser-count"), ["2 of 8 selected"]);
-    assert_eq!(picked(&reader), ["1", "2"], "after the page being read");
+    assert_eq!(picked(&reader), ["6", "7"], "at the end");
     assert_eq!(reader.state().pages, 6, "the document behind is as it was");
 }
 
@@ -1465,7 +1670,7 @@ fn a_picture_dropped_on_the_reader_opens_the_organiser_with_it() {
         "the organiser opens"
     );
     assert_eq!(reader.text_all(".organiser-count"), ["1 of 7 selected"]);
-    assert_eq!(picked(&reader), ["1"], "after the page being read");
+    assert_eq!(picked(&reader), ["6"], "at the end");
     assert_eq!(reader.state().pages, 6, "the document behind is as it was");
     // Dropped on an empty window, the picture is the whole draft.
     let mut reader = Reader::empty(Options::default());
@@ -1500,9 +1705,25 @@ fn the_bar_never_overlaps_itself_however_narrow_the_window() {
         "[data-item=save-into]",
         "[data-item=save-as]",
     ];
-    for width in (480u32..=1600).step_by(20) {
+    // One file, and then six, which make "Save as 6 files…" of the last
+    // button. A window is never narrower than 600 pixels (`session.rs`).
+    let widths = |from: u32| (from..=1600).step_by(20);
+    let one = widths(480).map(|width| (1, width));
+    for (files, width) in one.chain(widths(600).map(|width| (6, width))) {
+        if files == 6 && reader.harness.query_all(".organiser-head").len() == 1 {
+            reader.resize(1600, 800);
+            reader.click("[data-item=split]");
+            reader.click(".organiser-every");
+            reader.type_text("1");
+            reader.press("Enter");
+            reader.press_chord("mod+a");
+            reader.settle();
+            assert_eq!(reader.text_all("[data-item=save-as]"), ["Save as 6 files…"]);
+        }
         reader.resize(width, 800);
         reader.settle();
+        let counted = reader.box_of(".organiser-count").is_some_and(|b| b.2 > 0.0);
+        assert_eq!(counted, width > 850, "the count at {width}px");
         let mut end = 0.0f32;
         let mut before = "the window's edge";
         let mut tools = (f32::MAX, 0.0f32);
@@ -1547,6 +1768,47 @@ fn the_bar_never_overlaps_itself_however_narrow_the_window() {
     assert!(reader
         .box_of("[data-item=save-as]")
         .is_some_and(|b| b.2 > 0.0));
+}
+
+/// A button that is only a symbol says what it does while the pointer is on
+/// it, and a grey "Save" says why it is.
+#[test]
+fn a_symbol_says_what_it_does_under_the_pointer() {
+    let dir = folder("tips");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    let shown = |reader: &mut Reader, item: &str| {
+        let (x, y, w, h) = reader.box_of(item).unwrap();
+        reader.point_to(x + w / 2.0, y + h / 2.0);
+        let tip = reader.box_of(&format!("{item} .organiser-tip"));
+        tip.is_some_and(|b| b.2 > 0.0)
+    };
+    reader.resize(1600, 800);
+    reader.settle();
+    assert!(
+        !shown(&mut reader, "[data-item=cut]"),
+        "its words are there"
+    );
+    reader.resize(1200, 800);
+    reader.settle();
+    assert!(shown(&mut reader, "[data-item=cut]"));
+    assert_eq!(
+        reader.text_all("[data-item=cut] .organiser-tip"),
+        ["New file here"]
+    );
+    assert!(shown(&mut reader, "[data-item=split]"));
+    reader.click("[data-item=split]");
+    assert!(!shown(&mut reader, "[data-item=split]"), "its menu is open");
+    reader.press("Escape");
+    assert!(!shown(&mut reader, "[data-item=save-into]"));
+    reader.click("[data-item=layout]");
+    reader.click("[data-item=layout-two]");
+    reader.settle();
+    assert!(shown(&mut reader, "[data-item=save-into]"));
+    let (x, _, w, _) = reader
+        .box_of("[data-item=save-into] .organiser-tip")
+        .unwrap();
+    assert!(x >= 0.0 && x + w <= 1200.0, "inside the window");
 }
 
 #[test]
@@ -1634,19 +1896,49 @@ fn a_blank_page_saved_into_the_document_is_said_to_be_blank() {
     );
 }
 
-/// "Save" writes pages one to a sheet, so it is not offered once the pages
-/// are laid out two to a sheet.
+/// "Save" writes pages one to a sheet, so it is grey once the pages are laid
+/// out two to a sheet, and says why.
 #[test]
-fn save_is_not_offered_for_pages_two_to_a_sheet() {
+fn save_does_not_write_pages_two_to_a_sheet() {
     let dir = folder("two-to-a-sheet");
     let path = prose_in(&dir);
     let mut reader = Reader::open(&path);
     arrange(&mut reader);
-    assert!(reader.harness.query("[data-item=save-into]").is_some());
+    assert!(reader.harness.query("[data-item=save-into].off").is_none());
     reader.click("[data-item=layout]");
     reader.click("[data-item=layout-two]");
     reader.settle();
-    assert!(reader.harness.query("[data-item=save-into]").is_none());
+    // The layout is not saved yet, so Cancel asks.
+    reader.click("[data-item=cancel]");
+    reader.settle();
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query("[data-item=save-into].off").is_some());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "The pages are laid out two to a sheet. Use “Save as…” instead."
+    );
+    assert!(reader.harness.query(".organiser").is_some());
+}
+
+/// A document that takes no page edit says so before any page is arranged.
+#[test]
+fn save_is_grey_on_a_document_that_cannot_be_changed() {
+    let dir = folder("restricted");
+    let path = path_of(&dir, "restricted.pdf");
+    std::fs::copy(fixture::restricted_pdf(), &path).unwrap();
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    assert!(reader.harness.query("[data-item=save-into].off").is_some());
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "This document is encrypted, so its pages cannot be changed. Use “Save as…” instead."
+    );
 }
 
 /// A draft of blank pages only is offered a name beside the window's
@@ -1780,6 +2072,386 @@ fn an_empty_window_says_links_were_lost_in_the_file_it_opens() {
     assert_eq!(reader.state().pages, 1, "the new file is open");
     assert_eq!(
         reader.state().notice,
-        "Links in this document to pages that were left out do not work."
+        "Saved first.pdf. Links to pages that were left out do not work."
     );
+}
+
+/// **A document opened while pages are being arranged does not take the
+/// other one's arrangement.** Off macOS, the file picker leaves the window
+/// free, so pages can be arranged while it is open.
+#[test]
+fn opening_a_document_asks_about_the_pages_arranged() {
+    let dir = folder("open-under");
+    let path = prose_in(&dir);
+    let other = path_of(&dir, "other.pdf");
+    fixture::draft(std::path::Path::new(&other), 6);
+    let (mine, was) = (words(&path), words(&other));
+    let shows = |reader: &Reader, document: &str| {
+        let shown = |ask: &moonowl::app::Ask| match ask {
+            moonowl::app::Ask::Showing { path, .. } => Some(path.clone()),
+            _ => None,
+        };
+        // Both as the system writes them: on Windows, a path made canonical
+        // begins with `\\?\`, and the one the window shows does not.
+        let real = |path: &str| std::fs::canonicalize(path).ok();
+        (reader.asks().iter().rev().find_map(shown))
+            .is_some_and(|path| real(document) == real(&path))
+    };
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    click_sheet(&mut reader, 1, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    reader.hand_over(&other);
+    reader.settle();
+    assert!(reader.harness.query(".ask-window").is_some());
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_some());
+    reader.hand_over(&other);
+    reader.settle();
+    reader.click(".ask-go");
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &other));
+    assert_eq!(words(&path), mine);
+    assert_eq!(words(&other), was);
+    // With nothing arranged yet, there is nothing to ask about.
+    arrange(&mut reader);
+    reader.hand_over(&path);
+    reader.settle();
+    assert!(reader.harness.query(".organiser").is_none());
+    assert!(shows(&reader, &path));
+}
+
+/// Far down a long document the sheet of pages reaches up under the bar, out
+/// of sight, and a click on the bar is still the bar's.
+#[test]
+fn the_bar_is_pressed_also_when_the_grid_has_scrolled() {
+    let mut reader = Reader::open(&fixture::long_prose_pdf());
+    reader.press("p");
+    reader.type_text("200");
+    reader.press("Enter");
+    reader.settle();
+    arrange(&mut reader);
+    assert_eq!(picked(&reader), ["199"]);
+    reader.click("[data-item=remove-pages]");
+    reader.settle();
+    assert_eq!(reader.text_all(".organiser-count"), ["399 pages"]);
+    // What opens from the bar lies over the pages.
+    reader.click("[data-item=layout]");
+    reader.settle();
+    let items = reader.text_all(".organiser-split-menu .menu-item");
+    assert!(!items.is_empty());
+    reader.click_nth(".organiser-split-menu .menu-item", 1);
+    reader.settle();
+    assert!(reader.harness.query(".organiser-split-menu").is_none());
+    assert!(picked(&reader).is_empty(), "no page under it was clicked");
+}
+
+/// **A name typed for a file is kept by a press anywhere else**, as Enter
+/// keeps it. Escape drops it.
+#[test]
+fn a_file_name_typed_is_kept_without_enter() {
+    let dir = folder("name-kept");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    reader.click("[data-item=split]");
+    reader.click(".organiser-every");
+    reader.type_text("3");
+    reader.press("Enter");
+    reader.settle();
+    let mut typed = |name: &str, then: &dyn Fn(&mut Reader)| {
+        reader.click_nth("[data-item=name]", 1);
+        reader.settle();
+        reader.press_chord("mod+a");
+        reader.type_text(name);
+        then(&mut reader);
+        reader.settle();
+        reader.text_all(".organiser-head-name")[1].clone()
+    };
+    // The dialog is cancelled, so the draft stays.
+    let save = |reader: &mut Reader| reader.click("[data-item=save-as]");
+    assert_eq!(typed("Appendix", &save), "Appendix · 3 pages");
+    // Opening another menu keeps it too, and so does a key for the pages.
+    let split = |reader: &mut Reader| {
+        reader.click("[data-item=split]");
+        reader.click("[data-item=split]");
+    };
+    assert_eq!(typed("Tables", &split), "Tables · 3 pages");
+    assert_eq!(
+        typed("Figures", &|reader| reader.press("Escape")),
+        "Tables · 3 pages"
+    );
+}
+
+/// The keys that scroll the document scroll the organiser's grid, and so does
+/// its scrollbar.
+#[test]
+fn the_grid_of_a_long_document_scrolls_by_keys_and_by_its_scrollbar() {
+    let dir = folder("scrolling");
+    let path = path_of(&dir, "long.pdf");
+    fixture::draft(std::path::Path::new(&path), 200);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    let down = |reader: &Reader| -> f64 {
+        reader.attribute_all(".organiser-grid", "data-scroll")[0]
+            .parse()
+            .unwrap()
+    };
+    let shown = |reader: &Reader, at: usize| {
+        !reader
+            .attribute_all(&format!(".sheet[data-sheet='{at}']"), "data-sheet")
+            .is_empty()
+    };
+    reader.press("PageDown");
+    reader.settle();
+    let screen = down(&reader);
+    assert!(screen > 500.0, "{screen}");
+    reader.press("PageUp");
+    reader.settle();
+    assert_eq!(down(&reader), 0.0);
+    reader.press("End");
+    reader.settle();
+    assert!(shown(&reader, 199) && !shown(&reader, 0));
+    assert_eq!(
+        picked(&reader).len(),
+        0,
+        "the selected page is out of sight"
+    );
+    reader.press("Home");
+    reader.settle();
+    assert_eq!(picked(&reader), ["0"], "and still selected");
+    // The middle of the scrollbar is the middle of the document.
+    reader.click(".organiser .scrollbar");
+    reader.settle();
+    assert!(shown(&reader, 100), "at {}", down(&reader));
+    assert_eq!(reader.state().scroll, 0.0, "the document behind stays");
+    // The thumb goes with the pointer, and no page is selected by it.
+    let half = down(&reader);
+    let (x, y, w, h) = reader.box_of(".organiser .bar-thumb").unwrap();
+    let (x, y) = (x + w / 2.0, y + h / 2.0);
+    reader.harness.mouse_down_at(x, y);
+    reader.carry(x - 300.0, y + 100.0);
+    reader.harness.mouse_up_at(x - 300.0, y + 100.0);
+    reader.settle();
+    assert!(down(&reader) > half + 1000.0);
+    assert!(picked(&reader).is_empty());
+    // A document that fits has no scrollbar.
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    assert!(reader.harness.query(".organiser .scrollbar").is_none());
+}
+
+/// Pages of a document that opens only with a password are saved without
+/// one, so that is asked about before the dialog.
+#[test]
+fn pages_of_a_locked_document_are_saved_without_a_password_only_when_agreed() {
+    let dir = folder("locked");
+    let to = path_of(&dir, "arranged.pdf");
+    let mut reader = Reader::empty(Options {
+        asking: Some(fixture::locked_pdf()),
+        chooses: vec![vec![to.clone()]],
+        ..Options::default()
+    });
+    reader.type_text(fixture::LOCKED_PASSWORD);
+    reader.press("Enter");
+    reader.settle();
+    arrange(&mut reader);
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    assert!(reader
+        .harness
+        .text_content(".ask-window")
+        .contains("This document opens only with a password."));
+    reader.press("Escape");
+    reader.settle();
+    assert!(reader.dialogs().is_empty(), "nothing is asked for yet");
+    assert!(reader.harness.query(".organiser").is_some());
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    reader.click(".ask-go");
+    reader.settle();
+    assert_eq!(render::open(&to).unwrap().pages(), 3);
+}
+
+/// A page's menu opens with the keys that open such a menu, and the arrows
+/// go through it.
+#[test]
+fn a_page_menu_is_opened_and_used_with_the_keyboard() {
+    let dir = folder("menu-keys");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    reader.press("ArrowRight");
+    let open = |reader: &Reader| reader.harness.query(".sheet-menu").is_some();
+    let keys = [
+        ("ContextMenu", Modifiers::empty()),
+        ("F10", Modifiers::SHIFT),
+        ("Enter", Modifiers::CONTROL),
+    ];
+    for (key, with) in keys {
+        reader.press_with(key, with);
+        assert!(open(&reader), "{key}");
+        // Enter with nothing in the menu chosen does not save.
+        reader.press("Enter");
+        reader.settle();
+        assert!(reader.dialogs().is_empty(), "{key}");
+        reader.press("Escape");
+        assert!(!open(&reader), "{key}");
+    }
+    assert_eq!(picked(&reader), ["1"]);
+    reader.press("ContextMenu");
+    // The third item is "Duplicate".
+    for _ in 0..3 {
+        reader.press("ArrowDown");
+    }
+    reader.press("Enter");
+    reader.settle();
+    assert!(!open(&reader));
+    assert_eq!(reader.text_all(".sheet-label").len(), 7);
+    // A new file begun from the menu puts the menu away too.
+    reader.press("ContextMenu");
+    reader.click("[data-item=menu-cut]");
+    reader.settle();
+    assert!(!open(&reader));
+    assert_eq!(reader.harness.query_all(".organiser-head").len(), 2);
+}
+
+/// A file's name is not what the Select menu then offers to select.
+#[test]
+fn a_file_name_typed_is_not_in_the_select_menu() {
+    let dir = folder("name-then-select");
+    let mut reader = Reader::open(&prose_in(&dir));
+    arrange(&mut reader);
+    click_sheet(&mut reader, 3, Modifiers::empty());
+    reader.click("[data-item=cut]");
+    reader.settle();
+    reader.click_nth("[data-item=name]", 1);
+    reader.type_text("Appendix");
+    reader.press("Enter");
+    reader.settle();
+    assert_eq!(
+        reader.text_all(".organiser-head-name"),
+        ["File 1 · 3 pages", "Appendix · 3 pages"]
+    );
+    reader.click("[data-item=select]");
+    reader.settle();
+    assert_eq!(reader.field(".organiser-typed"), "");
+}
+
+/// **Chapters joined again have each page once**: the page two chapters
+/// share is in the draft twice while they are apart.
+#[test]
+fn chapters_joined_again_have_no_page_twice() {
+    // Joined with the button beside a file's name, or with the one in the
+    // bar, where the file begins at the selected page.
+    for bar in [false, true] {
+        let mut reader = Reader::open(&fixture::midpage_chapters_pdf());
+        reader.settle();
+        arrange(&mut reader);
+        reader.click("[data-item=split]");
+        reader.click("[data-item=split-chapters]");
+        reader.settle();
+        assert_eq!(reader.harness.query_all(".sheet").len(), 7);
+        // The selection stays on its page when the page before it goes.
+        for (begins, after) in [(3, "2"), (4, "4")] {
+            click_sheet(&mut reader, begins, Modifiers::empty());
+            match bar {
+                true => reader.click("[data-item=cut]"),
+                false => reader.click("[data-item=join]"),
+            }
+            reader.settle();
+            assert_eq!(picked(&reader), [after]);
+        }
+        assert_eq!(reader.harness.query_all(".organiser-head").len(), 1);
+        assert_eq!(reader.harness.query_all(".sheet").len(), 6);
+    }
+}
+
+/// Files are not asked for while another file is being made, since they
+/// would be refused once chosen.
+#[test]
+fn files_are_not_asked_for_while_another_is_being_made() {
+    let dir = folder("busy-add");
+    let path = prose_in(&dir);
+    let to = path_of(&dir, "text.txt");
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to]],
+            ..Options::default()
+        },
+    );
+    reader.while_answering(|reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=save-text]");
+        reader.settle();
+        let asked = reader.dialogs().len();
+        reader.click(".chip.open");
+        reader.click("[data-item=combine]");
+        assert_eq!(reader.dialogs().len(), asked);
+        assert!(reader.harness.query(".organiser").is_none());
+        assert!(
+            (reader.state().notice).starts_with("Moonowl is still busy"),
+            "{}",
+            reader.state().notice
+        );
+        arrange(reader);
+        reader.click("[data-item=add-files]");
+        assert_eq!(reader.dialogs().len(), asked);
+    });
+}
+
+/// Files dropped on the window while a question is up are refused, and
+/// the notice says so. The question stays.
+#[test]
+fn files_dropped_during_a_question_are_refused() {
+    let dir = folder("asked-drop");
+    let path = prose_in(&dir);
+    let other = path_of(&dir, "draft.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    reader.click("[data-item=turn-right]");
+    reader.press("Escape");
+    reader.press("Escape");
+    assert!(reader.harness.query(".ask-window").is_some());
+    let sheets = reader.text_all(".sheet-label").len();
+    reader.drop_documents(&[&other]);
+    assert!(reader.harness.query(".ask-window").is_some());
+    assert_eq!(reader.text_all(".sheet-label").len(), sheets);
+    assert_eq!(
+        reader.state().notice,
+        "Answer the question first, and then drop the files again."
+    );
+}
+
+/// Until a document's highlights are read, nothing is known about whether it
+/// can be changed. Save is not said to be refused then, but to wait.
+#[test]
+fn save_waits_until_the_highlights_are_read() {
+    let dir = folder("marks-read");
+    let path = prose_in(&dir);
+    let mut reader = Reader::empty(Options::default());
+    reader.while_reading_marks(|reader| {
+        reader.hand_over(&path);
+        arrange(reader);
+        reader.click("[data-item=turn-right]");
+        assert!(reader.harness.query("[data-item=save-into].off").is_none());
+        reader.click("[data-item=save-into]");
+        assert_eq!(
+            reader.state().notice,
+            "Still reading this document's highlights. Try again in a moment."
+        );
+    });
+    let tall = |path: &str| {
+        let size = render::open(path).unwrap().size_of(0);
+        size.height > size.width
+    };
+    assert!(tall(&path));
+    reader.click("[data-item=save-into]");
+    reader.settle();
+    assert!(!tall(&path));
+    let _ = std::fs::remove_dir_all(&dir);
 }

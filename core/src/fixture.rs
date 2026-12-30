@@ -150,6 +150,11 @@ fn written(name: &str, build: impl FnOnce() -> Vec<u8>) -> String {
     // edited in this file stays the old one until somebody empties the temp
     // directory by hand, and a test written against the edit passes on it.
     let bytes = build();
+    // One at a time: of two tests that both find a fixture missing, the
+    // second would replace the file the first has open already, and the
+    // reader would take it for a document that changed on disk.
+    static WRITING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
     if std::fs::read(&path).ok().as_deref() != Some(&bytes[..]) {
         // A name may carry a directory: `book.pdf` is written under one so
         // that the toolbar shows that name.
@@ -645,6 +650,87 @@ pub fn swapped_pdfs() -> (String, String) {
         build_with(1, &[], &[(1, 600, SECOND), (1, 560, FIRST), (1, 520, LAST)])
     });
     (earlier, later)
+}
+
+/// A document with what each of `streams` draws on a page of its own, named
+/// after `name`. The fonts are Helvetica as `/F1`, Courier as `/F2` and
+/// Helvetica's italic as `/F3`.
+pub fn drawn_pdf(name: &str, streams: &[&str]) -> String {
+    written(&format!("moonowl-fixture-drawn-{name}.pdf"), || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let fonts = ["Helvetica", "Courier", "Helvetica-Oblique"].map(|name| {
+            pdf.add(format!(
+                "<< /Type /Font /Subtype /Type1 /BaseFont /{name} >>"
+            ))
+        });
+        let [plain, code, italic] = fonts;
+        let kids: Vec<String> = (streams.iter())
+            .map(|stream| {
+                let content = pdf.add(format!(
+                    "<< /Length {} >>\nstream\n{stream}\nendstream",
+                    stream.len()
+                ));
+                let id = pdf.add(format!(
+                    "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                     /Resources << /Font << /F1 {plain} 0 R /F2 {code} 0 R /F3 {italic} 0 R >> >> \
+                     /Contents {content} 0 R >>"
+                ));
+                format!("{id} 0 R")
+            })
+            .collect();
+        pdf.put(
+            tree,
+            format!(
+                "<< /Type /Pages /Count {} /Kids [{}] >>",
+                kids.len(),
+                kids.join(" ")
+            ),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
+/// A list of three items, whose bullet is the glyph "a136" of a font with no
+/// name, as dvips writes the fonts it has only as pictures. Zapf Dingbats
+/// calls another sign so.
+pub fn bullets_pdf() -> String {
+    written("moonowl-fixture-bullets.pdf", || {
+        let mut pdf = Pdf::new();
+        let (catalog, tree) = (pdf.reserve(), pdf.reserve());
+        let plain = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let mut stream = |body: &str| {
+            pdf.add(format!(
+                "<< /Length {} >>\nstream\n{body}\nendstream",
+                body.len()
+            ))
+        };
+        let bullet = stream("500 0 d0 100 200 300 300 re f");
+        let content = stream(
+            "BT 72 700 Td 14 TL /F1 10 Tf (There are three of them, and the page says which:) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the first) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the second) Tj T*\n\
+             /F2 10 Tf (\\210) Tj /F1 10 Tf ( the third) Tj ET",
+        );
+        let drawn = pdf.add(format!(
+            "<< /Type /Font /Subtype /Type3 /FontBBox [0 0 500 700] \
+             /FontMatrix [0.001 0 0 0.001 0 0] /CharProcs << /a136 {bullet} 0 R >> \
+             /Encoding << /Type /Encoding /Differences [136 /a136] >> \
+             /FirstChar 136 /LastChar 136 /Widths [500] /Resources << >> >>"
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font \
+             << /F1 {plain} 0 R /F2 {drawn} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
 }
 
 /// One empty page with no words on it, as a scan with no text has none.
@@ -1280,6 +1366,36 @@ fn build_prose() -> Vec<u8> {
     pdf.bytes()
 }
 
+/// A line with "ffi" in two words, each drawn as one wide glyph that the file
+/// says is those three letters.
+pub fn ligature_pdf() -> String {
+    written("moonowl-fixture-ligature.pdf", || {
+        let mut pdf = Pdf::new();
+        let (catalog, tree) = (pdf.reserve(), pdf.reserve());
+        let plain = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let map = to_unicode(&mut pdf, "1 beginbfchar <57> <006600660069> endbfchar");
+        let wide = pdf.add(format!(
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /ToUnicode {map} 0 R >>"
+        ));
+        let stream = "BT /F1 12 Tf 72 700 Td (This coe) Tj /F2 12 Tf (W) Tj \
+                      /F1 12 Tf (cient is di) Tj /F2 12 Tf (W) Tj /F1 12 Tf (cult.) Tj ET";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+        let page = pdf.add(format!(
+            "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] /Resources << /Font \
+             << /F1 {plain} 0 R /F2 {wide} 0 R >> >> /Contents {content} 0 R >>"
+        ));
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
+}
+
 /// A `/ToUnicode` CMap around one `beginbfchar` block.
 fn to_unicode(pdf: &mut Pdf, chars: &str) -> usize {
     let cmap = format!(
@@ -1600,6 +1716,45 @@ fn build_columns() -> Vec<u8> {
     );
     pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
     pdf.bytes()
+}
+
+/// Three lines in a font that says its letters are four times as tall as they
+/// are.
+pub fn tall_font_pdf() -> String {
+    written("moonowl-fixture-tall-font.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        let descriptor = pdf.add(
+            "<< /Type /FontDescriptor /FontName /Helvetica /Flags 32 /ItalicAngle 0 \
+             /FontBBox [-200 -900 1000 3100] /Ascent 3100 /Descent -900 /CapHeight 720 /StemV 80 >>",
+        );
+        let widths = ["500"; 95].join(" ");
+        let font = pdf.add(format!(
+            "<< /Type /Font /Subtype /TrueType /BaseFont /Helvetica /FirstChar 32 /LastChar 126 \
+             /Widths [{widths}] /Encoding /WinAnsiEncoding /FontDescriptor {descriptor} 0 R >>"
+        ));
+        let stream = "BT /F1 10 Tf 12 TL 72 700 Td (The first of three lines) Tj T* \
+                      (The second of three lines) Tj T* (The third of three lines) Tj ET\n";
+        let content = pdf.add(format!(
+            "<< /Length {} >>\nstream\n{stream}\nendstream",
+            stream.len()
+        ));
+        pdf.put(
+            page,
+            format!(
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                 /Resources << /Font << /F1 {font} 0 R >> >> /Contents {content} 0 R >>"
+            ),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(catalog, format!("<< /Type /Catalog /Pages {tree} 0 R >>"));
+        pdf.bytes()
+    })
 }
 
 /// A document with the notes somebody else left in it: a sticky note, a
@@ -2088,6 +2243,73 @@ pub fn form_pdf() -> String {
             format!(
                 "<< /Type /Catalog /Pages {tree} 0 R /AcroForm << \
                  /Fields [{name} 0 R {notes} 0 R {code} 0 R {agree} 0 R {size} 0 R {pin} 0 R] \
+                 /DR << /Font << /Helv {font} 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>"
+            ),
+        );
+        pdf.bytes()
+    })
+}
+
+/// One page with a form of lists on it: a drop-down list "Country" on
+/// "Germany", whose choices have a value of their own beside their label;
+/// one that takes words of the reader's own, "Title", with nothing chosen;
+/// a list box "Colour" for one choice, on "Green"; a list box "Languages"
+/// for several, with "English" chosen; and a read-only drop-down list.
+pub fn form_lists_pdf() -> String {
+    written("moonowl-fixture-form-lists.pdf", || {
+        let mut pdf = Pdf::new();
+        let catalog = pdf.reserve();
+        let tree = pdf.reserve();
+        let page = pdf.reserve();
+        let font = pdf.add("<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
+        let fields: Vec<String> = [
+            (
+                "Country",
+                "72 650 300 674",
+                "/Ff 131072 /V (de) /Opt [[(fr) (France)] [(de) (Germany)] [(pl) (Poland)]]",
+            ),
+            ("Title", "72 600 300 624", "/Ff 393216 /Opt [(Dr.) (Prof.)]"),
+            (
+                "Colour",
+                "72 500 300 570",
+                "/V (Green) /Opt [(Red) (Green) (Blue)]",
+            ),
+            (
+                "Languages",
+                "72 400 300 470",
+                "/Ff 2097152 /V (English) /Opt [(English) (German) (Polish)]",
+            ),
+            (
+                "Fixed",
+                "72 340 300 364",
+                "/Ff 131073 /V (A) /Opt [(A) (B)]",
+            ),
+        ]
+        .into_iter()
+        .map(|(name, rect, more)| {
+            let id = pdf.add(format!(
+                "<< /Type /Annot /Subtype /Widget /FT /Ch /T ({name}) /Rect [{rect}] /F 4 \
+                 /DA (/Helv 12 Tf 0 g) /P {page} 0 R {more} >>"
+            ));
+            format!("{id} 0 R")
+        })
+        .collect();
+        let fields = fields.join(" ");
+        pdf.put(
+            page,
+            format!(
+                "<< /Type /Page /Parent {tree} 0 R /MediaBox [0 0 612 792] \
+                 /Resources << /Font << /F1 {font} 0 R >> >> /Annots [{fields}] >>"
+            ),
+        );
+        pdf.put(
+            tree,
+            format!("<< /Type /Pages /Count 1 /Kids [{page} 0 R] >>"),
+        );
+        pdf.put(
+            catalog,
+            format!(
+                "<< /Type /Catalog /Pages {tree} 0 R /AcroForm << /Fields [{fields}] \
                  /DR << /Font << /Helv {font} 0 R >> >> /DA (/Helv 0 Tf 0 g) >> >>"
             ),
         );

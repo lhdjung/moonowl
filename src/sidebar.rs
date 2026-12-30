@@ -51,6 +51,14 @@ pub fn reveal_rows(doc: &mut blitz_dom::BaseDocument) -> bool {
     };
     let mut moved = false;
     for row in asking {
+        // A row that has just been added has no place until the next layout,
+        // and keeps asking until then.
+        if doc
+            .get_node(row)
+            .is_some_and(|row| row.final_layout().size.height == 0.0)
+        {
+            continue;
+        }
         if let Some(element) = doc
             .get_node_mut(row)
             .and_then(|node| node.element_data_mut())
@@ -71,9 +79,9 @@ pub fn reveal_rows(doc: &mut blitz_dom::BaseDocument) -> bool {
             if node.is_some_and(|node| {
                 node.attr(blitz_dom::LocalName::from("class"))
                     .is_some_and(|class| {
-                        class
-                            .split(' ')
-                            .any(|word| word == "panel" || word == "theme-list")
+                        class.split(' ').any(|word| {
+                            ["panel", "theme-list", "font-list", "settings-pane"].contains(&word)
+                        })
                     })
             }) {
                 break;
@@ -153,6 +161,12 @@ const TAB_LABELS_FIT: f64 = 250.0;
 /// unconditionally is a fade over every word that fits, such as `Contents` in
 /// a panel with room for it twice over.
 const TAB_LABELS_ROOMY: f64 = 273.0;
+
+/// …and the width at which the Differences tab has room for its word beside
+/// the other two. It is longer than "Results", and the panel's default width
+/// would cut both it and "Contents". Narrower than this, only the open tab
+/// says its word while two documents are compared.
+const TAB_DIFFERENCES_FIT: f64 = 340.0;
 
 /// What is left for a picture once the column has its padding, and the space
 /// under one for its page number.
@@ -310,7 +324,8 @@ struct Panel {
     faint: String,
     danger: String,
     headings: Outline,
-    marks: Vec<(usize, String)>,
+    /// The pages with a bookmark, as (page, its label, the bookmark's name).
+    marks: Vec<(usize, String, String)>,
     markup: Vec<crate::app::MarkRow>,
     markup_labels: Vec<String>,
     marked_up: bool,
@@ -326,20 +341,26 @@ struct Panel {
     searching: bool,
     labelled: bool,
     tight: bool,
+    /// Whether only the open tab says its word. See [`TAB_DIFFERENCES_FIT`].
+    crowded: bool,
     results: Rc<Vec<crate::search::Result>>,
     result_labels: Vec<String>,
     result_at: Option<usize>,
     result_total: usize,
-    scanning: bool,
+    /// What the find bar says of a search with no matches, which the
+    /// Results tab says too.
+    nothing: String,
     rows: Vec<(usize, f64, f64, String)>,
-    /// The other version's name, how many changes there are, the rows the
-    /// Differences tab lists, and the change gone to last, in full.
+    /// The other version's name, how many changes there are, the number of
+    /// the first the Differences tab lists and the rows from there on, and
+    /// the change gone to last, in full.
     comparing: Option<Comparison>,
 }
 
 /// What the Differences tab shows. See [`Panel::comparing`].
 type Comparison = (
     String,
+    usize,
     usize,
     Rc<Vec<crate::app::ChangeRow>>,
     Option<usize>,
@@ -409,19 +430,20 @@ impl Panel {
         } else {
             Outline::default()
         };
-        let marks: Vec<(usize, String)> = held
+        let marks: Vec<(usize, String, String)> = held
             .store
             .marks()
             .iter()
             .filter(|_| contents)
             .map(|mark| {
                 let page = mark.page as usize;
+                let label = held.label(page);
                 let title = if mark.title.is_empty() {
-                    format!("Page {}", held.label(page))
+                    format!("Page {label}")
                 } else {
                     mark.title.clone()
                 };
-                (page, title)
+                (page, label, title)
             })
             .collect();
         // Every mark in the document, and whatever the journal is holding beside
@@ -472,6 +494,7 @@ impl Panel {
             (
                 comparing.name.clone(),
                 comparing.changes.len(),
+                comparing.listed,
                 comparing.rows.clone(),
                 comparing.at,
                 comparing.open.clone(),
@@ -482,7 +505,8 @@ impl Panel {
         let labelled = width >= TAB_LABELS_FIT && !(searching && comparing.is_some());
         // Whether a word could be cut: three tabs in a panel narrow enough that
         // they do not all fit. See [`TAB_LABELS_ROOMY`].
-        let tight = (searching || comparing.is_some()) && width < TAB_LABELS_ROOMY;
+        let tight = searching && width < TAB_LABELS_ROOMY;
+        let crowded = comparing.is_some() && width < TAB_DIFFERENCES_FIT;
         let results = if searching && tab == Tab::Results {
             held.search.results(crate::search::RESULT_LIMIT)
         } else {
@@ -500,7 +524,10 @@ impl Panel {
         let result_at = held.search.state().at;
         let result_total = held.search.state().total;
 
-        let scanning = held.search.state().scanning;
+        let nothing = match held.find_count() {
+            said if said.is_empty() || said.ends_with('…') => said,
+            said => format!("{said}."),
+        };
         // A thumbnail is numbered as the toolbar numbers the page: "iii" in a
         // book that calls its third page that.
         let rows: Vec<(usize, f64, f64, String)> = mounted
@@ -536,11 +563,12 @@ impl Panel {
             searching,
             labelled,
             tight,
+            crowded,
             results,
             result_labels,
             result_at,
             result_total,
-            scanning,
+            nothing,
             rows,
             comparing,
         }
@@ -583,14 +611,16 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
         searching,
         labelled,
         tight,
+        crowded,
         results,
         result_labels,
         result_at,
         result_total,
-        scanning,
+        nothing,
         rows,
         comparing,
     } = panel.read().clone();
+    let worded = |this: Tab| labelled && (!crowded || tab == this);
 
     rsx! {
         div { class: "sidebar", style: "width: {width}px; {colours}",
@@ -618,7 +648,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
             // would fade the whole word, and three tabs reading "C", "P", "R"
             // are three tabs nobody can tell apart. An
             // icon on its own is still the thing it is a drawing of.
-            div { class: if tight { "tabs tight" } else { "tabs" },
+            div { class: if tight { "tabs tight" } else if crowded { "tabs crowded" } else { "tabs" },
                 // Before the root's own press, which closes the find bar and
                 // a borrowed panel with it. The Results tab stops its press
                 // on the way here, so only Contents and Pages adopt.
@@ -626,21 +656,25 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                 button {
                     class: if tab == Tab::Contents { "tab on" } else { "tab" },
                     "data-tab": "contents",
+                    // Said even when the tabs are too narrow for their labels.
+                    "aria-label": "Contents",
                     onclick: move |_| viewer.write().show_tab(Tab::Contents),
                     Icon { name: "contents", stroke: if tab == Tab::Contents { ink_on.clone() } else { ink.clone() } }
-                    if labelled { span { class: "tab-label", "Contents" } }
+                    if worded(Tab::Contents) { span { class: "tab-label", "Contents" } }
                 }
                 button {
                     class: if tab == Tab::Pages { "tab on" } else { "tab" },
                     "data-tab": "pages",
+                    "aria-label": "Pages",
                     onclick: move |_| viewer.write().show_tab(Tab::Pages),
                     Icon { name: "pages", stroke: if tab == Tab::Pages { ink_on.clone() } else { ink.clone() } }
-                    if labelled { span { class: "tab-label", "Pages" } }
+                    if worded(Tab::Pages) { span { class: "tab-label", "Pages" } }
                 }
                 if searching {
                     button {
                         class: if tab == Tab::Results { "tab on" } else { "tab" },
                         "data-tab": "results",
+                        "aria-label": "Results",
                         // A press here does not reach the root's `onmousedown`
                         // in `app.rs`, which closes the find bar. This tab and
                         // the panel under it show the search at a larger size,
@@ -648,43 +682,69 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                         onmousedown: move |event| event.stop_propagation(),
                         onclick: move |_| viewer.write().show_tab(Tab::Results),
                         Icon { name: "search", stroke: if tab == Tab::Results { ink_on.clone() } else { ink.clone() } }
-                        if labelled { span { class: "tab-label", "Results" } }
+                        if worded(Tab::Results) { span { class: "tab-label", "Results" } }
                     }
                 }
                 if comparing.is_some() {
                     button {
                         class: if tab == Tab::Changes { "tab on" } else { "tab" },
                         "data-tab": "changes",
+                        "aria-label": "Differences",
                         onclick: move |_| viewer.write().show_tab(Tab::Changes),
                         Icon { name: "edit", stroke: if tab == Tab::Changes { ink_on.clone() } else { ink.clone() } }
-                        if labelled { span { class: "tab-label", "Differences" } }
+                        if worded(Tab::Changes) { span { class: "tab-label", "Differences" } }
                     }
                 }
             }
-            if let (Tab::Changes, Some((name, total, rows, at, open))) = (tab, comparing) {
-                div { class: "panel results changes",
-                    div { class: "changes-head",
-                        p { class: "results-count",
-                            if total > rows.len() {
-                                "{rows.len()} of {total} differences from {name}"
-                            } else if total == 1 {
-                                "1 difference from {name}"
-                            } else {
-                                "{total} differences from {name}"
-                            }
-                        }
-                        button {
-                            class: "chip action changes-stop",
-                            onclick: move |_| viewer.write().stop_comparing(),
-                            "Stop comparing"
-                        }
-                        button {
-                            class: "chip action changes-report",
-                            onclick: move |_| viewer.write().save_report(),
-                            "Save as a report…"
+            if let (Tab::Changes, Some((name, total, listed, rows, at, open))) = (tab, comparing) {
+                // Over the list rather than in it, so that the buttons stay
+                // where they are while the list scrolls.
+                div { class: "changes-head",
+                    p { class: "results-count",
+                        if total > rows.len() {
+                            "{listed + 1} to {listed + rows.len()} of {total} differences from {name}"
+                        } else if total == 1 {
+                            "1 difference from {name}"
+                        } else {
+                            "{total} differences from {name}"
                         }
                     }
-                    for (number, ChangeRow { page, label: named, there, here, moved }) in rows.iter().cloned().enumerate() {
+                    if total > 1 {
+                        div { class: "changes-steps",
+                            button {
+                                class: "chip action changes-previous",
+                                onclick: move |_| viewer.write().step_change(false),
+                                Icon { name: "up", stroke: ink.clone() }
+                                "Previous"
+                            }
+                            button {
+                                class: "chip action changes-next",
+                                onclick: move |_| viewer.write().step_change(true),
+                                Icon { name: "down", stroke: ink.clone() }
+                                "Next"
+                            }
+                        }
+                    }
+                    button {
+                        class: "chip action changes-stop",
+                        onclick: move |_| viewer.write().stop_comparing(),
+                        "Stop comparing"
+                    }
+                    button {
+                        class: "chip action changes-report",
+                        onclick: move |_| viewer.write().save_report(),
+                        "Save as a report…"
+                    }
+                }
+                div { class: "panel results changes",
+                    if listed > 0 {
+                        button {
+                            class: "chip action changes-earlier",
+                            onclick: move |_| viewer.write().go_to_change(listed - 1),
+                            "Go to difference {listed}"
+                        }
+                    }
+                    for (number, ChangeRow { page, label: named, there, here, moved }) in (listed..).zip(rows.iter().cloned()) {
                         button {
                             key: "{number}",
                             class: if at == Some(number) { "result change-row current" } else { "result change-row" },
@@ -736,6 +796,13 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                             }
                         }
                     }
+                    if listed + rows.len() < total {
+                        button {
+                            class: "chip action changes-later",
+                            onclick: move |_| viewer.write().go_to_change(listed + rows.len()),
+                            "Go to difference {listed + rows.len() + 1}"
+                        }
+                    }
                 }
             } else
             if tab == Tab::Results {
@@ -746,9 +813,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     // found it, and the list with it.
                     onmousedown: move |event| event.stop_propagation(),
                     if results.is_empty() {
-                        p { class: "sidebar-empty",
-                            if scanning { "Searching…" } else { "No matches." }
-                        }
+                        p { class: "sidebar-empty", "{nothing}" }
                     } else {
                         // The count is above the list rather than in it,
                         // because a list that is longer than it says is a
@@ -803,7 +868,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     if !marks.is_empty() {
                         div { class: "marks",
                             p { class: "marks-title", "Bookmarks" }
-                            for (marked, title) in marks {
+                            for (marked, label, title) in marks {
                                 div { class: "mark",
                                     button {
                                         class: "mark-go",
@@ -812,7 +877,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                     }
                                     button {
                                         class: "mark-drop",
-                                        "aria-label": "Remove the bookmark on page {marked}",
+                                        "aria-label": "Remove the bookmark on page {label}",
                                         onclick: move |_| { viewer.write().mark_page(marked); },
                                         Icon { name: "close", stroke: faint.clone(), class: "rest" }
                                         Icon { name: "close", stroke: danger.clone(), class: "hot" }
@@ -852,6 +917,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                     };
                                     let beside = matches!(row.key, crate::app::MarkKey::Beside(_));
                                     let key = row.key.clone();
+                                    let going = row.key.clone();
                                     let armed = arming == Some(crate::app::Arming::Mark(key.clone()));
                                     // Through the parser: a row held beside the
                                     // document is whatever `library.toml` says.
@@ -867,7 +933,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                                             button {
                                                 class: "mark-go",
                                                 "data-page": "{page}",
-                                                onclick: move |_| viewer.write().go_to_page(page),
+                                                onclick: move |_| viewer.write().go_to_mark(page, &going),
                                                 "{quote}"
                                                 if !row.note.is_empty() {
                                                     span { class: "markup-note", "{row.note}" }
@@ -1153,6 +1219,17 @@ fn Thumb(
                     event.stop_propagation();
                     event.prevent_default();
                     viewer.write().open_pages_menu(number, (at.x, at.y));
+                }
+            },
+            // The keys that open such a menu open it at the middle of the
+            // thumbnail.
+            onkeydown: move |event| {
+                if crate::app::asks_for_menu(&event) {
+                    event.stop_propagation();
+                    let mut viewer = viewer.write();
+                    let (above, panel) = (viewer.chrome() + TABS, viewer.thumb_panel());
+                    let down = (top + height / 2.0).clamp(0.0, panel);
+                    viewer.open_pages_menu(number, (left + width / 2.0, above + down));
                 }
             },
             div {

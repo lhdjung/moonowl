@@ -746,6 +746,43 @@ fn highlight_with_reply(name: &str) -> String {
     path
 }
 
+/// **A note typed after its document was moved away is not lost.** The write
+/// is refused, since there is no file to write into, and the words come back
+/// in their card, where they can be copied.
+#[cfg(unix)]
+#[test]
+fn a_note_on_a_document_moved_away_stays_in_its_card() {
+    for close in [false, true] {
+        let dir = std::env::temp_dir().join(format!(
+            "moonowl-pinned-{}-moved-{close}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("prose.pdf");
+        std::fs::copy(fixture::prose_pdf(), &path).unwrap();
+        let path = path.to_string_lossy().into_owned();
+        let mut reader = Reader::open(&path);
+        std::fs::rename(&path, format!("{path}.moved")).expect("moved");
+        reader.right_click_on_page(1, (0.5, 0.5));
+        reader.click("[data-item=add-note]");
+        reader.type_text("Look at the figure.");
+        match close {
+            true => reader.press_chord("mod+w"),
+            false => reader.click_on_page(1, (0.8, 0.9)),
+        }
+        reader.settle();
+        let notice = reader.state().notice;
+        assert!(notice.contains("no longer where"), "{notice}");
+        assert!(reader.harness.query(".note-card-field").is_some());
+        assert!(reader.asks().is_empty(), "the window stays");
+        // Refused once, they do not keep the window a second time.
+        reader.press_chord("mod+w");
+        reader.settle();
+        assert_eq!(reader.asks(), [moonowl::app::Ask::Close]);
+    }
+}
+
 /// **A note refused for good does not keep the window from closing.** Its
 /// words stay in the card, and written again they would be refused again.
 #[cfg(unix)]
@@ -1375,4 +1412,38 @@ fn words_refused_during_a_click_stay_in_the_card() {
         reader.harness.query(".note-card.editing").is_some(),
         "{notice}"
     );
+}
+
+/// **A sticky note whose rectangle has no size is edited and removed like
+/// any other.** It is listed at its corner, as large as a note's icon, and
+/// is found there again.
+#[test]
+fn a_note_with_no_size_is_edited_and_removed() {
+    let dir = std::env::temp_dir().join(format!("moonowl-pinned-{}-no-size", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("prose.pdf").to_string_lossy().into_owned();
+    let mut document = lopdf::Document::load(fixture::prose_pdf()).unwrap();
+    let note = document.add_object(lopdf::Dictionary::from_iter([
+        ("Type", "Annot".into()),
+        ("Subtype", "Text".into()),
+        (
+            "Rect",
+            vec![100.into(), 600.into(), 100.into(), 600.into()].into(),
+        ),
+        ("Contents", lopdf::text_string("Look here")),
+    ]));
+    let page = document.get_pages()[&1];
+    (document
+        .get_object_mut(page)
+        .unwrap()
+        .as_dict_mut()
+        .unwrap())
+    .set("Annots", vec![note.into()]);
+    document.save(&path).unwrap();
+    let listed = || moonowl::render::open(&path).unwrap().notes_of(0);
+    moonowl::markup::set_pinned(&path, 1, &listed()[0], "Changed", "").unwrap();
+    assert_eq!(listed()[0].text, "Changed");
+    moonowl::markup::set_pinned(&path, 1, &listed()[0], "", "").unwrap();
+    assert!(listed().is_empty());
 }

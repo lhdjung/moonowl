@@ -56,6 +56,14 @@ impl DocumentFacts {
     }
 }
 
+/// How many rows and rules [`document_items`] has on a page's right-click
+/// menu, for [`context_menu`] to place the menu by. `on` is whether the click
+/// was on the page itself, and `figure` whether it was on a picture.
+fn items_on_a_page(on: bool, figure: bool) -> (f64, f64) {
+    let rows = 11 + 3 * u8::from(on) + 2 * u8::from(figure);
+    (f64::from(rows), 3.0)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn document_items(
     mut viewer: Signal<Viewer>,
@@ -80,7 +88,7 @@ pub(super) fn document_items(
         figure,
         aloud,
     } = facts.clone();
-    let recognising = stopping == Some(Stoppable::Recognising);
+    let recognising = matches!(stopping, Some(Stoppable::Looking | Stoppable::Recognising));
     rsx! {
         // Where the document lives: the one thing in this menu that is about
         // the file rather than about what is in it.
@@ -117,7 +125,7 @@ pub(super) fn document_items(
             },
             Icon { name: "mark", stroke: ink.clone() }
             span { class: "menu-label", "{bookmark}" }
-            span { class: "menu-tick", if marked { Icon { name: "check", stroke: accent.clone() } } }
+            Tick { on: marked, stroke: accent.clone() }
             span { class: "menu-key", "{key_mark}" }
         }
         // **Signing** — see [`crate::sign`]. From a right-click it goes
@@ -536,8 +544,6 @@ pub(super) fn CopyMenu(viewer: Signal<Viewer>, clip: Clip) -> Element {
     }
 }
 
-/// Whether a press is a right-click: the right button, or ⌃ and the left on
-/// a Mac, which is the same thing there.
 /// Keep a wheel for a box whose own content scrolls. The root never hears
 /// that wheel, so the box itself ends the stationary scroll and stops the
 /// page scrolling by itself, as any other wheel does.
@@ -548,6 +554,8 @@ pub(crate) fn keep_wheel(mut viewer: Signal<Viewer>, event: &WheelEvent) {
     }
 }
 
+/// Whether a press is a right-click: the right button, or ⌃ and the left on
+/// a Mac, which is the same thing there.
 pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
     use dioxus::html::input_data::MouseButton;
     match event.trigger_button() {
@@ -557,10 +565,28 @@ pub(crate) fn asks_for_context(event: &MouseEvent) -> bool {
     }
 }
 
+/// Whether a key asks for the menu a right-click opens: the menu key and
+/// Shift+F10 on Windows and Linux, and ⌃Enter on macOS.
+pub(crate) fn asks_for_menu(event: &KeyboardEvent) -> bool {
+    let (key, with) = (event.key(), event.modifiers());
+    key == Key::ContextMenu
+        || key == Key::F10 && with == Modifiers::SHIFT
+        || key == Key::Enter && with == Modifiers::CONTROL
+}
+
 /// A menu row's height and a rule's, as `.menu-item` and `.menu-rule` come
 /// out, for keeping the right-click menu inside the window.
-const MENU_ROW: f64 = 35.0;
+pub(super) const MENU_ROW: f64 = 35.0;
 const MENU_RULE: f64 = 11.0;
+
+/// About how tall the Document menu is. In a window with less room for it,
+/// its rows fade out at the bottom, which shows that there are more.
+pub(super) fn document_menu_height(facts: &DocumentFacts) -> f64 {
+    // An encrypted document has one more kind of copy, on a line of its own.
+    let unlocked = if facts.encrypted { 32.0 } else { 0.0 };
+    let unmark = if facts.highlighted { MENU_ROW } else { 0.0 };
+    698.0 + unlocked + unmark
+}
 /// As wide as the right-click menu is allowed to come out, which is what it
 /// is kept clear of the window's right edge by.
 const CONTEXT_WIDTH: f64 = 280.0;
@@ -603,6 +629,9 @@ pub(super) struct MarkMenu {
     /// colours as they are rather than made light enough to read words
     /// through.
     pub(super) lines: bool,
+    /// The colours a drawing made with the pen is offered, its dark inks
+    /// among them. Empty for any other mark.
+    pub(super) inks: Vec<String>,
 }
 
 impl MarkMenu {
@@ -626,21 +655,27 @@ impl MarkMenu {
                 .markup
                 .iter()
                 .find(|mark| mark.page == *page && mark.index == *index)
-                .map(|mark| mark.style),
+                .map(|mark| (mark.style, mark.nib)),
             MarkKey::Beside(id) => held
                 .store
                 .journal()
                 .iter()
                 .find(|held| held.id == *id)
-                .map(|held| held.style),
+                .map(|held| (held.style, None)),
         };
-        // A drawing is offered the pen's colours, which are a highlight's.
-        let lines = kind.is_some_and(|kind| {
-            !matches!(
-                kind,
-                crate::markup::Style::Highlight | crate::markup::Style::Ink
-            )
+        // A drawing is offered the colours its nib is offered.
+        let lines = kind.is_some_and(|(kind, nib)| match kind {
+            crate::markup::Style::Highlight => false,
+            crate::markup::Style::Ink => nib != Some(crate::markup::Nib::Highlighter),
+            _ => true,
         });
+        let inks = match kind {
+            Some((crate::markup::Style::Ink, _)) if lines => {
+                held.nib_colours(crate::markup::Nib::Pen)
+            }
+            _ => Vec::new(),
+        };
+        let kind = kind.map(|(kind, _)| kind);
         // A box and a drawing are not marks on a passage, so they have no
         // other kinds to become.
         let style = kind.filter(|style| {
@@ -684,12 +719,17 @@ impl MarkMenu {
         } else {
             below
         };
+        // The pen's colours are more than the others, and need more room.
+        let broad = match inks.is_empty() {
+            true => CONTEXT_WIDTH,
+            false => CONTEXT_WIDTH + 20.0,
+        };
         // On whole pixels, so the ring round a swatch is as thick on every
         // side: a two-pixel border begun a third of the way into a pixel is
         // two different-looking edges.
         MarkMenu {
             top: top.round(),
-            left: x.min(wide - CONTEXT_WIDTH - 8.0).max(8.0).round(),
+            left: x.min(wide - broad - 8.0).max(8.0).round(),
             key: key.clone(),
             colour: colour.to_string(),
             note,
@@ -700,6 +740,7 @@ impl MarkMenu {
             commentable,
             style,
             lines,
+            inks,
         }
     }
 }
@@ -728,6 +769,7 @@ pub(super) fn mark_menu_rows(
         commentable,
         style,
         lines,
+        ..
     } = menu;
     let on_page = move |colour: &String| {
         crate::palette::read_colour(colour)
@@ -1061,14 +1103,16 @@ pub(super) fn context_menu(
     // `.body`'s space, which starts under the chrome.
     let (rows, rules) = match over {
         Over::Selection => (4.0 + f64::from(u8::from(commentable)), 1.0),
-        Over::Link(_) => (
-            16.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
-            3.0,
-        ),
-        Over::Page => (
-            14.0 + f64::from(u8::from(bar_away) + 2 * u8::from(figure.is_some())),
-            2.0,
-        ),
+        Over::Link(_) | Over::Page => {
+            let (rows, rules) = items_on_a_page(on.is_some(), figure.is_some());
+            // "Full screen", the menu bar, and the rule under them, with the
+            // link's two rows and their rule above.
+            let link = f64::from(u8::from(matches!(over, Over::Link(_))));
+            (
+                rows + 1.0 + f64::from(u8::from(bar_away)) + 2.0 * link,
+                rules + 1.0 + link,
+            )
+        }
     };
     let tall = rows * MENU_ROW + rules * MENU_RULE + 14.0;
     let (wide, high) = (held.window_width, held.layout.viewport.height);
@@ -1083,6 +1127,8 @@ pub(super) fn context_menu(
     } else {
         y
     };
+    // In a window that is not as tall as the menu, the menu scrolls.
+    let room = (high - top - 8.0).max(MENU_ROW);
     let doing = {
         let (frame, clip, pick, printer) =
             (frame.clone(), clip.clone(), pick.clone(), printer.clone());
@@ -1229,8 +1275,15 @@ pub(super) fn context_menu(
     rsx! {
         div { class: "menu context", role: "menu", "aria-label": "Actions",
             onmousedown: move |event| event.stop_propagation(),
-            style: "top: {top}px; left: {left}px;",
-            {items}
+            style: "top: {top}px; left: {left}px; max-height: {room}px;",
+            onwheel: move |event| if tall > room { keep_wheel(viewer, &event) },
+            // See `.scroll-clip` in `styles.rs`.
+            div { class: if tall > room { "menu-rows cut" } else { "menu-rows" },
+                {items}
+                if tall > room {
+                    div { class: "menu-rows-end" }
+                }
+            }
         }
     }
 }
@@ -1259,7 +1312,7 @@ pub(super) fn title_menu(mut viewer: Signal<Viewer>) -> Element {
                         held.close_menu();
                         held.set_decorative_title(on);
                     },
-                    span { class: "menu-tick", if decorative == on { Icon { name: "check", stroke: accent.clone() } } }
+                    Tick { on: decorative == on, stroke: accent.clone() }
                     span { class: "menu-label", "{label}" }
                 }
             }

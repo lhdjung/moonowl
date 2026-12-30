@@ -164,11 +164,11 @@ fn a_menu_comes_down_under_the_button_that_opened_it() {
     reader.click(".chip.fit");
     let menu = reader.harness.layout_rect(".menu.view");
     let chip = reader.harness.layout_rect(".chip.fit");
+    // By its right edge, since at 1100 there is no room for it to the right.
+    let (ends, chip_ends) = (menu.x + menu.width, chip.x + chip.width);
     assert!(
-        (menu.x - chip.x).abs() <= 1.0,
-        "the View menu is under its own button: {} against {}",
-        menu.x,
-        chip.x,
+        (ends - chip_ends).abs() <= 1.0,
+        "the View menu is under its own button: {ends} against {chip_ends}",
     );
     assert!(menu.y > chip.y, "and below it");
 
@@ -1075,6 +1075,26 @@ fn a_press_that_slides_a_little_is_still_a_press() {
     assert!(reader.state().empty, "the document was closed");
 }
 
+/// **A drag that ends on a button does not press it.** The button comes up
+/// over "Close file", and the document was closed under a selection, a boxed
+/// area and a drag of the scrollbar alike.
+#[test]
+fn a_drag_let_go_of_on_a_button_does_not_press_it() {
+    let mut reader = book();
+    let (x, y, width, height) = reader.box_of(".chip.close-doc").expect("Close file");
+    let button = (x + width / 2.0, y + height / 2.0);
+    let on_page = reader.point_on(1, (0.5, 0.1));
+    reader.sweep(on_page, button);
+    assert!(!reader.state().empty, "a selection closed the document");
+
+    let (x, y, width, height) = reader.box_of(".bar-thumb").expect("the scrollbar");
+    reader.sweep((x + width / 2.0, y + height / 2.0), button);
+    assert!(!reader.state().empty, "the scrollbar closed the document");
+
+    reader.click(".chip.close-doc");
+    assert!(reader.state().empty, "and a click still closes it");
+}
+
 /// **The cross on Close reddens under the pointer, and nothing else does.**
 ///
 /// Hovering gives the cross `--negative` and leaves the label the bar's own
@@ -1550,4 +1570,55 @@ fn every_shipped_theme_tells_the_current_match_from_the_others() {
     let palette = moonowl::palette::resolve(&parsed, true);
     let contrast = moonowl::palette::contrast_ratio(palette.selection_text, palette.selection_area);
     assert!(contrast >= 4.5, "{contrast:.1}:1");
+}
+
+/// **A Document menu with no room for all of its rows fades out at the
+/// bottom**, which shows that there are more, and scrolls to the last one. A
+/// menu with the room has neither the fade nor the empty space under it.
+#[test]
+fn a_document_menu_cut_off_fades_out() {
+    for (height, cut) in [(640, true), (1000, false)] {
+        let mut reader = Reader::open_with(
+            &moonowl::fixture::prose_pdf(),
+            Options {
+                height,
+                ..Options::default()
+            },
+        );
+        reader.click(".chip.title");
+        assert_eq!(reader.harness.query(".menu-rows.cut").is_some(), cut);
+        let menu = reader.box_of(".menu.document").unwrap();
+        assert!(menu.1 + menu.3 <= height as f32);
+        reader.wheel_over(".menu.document", 2000.0);
+        let last = reader.box_of(".menu.document [data-item=information]");
+        let under = menu.1 + menu.3 - (last.unwrap().1 + last.unwrap().3);
+        let fade = if cut { 48.0 } else { 0.0 };
+        assert!(
+            (fade..fade + 10.0).contains(&under),
+            "{height}: {under}px are under the last row"
+        );
+    }
+}
+
+/// **A press on one button that is let go of on another presses neither**,
+/// and one let go of anywhere on its own button presses it. Blitz sends the
+/// click to the nearest element that holds both, in our fork.
+#[test]
+fn a_press_let_go_of_on_another_button_presses_neither() {
+    let mut reader = book();
+    let search = reader.harness.center_of(".chip.find");
+    let settings = reader.harness.layout_rect(".chip.settings");
+    let (left, right) = (settings.x + 3.0, settings.x + settings.width - 3.0);
+    let middle = settings.y + settings.height / 2.0;
+
+    reader.harness.mouse_down_at(search.0, search.1);
+    reader.harness.mouse_up_at(right, middle);
+    reader.settle();
+    assert_eq!(reader.state().menu, None);
+    assert_eq!(reader.state().find, None);
+
+    reader.harness.mouse_down_at(left, middle);
+    reader.harness.mouse_up_at(right, middle);
+    reader.settle();
+    assert!(reader.harness.query(".menu.settings").is_some());
 }

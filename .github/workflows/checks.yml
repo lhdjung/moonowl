@@ -18,10 +18,10 @@ on:
 env:
   CARGO_TERM_COLOR: always
   # The pdfium build this is measured against. Written the way the download URL
-  # wants it — the tag is `chromium/8021` and the slash is a path separator to
+  # wants it — the tag is `chromium/8230` and the slash is a path separator to
   # GitHub unless it is escaped.
   # A new tag wants new sums in scripts/pdfium.sha256.
-  PDFIUM_TAG: "chromium%2F8021"
+  PDFIUM_TAG: "chromium%2F8230"
 
 jobs:
   suite:

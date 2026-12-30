@@ -161,3 +161,21 @@ fn resting_on_a_reference_shows_where_it_leads() {
     );
     assert!(reader.state().notice.is_empty(), "and nothing is said");
 }
+
+/// A reference hidden under the card does not take the card's place when
+/// the pointer crosses it on the card.
+#[test]
+fn a_reference_under_the_card_does_not_replace_it() {
+    let mut reader = Reader::open(&fixture::references_pdf());
+    let (x, y) = reader.point_on(1, (78.0 / 612.0, 188.0 / 792.0));
+    let (under_x, under_y) = reader.point_on(1, (100.0 / 612.0, 268.0 / 792.0));
+    reader.point_to(x, y);
+    reader.later(0.5);
+    assert!(reader.settled(|reader| reader.harness.query(".glance").is_some()));
+    let card = reader.harness.query(".glance").unwrap();
+    let rect = reader.harness.layout_rect_of(card);
+    assert!(rect.y < under_y && under_y < rect.y + rect.height);
+    reader.point_to(under_x, under_y);
+    reader.later(1.0);
+    assert_eq!(reader.attribute_all(".glance", "data-shows"), ["5"]);
+}

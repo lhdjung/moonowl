@@ -51,9 +51,13 @@ pub(super) fn DetailsWindow(viewer: Signal<Viewer>) -> Element {
     rsx! {
         div {
             class: "window-scrim",
+            // Details typed and not saved are not thrown away by a press
+            // that missed the window.
             onmousedown: move |event| {
                 event.stop_propagation();
-                viewer.write().close_details();
+                if !viewer.read().details_unsaved() {
+                    viewer.write().close_details();
+                }
             },
             div {
                 class: "window details-window",
@@ -239,7 +243,7 @@ pub(super) fn ReportWindow(viewer: Signal<Viewer>) -> Element {
                         {field(2)}
                     }
                     p { class: "field-note",
-                        "Words only in A are marked in A\u{2019}s colour, and words only in B in B\u{2019}s. A passage that moved is marked in the third colour in both. Many people find red and green hard to tell apart; orange and blue, for example, are easier."
+                        "These are the report\u{2019}s colours: words only in A are marked in the first, words only in B in the second, and passages that moved in the third. Many people find red and green hard to tell apart; orange and blue, for example, are easier. In this window, the differences are marked in the theme\u{2019}s colours."
                     }
                     div { class: "pane-actions",
                         if !shown_here {
@@ -591,6 +595,19 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
     let Some((asking, ink, danger)) = shown() else {
         return rsx! {};
     };
+    // A file to be compared is not the one on screen, so it is named.
+    let (title, needs, go) = match asking.compares {
+        Some(_) => (
+            format!("{} is locked", crate::store::file_name(&asking.path)),
+            "It needs a password before it can be compared.",
+            "Continue",
+        ),
+        None => (
+            "This document is locked".to_string(),
+            "It needs a password before it can be opened.",
+            "Open",
+        ),
+    };
     rsx! {
         div {
             class: "window-scrim",
@@ -601,13 +618,13 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                 class: "window ask-window",
                 role: "dialog",
                 "aria-modal": "true",
-                "aria-label": "This document is locked",
+                "aria-label": "{title}",
                 onmousedown: move |event| {
                     event.stop_propagation();
                     window_menu(viewer, &event);
                 },
                 div { class: "window-bar",
-                    span { class: "window-title", "This document is locked" }
+                    span { class: "window-title", "{title}" }
                     button {
                         class: "chip window-close",
                         "aria-label": "Close",
@@ -621,7 +638,7 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                         {if asking.wrong {
                             "That password was not right. Try again."
                         } else {
-                            "It needs a password before it can be opened."
+                            needs
                         }}
                     }
                     {password_field(viewer, asking.typed.clone(), Password::Unlock)}
@@ -640,7 +657,7 @@ pub(super) fn PasswordWindow(viewer: Signal<Viewer>, frame: Frame) -> Element {
                                     viewer.write().unlock();
                                 }
                             },
-                            "Open"
+                            "{go}"
                         }
                     }
                 }
@@ -715,6 +732,9 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
     // `rsx!` cannot hold a string literal of its own.
     let shown = "\u{2022}".repeat(typed.chars().count());
     rsx! {
+        div {
+        // Blitz draws no placeholder, so the label is beside the field.
+        span { class: "ask-label", "{label}" }
         span { class: "ask-field-wrap",
             input {
                 class: "text-field ask-field",
@@ -756,6 +776,7 @@ fn password_field(mut viewer: Signal<Viewer>, typed: String, which: Password) ->
                 },
             }
             span { class: "ask-bullets", "{shown}" }
+        }
         }
     }
 }

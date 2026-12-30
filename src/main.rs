@@ -22,7 +22,7 @@ use std::sync::Arc;
 use moonowl::app::Config;
 use moonowl::emit::{Event, Exchange, News};
 use moonowl::session::Session;
-use moonowl::shell::Shell;
+use moonowl::shell::{ReadOut, Shell};
 use moonowl::windows::Desk;
 use moonowl::{render, store, watch};
 
@@ -247,7 +247,7 @@ fn main() {
     {
         // The close button and the application menu's Quit ask the window
         // first, as ⌘W and ⌘Q do, so pages arranged and not saved are asked
-        // about. See `Viewer::asks_before_closing`.
+        // about. See `Viewer::may_put_down`.
         let exchange = exchange.clone();
         shell.on_closing(move |label, quit| {
             exchange.post(News {
@@ -270,6 +270,16 @@ fn main() {
         shell.on_seen(move |label, seen_now| {
             seen.post(News {
                 event: Event::Seen(seen_now),
+                target: Some(label),
+            });
+        });
+        let asked = exchange.clone();
+        shell.on_read_out(move |label, wanted| {
+            asked.post(News {
+                event: match wanted {
+                    ReadOut::Everything => Event::ReadOut,
+                    ReadOut::OnPage(page, place) => Event::ShowOnPage(page, place),
+                },
                 target: Some(label),
             });
         });

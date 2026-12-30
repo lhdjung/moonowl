@@ -4,7 +4,7 @@
 # The tag matches PDFIUM_TAG in .github/workflows/bundle.yml, and the archive
 # has to match its sum in scripts/pdfium.sha256.
 set -eu
-TAG=chromium%2F8021
+TAG=chromium%2F8230
 
 case "$(uname -s)" in
     Darwin) os=mac ;;

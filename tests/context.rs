@@ -412,6 +412,108 @@ fn over_a_link_out_it_opens_and_copies_it() {
     assert_eq!(reader.opened(), vec!["https://example.com/paper"]);
 }
 
+/// Where the right-click menu ends, where its last row does, and how tall
+/// the window is.
+fn menu_ends(reader: &Reader) -> (f32, f32, f32) {
+    let menu = reader.harness.layout_rect(".menu.context");
+    let rows = reader.harness.query_all(".menu.context .menu-item");
+    let last = reader.harness.layout_rect_of(*rows.last().expect("rows"));
+    (
+        menu.y + menu.height,
+        last.y + last.height,
+        reader.window().1 as f32,
+    )
+}
+
+/// **The right-click menu is inside the window**, with every row of it in
+/// view where the window has the room, and with a scroll where it has not.
+#[test]
+fn the_right_click_menu_is_inside_the_window() {
+    let with = |path: &str, height: u32| {
+        let options = Options {
+            height,
+            ..Options::default()
+        };
+        Reader::open_with(path, options)
+    };
+    let link = |reader: &Reader| {
+        let at = (reader.attribute_all(".link", "aria-label").iter())
+            .position(|name| name == "https://example.com/paper")
+            .expect("the fixture links out");
+        let rect = (reader.harness).layout_rect_of(reader.harness.query_all(".link")[at]);
+        (rect.x + rect.width / 2.0, rect.y + rect.height / 2.0)
+    };
+    // The heights are tried until the menu would end at the window's edge.
+    for height in (660..900).step_by(20) {
+        let mut reader = with(&readable("inside"), height);
+        reader.right_click_at(640.0, height as f32 * 0.5);
+        let (menu, last, window) = menu_ends(&reader);
+        assert!(menu <= window, "{height}: ends at {menu} of {window}");
+        assert!(
+            last <= menu,
+            "{height}: the last row ends at {last}, the menu at {menu}"
+        );
+    }
+    for height in (740..900).step_by(20) {
+        let mut reader = with(&fixture::links_pdf(), height);
+        let (x, y) = link(&reader);
+        reader.right_click_at(x, y);
+        let (menu, last, window) = menu_ends(&reader);
+        assert!(menu <= window, "{height}: ends at {menu} of {window}");
+        assert!(
+            last <= menu,
+            "{height}: the last row ends at {last}, the menu at {menu}"
+        );
+    }
+
+    let mut reader = with(&readable("inside-short"), 400);
+    reader.right_click_at(640.0, 200.0);
+    let (menu, last, window) = menu_ends(&reader);
+    assert!(menu <= window, "ends at {menu} of {window}");
+    assert!(last > menu, "the last row is further down");
+    let before = reader.point_on(1, (0.5, 0.5));
+    reader.wheel_over(".menu.context", 2_000.0);
+    let (menu, last, _) = menu_ends(&reader);
+    assert!(last <= menu, "scrolled to it: {last} of {menu}");
+    assert_eq!(reader.point_on(1, (0.5, 0.5)), before, "the document stays");
+    reader.click("[data-item='information']");
+    assert!(
+        reader.harness.query(".details-window").is_some(),
+        "and it works"
+    );
+}
+
+/// **Letting go of a ⌃-click presses nothing**, also where the menu has come
+/// up under the pointer.
+#[cfg(target_os = "macos")]
+#[test]
+fn letting_go_of_a_control_click_presses_nothing() {
+    use blitz_traits::events::{BlitzPointerId, MouseEventButton, MouseEventButtons, UiEvent};
+    let options = Options {
+        height: 400,
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&readable("control"), options);
+    let (wide, _) = reader.window();
+    let press = |buttons| {
+        blitz_test_harness::pointer_event(
+            BlitzPointerId::Mouse,
+            wide as f32 - 60.0,
+            200.0,
+            MouseEventButton::Main,
+            buttons,
+            dioxus::html::Modifiers::CONTROL,
+        )
+    };
+    (reader.harness).dispatch(UiEvent::PointerDown(press(MouseEventButtons::Primary)));
+    reader.settle();
+    (reader.harness).dispatch(UiEvent::PointerUp(press(MouseEventButtons::empty())));
+    reader.settle();
+    assert_eq!(reader.state().notice, "");
+    let menu = reader.harness.layout_rect(".menu.context");
+    assert!(menu.x < wide as f32 - 60.0 && menu.y < 200.0, "{menu:?}");
+}
+
 /// **A mark's menu opens at the pointer**, under the line it is about, and
 /// is kept inside the window as the right-click menu is.
 #[test]

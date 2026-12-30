@@ -640,6 +640,34 @@ mod through_the_reader {
         assert_eq!(reader.state().notice, "Written on page 1.");
     }
 
+    /// **"Sign here…" across a recompile asks for the click again**: the
+    /// point was chosen on the draft before, where other words may now be.
+    #[test]
+    fn sign_here_across_a_recompile_asks_for_the_click_again() {
+        let (mut reader, pdf) = reader("here-recompiled");
+        reader.right_click_on_page(1, (0.3, 0.5));
+        reader.click(".menu.context [data-item='sign']");
+        moonowl::fixture::draft(&pdf, 3);
+        reader.document_changed(pdf.to_str().expect("a path"));
+        reader.settle();
+        reader.click(".sign-today");
+        reader.click(".sign-place-text");
+        let signed = || {
+            render::open(pdf.to_str().expect("a path"))
+                .expect("reopened")
+                .signatures()
+                .len()
+        };
+        assert_eq!(signed(), 0, "nothing was written where the old draft was");
+        assert!(
+            reader.state().notice.contains("Click on the page"),
+            "{}",
+            reader.state().notice
+        );
+        reader.click_on_page(1, (0.3, 0.6));
+        assert_eq!(signed(), 1, "{}", reader.state().notice);
+    }
+
     /// An empty field is not a thing to place, and pressing the button says so
     /// rather than arming a click that would write nothing.
     #[test]

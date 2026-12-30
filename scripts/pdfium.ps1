@@ -3,7 +3,7 @@
 # The tag matches PDFIUM_TAG in .github\workflows\bundle.yml, and the archive
 # has to match its sum in scripts\pdfium.sha256.
 $ErrorActionPreference = "Stop"
-$tag = "chromium%2F8021"
+$tag = "chromium%2F8230"
 
 $arch = if ($env:PROCESSOR_ARCHITECTURE -eq "ARM64") { "arm64" } else { "x64" }
 # The folder is changed back afterwards, also after a failure, so that the

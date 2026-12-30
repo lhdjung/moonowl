@@ -43,8 +43,9 @@ in the README into a 404. Once a tagged release exists:
 - Rebasing `moonowl-2` orphans the revs older commits pin, which then build
   only until GitHub garbage-collects them. Tag each pinned rev.
 - `winit = "=0.31.0-beta.3"` pins a beta exactly.
-- There is no Dependabot or `cargo audit` step. `Cargo.lock` showed nothing
-  yanked or known-vulnerable at the audit.
+- *Done: `weekly.yml` runs `cargo audit` and checks pdfium's age.* There is
+  no Dependabot or `cargo audit` step. `Cargo.lock` showed nothing yanked or
+  known-vulnerable at the audit.
 
 ## When there is a Windows machine
 

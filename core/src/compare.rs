@@ -94,8 +94,11 @@ const SHARED_AT_LEAST: usize = 8;
 /// pieces.
 const BETWEEN: usize = 4;
 
-/// The hyphens, which a word keeps inside it, and the apostrophes.
-const HYPHENS: [char; 3] = ['-', '\u{2010}', '\u{2011}'];
+/// The hyphens, which a word keeps inside it, and the apostrophes. A minus
+/// sign is one of them, since many programs write it as a hyphen, and "−5"
+/// is the same as "-5".
+const HYPHENS: [char; 4] = ['-', '\u{2010}', '\u{2011}', MINUS];
+const MINUS: char = '\u{2212}';
 const APOSTROPHES: [char; 4] = ['\'', '\u{2019}', '\u{2018}', '\u{02bc}'];
 
 /// One word of a document, with the punctuation after it: what is
@@ -266,22 +269,66 @@ impl Change {
 // word, or 45MB for two versions of a 1,700-page book. Comparing page by
 // page would need the pages to line up.
 pub fn compare(document: &dyn PageSource, other: &dyn PageSource) -> Result<Vec<Change>, String> {
-    compare_until(document, other, &Default::default())
+    compare_until(document, other, &Default::default()).map(|(changes, _)| changes)
+}
+
+/// What is said where no difference was found, since the files may still
+/// differ in what a reader could take for one.
+pub const MAY_DIFFER: &str =
+    "Capitals, accents and the margins of the first page are not compared.";
+
+/// How many pages of a file have no text, and how many it has.
+pub type Bare = (usize, usize);
+
+/// Whether a file has no text at all.
+fn wordless((bare, pages): Bare) -> bool {
+    bare > 0 && bare == pages
+}
+
+/// Whether one of two files has no text at all, or both. How many
+/// differences there are then says nothing.
+pub fn nothing_to_compare(a: Bare, b: Bare) -> bool {
+    wordless(a) || wordless(b)
+}
+
+/// What is said of the pages of two files that have no text, since a
+/// comparison of their words says nothing about them. Each file comes with
+/// what it is called at the beginning of a sentence.
+pub fn bare_said(a: (&str, Bare), b: (&str, Bare)) -> Option<String> {
+    match (wordless(a.1), wordless(b.1)) {
+        (true, true) => {
+            return Some("Neither file has text to compare. Recognise their text first.".into())
+        }
+        (true, false) | (false, true) => {
+            let name = if wordless(a.1) { a.0 } else { b.0 };
+            return Some(format!(
+                "{name} has no text to compare. Recognise its text first."
+            ));
+        }
+        (false, false) => {}
+    }
+    match a.1 .0.max(b.1 .0) {
+        0 => None,
+        1 => Some("1 page has no text and was not compared.".into()),
+        n => Some(format!("{n} pages have no text and were not compared.")),
+    }
 }
 
 /// [`compare`], which stops reading the two files when `stop` is set and
-/// answers with an empty error.
+/// answers with an empty error. Beside the changes is how many pages of
+/// `document` and of `other` have no text.
 pub fn compare_until(
     document: &dyn PageSource,
     other: &dyn PageSource,
     stop: &std::sync::atomic::AtomicBool,
-) -> Result<Vec<Change>, String> {
+) -> Result<(Vec<Change>, [Bare; 2]), String> {
     use similar::DiffOp;
     use std::collections::{HashMap, HashSet};
     use std::time::Instant;
     let mut vocabulary = Vocabulary::default();
-    let (ours, margins_here) = words_of(document, &mut vocabulary, stop)?;
-    let (theirs, margins_there) = words_of(other, &mut vocabulary, stop)?;
+    let (ours, margins_here, bare_here) = words_of(document, &mut vocabulary, stop)?;
+    let (theirs, margins_there, bare_there) = words_of(other, &mut vocabulary, stop)?;
+    let bare = [(bare_here, document.pages()), (bare_there, other.pages())];
     let (our_keys, their_keys) = (keys(&ours), keys(&theirs));
     let diff = |old: &[u32], new: &[u32], deadline: Instant| {
         similar::capture_diff_slices_deadline(
@@ -675,12 +722,6 @@ pub fn compare_until(
         }
     }
 
-    // In the document's order, with each change that moved still naming
-    // the other.
-    let begins = |change: &Change| {
-        let (here, there) = (change.places[0], change.places_there[0]);
-        (here.0, here.1, there.0, there.1)
-    };
     // What only one file has in the margins of its first page is what a
     // journal prints there, and not the authors' words. A change that moved
     // is kept, since the other one names it.
@@ -694,8 +735,18 @@ pub fn compare_until(
             && (change.there.is_empty() && in_margins(&change.places, &margins_here)
                 || change.here.is_empty() && in_margins(&change.places_there, &margins_there))
     };
+    Ok((in_order(changes, |change| !journal(change)), bare))
+}
+
+/// The changes `keeps` says, in the document's order, with each one that
+/// moved still naming the other.
+fn in_order(changes: Vec<Change>, keeps: impl Fn(&Change) -> bool) -> Vec<Change> {
+    let begins = |change: &Change| {
+        let (here, there) = (change.places[0], change.places_there[0]);
+        (here.0, here.1, there.0, there.1)
+    };
     let mut order: Vec<usize> = (0..changes.len())
-        .filter(|&at| !journal(&changes[at]))
+        .filter(|&at| keeps(&changes[at]))
         .collect();
     order.sort_by_key(|&at| begins(&changes[at]));
     let mut now_at = vec![0; changes.len()];
@@ -703,14 +754,20 @@ pub fn compare_until(
         now_at[old] = new;
     }
     let mut changes: Vec<Option<Change>> = changes.into_iter().map(Some).collect();
-    Ok(order
-        .into_iter()
+    (order.into_iter())
         .map(|at| {
             let mut change = changes[at].take().expect("each once");
             change.moved = change.moved.map(|other| now_at[other]);
             change
         })
-        .collect())
+        .collect()
+}
+
+/// The same changes seen from the other file, in its order. Comparing the
+/// two the other way round takes as long again, and may divide the words
+/// into differences in another way.
+pub fn swapped(changes: Vec<Change>) -> Vec<Change> {
+    in_order(changes.into_iter().map(Change::swapped).collect(), |_| true)
 }
 
 /// The part of a pair that is one passage, as its first and last
@@ -1085,13 +1142,15 @@ fn places(all: &[Word], range: Range<usize>) -> Vec<(usize, usize, usize)> {
 /// Every word of a document, in the order its pages have them, without
 /// its running heads, page numbers and line numbers, and with each
 /// footnote after its mark ([`at_marks`]). Also which characters of the
-/// first page are in its margins ([`margins`]).
+/// first page are in its margins ([`margins`]), and how many pages have no
+/// text.
 fn words_of(
     document: &dyn PageSource,
     vocabulary: &mut Vocabulary,
     stop: &std::sync::atomic::AtomicBool,
-) -> Result<(Vec<Word>, Vec<bool>), String> {
+) -> Result<(Vec<Word>, Vec<bool>, usize), String> {
     let mut words = Vec::new();
+    let mut bare = 0;
     let mut margins_of_first = Vec::new();
     let count = document.pages();
     // The pages from two before the page to two after it, each with its
@@ -1123,8 +1182,10 @@ fn words_of(
             .filter(|(at, ..)| *at != index)
             .map(|(.., lines)| lines.as_slice())
             .collect();
+        bare += usize::from(text.chars.iter().all(|c| c.is_whitespace()));
         let height = document.size_of(index).height;
-        let mut skip = crate::arrange::furniture_of(lines, text.chars.len(), &around, height);
+        let mut skip =
+            crate::arrange::furniture_of(lines, text.chars.len(), &around, height, false);
         line_numbers(text, &mut skip);
         let row = rows(text, &skip);
         let size = body_size(&row);
@@ -1137,7 +1198,7 @@ fn words_of(
         let page = (text, skip.as_slice(), row.as_slice(), size, next);
         broken = words_noted(page, index + 1, broken, vocabulary, &mut words);
     }
-    Ok((words, margins_of_first))
+    Ok((words, margins_of_first, bare))
 }
 
 /// [`words_on`], with each footnote after its mark ([`at_marks`]). The
@@ -1568,6 +1629,16 @@ fn accent(character: char) -> bool {
     )
 }
 
+/// A character of a page as it is compared. The "Δ" of a font made for LaTeX
+/// is often the sign for an increment, which is not a letter, so it is taken
+/// for the Greek letter it looks like.
+fn as_letter(character: char) -> char {
+    match character {
+        '\u{2206}' => 'Δ',
+        _ => character,
+    }
+}
+
 /// Whether a character belongs to a word rather than being punctuation of
 /// its own.
 fn in_word(character: char) -> bool {
@@ -1585,11 +1656,25 @@ fn in_word(character: char) -> bool {
 /// same, so each stands for itself in a key.
 const OVER: [char; 3] = ['\u{af}', '\u{2d9}', '\u{2dc}'];
 
+/// The slash through a symbol that turns its meaning round. The search drops
+/// it with the accents, and "≠" and "∉" would be compared as "=" and "∈".
+const STRUCK: char = '\u{338}';
+
+/// Whether a character has such a slash through it.
+fn struck(character: char) -> bool {
+    let mut found = false;
+    unicode_normalization::char::decompose_canonical(character, |piece| found |= piece == STRUCK);
+    found
+}
+
 /// What is compared of a word or of punctuation: folded as the search folds
 /// it, without hyphens or dashes, and with every shape of apostrophe and of
 /// quotation mark one shape. A dash on its own, of any length, is "-".
 fn key_of(chars: &[char]) -> String {
     let mut key = String::new();
+    if chars.iter().any(|&c| struck(c)) {
+        key.push(STRUCK);
+    }
     for part in chars.split_inclusive(|c| OVER.contains(c)) {
         let (text, over) = match part.split_last() {
             Some((&last, text)) if OVER.contains(&last) => (text, Some(last)),
@@ -1659,7 +1744,7 @@ fn words_on(
     vocabulary: &mut Vocabulary,
     out: &mut Vec<Word>,
 ) -> bool {
-    let chars = &text.chars;
+    let chars: Vec<char> = text.chars.iter().copied().map(as_letter).collect();
     let blank = |at: usize| chars[at].is_whitespace() || skip.get(at) == Some(&true);
     let first = out.len();
     let lifted = raised(text);
@@ -1885,7 +1970,7 @@ fn raised(text: &PageText) -> Vec<bool> {
     // How many letters or digits come right before, with no space between,
     // and how many of the last of those are letters.
     let (mut run, mut letters) = (0, 0);
-    for (at, &character) in text.chars.iter().enumerate() {
+    for (at, character) in text.chars.iter().copied().map(as_letter).enumerate() {
         if character == '\r' || character == '\n' {
             (base, run, letters) = (None, 0, 0);
             continue;
@@ -1914,13 +1999,16 @@ fn raised(text: &PageText) -> Vec<bool> {
                     below if below.is_ascii_digit() => run <= 2,
                     below => below.is_alphabetic() && letters == 1,
                 };
-                let exponent = short
-                    && (character.is_ascii_digit() || matches!(character, '-' | '+' | '\u{2212}'));
+                let exponent =
+                    short && (character.is_ascii_digit() || matches!(character, '-' | '+' | MINUS));
                 out[at] = !exponent;
             }
             _ => {
                 base = Some((cell, character));
-                run = if character.is_alphanumeric() || HYPHENS.contains(&character) {
+                // A minus sign ends the number before it, so that the
+                // raised number in "10−3²" is an exponent.
+                let joins = HYPHENS.contains(&character) && character != MINUS;
+                run = if character.is_alphanumeric() || joins {
                     run + 1
                 } else {
                     0
@@ -2027,6 +2115,31 @@ mod tests {
         assert_ne!(keys("practice, it"), keys("practice it"));
     }
 
+    /// A manuscript made with LaTeX and the journal's proofs often have two
+    /// different characters for the same "Δ".
+    #[test]
+    fn an_increment_sign_is_the_same_as_a_delta() {
+        assert_eq!(
+            keys("eliminate \u{2206}+, leading"),
+            keys("eliminate \u{394}+, leading")
+        );
+    }
+
+    /// A minus sign is the same as a hyphen, and is still compared.
+    #[test]
+    fn a_minus_sign_is_the_same_as_a_hyphen() {
+        assert_eq!(keys("is \u{2212}5 or"), keys("is -5 or"));
+        assert_eq!(keys("a \u{2212} b"), keys("a - b"));
+        assert_eq!(keys("5 \u{2212} 3"), keys("5 - 3"));
+        let (vocabulary, words) = read(&["is \u{2212}5 or", "is 5 or"]);
+        let sides = Sides {
+            ours: &words[1],
+            theirs: &words[0],
+            vocabulary: &vocabulary,
+        };
+        assert!(sides.marked_apart(1, 1).is_some());
+    }
+
     /// A hyphen added or taken out is a change, unless it ended a line,
     /// where it may have been the typesetter's.
     #[test]
@@ -2123,6 +2236,14 @@ mod tests {
         assert_ne!(dot, keys("so x\u{af} is"));
         assert_ne!(dot, keys("so x\u{2dc} is"));
         assert_ne!(dot, keys("so x - is"));
+    }
+
+    /// A slash through a symbol is no accent: "≠" is not "=".
+    #[test]
+    fn a_symbol_with_a_slash_through_it_is_another_symbol() {
+        assert_ne!(keys("so a \u{2260} b is"), keys("so a = b is"));
+        assert_ne!(keys("so x \u{2209} S is"), keys("so x \u{2208} S is"));
+        assert_ne!(keys("so a\u{226e}b is"), keys("so a<b is"));
     }
 
     /// A web address broken after a full stop at the end of a line is the

@@ -55,7 +55,7 @@ fn windows_reads() -> bool {
 /// as it is on Linux in CI, a machine without it fails the test instead of
 /// skipping it.
 fn has_tesseract() -> bool {
-    let found = std::process::Command::new("tesseract")
+    let found = std::process::Command::new(moonowl::ocr::tesseract_program())
         .arg("--version")
         .output()
         .is_ok();
@@ -174,6 +174,7 @@ fn a_tesseract_that_does_not_answer_is_given_up_on() {
         let answer = ocr::tesseract_at(
             program.to_str().unwrap(),
             std::time::Duration::from_millis(300),
+            None,
             &noise,
             512,
             512,
@@ -196,6 +197,7 @@ fn a_tesseract_that_does_not_answer_is_given_up_on() {
         let answer = ocr::tesseract_at(
             program.to_str().unwrap(),
             std::time::Duration::from_secs(30),
+            None,
             &noise,
             512,
             512,
@@ -246,15 +248,26 @@ fn recognised_words_are_written_into_the_page_unseen() {
     assert!(*pixels(&*after) == *looked, "the page looks as it did");
 }
 
-/// "Recognise text…" asks where to save the copy, as the file dialog
-/// would be answered.
+/// "Recognise text…" asks where to save the copy, and the file dialog is
+/// answered.
 fn recognise_into(reader: &mut Reader, copy: &str) {
+    ask_to_recognise(reader);
+    name_copy(reader, copy);
+}
+
+/// "Recognise text…", up to the file dialog it opens.
+fn ask_to_recognise(reader: &mut Reader) {
     reader.click(".chip.title");
     reader.click("[data-item=recognise]");
+    reader.settle();
     assert!(reader
         .dialogs()
         .iter()
         .any(|(choosing, _)| *choosing == Choosing::SaveRecognised));
+}
+
+/// The answer to that dialog.
+fn name_copy(reader: &mut Reader, copy: &str) {
     reader.deliver(News {
         event: Event::Chosen(Choosing::SaveRecognised, vec![copy.to_string()]),
         target: None,
@@ -283,24 +296,64 @@ fn recognise_text_from_the_document_menu_into_a_copy() {
 }
 
 /// A document whose pages are all text, with no pictures, has nothing to
-/// recognise, and no copy is saved.
+/// recognise, and the reader is told so before a copy is given a name.
 #[test]
 fn a_document_of_text_has_nothing_to_recognise() {
-    if !can_recognise() {
-        return;
-    }
-    let dir = std::env::temp_dir().join(format!("moonowl-ocr-{}-typed", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).unwrap();
-    let copy = dir.join("copy.pdf").to_string_lossy().into_owned();
     let mut reader = Reader::open(&fixture::references_pdf());
-    recognise_into(&mut reader, &copy);
+    reader.click(".chip.title");
+    reader.click("[data-item=recognise]");
     reader.settle();
     assert_eq!(
         reader.state().notice,
         "This document has no scanned pages, so its text can already be searched."
     );
-    assert!(!std::path::Path::new(&copy).exists());
+    assert!(reader.dialogs().is_empty());
+}
+
+/// The search for a scanned page goes through every page of a document of
+/// text, so it can be stopped as the recognition can, and a mark refused
+/// meanwhile says so. Closing asks nothing, since there is nothing to lose.
+#[test]
+fn the_search_for_a_scanned_page_can_be_stopped() {
+    let mut reader = Reader::open(&fixture::references_pdf());
+    let document = render::open(&fixture::references_pdf()).unwrap();
+    assert_eq!(
+        ocr::has_scans(&*document, &true.into()),
+        Err(ocr::STOPPED.into())
+    );
+    reader.while_answering(|reader| {
+        reader.click(".chip.title");
+        reader.click("[data-item=recognise]");
+        assert_eq!(reader.state().notice, "Looking for scanned pages\u{2026}");
+        reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+        reader.click(".markup-swatch");
+        assert_eq!(
+            reader.state().notice,
+            "Still looking for scanned pages. Try again when it is done, or stop it in the \
+             Document menu."
+        );
+        reader.click(".chip.title");
+        assert_eq!(
+            reader.text_all("[data-item=recognise] .menu-label"),
+            ["Stop recognising text"]
+        );
+        reader.click("[data-item=recognise]");
+        assert_eq!(reader.state().notice, "Stopping\u{2026}");
+    });
+    assert!(reader.dialogs().is_empty());
+}
+
+/// A blank page in a document of text is no scan, while a page with only a
+/// line drawn on it is looked at.
+#[test]
+fn a_blank_page_is_not_a_scan() {
+    let words = "BT /F1 12 Tf 72 700 Td (Some words on this page.) Tj ET";
+    for (name, stream, scans) in [("blank", "", 0), ("hairline", "72 72 200 0.2 re f", 1)] {
+        let document = render::open(&fixture::drawn_pdf(name, &[words, stream])).unwrap();
+        let read = |_: &[u8], _, _, _, _: &_| Ok(Vec::new());
+        let found = ocr::recognise_with(&*document, &Default::default(), read).unwrap();
+        assert_eq!(found.pages.len(), scans, "{name}");
+    }
 }
 
 /// A certified document is signed, and a copy with text written into its
@@ -329,17 +382,103 @@ fn a_mark_waits_while_text_is_recognised() {
     let path = scan_in("marked");
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
     let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
     reader.while_writing(|reader| {
-        recognise_into(reader, &copy);
+        name_copy(reader, &copy);
         reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
         reader.click(".markup-swatch");
         assert_eq!(
             reader.state().notice,
-            "Moonowl is still busy with the last file. Try again in a moment."
+            "Still recognising text. Try again when it is done, or stop it in the Document menu."
         );
     });
     assert!(text(&*render::open(&copy).unwrap(), 0).contains("scanned pages"));
     assert!(render::open(&path).unwrap().markup().is_empty());
+}
+
+/// **The notice says how far the recognition has got, for as long as it
+/// takes**, and the one that offers the copy stays until the reader does
+/// something, since nobody may be looking when a long scan is done.
+#[test]
+fn the_notices_of_a_long_recognition_stay() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("notices");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
+    reader.while_writing(|reader| {
+        name_copy(reader, &copy);
+        let page = "Recognising text on page 6 of 6\u{2026}";
+        assert_eq!(reader.state().notice, page);
+        reader.later(30.0);
+        assert_eq!(reader.state().notice, page);
+    });
+    let saved = "Saved scan-searchable.pdf, with the text of 5 pages recognised.Open";
+    assert_eq!(reader.state().notice, saved);
+    // It has its time first, and then goes with the next thing done.
+    reader.press("ArrowDown");
+    assert_eq!(reader.state().notice, saved);
+    reader.later(30.0);
+    assert_eq!(reader.state().notice, saved);
+    reader.press("ArrowDown");
+    assert_eq!(reader.state().notice, "");
+}
+
+/// **A document whose text is being recognised is put down only once the
+/// reader agrees**, since the copy goes with it. Then nothing more is said
+/// about it in the document that takes its place.
+#[test]
+fn a_document_being_recognised_is_asked_about_before_it_goes() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("asked");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let (_, other) = fixture::compared_pdfs();
+    let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
+    reader.while_answering(|reader| {
+        name_copy(reader, &copy);
+        reader.hand_over(&other);
+        assert_eq!(reader.text_all(".ask-go"), ["Stop recognising text"]);
+        reader.press("Escape");
+        assert_eq!(reader.state().pages, 6, "the scan stays open");
+        reader.hand_over(&other);
+        reader.click(".ask-go");
+        assert_eq!(reader.state().pages, 2);
+        reader.click(".chip.title");
+        assert_eq!(
+            reader.text_all("[data-item='recognise'] .menu-label"),
+            ["Recognise text\u{2026}"]
+        );
+    });
+    assert_eq!(reader.state().notice, "");
+    assert!(!std::path::Path::new(&copy).exists());
+}
+
+/// A palette saved while text is being recognised lands first, and the
+/// recognised text is still waited for.
+#[test]
+fn a_palette_saved_meanwhile_does_not_lose_the_text() {
+    if !can_recognise() {
+        return;
+    }
+    let path = scan_in("palette");
+    let copy = path.replace("scan.pdf", "scan-searchable.pdf");
+    let mut reader = Reader::open(&path);
+    reader.box_page(1, (0.2, 0.4), (0.6, 0.7));
+    reader.click(".markup-more");
+    reader.click(".colours-window .pane-actions .chip.action");
+    reader.send(Event::Chosen(Choosing::SaveRecognised, vec![copy.clone()]));
+    (reader.harness).click(".colours-window .chip.action.primary");
+    reader.settle();
+    assert_eq!(
+        reader.state().notice,
+        "Saved scan-searchable.pdf, with the text of 5 pages recognised.Open"
+    );
+    assert!(std::path::Path::new(&copy).exists());
 }
 
 /// Words found on a document that changes on disk before the copy is
@@ -353,8 +492,9 @@ fn a_new_draft_while_text_is_recognised_saves_no_copy() {
     let path = scan_in("redrafted");
     let copy = path.replace("scan.pdf", "scan-searchable.pdf");
     let mut reader = Reader::open(&path);
+    ask_to_recognise(&mut reader);
     reader.while_writing(|reader| {
-        recognise_into(reader, &copy);
+        name_copy(reader, &copy);
         // The words are found, and wait to be written.
         reader.settle();
         fixture::draft(std::path::Path::new(&path), 2);
@@ -671,6 +811,38 @@ fn a_stop_during_the_last_page_saves_no_copy() {
     }
 }
 
+/// The languages named are what Tesseract is run with.
+#[cfg(unix)]
+#[test]
+fn tesseract_is_run_with_the_languages_named() {
+    let dir = std::env::temp_dir().join(format!("moonowl-tesseract-langs-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let program = dir.join("tesseract");
+    let asked = dir.join("asked");
+    let script = format!(
+        "#!/bin/sh\ncat > /dev/null\necho \"$@\" > '{}'\n",
+        asked.display()
+    );
+    write_script(&program, &script);
+    for (languages, with) in [
+        (Some("deu+eng"), "stdin stdout -l deu+eng tsv\n"),
+        (None, "stdin stdout tsv\n"),
+    ] {
+        let words = ocr::tesseract_at(
+            program.to_str().unwrap(),
+            std::time::Duration::from_secs(30),
+            languages,
+            &[0; 64],
+            8,
+            8,
+            72.0,
+            &Default::default(),
+        );
+        assert_eq!(words, Ok(Vec::new()));
+        assert_eq!(std::fs::read_to_string(&asked).unwrap(), with);
+    }
+}
+
 /// A Tesseract that is a script ends with the program it started when it
 /// is given up on. It is stopped once the script has written down its
 /// child, rather than after a time that a busy machine might overrun.
@@ -695,6 +867,7 @@ fn a_tesseract_given_up_on_ends_what_it_started() {
             ocr::tesseract_at(
                 program.to_str().unwrap(),
                 std::time::Duration::from_secs(60),
+                None,
                 &[0; 64],
                 8,
                 8,

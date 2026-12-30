@@ -12,14 +12,18 @@ pub struct Comparing {
     pub name: String,
     /// The other file, and what it says about itself.
     other: crate::report::File,
+    /// How many pages of the document have no text.
+    bare: crate::compare::Bare,
     pub changes: Vec<crate::compare::Change>,
     /// The change the reader went to last, from the list.
     pub at: Option<usize>,
     /// That change in full, as the Differences tab shows it under its row.
     pub open: Option<Rc<OpenChange>>,
     /// What the Differences tab lists, made once, since the sidebar is worked
-    /// out again on every scroll frame.
+    /// out again on every scroll frame, and the number of the change it
+    /// begins with.
     pub rows: Rc<Vec<ChangeRow>>,
+    pub listed: usize,
     /// Each page's changes, as (change, from, to), so that drawing a page
     /// looks only at its own.
     on_page: HashMap<usize, Vec<(usize, usize, usize)>>,
@@ -56,6 +60,13 @@ pub(super) struct Swap {
     compare_with: String,
     password: Option<String>,
     at: Option<(usize, usize, usize)>,
+    /// The differences, where the two have been compared already, seen from
+    /// the file that opens: they, that file, and the other one.
+    found: Option<(
+        Vec<crate::compare::Change>,
+        crate::report::File,
+        crate::report::File,
+    )>,
 }
 
 /// What the reader chooses in the comparison window: the two files, and
@@ -78,14 +89,27 @@ pub struct ReportFile {
     pub password: Option<String>,
 }
 
-/// The file at `path`, opened to be compared with another, or what the
-/// reader is told when it cannot be opened.
+/// Why a comparison, or a report of one, was not made.
+enum Unmade {
+    /// The file at this path is locked, and the password it was opened with,
+    /// if any, is not the right one.
+    Locked(String),
+    /// What the reader is told.
+    Said(String),
+}
+
+impl From<String> for Unmade {
+    fn from(said: String) -> Self {
+        Unmade::Said(said)
+    }
+}
+
+/// The file at `path`, opened to be compared with another, or why it cannot
+/// be opened.
 fn open_to_compare(
     path: &str,
     password: Option<&str>,
-) -> Result<Arc<dyn crate::render::PageSource>, String> {
-    // ponytail: a file chosen in a dialog is never asked for its password;
-    // a prompt of its own would let a locked file be chosen there too.
+) -> Result<Arc<dyn crate::render::PageSource>, Unmade> {
     // On Windows a file held open cannot be replaced, so there the file is
     // read into memory, and a highlight written meanwhile does not wait.
     // Elsewhere pdfium reads from the disk as it needs to, since a whole
@@ -96,12 +120,8 @@ fn open_to_compare(
     };
     let opened = opened.map(|document| Arc::new(document) as Arc<dyn crate::render::PageSource>);
     opened.map_err(|refused| match refused {
-        crate::render::Refusal::Locked => format!(
-            "{} is locked with a password. Open it, then compare it from there \
-             with Compare with… in the Document menu.",
-            crate::store::file_name(path)
-        ),
-        refused => refused.to_string(),
+        crate::render::Refusal::Locked => Unmade::Locked(path.to_string()),
+        refused => Unmade::Said(refused.to_string()),
     })
 }
 
@@ -113,7 +133,8 @@ pub(super) const REPORT_COLOURS: [&str; 3] =
 /// Said when saving a comparison is stopped.
 const REPORT_STOPPED: &str = "Saving the comparison was stopped, so no report was saved.";
 
-/// How many changes the Differences tab lists. The pages show every one.
+/// How many changes the Differences tab lists at once, around the one gone
+/// to. The pages show every one.
 const CHANGE_ROWS: usize = 500;
 
 /// How many characters of each side a row shows. The change gone to shows
@@ -136,14 +157,25 @@ impl Viewer {
         (self.comparing.as_ref()).is_some_and(|comparing| key(&comparing.other.path) == key(path))
     }
 
+    /// Whether the two files compared are still as they were compared.
+    fn comparison_holds(&self) -> bool {
+        let same = |path: &str, stamp| crate::render::stamp_of(path) == stamp;
+        (self.comparing.as_ref()).is_some_and(|comparing| {
+            same(&comparing.other.path, comparing.other.stamp)
+                && same(self.document.path(), self.document.stamp())
+        })
+    }
+
     /// "Compare with…" in the Document menu: opens the comparison window,
     /// with the document as B and A still to be chosen.
     pub fn compare_with(&mut self) {
         self.close_menu();
         // While a comparison runs, the menu offers to stop it instead.
-        if let Some((Stoppable::Comparing | Stoppable::Reporting, stop)) = &self.stoppable {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.notice = "Stopping…".into();
+        if matches!(
+            self.stoppable,
+            Some((Stoppable::Comparing | Stoppable::Reporting, _))
+        ) {
+            self.stop_job();
             return;
         }
         if !self.empty() && !self.refuses_job(Reads::Edition) {
@@ -197,6 +229,7 @@ impl Viewer {
                 compare_with: a.path,
                 password: a.password,
                 at: None,
+                found: None,
             });
             self.open_here_with(&b.path, b.password.as_deref());
             if self.opening.is_none() {
@@ -216,16 +249,59 @@ impl Viewer {
             );
             return;
         };
-        self.report_options = None;
-        // The two already compared are not compared again.
-        if !self.compared_with(&other.path) {
-            self.compare_going(other.path, other.password, None);
+        let options = self.report_options.take();
+        // The two already compared are not compared again, unless one of
+        // them has changed since.
+        if !self.compared_with(&other.path) || !self.comparison_holds() {
+            self.compare_going(other.path, other.password, None, options);
+        }
+    }
+
+    /// The comparison window again, with what was chosen in it, and over it
+    /// the question for the password of the file at `path`, which is locked.
+    /// `then` goes on once it is typed ([`Self::unlock_compared`]).
+    fn ask_to_compare(&mut self, path: String, options: ReportOptions, then: Compares) {
+        let key = crate::windows::same_file_key;
+        let wrong = (options.files.iter().flatten())
+            .any(|file| key(&file.path) == key(&path) && file.password.is_some());
+        self.report_options = Some(options);
+        // An empty window with a question in it is not one to open a
+        // document in. See [`Viewer::opened`].
+        if self.empty() {
+            self.frame.ask(Ask::Showing {
+                path: path.clone(),
+                title: crate::store::called(&path, ""),
+            });
+        }
+        self.locked = Some(Locked {
+            path,
+            typed: String::new(),
+            wrong,
+            compares: Some(then),
+        });
+    }
+
+    /// The password of a file being compared has been typed: the comparison
+    /// goes on with it, and asks again if it is not the right one.
+    pub(super) fn unlock_compared(&mut self, path: &str, password: String, then: Compares) {
+        self.stop_unlocking();
+        let key = crate::windows::same_file_key;
+        for file in (self.report_options.iter_mut()).flat_map(|o| o.files.iter_mut().flatten()) {
+            if key(&file.path) == key(path) {
+                file.password = Some(password.clone());
+            }
+        }
+        match then {
+            Compares::Show => self.show_differences(),
+            Compares::Report(to) => self.write_report(to),
         }
     }
 
     /// Compare the document with the file at `path`, opened with
     /// `password`, on a thread, and show the changes in the Differences tab,
-    /// going to the change at `at` in the document once they are found.
+    /// going to the change at `at` in the document once they are found. If
+    /// a file cannot be opened, the comparison window comes back with
+    /// `options`.
     ///
     /// The thread opens the document from the disk, as it opens the other
     /// file, so a highlight or a form filled in meanwhile is written without
@@ -235,6 +311,7 @@ impl Viewer {
         path: String,
         password: Option<String>,
         at: Option<(usize, usize, usize)>,
+        options: Option<ReportOptions>,
     ) {
         let path = crate::config::absolute(&path);
         let key = crate::windows::same_file_key;
@@ -247,26 +324,52 @@ impl Viewer {
         }
         let here = self.document.path().to_string();
         let password_here = self.document.password().map(str::to_string);
+        let options = options.unwrap_or_else(|| {
+            let file = |path: &str, password: &Option<String>| {
+                Some(ReportFile {
+                    path: path.to_string(),
+                    password: password.clone(),
+                })
+            };
+            ReportOptions {
+                files: [file(&path, &password), file(&here, &password_here)],
+                colours: REPORT_COLOURS.map(|key| self.store.text(key)),
+            }
+        });
         let name = crate::store::file_name(&path);
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
-        let text_edition = self.text_edition;
+        let (text_edition, opened) = (self.text_edition, self.opened);
         let work = {
             let path = path.clone();
             move || {
                 let document = open_to_compare(&here, password_here.as_deref())?;
                 let other = open_to_compare(&path, password.as_deref())?;
                 let changes = crate::compare::compare_until(&*document, &*other, &stopping);
-                let about = crate::report::File::of(&*other);
+                let mut about = crate::report::File::of(&*other);
                 document.release();
                 other.release();
-                changes.map(|changes| (changes, about))
+                let (changes, [bare, about_bare]) = changes?;
+                about.bare = about_bare;
+                Ok((changes, about, bare))
             }
         };
         let then = {
             let stop = Arc::clone(&stop);
             let name = name.clone();
-            move |viewer: &mut Viewer, changes: Result<(Vec<crate::compare::Change>, crate::report::File), String>| {
+            move |viewer: &mut Viewer,
+                  changes: Result<
+                (
+                    Vec<crate::compare::Change>,
+                    crate::report::File,
+                    crate::compare::Bare,
+                ),
+                Unmade,
+            >| {
+                // The document compared has been put down.
+                if viewer.opened != opened {
+                    return;
+                }
                 if viewer.text_edition != text_edition {
                     viewer.notice = Self::CHANGED_WHILE_READ.into();
                     return;
@@ -276,20 +379,29 @@ impl Viewer {
                     return;
                 }
                 match changes {
-                    Ok((changes, about)) => {
-                        viewer.show_changes(name, about, changes);
+                    Ok((changes, about, bare)) => {
+                        viewer.show_changes(name, about, changes, bare);
                         if let Some(at) = at {
                             viewer.go_to_change_at(at);
                         }
                     }
-                    Err(said) => viewer.notice = said,
+                    Err(Unmade::Locked(path)) => {
+                        viewer.ask_to_compare(path, options, Compares::Show)
+                    }
+                    Err(Unmade::Said(said)) => {
+                        viewer.report_options = Some(options);
+                        viewer.notice = said;
+                    }
                 }
             }
         };
         let taken = self.on_thread_without_document(work, then);
         if taken {
-            self.stoppable = Some((Stoppable::Comparing, stop));
-            self.notice = format!("Comparing with {name}…");
+            self.long_job(
+                Stoppable::Comparing,
+                stop,
+                format!("Comparing with {name}…"),
+            );
         }
     }
 
@@ -298,25 +410,25 @@ impl Viewer {
         name: String,
         other: crate::report::File,
         changes: Vec<crate::compare::Change>,
+        bare: crate::compare::Bare,
     ) {
-        self.notice = match changes.len() {
-            0 => format!("The text is the same as in {name}."),
-            1 => format!("1 difference from {name}."),
-            n => format!("{n} differences from {name}."),
+        let found = match changes.len() {
+            _ if crate::compare::nothing_to_compare(bare, other.bare) => String::new(),
+            0 => format!(
+                "No differences from {name}. {} ",
+                crate::compare::MAY_DIFFER
+            ),
+            1 => format!("1 difference from {name}. "),
+            n => format!("{n} differences from {name}. "),
         };
+        let bare_said = crate::compare::bare_said(("This document", bare), (&name, other.bare))
+            .unwrap_or_default();
+        self.notice = (found + &bare_said).trim_end().into();
         if changes.is_empty() {
             self.stop_comparing();
             return;
         }
-        let rows = (changes.iter().take(CHANGE_ROWS))
-            .map(|change| ChangeRow {
-                page: change.page(),
-                label: self.label(change.page()),
-                there: row_shown(&change.there),
-                here: row_shown(&change.here),
-                moved: change.moved.is_some(),
-            })
-            .collect();
+        let rows = self.change_rows(&changes, 0);
         let mut on_page: HashMap<usize, Vec<(usize, usize, usize)>> = HashMap::new();
         for (number, change) in changes.iter().enumerate() {
             for &(page, from, to) in &change.places {
@@ -326,33 +438,66 @@ impl Viewer {
         self.comparing = Some(Comparing {
             name,
             other,
+            bare,
             changes,
             at: None,
             open: None,
             rows: Rc::new(rows),
+            listed: 0,
             on_page,
         });
+        // A panel the search brought up is this comparison's to shut now.
+        let shut = !self.sidebar_open || std::mem::take(&mut self.results_borrowed);
+        if self.tab != Tab::Changes {
+            let tab = match self.tab {
+                Tab::Results => self.tab_before_results.unwrap_or(self.opening_tab()),
+                tab => tab,
+            };
+            self.before_changes = Some((tab, shut));
+        }
         self.set_sidebar(true, false);
         self.tab = Tab::Changes;
+    }
+
+    /// The rows for [`CHANGE_ROWS`] of `changes`, from number `from` on.
+    fn change_rows(&self, changes: &[crate::compare::Change], from: usize) -> Vec<ChangeRow> {
+        (changes.iter().skip(from).take(CHANGE_ROWS))
+            .map(|change| ChangeRow {
+                page: change.page(),
+                label: self.label(change.page()),
+                there: row_shown(&change.there),
+                here: row_shown(&change.here),
+                moved: change.moved.is_some(),
+            })
+            .collect()
     }
 
     /// Put the comparison away: the bands go, and so does the tab.
     pub fn stop_comparing(&mut self) {
         self.comparing = None;
         self.report_options = None;
+        let before = self.before_changes.take();
         if self.tab == Tab::Changes {
-            self.tab = if self.headings.is_empty() {
-                Tab::Pages
-            } else {
-                Tab::Contents
+            self.tab = match before {
+                // The document may have no contents by now.
+                Some((tab, _)) if tab != Tab::Contents => tab,
+                _ => self.opening_tab(),
             };
+        }
+        if before.is_some_and(|(_, shut)| shut) {
+            // Results on screen are the search's to shut.
+            match self.tab == Tab::Results {
+                true => self.results_borrowed = true,
+                false => self.set_sidebar(false, false),
+            }
         }
     }
 
     /// What changed on page `page`, in CSS pixels from the top left of its
-    /// box, each with its class: the words added, and a bar where words were
-    /// removed. The change the reader went to last is `current` as well.
-    pub fn change_areas(&self, page: usize) -> Vec<(Rect, &'static str)> {
+    /// box, each with its class and its number: the words added, and a bar
+    /// where words were removed. The change the reader went to last is
+    /// `current` as well.
+    pub fn change_areas(&self, page: usize) -> Vec<(Rect, &'static str, usize)> {
         let Some(comparing) = &self.comparing else {
             return Vec::new();
         };
@@ -379,7 +524,8 @@ impl Viewer {
                     (true, true) => "moved current",
                 };
                 for quad in text.quads(from, to) {
-                    out.push((self.layout.place_on(page - 1, quad), class));
+                    let areas = self.layout.places_on(page - 1, quad).into_iter();
+                    out.extend(areas.map(|area| (area, class, number)));
                 }
             } else if let Some(bar) = crate::compare::bar(&text, from) {
                 let class = match (moved, current) {
@@ -388,35 +534,95 @@ impl Viewer {
                     (true, false) => "moved bar",
                     (true, true) => "moved bar current",
                 };
-                out.push((self.layout.place_on(page - 1, bar), class));
+                out.extend((self.bar_as_text(page, from)).map(|bar| (bar, class, number)));
+                if !self.as_text() {
+                    out.push((self.layout.place_on(page - 1, bar), class, number));
+                }
             }
         }
         out
     }
 
+    /// Make change number `number` the current one: the Differences tab
+    /// shows it in full, among the rows around it.
+    fn open_change(&mut self, number: usize) {
+        let Some(comparing) = &self.comparing else {
+            return;
+        };
+        let Some(change) = comparing.changes.get(number) else {
+            return;
+        };
+        let listed = comparing.listed..comparing.listed + comparing.rows.len();
+        let relisted = (!listed.contains(&number)).then(|| {
+            let from = number.saturating_sub(CHANGE_ROWS / 2);
+            (from, self.change_rows(&comparing.changes, from))
+        });
+        let page_there = change.page_there();
+        let label_there = comparing.other.label(page_there);
+        let open = OpenChange {
+            here: change.here.clone(),
+            there: change.there.clone(),
+            label: self.label(change.page()),
+            label_there,
+        };
+        if let Some(comparing) = self.comparing.as_mut() {
+            comparing.at = Some(number);
+            comparing.open = Some(Rc::new(open));
+            if let Some((from, rows)) = relisted {
+                (comparing.listed, comparing.rows) = (from, Rc::new(rows));
+            }
+        }
+    }
+
+    /// Go to the next difference or the one before, round from the last to
+    /// the first. The first press goes to the one nearest the page in view.
+    pub fn step_change(&mut self, forwards: bool) {
+        let page = self.page();
+        let Some(comparing) = &self.comparing else {
+            return;
+        };
+        let changes = &comparing.changes;
+        let last = changes.len().saturating_sub(1);
+        let next = match (comparing.at, forwards) {
+            (Some(at), true) if at < last => at + 1,
+            (Some(_), true) => 0,
+            (Some(at), false) => at.checked_sub(1).unwrap_or(last),
+            (None, true) => (changes.iter())
+                .position(|change| change.page() >= page)
+                .unwrap_or(0),
+            (None, false) => (changes.iter())
+                .rposition(|change| change.page() < page)
+                .unwrap_or(last),
+        };
+        self.go_to_change(next);
+    }
+
+    /// A click on change number `number` on its page: the Differences tab
+    /// shows it, and the page stays where it is.
+    pub fn show_change(&mut self, number: usize) {
+        self.open_change(number);
+        if !self.sidebar_open {
+            self.set_sidebar(true, false);
+            // It is shut again with the comparison, like one that brought
+            // it up.
+            if let Some((_, shut)) = self.before_changes.as_mut() {
+                *shut = true;
+            }
+        }
+        self.tab = Tab::Changes;
+    }
+
     /// Go to change number `number`, from the Differences tab.
     pub fn go_to_change(&mut self, number: usize) {
-        let Some(comparing) = &mut self.comparing else {
+        let Some(comparing) = &self.comparing else {
             return;
         };
         let Some(change) = comparing.changes.get(number) else {
             return;
         };
         let first = comparing.at.is_none();
-        comparing.at = Some(number);
-        let page_there = change.page_there();
-        let label_there = comparing.other.label(page_there);
-        let (here, there) = (change.here.clone(), change.there.clone());
         let &(page, from, to) = &change.places[0];
-        let label = self.label(page);
-        if let Some(comparing) = self.comparing.as_mut() {
-            comparing.open = Some(Rc::new(OpenChange {
-                here,
-                there,
-                label,
-                label_there,
-            }));
-        }
+        self.open_change(number);
         let text = self.text_on(page);
         let line = text
             .quads(from, to)
@@ -424,7 +630,7 @@ impl Viewer {
             .copied()
             .or_else(|| crate::compare::bar(&text, from));
         let from_here = self.layout.anchor(self.scroll_top);
-        let placed = |viewer: &Self| Some(viewer.layout.place_on(page - 1, line?));
+        let placed = move |viewer: &Self| Some(viewer.layout.place_on(page - 1, line?));
         self.show_on(page, placed, 0.8, REVEAL);
         // The first change gone to is a jump, so that ⌘[ goes back to where
         // the reader was before they began going through them.
@@ -475,11 +681,15 @@ impl Viewer {
         // A file open in another window comes forward instead, as it does
         // for any open.
         if !self.shown_elsewhere(&other) {
+            let mut here = crate::report::File::of(&*self.document);
+            here.bare = comparing.bare;
+            let changes = crate::compare::swapped(comparing.changes.clone());
             self.swapping = Some(Swap {
                 open: other.clone(),
                 compare_with: self.document.path().to_string(),
                 password: self.document.password().map(str::to_string),
                 at,
+                found: Some((changes, comparing.other.clone(), here)),
             });
         }
         self.open_here_with(&other, other_password.as_deref());
@@ -516,6 +726,10 @@ impl Viewer {
         if self.report_options.is_none() {
             return false;
         }
+        // The question for a password is over the window, and goes first.
+        if (self.locked.as_ref()).is_some_and(|locked| locked.compares.is_some()) {
+            return self.stop_unlocking();
+        }
         if self.picking.take().is_none() {
             self.report_options = None;
         }
@@ -534,7 +748,8 @@ impl Viewer {
     }
 
     /// Whether "Show differences" in the comparison window would show
-    /// nothing new: the two files are those already compared here.
+    /// nothing new: the two files are those already compared here, and
+    /// neither has changed since.
     pub fn report_files_shown(&self) -> bool {
         let (Some(options), Some(compared)) = (&self.report_options, self.compared_files()) else {
             return false;
@@ -546,7 +761,7 @@ impl Viewer {
         let mut compared: Vec<String> = compared.iter().map(|file| key(&file.path)).collect();
         chosen.sort();
         compared.sort();
-        chosen == compared
+        chosen == compared && self.comparison_holds()
     }
 
     /// "Swap" in the report window.
@@ -673,6 +888,10 @@ impl Viewer {
                 None => return,
             },
         };
+        let options = ReportOptions {
+            files: files.clone().map(Some),
+            colours: colours.clone(),
+        };
         let key = crate::windows::same_file_key;
         if (files.iter()).any(|file| key(&file.path) == key(&crate::config::absolute(&to))) {
             self.notice = "Choose a new name. The report compares that file, so it cannot \
@@ -704,14 +923,13 @@ impl Viewer {
             .collect();
         let compared = self.comparing.as_ref().and_then(|comparing| {
             let other = comparing.other.clone();
-            let here = crate::report::File::of(&*self.document);
+            let mut here = crate::report::File::of(&*self.document);
+            here.bare = comparing.bare;
             let [a, b] = [&files[0].path, &files[1].path];
             if (a, b) == (&other.path, &here.path) {
                 Some((other, here, comparing.changes.clone()))
             } else if (a, b) == (&here.path, &other.path) {
-                let changes = (comparing.changes.iter().cloned())
-                    .map(|change| change.swapped())
-                    .collect();
+                let changes = crate::compare::swapped(comparing.changes.clone());
                 Some((here, other, changes))
             } else {
                 None
@@ -723,6 +941,7 @@ impl Viewer {
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let stopped = Arc::clone(&stop);
+        let again = Compares::Report(to.clone());
         // The thread reads the files from the disk, and the report checks
         // that each is still the file that was compared. A highlight written
         // meanwhile would make it refuse, so a highlight waits for it.
@@ -746,20 +965,22 @@ impl Viewer {
                             let there = open_to_compare(&a.path, a.password.as_deref())?;
                             let here = open_to_compare(&b.path, b.password.as_deref())?;
                             let changes = crate::compare::compare_until(&*here, &*there, &stopping);
-                            let files = (
+                            let mut files = (
                                 crate::report::File::of(&*there),
                                 crate::report::File::of(&*here),
                             );
                             there.release();
                             here.release();
                             if stopped() {
-                                return Err(REPORT_STOPPED.to_string());
+                                return Err(Unmade::Said(REPORT_STOPPED.into()));
                             }
-                            (files.0, files.1, changes?)
+                            let (changes, [bare_here, bare_there]) = changes?;
+                            (files.0.bare, files.1.bare) = (bare_there, bare_here);
+                            (files.0, files.1, changes)
                         }
                     };
                     if stopped() {
-                        return Err(REPORT_STOPPED.to_string());
+                        return Err(Unmade::Said(REPORT_STOPPED.into()));
                     }
                     let saved = crate::report::save(crate::report::Asked {
                         there,
@@ -775,7 +996,7 @@ impl Viewer {
                     // window that asked has closed.
                     if stopped() {
                         let _ = std::fs::remove_file(&to);
-                        return Err(REPORT_STOPPED.to_string());
+                        return Err(Unmade::Said(REPORT_STOPPED.into()));
                     }
                     Ok(saved)
                 }
@@ -808,20 +1029,35 @@ impl Viewer {
                     }
                     viewer.frame.ask(Ask::SendOn(to));
                 }
-                Err(said) => viewer.notice = said,
+                Err(Unmade::Locked(path)) => viewer.ask_to_compare(path, options, again),
+                Err(Unmade::Said(said)) => viewer.notice = said,
             },
         );
         if taken {
-            self.stoppable = Some((Stoppable::Reporting, stop));
-            self.notice = saving;
+            self.long_job(Stoppable::Reporting, stop, saving);
         }
     }
 
     /// The comparison [`Viewer::swap_comparison`] asked for, once the file
-    /// at `path` has opened in this window.
+    /// at `path` has opened in this window. The two are compared again only
+    /// if one of them has changed since.
     pub(super) fn swapped(&mut self, path: &str) {
-        if let Some(swap) = self.swapping.take().filter(|swap| swap.open == path) {
-            self.compare_going(swap.compare_with, swap.password, swap.at);
+        let Some(swap) = self.swapping.take().filter(|swap| swap.open == path) else {
+            return;
+        };
+        let holds = |file: &crate::report::File, stamp| file.stamp == stamp;
+        let found = (swap.found).filter(|(_, opened, other)| {
+            holds(opened, self.document.stamp())
+                && holds(other, crate::render::stamp_of(&other.path))
+        });
+        match found {
+            Some((changes, opened, other)) => {
+                self.show_changes(other.name(), other, changes, opened.bare);
+                if let Some(at) = swap.at {
+                    self.go_to_change_at(at);
+                }
+            }
+            None => self.compare_going(swap.compare_with, swap.password, swap.at, None),
         }
     }
 }

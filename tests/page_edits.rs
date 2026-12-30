@@ -36,6 +36,80 @@ fn path_of(dir: &std::path::Path, name: &str) -> String {
     dir.join(name).to_string_lossy().into_owned()
 }
 
+/// A new file made from one document says the same about itself, a blank
+/// page added or not. One of several files has a title of its own, and one
+/// made from several documents has none of theirs.
+#[test]
+fn a_new_file_keeps_the_title_and_the_author_of_its_document() {
+    let dir = folder("details");
+    let about = moonowl::objects::Details {
+        title: "A Study of Owls".into(),
+        author: "Someone".into(),
+        subject: "Owls".into(),
+        made_with: None,
+    };
+    let path = prose_in(&dir);
+    moonowl::objects::write_details(&path, &about).unwrap();
+    let blank = path_of(&dir, "blank.pdf");
+    std::fs::write(&blank, arrange::blank_pdf(600.0, 800.0).unwrap()).unwrap();
+    let other = path_of(&dir, "other.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let sheet = |from: &str, page| arrange::Sheet {
+        from: Some(from.to_string()),
+        page,
+        turn: 0,
+    };
+    let to = path_of(&dir, "new.pdf");
+    let said = |to: &str| {
+        let document = render::open(to).unwrap();
+        let author = (document.details().into_iter()).find(|(label, _)| label == "Author");
+        (document.title(), author.map(|(_, author)| author))
+    };
+    let one = [sheet(&path, 2), sheet(&blank, 1), sheet(&path, 1)];
+    for layout in [arrange::Layout::One, arrange::Layout::Booklet] {
+        arrange::assemble(None, &one, layout, &to).unwrap();
+        assert_eq!(
+            said(&to),
+            ("A Study of Owls".into(), Some("Someone".into()))
+        );
+    }
+    let part = path_of(&dir, "part.pdf");
+    let title = Some("Chapter One");
+    arrange::assemble_new(None, &one, arrange::Layout::One, &part, &[], title).unwrap();
+    assert_eq!(said(&part), ("Chapter One".into(), Some("Someone".into())));
+    let two = [sheet(&path, 1), sheet(&other, 1)];
+    arrange::assemble(None, &two, arrange::Layout::One, &to).unwrap();
+    assert_eq!(said(&to), (String::new(), None));
+}
+
+/// The files a document carries are not in a new file, and that is said.
+#[test]
+fn attached_files_left_out_of_a_new_file_are_said_to_be() {
+    let dir = folder("attached");
+    let path = path_of(&dir, "data.pdf");
+    std::fs::copy(fixture::attached_pdf(), &path).unwrap();
+    let to = path_of(&dir, "new.pdf");
+    let mut reader = Reader::open_with(
+        &path,
+        Options {
+            chooses: vec![vec![to.clone()]],
+            ..Options::default()
+        },
+    );
+    reader.settle();
+    reader.click(".chip.title");
+    reader.click("[data-item=arrange]");
+    reader.settle();
+    reader.click("[data-item=save-as]");
+    reader.settle();
+    let notice = reader.state().notice;
+    assert!(
+        notice.starts_with("Saved new.pdf, 1 page. The attached files were left out."),
+        "{notice}"
+    );
+    assert!(render::open(&to).unwrap().attachments().is_empty());
+}
+
 #[test]
 fn saving_pages_writes_exactly_those_pages_and_leaves_the_document_alone() {
     let dir = folder("save");
@@ -141,7 +215,7 @@ fn combine(paths: &[&str], to: &str) -> Result<bool, String> {
             (1..=count).map(move |page| sheet(Some(path), page, 0))
         })
         .collect();
-    arrange::assemble(None, &sheets, arrange::Layout::One, to)
+    arrange::assemble(None, &sheets, arrange::Layout::One, to).map(|lost| lost.links)
 }
 
 /// `pages` (one-based, in this order) of the document at `path` written to
@@ -154,6 +228,7 @@ fn save_pages(
 ) -> Result<bool, String> {
     let sheets: Vec<arrange::Sheet> = pages.iter().map(|&page| sheet(None, page, 0)).collect();
     arrange::assemble(Some((path, password)), &sheets, arrange::Layout::One, to)
+        .map(|lost| lost.links)
 }
 
 /// Every page of a document of `count` pages but `gone`, in order.
@@ -421,6 +496,31 @@ fn combined_files_bring_the_headings_of_each() {
     combine(&[&fixture::prose_pdf(), &contents_pdf], &to).unwrap();
     let prose = render::open(&fixture::prose_pdf()).unwrap().pages();
     assert_eq!(contents(&to), expected(|page| Some(page + prose)));
+}
+
+/// Pages put into a document bring their headings, which go among the
+/// document's own by the page they lead to.
+#[test]
+fn inserted_pages_bring_their_headings() {
+    let dir = folder("headings-inserted");
+    let other = fixture::contents_pdf();
+    // Into a document with no headings, after its six pages.
+    let path = prose_in(&dir);
+    let mut sheets = keep(6, &[]);
+    sheets.extend((1..=12).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    assert_eq!(contents(&path), expected(|page| Some(page + 6)));
+    // Chapter One, on pages 3 to 7, put in before Chapter Two, on page 8,
+    // of a document that has headings of its own.
+    let path = path_of(&dir, "contents.pdf");
+    std::fs::copy(&other, &path).unwrap();
+    let mut sheets = keep(12, &[]);
+    sheets.splice(7..7, (3..=7).map(|page| sheet(Some(&other), page, 0)));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    let mut want = expected(|page| (page < 8).then_some(page));
+    want.extend(expected(|page| (3..8).contains(&page).then_some(page + 5)));
+    want.extend(expected(|page| (page >= 8).then_some(page + 5)));
+    assert_eq!(contents(&path), want);
 }
 
 fn pages(path: &str) -> usize {
@@ -1157,6 +1257,108 @@ fn pages_put_in_from_the_document_itself_keep_their_named_links() {
     );
 }
 
+/// **A page of a form can be put into another document.** pdfium followed a
+/// box's `/Parent` into the file it came from, which was closed by then, and
+/// the app crashed.
+#[test]
+fn a_page_of_a_form_is_put_into_another_document() {
+    let dir = folder("form-into");
+    let (path, form) = (path_of(&dir, "one.pdf"), path_of(&dir, "two.pdf"));
+    for to in [&path, &form] {
+        std::fs::copy(fixture::form_pdf(), to).expect("a copy");
+    }
+    let edit = arrange::Edit::Arrange(vec![sheet(None, 1, 0), sheet(Some(&form), 1, 0)]);
+    edit.write(&path).expect("written");
+    assert_eq!(render::open(&path).expect("opens").pages(), 2);
+}
+
+/// The fields on page `page` of `path`, one-based, as (kind, value).
+fn fields_on(path: &str, page: usize) -> Vec<(render::FieldKind, String)> {
+    (render::open(path)
+        .expect("opens")
+        .fields_of(page - 1)
+        .into_iter())
+    .map(|field| (field.kind, field.value))
+    .collect()
+}
+
+/// How many pixels of page `page` of `path` are dark: the words printed on
+/// it, and those filled in.
+fn dark_on(path: &str, page: usize) -> usize {
+    let drawn = render::open(path)
+        .expect("opens")
+        .render_owned(page - 1, 612, 792, moonowl::layout::View::WHOLE)
+        .expect("drawn");
+    let dark = |pixel: &&[u8]| pixel[..3].iter().all(|&shade| shade < 100);
+    drawn.bgra.chunks(4).filter(dark).count()
+}
+
+/// The form with its first field and its large radio button filled in.
+fn filled_form(dir: &std::path::Path) -> String {
+    use moonowl::forms::{fill, Fill};
+    let path = path_of(dir, "form.pdf");
+    std::fs::copy(fixture::form_pdf(), &path).expect("a copy");
+    for (at, with) in [(0, Fill::Text("Ada".into())), (4, Fill::Click)] {
+        let spot = render::open(&path).unwrap().fields_of(0)[at].spot;
+        fill(&path, 1, spot, with).expect("filled in");
+    }
+    path
+}
+
+/// **A new file made from a form is still a form.** What was filled in is
+/// drawn, every field can be filled in again, and a group of radio buttons
+/// is still one field.
+#[test]
+fn a_new_file_keeps_the_fields_of_a_form() {
+    use moonowl::forms::{fill, Fill};
+    let dir = folder("assemble-form");
+    let form = filled_form(&dir);
+    let was = fields_on(&form, 1);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(None, 1, 0), sheet(Some(&form), 1, 0)];
+    let prose = prose_in(&dir);
+    let lost = arrange::assemble(Some((&prose, None)), &sheets, arrange::Layout::One, &to);
+    assert_eq!(lost, Ok(arrange::Lost::default()));
+    assert_eq!(fields_on(&to, 2), was);
+    assert_eq!(dark_on(&to, 2), dark_on(&form, 1));
+
+    let spot = |at: usize| render::open(&to).unwrap().fields_of(1)[at].spot;
+    fill(&to, 2, spot(0), Fill::Text("Grace".into())).expect("filled in");
+    fill(&to, 2, spot(3), Fill::Click).expect("clicked");
+    let now = fields_on(&to, 2);
+    assert_eq!(now[0].1, "Grace");
+    assert_eq!(now[3].0, render::FieldKind::Radio(true));
+    assert_eq!(now[4].0, render::FieldKind::Radio(false), "one group");
+}
+
+/// Two forms put together keep a field each, even of one name, and so does
+/// a form put into a document that has one of its own.
+#[test]
+fn forms_put_together_keep_their_own_fields() {
+    use moonowl::forms::{fill, Fill};
+    let dir = folder("two-forms");
+    let one = filled_form(&dir);
+    let two = path_of(&dir, "two.pdf");
+    std::fs::copy(fixture::form_pdf(), &two).expect("a copy");
+    let blank = fields_on(&two, 1);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(Some(&one), 1, 0), sheet(Some(&two), 1, 0)];
+    arrange::assemble(None, &sheets, arrange::Layout::One, &to).expect("assembled");
+    let into = path_of(&dir, "into.pdf");
+    std::fs::copy(&one, &into).expect("a copy");
+    let edit = arrange::Edit::Arrange(vec![sheet(None, 1, 0), sheet(Some(&two), 1, 0)]);
+    let wrote = edit.write(&into).expect("written");
+    assert!(!wrote.fields_lost);
+    for path in [&to, &into] {
+        assert_eq!(fields_on(path, 1), fields_on(&one, 1));
+        assert_eq!(fields_on(path, 2), blank);
+        let spot = render::open(path).unwrap().fields_of(1)[0].spot;
+        fill(path, 2, spot, Fill::Text("Grace".into())).expect("filled in");
+        assert_eq!(fields_on(path, 2)[0].1, "Grace");
+        assert_eq!(fields_on(path, 1)[0].1, "Ada", "a field of its own");
+    }
+}
+
 #[test]
 fn assembled_pages_come_from_several_files_in_order_and_turned() {
     let dir = folder("assemble");
@@ -1179,7 +1381,7 @@ fn assembled_pages_come_from_several_files_in_order_and_turned() {
         &to,
     )
     .expect("assembled");
-    assert!(!lost);
+    assert_eq!(lost, arrange::Lost::default());
     assert_eq!(
         words(&to),
         vec![
@@ -1251,6 +1453,10 @@ fn a_redo_that_moves_pages_puts_the_areas_away() {
     assert_eq!(reader.state().pages, 5, "the removal is redone");
     assert!(reader.harness.query(".draw-bar").is_none());
     assert!(reader.harness.query(".ink").is_none());
+    assert_eq!(
+        reader.state().notice,
+        "The pages moved, so the areas boxed to black out were put away."
+    );
 }
 
 #[test]
@@ -1393,7 +1599,7 @@ fn a_read_only_document_is_not_saved_into() {
     save_into(&mut reader);
     assert_eq!(
         reader.state().notice,
-        "This document is read-only, so its pages cannot be changed."
+        "This document is read-only, so its pages cannot be changed. Use “Save as…” instead."
     );
     assert_eq!(pages(&path), 6);
     let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644));
@@ -1859,4 +2065,151 @@ fn two_pages_to_a_sheet_are_read_left_then_right() {
     let sheet = made.size_of(0);
     assert_eq!((sheet.width, sheet.height), (2.0 * page.width, page.height));
     assert_eq!(words(&to)[0], format!("{} {}", all[0], all[1]));
+}
+
+/// Undoing a page edit moves the bookmarks back with their pages. One set
+/// since the edit stays, one taken off since does not come back, and one on
+/// a removed page does.
+#[test]
+fn undoing_a_page_edit_keeps_the_bookmarks_as_they_are_now() {
+    let dir = folder("marks-since");
+    let path = prose_in(&dir);
+    let mut reader = with_thumbnails(&path, Options::default());
+    from_thumb(&mut reader, 3, "number-from");
+    reader.press_chord("mod+a");
+    reader.type_text("A-1");
+    reader.press("Enter");
+    reader.settle();
+    reader.press_chord("mod+shift+b");
+    assert_eq!(marked_pages(&reader), [1]);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(marked_pages(&reader), [1], "set after the edit");
+    // Page 1 goes, with its bookmark, and the last page gets one.
+    organise(&mut reader);
+    pick(&mut reader, 0, Modifiers::empty());
+    reader.click("[data-item=remove-pages]");
+    save_into(&mut reader);
+    assert!(marked_pages(&reader).is_empty());
+    reader.press("End");
+    reader.press_chord("mod+shift+b");
+    assert_eq!(marked_pages(&reader), [5]);
+    reader.press_chord("mod+z");
+    reader.settle();
+    assert_eq!(marked_pages(&reader), [1, 6], "each on its own page");
+    reader.press_chord("mod+shift+z");
+    reader.settle();
+    assert_eq!(
+        marked_pages(&reader),
+        [5],
+        "and redone, the first goes again"
+    );
+}
+
+/// **A new file's pages keep the labels they had**, whichever file each came
+/// from. A page that had none is numbered on from the page before it.
+#[test]
+fn a_new_file_keeps_the_labels_of_its_pages() {
+    let dir = folder("labels-new");
+    let labelled = path_of(&dir, "links.pdf");
+    std::fs::copy(fixture::links_pdf(), &labelled).unwrap();
+    let to = path_of(&dir, "new.pdf");
+    save_pages(&labelled, None, &[2, 3, 5], &to).unwrap();
+    assert_eq!(labels_of(&to), ["ii", "iii", "2"]);
+
+    let other = path_of(&dir, "draft.pdf");
+    fixture::draft(std::path::Path::new(&other), 2);
+    let sheets = [
+        sheet(None, 2, 0),
+        sheet(Some(&other), 1, 0),
+        sheet(None, 6, 0),
+    ];
+    arrange::assemble(Some((&labelled, None)), &sheets, arrange::Layout::One, &to).unwrap();
+    assert_eq!(labels_of(&to), ["ii", "iii", "3"]);
+
+    // With no labels in any of the files, the new one says nothing either.
+    arrange::assemble(None, &sheets[1..2], arrange::Layout::One, &to).unwrap();
+    let written = lopdf::Document::load(&to).unwrap();
+    assert!(written.catalog().unwrap().get(b"PageLabels").is_err());
+}
+
+/// The subtype of the annotation that each popup in the document at `path`
+/// names as its own.
+fn popups_belong_to(path: &str) -> Vec<String> {
+    let document = lopdf::Document::load(path).unwrap();
+    let subtype = |of: &lopdf::Dictionary| {
+        String::from_utf8_lossy(
+            of.get(b"Subtype")
+                .and_then(|s| s.as_name())
+                .unwrap_or(b"none"),
+        )
+        .into_owned()
+    };
+    let popups = (document.objects.values())
+        .filter_map(|object| object.as_dict().ok())
+        .filter(|entries| subtype(entries) == "Popup");
+    popups
+        .map(|popup| {
+            let parent = popup.get(b"Parent").and_then(|p| p.as_reference());
+            (parent.and_then(|id| document.get_dictionary(id))).map_or("gone".into(), subtype)
+        })
+        .collect()
+}
+
+/// **The popup of a copied comment names that comment**, in a new file and
+/// in a document the page is put into. pdfium leaves the number the comment
+/// had in the file it came from.
+#[test]
+fn a_copied_comments_popup_belongs_to_it() {
+    let dir = folder("popup");
+    let notes = fixture::notes_pdf();
+    let path = prose_in(&dir);
+    let to = path_of(&dir, "new.pdf");
+    let sheets = [sheet(None, 1, 0), sheet(Some(&notes), 1, 0)];
+    arrange::assemble(Some((&path, None)), &sheets, arrange::Layout::One, &to).unwrap();
+    assert_eq!(popups_belong_to(&to), ["Highlight"]);
+
+    let mut sheets = keep(6, &[]);
+    sheets.push(sheet(Some(&notes), 1, 0));
+    arrange::Edit::Arrange(sheets).write(&path).unwrap();
+    assert_eq!(popups_belong_to(&path), ["Highlight"]);
+}
+
+/// The menu of a page in the thumbnails opens with the keyboard too, beside
+/// the thumbnail that has the focus.
+#[test]
+fn a_thumbnails_menu_opens_from_the_keyboard() {
+    let dir = folder("menu-key");
+    let mut reader = with_thumbnails(&prose_in(&dir), Options::default());
+    for chord in ["shift+F10", "ContextMenu", "ctrl+Enter"] {
+        for _ in 0..60 {
+            if focused_thumb(&reader).as_deref() == Some("2") {
+                break;
+            }
+            reader.press("Tab");
+        }
+        assert_eq!(focused_thumb(&reader).as_deref(), Some("2"));
+        let (key, with) = match chord.split_once('+') {
+            Some(("shift", key)) => (key, Modifiers::SHIFT),
+            Some((_, key)) => (key, Modifiers::CONTROL),
+            None => (chord, Modifiers::empty()),
+        };
+        reader.press_with(key, with);
+        let menu = reader.box_of(".pages-menu").expect(chord);
+        let picture = reader.box_of(".thumb[data-thumb='2']").unwrap();
+        assert!(
+            menu.0 >= picture.0 && menu.0 < picture.0 + picture.2,
+            "{chord}: {menu:?} is not beside {picture:?}"
+        );
+        assert!(menu.1 >= picture.1 && menu.1 < picture.1 + picture.3);
+        reader.press("Escape");
+    }
+}
+
+/// The page of the thumbnail that has the focus.
+fn focused_thumb(reader: &Reader) -> Option<String> {
+    let focused = reader.focused()?;
+    (reader.harness.query_all(".thumb").into_iter())
+        .position(|thumb| thumb == focused)
+        .map(|at| reader.attribute_all(".thumb", "data-thumb")[at].clone())
 }

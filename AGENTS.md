@@ -80,7 +80,10 @@ started one over `auto`; an attribute Dioxus sets is in no namespace, or no
 `[data-…]` selector matches it; a textarea starts from its `value`; measuring
 text leaves the lines it is painted in as they were; a cursor style that
 changes under a still pointer reaches the window; hit testing skips a node
-removed since the last layout). Bumping a
+removed since the last layout; a click goes to the nearest element that holds
+both the press and the release; the AccessKit tree has names, places and
+states, and a press asked for by a screen reader is made — see "Screen
+readers"). Bumping a
 pin means rebasing the branch and moving the rev; the older `moonowl`
 branches stay, so older commits still build.
 
@@ -98,7 +101,9 @@ a doc comment naming it in words, never a `use`.
 `cli/` is the command-line tool, `moonowl`, a third member that depends
 on the core alone. It is built as `moonowl-cli`, since it shares the
 target folder with the app's `Moonowl` and macOS does not tell the two
-names apart, and `scripts/install-cli.sh` (or `.ps1`) installs it as `moonowl`.
+names apart. Each release carries it as an archive per platform, with
+pdfium beside it (`bundle.yml`), and `scripts/install-cli.sh` (or `.ps1`)
+builds and installs it as `moonowl` from the source.
 
 ```
 src/              the app: the interface, the windows, the keyboard
@@ -111,11 +116,15 @@ src/              the app: the interface, the windows, the keyboard
                   markup.rs, forms.rs, search.rs, synctex.rs, reading.rs (the
                   reading line), aloud.rs (reading aloud), compare.rs, disk.rs, pages.rs (writing page edits),
                   organise.rs (the organiser's Viewer half), focus.rs
-                  (the keyboard and the focus after a click) — child
+                  (the keyboard and the focus after a click), words.rs (the
+                  pages' words for a screen reader), text.rs (the document as
+                  text) — child
                   modules, so they see the Viewer's private fields
   launch.rs       what the command line asks for
   keymap.rs       every action, its default chords, and event → chord
   page.rs         the page widget: pdfium into a texture, or into ImageData
+  typeset.rs      a page's blocks set in lines, in the reader's font
+  leaf.rs         the widget that draws them, with pictures cut from the page
   gpu.rs          the shader that recolours, selects and draws links:
                   core/src/recolor.wgsl for a page, regions.wgsl for its runs
   styles.rs       all of the CSS, as one string
@@ -146,6 +155,11 @@ core/src/         moonowl-core: documents, settings and themes
   palette.rs      a theme's colours resolved, and the chrome shades derived
   crop.rs         trimmed margins, measured off a sample
   select.rs       selecting words on a page
+  blocks.rs       a page as headings, paragraphs, captions, notes and
+                  pictures in reading order; what it is not sure of is a
+                  picture of that part of the page
+  flow.rs         a page as text laid out: where each letter went, and
+                  rectangles translated between the page and the column
   store.rs        the library: where you were, what was open, what you marked
   markup.rs       highlights written into the document, and taken back out
   objects.rs      the file's own objects through lopdf, after pdfium has saved:
@@ -193,6 +207,12 @@ keys.toml         the commented template a new install gets, include_str!
 icons/            generated from the two SVGs by scripts/icons.sh; never edited
 tests/            `cargo test`; one test file per thing the reader does
 examples/         `fixture.rs` from the command line — packaging's smoke document
+core/examples/    `blocks.rs` prints a folder of papers as `blocks.rs` takes them
+                  apart, with the words it leaves out. Run it before and after
+                  a change to `blocks.rs`, and read the difference
+site/             the website and its docs, built by Zola; it has its own
+                  AGENTS.md. A commit that changes a feature also changes
+                  the docs page that describes it
 plans/            the tour (ARCHITECTURE.md), the overview for readers
                   (ABOUT.md), the assessments, reviews, and the
                   roadmap of features not yet built
@@ -210,11 +230,13 @@ writes can then overlap, `settings.rs` and `library.rs` hold locks
 `atomic_write` gives every write its own temp file. A settings or library
 file that does not parse is never written over: writes are refused and the
 reader is told. Settings changed meanwhile are held, and the first write
-after the file is fixed writes them too (`settings::REFUSED`). Marks, signatures, themes and palettes are
+after the file is fixed writes them too (`settings::REFUSED`), but not the
+theme worn because the system is dark, which the reader did not choose. Marks, signatures, themes and palettes are
 written off the main thread too.
 
 **Every window shares one settings table** (`store::shared`); a theme worn
-in one is sent to the rest as `Event::ThemeWorn`, a Reload of `keys.toml` as `Event::KeysReloaded`, and a write the disk refuses is
+in one is sent to the rest as `Event::ThemeWorn`, a setting of reflowed text as
+`Event::SettingsChanged`, a Reload of `keys.toml` as `Event::KeysReloaded`, and a write the disk refuses is
 said once as `Event::DiskRefused`.
 
 **Settings are written a group at a time.** A write changes only the keys it
@@ -409,6 +431,16 @@ on the debug build (release is stripped).
   raised by every path that ends the app. A close never writes an *empty* list, since closing
   the last window is how most people quit. This write goes through the
   scribe, in order, so racing closes cannot leave the stalest list.
+- **One function says whether a document may be put down**
+  (`Viewer::may_put_down`): closing the window or the file, quitting, and
+  opening another document all ask it, and it is told what for (`Going`).
+  Words typed are written first, a write under way is waited for, and pages
+  arranged and not saved are asked about, as are details typed into the
+  Information window and text still being recognised. A Quit during a write
+  goes by itself once the write lands, unless it was refused. Anything new
+  that a window must not lose is added there, never in one of the callers. A
+  reload does not ask, since the draft on screen has gone from the disk
+  already, and `Viewer::adopt` keeps what it can.
 - **The close button and the application menu's Quit ask the window
   first** (`Shell::on_closing`, `Event::CloseAsked`): the window answers
   with `Ask::Close` or `Ask::QuitAnswered` when it may go, so a draft of
@@ -419,6 +451,89 @@ on the debug build (release is stripped).
   window again: the keymap's sends `Ask::Quit`, never an answer.
 - Windows other than the first are made after the launch window reports ready,
   not during setup (on macOS an early window is "visible" and not on screen).
+
+## Reflow, the text view (`app/text.rs`, `typeset.rs`, `leaf.rs`)
+
+"Reflow" in the toolbar (⇧⌘R) shows the document as one column in the reader's
+font, and as its pages again. `blocks::read` takes a page apart, `typeset.rs`
+sets it with Parley, and `leaf.rs` draws the letters.
+
+- **Wrong text is never shown as if it were right.** What `blocks.rs` is not
+  sure of, down to one letter in a word, is a picture of that part of the page
+  (`Kind::Picture`, `PRINTED`). So is a letter that no font has, once the
+  lines are set (`Page::shown_as_printed`). Lines are put together from left to right, so
+  a page written from right to left is one picture, whose words keep the
+  file's order. A word that is struck out is shown as printed too: the line
+  through it is looked for on the page drawn without its text
+  (`PageSource::bare_aside`, `struck`).
+  So is a quote or a list that columns run around (`set_into_columns`).
+  Lines that follow the outline of a photo are in its picture as well, and
+  stay text (`lines_around`).
+  Short texts beside each other, such as the entries of a timeline, are read
+  one by one if the file has them one by one (`short_texts`). A table has its
+  rows line by line there, or its cells right under each other.
+  Left out are running heads, page numbers, text that the page does not show
+  (`unseen`), the numbers of numbered lines (`line_numbers`), and the pieces
+  that the lines leave of a photo behind them (`without_backdrop`).
+  What annotations put on the page (`PageSource::added_to`:
+  filled-in fields, words, pictures, signatures) is a figure as anything
+  drawn is, and keeps its labels. A PDF does not say whether a hyphen at a line's
+  end is the word's own; `Words::hyphen_between` goes by the other words on the
+  page.
+- **A place is still a rectangle in the page's own points.** `Layout::column`
+  holds a `Flow` for each page, and `Layout::places_on` and `unplace_on`
+  translate, by the letters printed inside the rectangle. So the selection,
+  Find, links, highlights and comments are the ones pages have, and there is
+  one way to write a mark. Use `places_on` for anything over words: a line of
+  the page may be on two lines here. `place_on` is the box around them.
+- **A selection counts the words in the order they are shown**
+  (`blocks::InOrder`), which is often not the file's. A `Spot`'s index is a
+  place in `Viewer::swept_text`, never in `text_on`, so go through
+  `swept_text`, `swept_range` and `character_at` for anything to do with the
+  selection. The third click takes the line shown and the fourth the
+  paragraph. A switch to the pages or back keeps the selection only if its
+  words follow each other there too (`carry_selection`).
+- **Only the pages near the window are set**, on a thread (`ask_leaf`), and
+  at most `LEAVES_KEPT` of them are kept, or as many as are mounted. The others have a guessed height, and
+  what is at the top of the window stays there when a page above it finds its
+  own (`text_read`). A place on a page not set yet waits for it
+  (`land_later`), unless the reader scrolls first. Anything new that goes to
+  a place asks `unset` before it does.
+- **The place shared with the pages is a character** (`spot_at_top`,
+  `go_to_character`). The library keeps it as `Entry.text`, and that it is
+  there says the document was last read as text. Back and Forward keep a place
+  as both views show it (`Been`).
+- The font, size, line spacing, width and justification are settings of their own,
+  and changing one sets the lines anew. **Zooming never does**: ⌘+, ⌘− and a
+  pinch change `text_zoom`, which is not the zoom of the pages. The page is
+  set once, at a zoom of 1 (`Kept::set`), and `Leaf::scaled` makes the leaf
+  and its `Flow` as large as they are shown, so everything that asks a `Flow`
+  for a place gets one on the screen. A sheet wider than the window scrolls
+  sideways, and shows the beginning of its lines until the reader moves it
+  (`Viewer::scroll_left`).
+- **A justified line is not pulled apart without limit**
+  (`typeset::LOOSEST`): one with few words ends short of the edge.
+- **Each page is a sheet on the surround**, as tall as its text, with the
+  space between pages that Settings gives. The box of a page in `Layout` is
+  its text alone, and the sheet is an element of its own under it (`.text-sheet`),
+  `layout::SHEET` larger on every side, or as little as `SHEET_LEAST` in a
+  window that has no room for more beside the lines. A theme that leaves pages as printed
+  has black text on white there, and its pictures as they are
+  (`Palette::as_text`).
+- **A font is asked whether it can be drawn** (`typeset::drawable`), since
+  the renderer panics over one without a `head` table, and a panic over a
+  setting comes back at every launch. A family whose files do not say which
+  of them is italic is told by the angle of the letters
+  (`Typesetter::family`).
+- **A turn of the pages turns the pictures**, and the lines stay upright
+  (`Style::turned`, `flow::Picture::turned`). A page that is all pictures, as
+  a scan is, is turned as one.
+- **A box or a drawing by the pen is shown on words as well**
+  (`Viewer::marked_around`), which are in other lines here: a frame around the
+  lines of a box, and a bar in the right margin beside those of a drawing. What
+  the highlighter went over is a highlight.
+- What needs the page, such as the pen, goes back to it (`back_to_pages`).
+- The harness sets the text in its one font through `typeset::PINNED`.
 
 ## Markup (`markup.rs`, `plans/markup-assessment.md`)
 
@@ -436,8 +551,8 @@ square is a review comment, not one of the reader's marks.
 
 "Draw" in the Document menu and a page's right-click takes out the pen
 (`Viewer::begin_drawing`): while it is out, a drag on a page draws, and a
-bar along the bottom offers the pen, the highlighter, the palette's colours,
-Undo and Done. Nothing is written until Done or Escape, which writes the
+bar along the bottom offers the pen, the highlighter, the palette's colours
+(for the pen, three dark inks before them: `markup::PEN_INKS`), Undo and Done. Nothing is written until Done or Escape, which writes the
 strokes on a page with one colour and nib as one `/Ink` (`markup::add_drawing`), whose
 `/NM` begins `moonowl-ink-pen` or `moonowl-ink-highlighter`; other ink is
 a signature. Its appearance is drawn by us with round ends and corners, and
@@ -462,7 +577,10 @@ lands), and off every page after `INK_STAYS`.
   signed bytes stay as they were. A signed document that cannot be written
   that way is not written at all, and neither is a certified one whose
   `/DocMDP` does not allow the change: highlights and drawn signatures
-  need `/P 3`, and no certification allows anything else (`objects::Update`). Removal is `FPDFPage_RemoveAnnot`. The file is released before it
+  need `/P 3`, and no certification allows anything else (`objects::Update`).
+  What pdfium saved is opened again before it replaces the document
+  (`markup::reads_back`): its table of objects must be intact and its pages
+  as many as they were, or nothing is written. Removal is `FPDFPage_RemoveAnnot`. The file is released before it
   is written, nothing is left beside the document, and the write reloads the
   document through the same path a recompile uses — so there is no
   pending-markup layer. That round trip is ~0.5s on a paper, so the page
@@ -479,7 +597,8 @@ lands), and off every page after `INK_STAYS`.
 - **Undo puts the whole file back** from a copy taken before the change
   (`markup::Before`, in the config dir), with the journal as it was. Every
   write of the reader's own — highlights, signatures, passages put back —
-  goes through `write_step`; a change on disk forgets every step.
+  goes through `write_step`; a change on disk forgets every step, and so
+  does a write refused because of one (`Viewer::landed`).
 - **The journal (`Highlight` in `library.rs`) is a cache and recovery log,
   never an authority.** It is rebuilt from the file on open; what survives is
   only what the file cannot carry, held with `annotation_id: null` and marked
@@ -527,12 +646,17 @@ appearance and turns off the rest of a radio group. Each change is a
 document gets an incremental update. `Standing::fills` is `into_file`, and
 also true where a certification allows form filling but not annotations.
 The fields are read with a page's links and notes (`PageSource::fields_of`).
+A drop-down list or a list box opens its choices under it (`FormList`), as a
+`Filling` with the places picked in it. One choice is written at once, and
+several when the list closes. A choice is written by its place and its label
+(`Fill::Choose`), and refused if the list has another label there. A list
+that takes other words offers "Something else…", which makes it a text field.
 A field is named by its place in the page's `/Annots`, its rectangle and
 its field's name (`render::Spot`), and the write finds it by the rectangle
 and the name when the place has moved, as it does when a highlight before
 it is taken out. Words being
 typed, in a field or a comment, are written before the window, the file or
-the app goes (`Viewer::keeps_typed_words`).
+the app goes (`Viewer::keeps_typed_words`, asked by `Viewer::may_put_down`).
 "Add text here…" in a page's right-click menu opens the same field where
 the click was, and writes the words as the Sign window's typed line
 (`sign::place_text`), for a form that is only a scan or a flat page.
@@ -572,11 +696,12 @@ and so does the window going.
 On Linux each window's voice is a connection of its own to
 speech-dispatcher's socket (`speech::Speaker`, in `speech/ssip.rs`),
 speaking its protocol, SSIP, on a thread: `$SPEECHD_ADDRESS` if it names
-a Unix socket, else `speech-dispatcher/speechd.sock` in
+a Unix socket (a network address there refuses reading at once), else `speech-dispatcher/speechd.sock` in
 `$XDG_RUNTIME_DIR` (or the cache directory, as GLib falls back). If
 nothing listens there, it starts `speech-dispatcher --spawn` and connects
 again, at most once for each sentence asked for, since only a sentence
-connects. If that fails too, the reading stops and says that
+connects. A start that has not finished within five seconds is ended and
+counts as failed. If that fails too, the reading stops and says that
 speech-dispatcher could not be started or reached; where it is not
 installed, reading is refused at once. A
 stop is `CANCEL self`, so a screen reader's speech is never cancelled,
@@ -588,8 +713,39 @@ screen reader speaks at a higher priority) stops the reading too. The
 module is compiled on macOS as well, so that its tests, against a fake
 speech-dispatcher on a Unix socket, run there.
 
-The words are pdfium's order on the page, so a
-page with two columns is read in whatever order its text was written.
+The sentences are those of `blocks::Page::sentences`, so columns are read
+one after the other, and tables, equations, page numbers and running heads
+are left out. Where a page is all picture, as a scan with recognised text is,
+they are in the order the text was written.
+
+## Screen readers (`app/words.rs`)
+
+Blitz builds an AccessKit tree of the DOM when something asks for it, and
+again after each change, which takes well under a millisecond. A button is
+named by the text inside it, and by its `aria-label` where the toolbar can
+fold it down to its icon. `tests/screen_reader.rs` goes through the screens
+and fails on anything that can be pressed or typed into and has no name.
+
+- **A page is a picture to Blitz, so its words are boxes over it**: a heading
+  with the page's number and an empty box for each paragraph, in the order
+  `blocks.rs` reads them, once a thread has taken the page apart
+  (`Viewer::words_on`, `words::PageSays`). They are there only once a screen
+  reader has asked for the tree (`Shell::on_read_out`, `Event::ReadOut`). On
+  macOS any program that reads windows asks, such as one that arranges them,
+  and nothing says when it stops.
+- **The page after the last one mounted is there for its words alone**
+  (`Viewer::mounted`, `unseen`) and is not drawn. A page whose words end far
+  above its foot would otherwise be the last thing a screen reader finds.
+- **Pages are brought into sight by the Viewer** (`Event::ShowOnPage`), since
+  Blitz does not scroll them. Everything else, it does itself: a press is a
+  press and a release over the middle of the element, so it does what a click
+  does, and nothing if something covers the element.
+- A control in a `prefs::Field` takes its name from the field. One outside of
+  a field is given a `label`.
+- macOS and Windows only. On Linux it needs AccessKit's D-Bus crates, which
+  are not taken. Only the macOS half has been tried, through the
+  Accessibility API. Neither the caret nor the selection in a text field is
+  said.
 
 ## Redaction (`redact.rs`)
 
@@ -612,8 +768,8 @@ neither does text that cannot be seen: the page is drawn with its text
 and without it, and a character whose glyph changes nothing is left out
 (`redact::seen`). That is a scan's recognised text, which may be offset
 from the picture, and text under a box drawn over it, the colour of the
-page or clipped away. The notice then says "Recognise text…" can find
-it again. Annotations in an area,
+page or clipped away. Where such text was outside the areas, the
+notice says that "Recognise text…" can find it again. Annotations in an area,
 by where they are drawn as well as by their rectangle in the file (a
 sticky note stays upright on a turned page), are taken out, and a form
 field in one refuses the copy. lopdf then
@@ -622,22 +778,30 @@ the page tree none to hand down, since a dictionary shared with a
 redacted page would keep its picture. Every form, pattern, soft mask and
 Type3 font drawn is cut down the same way, since one can name the shared
 dictionary as its own. It takes out the redacted pages'
-thumbnails, metadata, associated files and actions, and the document's
-structure tree and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
+thumbnails, metadata, associated files and actions, every program's private data (`/PieceInfo`), and the document's
+structure tree, with every bookmark or action that leads into it, and XMP metadata (`objects::Work::redacted`), and compacts the file, so nothing the pages no longer use stays in it; a
 copy lopdf cannot do that for is not saved. A page whose content lopdf
 cannot read keeps all its resources, and if they still reach a picture,
 form or tiling pattern a redacted page could draw, found by its object number in the
-document read again, the copy is refused, as it is when lopdf counts
-the pages differently from pdfium (a page the page tree counts but the
-file does not have). pdfium rewrites only the content streams it took
-something out of, so a redacted page that still has a stream it made
-nothing of, such as one it could not parse, refuses the copy if that
-stream draws anything.
+document read again, or name the redacted page's marked content, whose
+alternate text can repeat its words, the copy is refused. So it is when
+lopdf counts the pages differently from pdfium (a page the page tree
+counts but the file does not have), and when lopdf had to rebuild the
+file's table of objects, since its numbers may then not be pdfium's. pdfium rewrites only the content streams it took
+something out of. Any other stream of the original that is still on a
+redacted page is replaced by one with only its `q`, `Q` and `cm`
+operators, which place the page's picture (`objects::only_state_kept`):
+what it draws nothing with can still name the words, such as text shown by
+an operator in the next stream, or `/ActualText`. If the stream is as it
+was and draws something, pdfium could not parse it, and the copy is
+refused.
 The copy is read back, and refused if a character lies in an area or an
 annotation is drawn over one. What is outside the pages' content is left
 as it was: the headings, the document's details, the words of comments
-and notes outside the areas, form fields and attached files. Any of them
-can repeat what was blacked out and only the reader can tell, so the
+and notes outside the areas, the names on marks, the addresses of links,
+form fields, attached files, scripts, the
+names of layers and of places, page labels, pages kept as templates, and
+the titles of articles. Any of them can repeat what was blacked out and only the reader can tell, so the
 notice names those the copy has (`redact::Redacted::kept`). Encrypted and
 signed documents are refused, as for the other copies written whole.
 
@@ -647,14 +811,16 @@ signed documents are refused, as for the other copies written whole.
 the words on its scanned pages written into them as text that is not drawn
 (render mode 3), each word stretched over its place in the picture, as
 ocrmypdf does. The document itself is never changed. A page is recognised if
-it has no text, or if pictures cover a tenth of it or more, and only the
+it has no text and is not blank, or if pictures cover a tenth of it or more, and only the
 words where the page has no text of its own are kept (`ocr::recognise`):
 a scan with a stamped line, one recognised only in part, or a table pasted
 in as a picture. The words are found on a
 thread first: the pages are drawn there one at a time through
 `grey_aside`, which holds pdfium's lock only while it draws, and read by
 the engine on up to four threads at once (`ocr::engines`), each Tesseract
-limited to one thread of its own. On 40 scanned pages that took Tesseract
+limited to one thread of its own. The notice line says which page it has
+come to until it is done (`Viewer::say_progress`), as it does for every long
+job. On 40 scanned pages the four threads took Tesseract
 from 13 seconds to 4, and Vision, which shares the Neural Engine, from 7
 to 5.4. The copy is then written on another thread, from the file only if it has not changed on disk
 since, and compacted, which takes Adobe's usage rights out of it. Where
@@ -665,7 +831,9 @@ more. The engine is Vision on macOS (through `objc2`, with no
 crate of its own), `Windows.Media.Ocr` on Windows, through Windows
 PowerShell, in the reader's own languages (`ocr::windows_ocr`, which has
 not been run yet), and the `tesseract` command elsewhere, or on a Windows
-with no recognition for the reader's languages; a box is the word's width
+with no recognition for the reader's languages. Tesseract is asked for the
+languages of the system's locales and for English, as far as they are
+installed (`ocr::languages_for`); a box is the word's width
 and its line's height on all three. CI installs Tesseract on Linux and sets
 `MOONOWL_NEEDS_TESSERACT`, so that its half is tested and a missing
 Tesseract fails the tests rather than skipping them. A signed document is refused,
@@ -688,16 +856,35 @@ are written as usual.
   (`Viewer::organiser_action`) and do nothing outside it, and ⌘A selects
   every page there instead of the page's text; its arrows and
   Enter are read off the key before the keymap (`Viewer::organiser_key`),
-  since Shift with an arrow is not a chord of its own. A file dropped on
+  since Shift with an arrow is not a chord of its own. The actions that
+  scroll the document scroll the grid, and so does the scrollbar
+  (`Viewer::rolled` says which of the two it moves). A file dropped on
   the window while the organiser is open is added to the draft, and a
   picture dropped with no organiser open opens one with the picture in it
   (`shell::is_document` accepts PNG and JPEG for that).
 - **A file begins at a page** (`Sheet::begins`, with the file's name): the
   grid shows each file that will be written as a section. "Save as…"
   writes one file, or one per section into a folder (`assemble`, on a
-  thread, writing over nothing). "Save", which writes into the document, is
-  offered when the draft is one file with no page of the document twice, and writes one
-  `Edit::Arrange`.
+  thread, writing over nothing). "Save", which writes one `Edit::Arrange`
+  into the document, is always in the bar of an organiser opened on one, and
+  grey when `Viewer::why_not_into` has a reason: the document takes no page
+  edit, or the draft is not one file with each page of the document once.
+- **A page is typed as the number shown under it** (`Organiser::call_pages`),
+  in "Pages" and in "Move to page". While the draft is one file's pages in
+  their order, that is what the page is called in its file, as the setting
+  for page numbers says. Otherwise the pages are numbered from 1, since a
+  file's own numbers could then name two pages, with their own number
+  beside it. Anything new that takes a typed page asks
+  `Organiser::page_called`.
+- **The page being read is selected as the organiser opens, but the reader
+  did not select it** (`Organiser::given`): files added go to the end until
+  they do.
+- **A new file made from one document keeps its title, author and subject**
+  (`arrange::details_of`), and one of several files has its chapter's name
+  for a title. Files attached to the document are left out, since sharing
+  some of its pages should not share them too, and the notice says so
+  (`Lost::files`). A new file has no password, so "Save as…" asks first when
+  the document was opened with one.
 - **`Edit::Arrange` is every change at once**: removed, turned, moved and
   added pages. It is written in two passes, because pdfium-render keeps a
   document's handle to itself: pdfium-render copies in the other files'
@@ -715,9 +902,10 @@ are written as usual.
   follows it: the reader's place, the way back, the bookmarks and the
   journal move with the pages, and the pages' spaces are carried over
   (`Edit::spaces`). A failed write moved nothing. Undo puts the whole file
-  back and the bookmarks and journal with it (`Paging::Back`). The step
-  carries the edit's `Moved` inverted, so the reader's place and the
-  history follow the pages back. The pages are measured again. A removal
+  back and the journal with it (`Paging::Back`). The step
+  carries the edit's `Moved` inverted, so the reader's place, the
+  history and the bookmarks follow the pages back, and one set since the
+  edit stays. The step also holds the bookmarks that were on removed pages. The pages are measured again. A removal
   of more than `arrange::ASK_BEYOND` pages asks first. An organiser open on
   the document is put away when the document changes on disk.
 - Both ways of putting pages in order keep each page the same object, so
@@ -730,12 +918,20 @@ are written as usual.
   forgets the page too: a part of it whose content was all on removed
   pages is taken out. A form field whose widgets were all on removed
   pages leaves the form, and an article's bead no longer names the
-  page. Then nothing keeps the page in the file. Saved pages and combined files carry their headings, and a
+  page. Then nothing keeps the page in the file. Saved pages, combined files
+  and pages put into the document from another file carry their headings
+  (the last go among the document's own, `outline::add`), and a
   heading that only groups others comes along while one of them does. Where lopdf cannot read the file, the
   outline is left as pdfium wrote it, and the notice says a heading now
   leads nowhere.
+  The form fields on those pages come along too (`forms::carry`): pdfium
+  copies only the boxes, so lopdf reads the other file and brings the form
+  and the fields the boxes belong to. A name the document has already is
+  numbered, and a signature's field stays behind.
   `labels.rs` gives every page the label it had (a page from another file
-  is numbered on from the labelled page before it), and "Number pages from here…" in the thumbnail menu numbers
+  is numbered on from the labelled page before it), in a new file too
+  (`labels::give`), unless every file it was made from labels its pages 1
+  to n or not at all, and "Number pages from here…" in the thumbnail menu numbers
   the pages as a typed first label begins ("iv", "A-1") up to the next
   range. Where lopdf cannot read the file, labels stay with the places,
   and the notice says so.
@@ -743,6 +939,9 @@ are written as usual.
   reads each link's page before the copy, and `outline::relink` points it
   there again afterwards, by its place in the page's `/Annots`, which pdfium
   keeps. Only a link to a page that did not come along is lost, and said.
+- **A file stays open until what was copied from it is saved**
+  (`Arranged::sources`). pdfium leaves the `/Parent` of a copied annotation
+  pointing into the file it came from, and follows it as it saves.
 - **One import call per new file.** pdfium shares fonts and pictures only
   within a call, so a call per page or per run copies them once each.
 - **Two pages to a sheet, or a booklet** (the organiser's Layout menu,
@@ -887,7 +1086,8 @@ Every key is an **action** with a name; a chord is a lookup, never an ordered
   shell answers the rest before the document hears the key
   (`app::keys_on_controls`): Enter or Space on a focused button is a press
   and release over its middle, and ↑/↓ move through an open menu. The
-  harness asks the same function, so tests see what the window does. The
+  harness asks the same function, so tests see what the window does. On a
+  thumbnail, the menu key, Shift+F10 and ⌃Enter open its menu. The
   outline is `button:focus`: Blitz never matches `:focus-visible`.
 - A plain key typed in a text field is also a shortcut unless the field stops
   it: the page, find and password fields' `onkeydown` handles its own Enter
@@ -911,6 +1111,14 @@ a `use_hook` (`Cell`/`RefCell`) beside it. `tests/settle.rs` asserts
 **A press lands on a custom widget; a click never comes out of one.** Blitz
 delivers the press to the `object` and makes no `click`. `pointer-events: none`
 on the widget lets the click reach the button around it.
+
+**A click goes to the nearest element that holds both the press and the
+release**, in our fork; upstream sends it to whatever is under the release. A
+drag that stays inside one element, such as a page, is still a click on it, so
+the root's `onmouseup` prevents the click when `Viewer::let_go` says something
+was dragged. A new kind of drag has to be counted there. A press that did
+something of its own on the page, such as placing a signature, sets
+`Viewer::press_used`, and its release is not a click either.
 
 **Blitz hit-testing.** A z-indexed child is only hit-tested inside its stacking
 context's union, and `z-index: 0` is not a layer. The union is measured before the
@@ -1057,7 +1265,9 @@ on PRs; `nightly.yml` runs them on a push to main, beside a build into a
 `nightly-next` draft, and swaps that in for the rolling `nightly` release once
 every bundle is there and the checks have passed;
 `release.yml` is the only thing that names a version and is
-`workflow_dispatch` only.
+`workflow_dispatch` only. `weekly.yml` fails, and GitHub sends the owner a
+mail, when the pinned pdfium is more than 60 days behind the newest or
+`cargo audit` finds a vulnerability in `Cargo.lock`.
 
 **Everything downloaded is pinned.** Actions by commit SHA (the version in a
 comment beside it), `cargo-packager` and `cargo-about` by version, and pdfium by tag *and*
@@ -1082,9 +1292,11 @@ set. Dispatching the version the tree is already at is fine.
 
 **Assets carry no version in their names** (`Moonowl-macos-arm64.dmg`,
 `-macos-x64.dmg`, `-linux-x86_64.AppImage`, `-linux-amd64.deb`,
-`-linux-x86_64.rpm`, `-windows-setup.exe`, `-windows.msi`), so the notes'
-download table and the README's `releases/latest/download/<name>` links never
-need editing. The table is in the notes because GitHub collapses assets.
+`-linux-x86_64.rpm`, `-windows-setup.exe`, `-windows.msi`, and the
+command-line tool's `moonowl-cli-macos-arm64.tar.gz`, `-macos-x64.tar.gz`,
+`-linux-x86_64.tar.gz` and `-windows-x64.zip`), so the notes'
+download table, the README's and the website's
+`releases/latest/download/<name>` links never need editing. The table is in the notes because GitHub collapses assets.
 
 **Runner images are decisions.** Both macOS builds run on Apple silicon (Intel
 cross-compiles); two DMGs, not a universal one, for size. Linux builds on

@@ -3,10 +3,11 @@
 //! this works on the file's own objects through lopdf, after pdfium has
 //! saved (see `objects::rework`).
 //!
-//! Two things are done here. After pages are removed, every heading, link
-//! and named destination that leads to one of them is taken out. And a new
+//! Three things are done here. After pages are removed, every heading, link
+//! and named destination that leads to one of them is taken out. A new
 //! file made of some pages, or of several files, is given the headings of
-//! the pages it holds.
+//! the pages it holds. And pages put into a document from another file
+//! bring their headings, which go among the document's own.
 
 use lopdf::{Dictionary, Document, Object, ObjectId};
 use std::collections::{HashMap, HashSet};
@@ -18,8 +19,10 @@ const DEPTH: usize = 32;
 /// Where something in the document leads.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Leads {
-    /// To a page of the document, or somewhere this does not judge: another
-    /// file, a web page, or a named destination the document does not have.
+    /// To this page of the document.
+    Page(ObjectId),
+    /// Somewhere this does not judge: another file, a web page, or a named
+    /// destination the document does not have.
     Somewhere,
     /// To a page that is no longer in the document.
     Gone,
@@ -72,7 +75,7 @@ impl Places {
             .map_or(place, |(_, place)| place);
         match place {
             Object::Array(place) => match place.first() {
-                Some(Object::Reference(page)) if self.pages.contains(page) => Leads::Somewhere,
+                Some(Object::Reference(page)) if self.pages.contains(page) => Leads::Page(*page),
                 // A page taken out of the tree is still in the file until it
                 // is compacted, and a page object is what pdfium leaves.
                 Some(Object::Reference(page)) => match document.get_object(*page) {
@@ -742,7 +745,8 @@ fn forget_structure(
 
     /// `kids`, a `/K`, without what is only on removed pages, where `page`
     /// is the page the element they belong to is on. `None` when nothing
-    /// is left.
+    /// is left. An element more than 256 deep is left as it is, or a tree
+    /// deep enough would run out of stack.
     fn kept(
         document: &mut Document,
         kids: Object,
@@ -750,12 +754,16 @@ fn forget_structure(
         removed: &HashSet<ObjectId>,
         gone: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
+        depth: usize,
     ) -> Option<Object> {
+        if depth > 256 {
+            return Some(kids);
+        }
         let Object::Array(items) = kids else {
-            return kept_one(document, kids, page, removed, gone, seen);
+            return kept_one(document, kids, page, removed, gone, seen, depth);
         };
         let items: Vec<Object> = (items.into_iter())
-            .filter_map(|item| kept_one(document, item, page, removed, gone, seen))
+            .filter_map(|item| kept_one(document, item, page, removed, gone, seen, depth))
             .collect();
         (!items.is_empty()).then_some(Object::Array(items))
     }
@@ -768,6 +776,7 @@ fn forget_structure(
         removed: &HashSet<ObjectId>,
         gone_objects: &HashSet<ObjectId>,
         seen: &mut HashSet<ObjectId>,
+        depth: usize,
     ) -> Option<Object> {
         let on = |entries: &Dictionary| {
             (entries.get(b"Pg").and_then(Object::as_reference).ok()).or(page)
@@ -801,8 +810,8 @@ fn forget_structure(
             return (!gone(at) && !names_gone(&element)).then_some(kid);
         }
         let kids = element.get(b"K").ok().cloned();
-        let left =
-            (kids.clone()).and_then(|kids| kept(document, kids, at, removed, gone_objects, seen));
+        let left = (kids.clone())
+            .and_then(|kids| kept(document, kids, at, removed, gone_objects, seen, depth + 1));
         // What is left of the element names its own pages, so it no longer
         // needs the removed one.
         if gone(element.get(b"Pg").and_then(Object::as_reference).ok()) {
@@ -829,7 +838,7 @@ fn forget_structure(
     else {
         return;
     };
-    let left = kept(document, kids, None, removed, gone, &mut HashSet::new());
+    let left = kept(document, kids, None, removed, gone, &mut HashSet::new(), 0);
     if let Ok(root) = document.get_dictionary_mut(root) {
         match left {
             Some(left) => root.set("K", left),
@@ -840,7 +849,8 @@ fn forget_structure(
     }
 }
 
-/// One heading written into a new file.
+/// One heading written into a new file, or into a document that its page
+/// was put into.
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Entry {
     pub title: String,
@@ -912,17 +922,14 @@ pub fn in_page_order(entries: Vec<Entry>) -> Vec<Entry> {
     blocks.concat()
 }
 
-/// Write `entries` into `document` as its outline, in place of any it has.
-/// A heading with headings under it is written closed, which is how most
-/// documents ship. Answers whether there was anything to write.
-pub fn write(document: &mut Document, entries: &[Entry]) -> bool {
+/// `entries` as headings of `document`, not yet linked to each other or to
+/// its outline. A heading with headings under it is written closed, which
+/// is how most documents ship.
+fn made(document: &mut Document, entries: &[Entry]) -> Vec<Node> {
     let pages = document.get_pages();
     let entries: Vec<&Entry> = (entries.iter())
         .filter(|entry| (entry.page).is_none_or(|page| pages.contains_key(&(page as u32 + 1))))
         .collect();
-    if entries.is_empty() {
-        return false;
-    }
     let ids: Vec<ObjectId> = entries.iter().map(|_| document.new_object_id()).collect();
     // Each heading's place in the tree, from the depths: the nodes under
     // the root, each holding its own.
@@ -948,9 +955,23 @@ pub fn write(document: &mut Document, entries: &[Entry]) -> bool {
         }
         document.objects.insert(*id, Object::Dictionary(item));
     }
-    let nodes = tree(&entries, &ids, &mut 0, 0);
+    tree(&entries, &ids, &mut 0, 0)
+}
+
+/// Write `entries` into `document` as its outline, in place of any it has.
+/// Answers whether there was anything to write.
+pub fn write(document: &mut Document, entries: &[Entry]) -> bool {
+    let nodes = made(document, entries);
+    if nodes.is_empty() {
+        return false;
+    }
     let root = document.add_object(lopdf::dictionary! { "Type" => "Outlines" });
-    let shown = link(document, root, &nodes);
+    hang(document, root, &nodes)
+}
+
+/// Make `nodes` the document's outline, under `root`.
+fn hang(document: &mut Document, root: ObjectId, nodes: &[Node]) -> bool {
+    let shown = link(document, root, nodes);
     if let Ok(outlines) = document.get_dictionary_mut(root) {
         outlines.set("Count", shown);
     }
@@ -960,6 +981,61 @@ pub fn write(document: &mut Document, entries: &[Entry]) -> bool {
             true
         }
         Err(_) => false,
+    }
+}
+
+/// Put `entries`, the headings of pages that came from other files, among
+/// the headings `document` has, which stay as they are. Each goes at the
+/// top level with the headings under it, before the first of the
+/// document's own that leads to a later page. Answers whether there was
+/// anything to write.
+///
+/// An outline deeper than [`DEPTH`] is left as it is, as in
+/// [`forget_gone`].
+pub fn add(document: &mut Document, entries: &[Entry]) -> bool {
+    if entries.is_empty() {
+        return false;
+    }
+    let outlines = (document.catalog().ok())
+        .and_then(|catalog| catalog.get(b"Outlines").ok())
+        .and_then(|outlines| document.dereference(outlines).ok())
+        .and_then(|(id, outlines)| Some((id, outlines.as_dict().ok()?.clone())));
+    let Some((id, outlines)) = outlines else {
+        return write(document, entries);
+    };
+    let first = outlines.get(b"First").and_then(Object::as_reference).ok();
+    let mut cut = false;
+    let mut nodes = read(document, first, &mut HashSet::new(), 0, &mut cut);
+    if cut {
+        return false;
+    }
+    let places = Places::of(document);
+    let numbers: HashMap<ObjectId, u32> = (document.get_pages().into_iter())
+        .map(|(number, page)| (page, number))
+        .collect();
+    for added in made(document, entries) {
+        let page = first_page(document, &places, &numbers, &added);
+        let at = (nodes.iter())
+            .position(|node| first_page(document, &places, &numbers, node) > page)
+            .unwrap_or(nodes.len());
+        nodes.insert(at, added);
+    }
+    let root = id.unwrap_or_else(|| document.add_object(outlines));
+    hang(document, root, &nodes)
+}
+
+/// The number of the page a heading leads to, or of the first page under a
+/// heading that leads to none.
+fn first_page(
+    document: &Document,
+    places: &Places,
+    numbers: &HashMap<ObjectId, u32>,
+    node: &Node,
+) -> Option<u32> {
+    let item = document.get_dictionary(node.id).ok()?;
+    match places.of_item(document, item) {
+        Leads::Page(page) => numbers.get(&page).copied(),
+        _ => (node.children.iter()).find_map(|node| first_page(document, places, numbers, node)),
     }
 }
 
@@ -1330,6 +1406,30 @@ mod tests {
             .filter(|(id, object)| **id != removed && refers(object))
             .count();
         assert_eq!(left, 0, "nothing leads to the removed page");
+    }
+
+    /// A structure tree as deep as a broken file likes is read without
+    /// running out of stack.
+    #[test]
+    fn a_structure_tree_of_any_depth_is_read() {
+        let mut document = Document::with_version("1.7");
+        let tree = document.new_object_id();
+        let kept = document.add_object(dictionary! { "Type" => "Page", "Parent" => tree });
+        document.add_object(dictionary! { "Type" => "Page", "Parent" => tree });
+        let pages = dictionary! { "Type" => "Pages", "Kids" => vec![kept.into()], "Count" => 1 };
+        document.objects.insert(tree, Object::Dictionary(pages));
+        let mut kid = Object::Integer(0);
+        for _ in 0..50_000 {
+            let element = dictionary! { "Type" => "StructElem", "S" => "P", "K" => kid };
+            kid = document.add_object(element).into();
+        }
+        let root = document.add_object(dictionary! { "Type" => "StructTreeRoot", "K" => kid });
+        let catalog = document.add_object(dictionary! {
+            "Type" => "Catalog", "Pages" => tree, "StructTreeRoot" => root,
+        });
+        document.trailer.set("Root", catalog);
+        forget_gone(&mut document);
+        assert!(document.get_dictionary(root).unwrap().has(b"K"));
     }
 
     #[test]

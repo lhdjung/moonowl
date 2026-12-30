@@ -228,6 +228,25 @@ fn an_accent_a_ligature_and_a_soft_hyphen_are_all_findable_by_typing_the_word() 
     }
 }
 
+/// "COVID-" at the end of a line and "19" on the next are one word with its
+/// hyphen, to Find and to what is copied.
+#[test]
+fn a_hyphen_before_a_digit_stays_over_the_end_of_a_line() {
+    let stream = "BT /F1 12 Tf 14 TL 72 700 Td (The patients had all had COVID-) Tj T* \
+                  (19 in the year before.) Tj ET";
+    let path = fixture::drawn_pdf("covid", &[stream]);
+    let mut reader = Reader::open(&path);
+    reader.press_chord("mod+f");
+    look_for(&mut reader, "COVID-19");
+    assert_eq!(reader.state().find.as_deref(), Some("1 of 1"));
+    let text = moonowl::render::open(&path).expect("it opens").text_of(0);
+    let copied = moonowl::select::quote_on_one_line(&text, 0, text.chars.len());
+    assert_eq!(
+        copied,
+        "The patients had all had COVID-19 in the year before."
+    );
+}
+
 /// "Match case" and "Whole words" change what is found; both are settings and
 /// both outlive the bar they are set from.
 #[test]
@@ -649,6 +668,26 @@ fn a_search_that_finds_nothing_opens_no_panel() {
     let mut reader = searching();
     look_for(&mut reader, "zzzzz");
     assert_eq!(reader.state().sidebar, None);
+}
+
+/// **The Results tab says what the find bar says**: nothing before a search,
+/// and that a document with no text has none to search.
+#[test]
+fn the_results_tab_says_what_the_find_bar_says() {
+    let said = |reader: &Reader| reader.text_all(".results .sidebar-empty");
+    let mut reader = searching();
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='results']");
+    assert_eq!(said(&reader), [""], "nothing has been searched");
+    look_for(&mut reader, "zzzzz");
+    assert_eq!(said(&reader), ["No matches."]);
+
+    let mut reader = Reader::open(&moonowl::fixture::wordless_pdf());
+    reader.press_chord("mod+f");
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='results']");
+    look_for(&mut reader, "needle");
+    assert_eq!(said(&reader), ["No text to search."]);
 }
 
 /// And a panel the reader shuts stays shut, for as long as that search does.
@@ -1143,4 +1182,50 @@ fn a_switch_changed_keeps_the_match() {
     reader.scan_out();
     assert_eq!(reader.state().find.as_deref(), Some("3 of 3"));
     assert_eq!(reader.state().scroll, scroll);
+}
+
+/// **The match the bar comes back with is the first one Enter shows.** It
+/// is chosen and counted, and the reader has not been taken to it.
+#[test]
+fn enter_after_find_is_opened_again_goes_to_the_match_it_names() {
+    let mut reader = searching();
+    look_for(&mut reader, "needle");
+    reader.press("Escape");
+    reader.press_action(moonowl::keymap::Action::NextPage);
+    reader.settle();
+    reader.press_chord("mod+f");
+    reader.scan_out();
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 3"));
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 3"));
+    assert_eq!(reader.state().page, 3);
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("3 of 3"));
+}
+
+/// **The match the bar went down on is kept on the right-hand page of a
+/// spread too**, where the page being read is the left-hand one.
+#[test]
+fn find_opened_again_keeps_a_match_on_the_right_hand_page() {
+    let mut reader = Reader::open_with(
+        &fixture::prose_pdf(),
+        Options {
+            settings: vec![("spread_mode".into(), "two".into())],
+            ..Options::default()
+        },
+    );
+    reader.press("p");
+    reader.type_text("3");
+    reader.press("Enter");
+    reader.settle();
+    reader.press_chord("mod+f");
+    // Once on page 3 and once on page 4, which are side by side.
+    look_for(&mut reader, " it.");
+    reader.press("Enter");
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 2"));
+    assert_eq!(reader.state().page, 3);
+    reader.press("Escape");
+    reader.press_chord("mod+f");
+    reader.scan_out();
+    assert_eq!(reader.state().find.as_deref(), Some("2 of 2"));
 }

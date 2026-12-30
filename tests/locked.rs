@@ -495,3 +495,18 @@ fn a_copy_prints_no_password() {
     );
     assert!(!printed.contains("secret"), "{printed}");
 }
+
+/// **Each field for a password says what it is for**, in words that are on
+/// the screen.
+#[test]
+fn the_password_fields_have_labels() {
+    let mut reader = Reader::open(&fixture::prose_pdf());
+    reader.click(".chip.title");
+    reader.click("[data-item=save-protected]");
+    assert_eq!(
+        reader.text_all(".ask-label"),
+        ["Password", "The same password again"]
+    );
+    let reader = Reader::locked(&fixture::locked_pdf());
+    assert_eq!(reader.text_all(".ask-label"), ["Password"]);
+}

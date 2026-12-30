@@ -20,6 +20,8 @@ pub mod harness;
 pub mod icons;
 pub mod keymap;
 pub mod launch;
+/// A page of the text view, painted.
+pub mod leaf;
 pub mod nav;
 /// Documents double-clicked in the Finder, which arrive as an Apple Event.
 #[cfg(target_os = "macos")]
@@ -40,13 +42,15 @@ pub mod styles;
 /// Window tabs, which are macOS's alone. See the module's own comment.
 #[cfg(target_os = "macos")]
 pub mod tabs;
+/// A page's words set as lines, for the text view.
+pub mod typeset;
 pub mod windows;
 
 #[cfg(feature = "harness")]
 pub use moonowl_core::fixture;
 pub use moonowl_core::{
-    arrange, atomic_write, compare, config, crop, emit, export, forms, keys, labels, layout,
-    library, markup, objects, ocr, outline, palette, palettes, pdfium, recolor, redact, refs,
-    render, report, search, select, settings, shelf, sign, speech, stats, store, synctex, theme,
-    watch,
+    arrange, atomic_write, blocks, compare, config, crop, emit, export, flow, forms, keys, labels,
+    layout, library, markup, objects, ocr, outline, palette, palettes, pdfium, recolor, redact,
+    refs, render, report, search, select, settings, shelf, sign, speech, stats, store, synctex,
+    theme, watch,
 };

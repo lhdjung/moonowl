@@ -471,21 +471,6 @@ pub(crate) fn seals_of(document: &pdfium_render::prelude::PdfDocument) -> Vec<Se
         .collect()
 }
 
-const MONTHS: [&str; 12] = [
-    "January",
-    "February",
-    "March",
-    "April",
-    "May",
-    "June",
-    "July",
-    "August",
-    "September",
-    "October",
-    "November",
-    "December",
-];
-
 /// A PDF date in words: `D:20240314093000+01'00'` becomes `14 March 2024`,
 /// on the reader's own clock (see [`crate::markup::shown`]).
 ///
@@ -500,42 +485,10 @@ pub fn in_words(raw: &str) -> String {
     }
 }
 
-/// Today, written the way somebody dates a form: `14 March 2024`.
-///
-/// **In UTC**, and there is no timezone crate here to do better. A date is
-/// wrong by a day for a few hours either side of midnight in the far east and
-/// the far west, and the answer to that is that it is offered as the *initial*
-/// value of a field somebody can type into rather than stamped on their behalf.
-/// Reaching for a timezone database to fill in a text field would be the wrong
-/// trade.
+/// Today where the reader is, written the way somebody dates a form:
+/// `14 March 2024`.
 pub fn today() -> String {
-    let seconds = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|since| since.as_secs() as i64)
-        .unwrap_or(0);
-    let (year, month, day) = civil(seconds.div_euclid(86_400));
-    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
-}
-
-/// Days since the epoch, as a date. Howard Hinnant's `civil_from_days`, which
-/// is the standard answer and is exact for every date this will ever be handed.
-fn civil(days: i64) -> (i64, u32, u32) {
-    // Shifted so that the era begins on 1 March, which is what makes the leap
-    // day the last day of the year and the whole thing branchless.
-    let shifted = days + 719_468;
-    let era = if shifted >= 0 {
-        shifted
-    } else {
-        shifted - 146_096
-    } / 146_097;
-    let day_of_era = shifted - era * 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let months = (5 * day_of_year + 2) / 153;
-    let day = (day_of_year - (153 * months + 2) / 5 + 1) as u32;
-    let month = if months < 10 { months + 3 } else { months - 9 } as u32;
-    (year_of_era + era * 400 + i64::from(month <= 2), month, day)
+    chrono::Local::now().format("%-d %B %Y").to_string()
 }
 
 /// Put a signature on a page.
@@ -1435,6 +1388,30 @@ fn box_of(
 
 #[cfg(test)]
 mod tests {
+    /// Today is the date where the reader is. The test runs itself again in
+    /// two time zones 26 hours apart, which never have the same date.
+    #[cfg(unix)]
+    #[test]
+    fn today_is_the_local_date() {
+        if std::env::var_os("MOONOWL_SAY_TODAY").is_some() {
+            println!("<{}>", super::today());
+            return;
+        }
+        let said = |zone: &str| {
+            let run = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "sign::tests::today_is_the_local_date"])
+                .arg("--nocapture")
+                .env("MOONOWL_SAY_TODAY", "1")
+                .env("TZ", zone)
+                .output()
+                .unwrap();
+            let out = String::from_utf8(run.stdout).unwrap();
+            let (_, rest) = out.split_once('<').expect("a date");
+            rest.split_once('>').unwrap().0.to_string()
+        };
+        assert_ne!(said("EAST-14"), said("WEST12"));
+    }
+
     /// A format 4 cmap holds as many characters as its length can say, and
     /// no more.
     #[test]

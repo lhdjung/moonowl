@@ -25,6 +25,7 @@ pub(super) fn perform(
         viewer.write().nudge(delta);
     }
 
+    put_offer_away(viewer);
     match action {
         // Handled where the keystroke is, because which tab was asked for is
         // the digit that was pressed. See the key handler in `Reader`.
@@ -52,6 +53,10 @@ pub(super) fn perform(
         Action::UiSmaller => viewer.write().scale_ui(Some(false)),
         Action::UiReset => viewer.write().scale_ui(None),
         Action::ZoomOut => viewer.write().zoom(false),
+        Action::ActualSize if viewer.read().as_text() => viewer.write().set_text_zoom(1.0),
+        Action::FitWidth | Action::FitPage | Action::Spread if viewer.read().as_text() => {
+            viewer.write().only_on_pages("This");
+        }
         Action::FitWidth => viewer.write().set_fit(Fit::Width),
         Action::FitPage => viewer.write().set_fit(Fit::Page),
         Action::ActualSize => viewer.write().actual_size(),
@@ -60,6 +65,10 @@ pub(super) fn perform(
         Action::NextTheme => viewer.write().step_theme(1),
         Action::PreviousTheme => viewer.write().step_theme(-1),
         Action::Dark => viewer.write().toggle_dark(),
+        Action::Reflow => {
+            let on = !viewer.read().as_text();
+            viewer.write().show_as_text(on);
+        }
         // F1 and ⌘/, and the app's own answer to both: the Keyboard page,
         // which is the list of everything this reader answers to and is drawn
         // from the keymap rather than from a list of its own. "Help" behind a
@@ -77,7 +86,7 @@ pub(super) fn perform(
                 viewer.write().notice = said;
             }
         }
-        Action::Sidebar | Action::Toolbar if viewer.read().presenting => {
+        Action::Sidebar | Action::Toolbar | Action::GoToPage if viewer.read().presenting => {
             let said = viewer.read().presenting_notice();
             viewer.write().notice = said;
         }
@@ -103,6 +112,13 @@ pub(super) fn perform(
         Action::Find => {
             let token = viewer.write().open_find();
             rescan(viewer, token);
+        }
+        // With no search open, the same keys go through the differences
+        // from another file.
+        Action::FindNext | Action::FindPrevious
+            if !viewer.read().find_open && viewer.read().comparing.is_some() =>
+        {
+            viewer.write().step_change(action == Action::FindNext);
         }
         // After Escape the matches are gone and the query is not: ⌘G brings
         // the search back, as ⌘F does, rather than saying "No matches" for a
@@ -281,13 +297,13 @@ pub(super) fn perform(
         Action::PreviousTab => frame.ask(Ask::StepTab(false)),
         Action::NextTab => frame.ask(Ask::StepTab(true)),
         Action::CloseWindow => {
-            if viewer.write().may_close() {
+            if viewer.write().may_put_down(Going::Leave(Ask::Close)) {
                 frame.ask(Ask::Close);
             }
         }
         Action::Minimize => frame.ask(Ask::Minimize),
         Action::Quit => {
-            if !viewer.write().asks_before_closing(Ask::Quit) {
+            if viewer.write().may_put_down(Going::Leave(Ask::Quit)) {
                 frame.ask(Ask::Quit);
             }
         }

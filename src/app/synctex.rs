@@ -170,7 +170,8 @@ impl Viewer {
         }
         let caret = crate::select::caret_at(&text, on_x, on_y);
         let (from, to) = crate::select::line_around(&text, caret);
-        if from < to {
+        if let Some((from, to)) = (self.swept_range(page, from, to)).filter(|(from, to)| from < to)
+        {
             self.selection = Some(Selection {
                 anchor: Spot { page, index: from },
                 head: Spot { page, index: to },

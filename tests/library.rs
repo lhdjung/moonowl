@@ -245,7 +245,7 @@ fn a_session_of_two_windows_comes_back_as_the_document_read_last() {
 
     assert_eq!(store::reopening(&dir).as_deref(), Some(second.as_str()));
     // Opened second, but the first is where the reader went on reading.
-    library::remember(&dir, &first, 3, 0.5, "3").expect("remember");
+    library::remember(&dir, &first, 3, 0.5, "3", None).expect("remember");
     assert_eq!(store::reopening(&dir).as_deref(), Some(first.as_str()));
     let _ = std::fs::remove_dir_all(&dir);
 }
@@ -261,7 +261,7 @@ fn a_document_read_on_after_clearing_is_listed_again() {
     moonowl::library::touch(&dir, &file, "read on", 100).expect("touch");
     let cleared = moonowl::library::unlist_all(&dir).expect("clear");
     assert!(cleared.files.iter().all(|entry| entry.unlisted));
-    moonowl::library::remember(&dir, &file, 3, 0.5, "3").expect("remember");
+    moonowl::library::remember(&dir, &file, 3, 0.5, "3", None).expect("remember");
     let after = moonowl::library::load(&dir);
     let entry = after.files.iter().find(|entry| entry.path == file);
     assert!(entry.is_some_and(|entry| !entry.unlisted), "listed again");
@@ -415,7 +415,7 @@ fn a_place_on_a_page_turned_over_is_kept_of_the_page_upright() {
 fn a_middle_click_on_a_recent_document_opens_it_beside() {
     let dir = scratch("middle");
     let other = fixture::prose_pdf();
-    moonowl::library::remember(&dir, &other, 1, 0.0, "1").expect("remember");
+    moonowl::library::remember(&dir, &other, 1, 0.0, "1", None).expect("remember");
     let mut reader = reader_at(&fixture::links_pdf(), &dir, Vec::new());
     reader.click(".chip.open");
     let (x, y, width, height) = reader

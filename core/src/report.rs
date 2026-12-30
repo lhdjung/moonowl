@@ -36,6 +36,10 @@ pub struct File {
     /// the report's pages.
     #[serde(default)]
     pub page: (f32, f32),
+    /// How many of its pages have no text, and how many it has, where it
+    /// was compared.
+    #[serde(default)]
+    pub bare: crate::compare::Bare,
 }
 
 impl File {
@@ -49,6 +53,7 @@ impl File {
             stamp: document.stamp(),
             password: document.password().map(str::to_string),
             page: usual_size(document),
+            bare: (0, 0),
         }
     }
 
@@ -70,7 +75,7 @@ impl File {
         match stamp == self.stamp {
             true => Ok(()),
             false => Err(format!(
-                "{} changed on disk after it was compared. Compare again, then save the report.",
+                "{} changed on disk after it was compared. Compare the files again, then save the report.",
                 self.name()
             )),
         }
@@ -481,15 +486,19 @@ fn cover(
     .map(|(_, said)| said)
     .collect();
     let n = changes.len();
-    rows.push(Row::text(
-        10.5,
-        18.0,
-        INK,
-        match n {
-            0 => "The text of the two files is the same.".to_string(),
-            n => format!("{n} {} in total", differences(n)),
-        },
-    ));
+    let (a, b) = (
+        crate::store::file_name(&there.path),
+        crate::store::file_name(&here.path),
+    );
+    let bare = crate::compare::bare_said((&a, there.bare), (&b, here.bare));
+    let total = match n {
+        _ if crate::compare::nothing_to_compare(there.bare, here.bare) => None,
+        0 => Some("No differences were found.".to_string()),
+        n => Some(format!("{n} {} in total", differences(n))),
+    };
+    for (at, said) in total.into_iter().chain(bare).enumerate() {
+        rows.push(Row::text(10.5, if at == 0 { 18.0 } else { 3.0 }, INK, said));
+    }
     for kind in kinds {
         let mut row = Row::at(BULLET, 10.5, 3.0, INK, kind);
         row.cells.insert(
@@ -608,8 +617,17 @@ fn cover(
         },
     ));
     // What the colours on the pages mean, each said in its colour, at
-    // the top of the next column.
-    if !changes.is_empty() {
+    // the top of the next column, and what is not compared, which matters
+    // most where no difference was found.
+    let not_compared = "Running heads, page numbers and line numbers, what only one file has in \
+         the margins of its first page, capital letters, accents, whether a number is \
+         raised, the raised marks of footnotes and affiliations, hyphens where a word is \
+         broken across two lines, spaces before punctuation, the shapes of quotation \
+         marks, apostrophes and dashes, pictures, layout and annotations.";
+    if changes.is_empty() {
+        rows.push(Row::text(13.0, 22.0, INK, "What is not compared").keeping(1));
+        rows.push(Row::text(10.0, 6.0, INK, not_compared));
+    } else {
         rows.push(Row::column_break());
         rows.push(Row::text(13.0, 22.0, INK, "How to read the pages").keeping(2));
         let mut key = vec![
@@ -653,14 +671,7 @@ fn cover(
              where the characters differ: a single changed letter in a word is marked \
              as that letter. The list shows the words around it whole.",
         ));
-        key.push((
-            "Not compared",
-            INK,
-            "Running heads, page numbers and line numbers, capital letters, the raised \
-             marks of footnotes and affiliations, hyphens where a word is broken across \
-             two lines, spaces before punctuation, the shapes of quotation marks, \
-             apostrophes and dashes, pictures, layout and annotations.",
-        ));
+        key.push(("Not compared", INK, not_compared));
         key.push((
             "Cut short",
             INK,

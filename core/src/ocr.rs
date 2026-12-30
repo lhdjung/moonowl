@@ -75,13 +75,55 @@ pub struct Found {
 /// has gave no words.
 pub fn nothing_found(found: &Found) -> &'static str {
     match found.pages.is_empty() {
-        true => "This document has no scanned pages, so its text can already be searched.",
+        true => NO_SCANS,
         false => "No text was found on this document's scanned pages.",
+    }
+}
+
+/// Said of a document with no page to recognise. See [`has_scans`].
+pub const NO_SCANS: &str =
+    "This document has no scanned pages, so its text can already be searched.";
+
+/// Whether `document` has a page that [`recognise`] would read, for asking
+/// before the reader is asked where to save the copy. It looks no further
+/// than the first one, and gives up once `stop` is set.
+pub fn has_scans(document: &dyn PageSource, stop: &AtomicBool) -> Result<bool, String> {
+    not_too_large(document)?;
+    for index in 0..document.pages() {
+        halted(stop)?;
+        if !parts_to_read(document, index)?.1.is_empty() {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The copy is written as a mark is, with the whole file in memory several
+/// times over, so it is held to the same limit.
+fn not_too_large(document: &dyn PageSource) -> Result<(), String> {
+    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
+    match size > crate::markup::IN_FILE_LIMIT {
+        true => Err(
+            "This document is very large, so a copy of it with recognised text cannot be made."
+                .into(),
+        ),
+        false => Ok(()),
     }
 }
 
 /// Said when the reader stops recognising text.
 pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
+
+/// Whether the reader has set `stop`, or the app is ending.
+fn halted(stop: &AtomicBool) -> Result<(), String> {
+    if GIVE_UP.load(Ordering::Relaxed) {
+        return Err(GIVEN_UP.into());
+    }
+    if stop.load(Ordering::Relaxed) {
+        return Err(STOPPED.into());
+    }
+    Ok(())
+}
 
 /// Why no copy of `document` with recognised text can be made, if one
 /// cannot: an encrypted document, a signed one, whose signature would not
@@ -90,7 +132,8 @@ pub const STOPPED: &str = "Recognising text was stopped, so no copy was saved.";
 pub fn refused(document: &dyn PageSource) -> Option<String> {
     if document.encrypted() {
         return Some(
-            "This document is encrypted, so a copy of it with recognised text cannot be made."
+            "This document is encrypted, so a copy of it with recognised text cannot be made. \
+             Save an unlocked copy first, under Export in Moonowl's Document menu."
                 .into(),
         );
     }
@@ -102,6 +145,46 @@ pub fn refused(document: &dyn PageSource) -> Option<String> {
         );
     }
     document.mistyped().map(crate::pdfium::mistyped_refusal)
+}
+
+/// The text page `index` of `document` has, and the parts of the page to
+/// recognise: all of it if it has no text, and otherwise its pictures, if
+/// they cover enough of it. A page that shows nothing has none, so that a
+/// blank page in a document of text is not taken for a scan.
+fn parts_to_read(
+    document: &dyn PageSource,
+    index: usize,
+) -> Result<(crate::render::PageText, Vec<Crop>), String> {
+    let text = (document.text_aside(index)).ok_or(crate::export::CLOSED_WHILE_READ.to_string())?;
+    let size = document.size_of(index);
+    let pictures = document.pictures_aside(index);
+    let parts = if text.chars.iter().any(|c| !c.is_whitespace()) {
+        let covered: f64 = pictures.iter().map(|(_, area)| area).sum();
+        match covered < PICTURED * size.width * size.height {
+            true => Vec::new(),
+            false => parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size),
+        }
+    } else if pictures.is_empty() && blank(document, index) {
+        Vec::new()
+    } else {
+        vec![Crop {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        }]
+    };
+    Ok((text, parts))
+}
+
+/// Whether page `index` is one colour all over. Even a hairline shows in a
+/// drawing this small, as a lighter grey.
+fn blank(document: &dyn PageSource, index: usize) -> bool {
+    let size = document.size_of(index);
+    let scale = (1000.0 / size.width.max(size.height)).min(0.5);
+    let pixels = |points: f64| (points * scale).round().max(1.0) as u32;
+    let drawn = document.grey_aside(index, pixels(size.width), pixels(size.height), None);
+    drawn.is_ok_and(|grey| grey.iter().all(|&pixel| pixel == grey[0]))
 }
 
 /// The words on the pages of `document` that are not text already. A page
@@ -119,10 +202,19 @@ pub fn recognise(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, 
     recognise_with(document, stop, words_in)
 }
 
+/// [`recognise`], which tells `at` each page (one-based) as it comes to it.
+pub fn recognise_telling(
+    document: &dyn PageSource,
+    stop: &AtomicBool,
+    at: impl Fn(usize),
+) -> Result<Found, String> {
+    recognise_on(document, stop, engines(), words_in, at)
+}
+
 /// [`recognise`], one page at a time, for a process that is one of several
 /// recognising other documents at once, which use the cores already.
 pub fn recognise_alone(document: &dyn PageSource, stop: &AtomicBool) -> Result<Found, String> {
-    recognise_on(document, stop, 1, words_in)
+    recognise_on(document, stop, 1, words_in, |_| {})
 }
 
 /// [`recognise`], with the engine named, for the tests.
@@ -131,37 +223,22 @@ pub fn recognise_with(
     stop: &AtomicBool,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
 ) -> Result<Found, String> {
-    recognise_on(document, stop, engines(), engine)
+    recognise_on(document, stop, engines(), engine, |_| {})
 }
 
-/// [`recognise_with`], reading on `threads` threads.
+/// [`recognise_with`], reading on `threads` threads and telling `at` each
+/// page as it comes to it.
 fn recognise_on(
     document: &dyn PageSource,
     stop: &AtomicBool,
     threads: usize,
     engine: impl Fn(&[u8], u32, u32, f64, &AtomicBool) -> Result<Vec<Word>, String> + Sync,
+    at: impl Fn(usize),
 ) -> Result<Found, String> {
-    // The copy is written as a mark is, with the whole file in memory
-    // several times over, so it is held to the same limit.
-    let size = std::fs::metadata(document.path()).map_or(0, |file| file.len());
-    if size > crate::markup::IN_FILE_LIMIT {
-        return Err(
-            "This document is very large, so a copy of it with recognised text cannot be made."
-                .into(),
-        );
-    }
-    // Whether the reader stopped, or the app is ending. This is asked
-    // before every part of a page and once more at the end, so that a stop
-    // during the last page saves no copy either.
-    let halted = || -> Result<(), String> {
-        if GIVE_UP.load(Ordering::Relaxed) {
-            return Err(GIVEN_UP.into());
-        }
-        if stop.load(Ordering::Relaxed) {
-            return Err(STOPPED.into());
-        }
-        Ok(())
-    };
+    not_too_large(document)?;
+    // This is asked before every part of a page and once more at the end, so
+    // that a stop during the last page saves no copy either.
+    let halted = || halted(stop);
     // **Pages are drawn here, one at a time, and read by the engine on
     // several threads at once.** Drawing holds pdfium's lock and is quick;
     // reading is slow, and holds no lock. A part waits here until a thread
@@ -229,26 +306,12 @@ fn recognise_on(
                 if missing.load(Ordering::Relaxed) {
                     break;
                 }
-                let text = (document.text_aside(index))
-                    .ok_or(crate::export::CLOSED_WHILE_READ.to_string())?;
-                let typed = text.chars.iter().any(|c| !c.is_whitespace());
+                let (text, parts) = parts_to_read(document, index)?;
+                if parts.is_empty() {
+                    continue;
+                }
+                at(index + 1);
                 let size = document.size_of(index);
-                let parts = match typed {
-                    false => vec![Crop {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }],
-                    true => {
-                        let pictures = document.pictures_aside(index);
-                        let covered: f64 = pictures.iter().map(|(_, area)| area).sum();
-                        if covered < PICTURED * size.width * size.height {
-                            continue;
-                        }
-                        parts_of(pictures.into_iter().map(|(rect, _)| rect).collect(), size)
-                    }
-                };
                 let over = |cell: &crate::render::Cell, part: &Crop| {
                     let (left, top) = (part.x * size.width, part.y * size.height);
                     let (right, bottom) = (
@@ -559,12 +622,8 @@ fn png(grey: &[u8], width: u32, height: u32, dpi: f64) -> Result<Vec<u8>, String
     Ok(out)
 }
 
-/// The words Tesseract finds, read from its table of words. It reads
-/// English.
-///
-/// ponytail: Tesseract is asked to read English only. If scans in other
-/// languages come out wrong, it should be given the reader's languages with
-/// `-l`.
+/// The words Tesseract finds, read from its table of words. It is asked for
+/// the reader's languages and English, as far as they are installed.
 pub fn tesseract(
     grey: &[u8],
     width: u32,
@@ -572,9 +631,15 @@ pub fn tesseract(
     dpi: f64,
     stop: &AtomicBool,
 ) -> Result<Vec<Word>, String> {
+    let program = tesseract_program();
+    // Asked for every picture, which takes a few milliseconds beside the
+    // seconds the picture takes, so that a language installed while the app
+    // runs is used at once.
+    let languages = languages_for(&locales(), &installed_languages(&program, stop));
     tesseract_at(
-        &tesseract_program(),
+        &program,
         TESSERACT_LIMIT,
+        languages.as_deref(),
         grey,
         width,
         height,
@@ -583,11 +648,114 @@ pub fn tesseract(
     )
 }
 
+/// The languages this Tesseract can read, by its own names for them, or
+/// none if it does not say.
+fn installed_languages(program: &str, stop: &AtomicBool) -> Vec<String> {
+    let Ok(child) = tesseract_command(program).arg("--list-langs").spawn() else {
+        return Vec::new();
+    };
+    let limit = std::time::Duration::from_secs(10);
+    let Ok((_, said)) = answered(child, None, limit, stop, "Tesseract") else {
+        return Vec::new();
+    };
+    // A heading first, which has spaces in it, and then a name on each line.
+    (String::from_utf8_lossy(&said).lines())
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.contains(' '))
+        .map(str::to_string)
+        .collect()
+}
+
+/// The locales the reader's system is set to, such as "de_DE.UTF-8", the
+/// language of its words first and then that of its dates, since many people
+/// keep a system in English and their own country's formats.
+fn locales() -> Vec<String> {
+    #[cfg(windows)]
+    {
+        #[link(name = "kernel32")]
+        unsafe extern "system" {
+            fn GetUserDefaultLocaleName(name: *mut u16, room: i32) -> i32;
+        }
+        // `LOCALE_NAME_MAX_LENGTH`. The length answered counts the final zero.
+        let mut name = [0u16; 85];
+        let length = unsafe { GetUserDefaultLocaleName(name.as_mut_ptr(), 85) };
+        let length = usize::try_from(length - 1).unwrap_or(0);
+        vec![String::from_utf16_lossy(&name[..length])]
+    }
+    #[cfg(not(windows))]
+    ["LANGUAGE", "LC_ALL", "LC_MESSAGES", "LANG", "LC_TIME"]
+        .iter()
+        .filter_map(|name| std::env::var(name).ok())
+        // `LANGUAGE` is a list.
+        .flat_map(|value| value.split(':').map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
+
+/// What Tesseract's `-l` is given: the languages of `locales` in their
+/// order and then English, which much of what people scan is in, each only
+/// if it is `installed`. `None` if none is, and Tesseract then goes by its
+/// own default.
+fn languages_for(locales: &[String], installed: &[String]) -> Option<String> {
+    let mut asked: Vec<&str> = Vec::new();
+    let wanted = locales
+        .iter()
+        .filter_map(|locale| tesseract_language(locale));
+    for language in wanted.chain(["eng"]) {
+        if installed.iter().any(|had| had == language) && !asked.contains(&language) {
+            asked.push(language);
+        }
+    }
+    (!asked.is_empty()).then(|| asked.join("+"))
+}
+
+/// Tesseract's name for the language of a locale such as "de_DE.UTF-8" or
+/// "zh-Hant-TW". Tesseract goes by three letters where a locale has two.
+fn tesseract_language(locale: &str) -> Option<&'static str> {
+    let locale = locale.to_ascii_lowercase();
+    let mut parts = locale.split(['_', '-', '.', '@']);
+    let language = parts.next()?;
+    let has = |names: &[&str]| parts.clone().any(|part| names.contains(&part));
+    match language {
+        "zh" if has(&["hant", "tw", "hk", "mo"]) => return Some("chi_tra"),
+        "sr" if has(&["latn", "latin"]) => return Some("srp_latn"),
+        _ => {}
+    }
+    (TESSERACT_LANGUAGES.iter())
+        .find(|(short, _)| *short == language)
+        .map(|(_, name)| *name)
+}
+
+/// The languages Tesseract has data for and a locale has two letters for.
+#[rustfmt::skip]
+const TESSERACT_LANGUAGES: &[(&str, &str)] = &[
+    ("af", "afr"), ("am", "amh"), ("ar", "ara"), ("as", "asm"), ("az", "aze"),
+    ("be", "bel"), ("bg", "bul"), ("bn", "ben"), ("bo", "bod"), ("br", "bre"),
+    ("bs", "bos"), ("ca", "cat"), ("co", "cos"), ("cs", "ces"), ("cy", "cym"),
+    ("da", "dan"), ("de", "deu"), ("dv", "div"), ("dz", "dzo"), ("el", "ell"),
+    ("en", "eng"), ("eo", "epo"), ("es", "spa"), ("et", "est"), ("eu", "eus"),
+    ("fa", "fas"), ("fi", "fin"), ("fo", "fao"), ("fr", "fra"), ("fy", "fry"),
+    ("ga", "gle"), ("gd", "gla"), ("gl", "glg"), ("gu", "guj"), ("he", "heb"),
+    ("hi", "hin"), ("hr", "hrv"), ("ht", "hat"), ("hu", "hun"), ("hy", "hye"),
+    ("id", "ind"), ("is", "isl"), ("it", "ita"), ("iu", "iku"), ("ja", "jpn"),
+    ("jv", "jav"), ("ka", "kat"), ("kk", "kaz"), ("km", "khm"), ("kn", "kan"),
+    ("ko", "kor"), ("ky", "kir"), ("la", "lat"), ("lb", "ltz"), ("lo", "lao"),
+    ("lt", "lit"), ("lv", "lav"), ("mi", "mri"), ("mk", "mkd"), ("ml", "mal"),
+    ("mn", "mon"), ("mr", "mar"), ("ms", "msa"), ("mt", "mlt"), ("my", "mya"),
+    ("nb", "nor"), ("ne", "nep"), ("nl", "nld"), ("nn", "nor"), ("no", "nor"),
+    ("oc", "oci"), ("or", "ori"), ("pa", "pan"), ("pl", "pol"), ("ps", "pus"),
+    ("pt", "por"), ("qu", "que"), ("ro", "ron"), ("ru", "rus"), ("sa", "san"),
+    ("sd", "snd"), ("si", "sin"), ("sk", "slk"), ("sl", "slv"), ("sq", "sqi"),
+    ("sr", "srp"), ("su", "sun"), ("sv", "swe"), ("sw", "swa"), ("ta", "tam"),
+    ("te", "tel"), ("tg", "tgk"), ("th", "tha"), ("ti", "tir"), ("to", "ton"),
+    ("tr", "tur"), ("tt", "tat"), ("ug", "uig"), ("uk", "ukr"), ("ur", "urd"),
+    ("uz", "uzb"), ("vi", "vie"), ("yi", "yid"), ("yo", "yor"), ("zh", "chi_sim"),
+];
+
 /// The Tesseract to run. On Windows, the usual installer puts it in its own
 /// folder under Program Files, or under the user's own programs when it is
 /// installed for one user, and does not add that folder to the path, so
 /// those folders are tried first.
-fn tesseract_program() -> String {
+pub fn tesseract_program() -> String {
     #[cfg(windows)]
     for (variable, under) in [
         ("ProgramFiles", r"Tesseract-OCR\tesseract.exe"),
@@ -608,28 +776,12 @@ fn tesseract_program() -> String {
 /// recognising thread, and with it every write, until the app is quit.
 pub const TESSERACT_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// [`tesseract`], with the program and the time it may take named, for the
-/// tests.
-pub fn tesseract_at(
-    program: &str,
-    limit: std::time::Duration,
-    grey: &[u8],
-    width: u32,
-    height: u32,
-    dpi: f64,
-    stop: &AtomicBool,
-) -> Result<Vec<Word>, String> {
+/// `program` with its answer piped and nothing of it shown.
+fn tesseract_command(program: &str) -> std::process::Command {
     use std::process::{Command, Stdio};
-    let png = png(grey, width, height, dpi)?;
     let mut command = Command::new(program);
-    // Several pages are read at once, each by a Tesseract of its own, so
-    // each uses one thread rather than its own several.
-    if engines() > 1 {
-        command.env("OMP_THREAD_LIMIT", "1");
-    }
     command
-        .args(["stdin", "stdout", "tsv"])
-        .stdin(Stdio::piped())
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
     #[cfg(windows)]
@@ -644,6 +796,34 @@ pub fn tesseract_at(
     // real one as its child.
     #[cfg(unix)]
     std::os::unix::process::CommandExt::process_group(&mut command, 0);
+    command
+}
+
+/// [`tesseract`], with the program, the time it may take and the languages
+/// it is asked for (its `-l`) named, for the tests.
+#[allow(clippy::too_many_arguments)]
+pub fn tesseract_at(
+    program: &str,
+    limit: std::time::Duration,
+    languages: Option<&str>,
+    grey: &[u8],
+    width: u32,
+    height: u32,
+    dpi: f64,
+    stop: &AtomicBool,
+) -> Result<Vec<Word>, String> {
+    let png = png(grey, width, height, dpi)?;
+    let mut command = tesseract_command(program);
+    // Several pages are read at once, each by a Tesseract of its own, so
+    // each uses one thread rather than its own several.
+    if engines() > 1 {
+        command.env("OMP_THREAD_LIMIT", "1");
+    }
+    command.args(["stdin", "stdout"]);
+    if let Some(languages) = languages {
+        command.args(["-l", languages]);
+    }
+    command.arg("tsv").stdin(std::process::Stdio::piped());
     let child = command.spawn().map_err(|e| match e.kind() {
         std::io::ErrorKind::NotFound => NO_ENGINE.to_string(),
         _ => format!("Tesseract could not be started: {e}"),
@@ -797,19 +977,51 @@ fn windows_ocr(
     use std::os::windows::process::CommandExt;
     use std::process::{Command, Stdio};
     static PICTURES: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    static SWEPT: std::sync::Once = std::sync::Once::new();
     let png = png(grey, width, height, dpi)?;
-    let path = std::env::temp_dir().join(format!(
-        "moonowl-ocr-{}-{}.png",
-        std::process::id(),
-        PICTURES.fetch_add(1, Ordering::Relaxed)
-    ));
-    // Made new, never opened through a name already there.
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .and_then(|mut file| file.write_all(&png))
-        .map_err(|e| format!("The page could not be prepared for recognising: {e}"))?;
+    let temp = std::env::temp_dir();
+    // A run that was killed leaves its page behind, a picture of somebody's
+    // document. Any left from an hour ago or more is taken away.
+    SWEPT.call_once(|| {
+        let old = |entry: &std::fs::DirEntry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            name.starts_with("moonowl-ocr-")
+                && name.ends_with(".png")
+                && (entry.metadata().and_then(|m| m.modified()).ok())
+                    .and_then(|at| at.elapsed().ok())
+                    .is_some_and(|age| age.as_secs() >= 3600)
+        };
+        for entry in std::fs::read_dir(&temp).into_iter().flatten().flatten() {
+            if old(&entry) {
+                let _ = std::fs::remove_file(entry.path());
+            }
+        }
+    });
+    // Made new, never opened through a name already there. A name a
+    // killed run left behind, under a process number used again, is
+    // passed over for the next.
+    let mut tries = 0;
+    let path = loop {
+        let path = temp.join(format!(
+            "moonowl-ocr-{}-{}.png",
+            std::process::id(),
+            PICTURES.fetch_add(1, Ordering::Relaxed)
+        ));
+        let made = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .and_then(|mut file| file.write_all(&png));
+        match made {
+            Ok(()) => break path,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+            Err(e) => {
+                return Err(format!(
+                    "The page could not be prepared for recognising: {e}"
+                ))
+            }
+        }
+    };
     // Otherwise a console window opens for every page.
     const CREATE_NO_WINDOW: u32 = 0x0800_0000;
     let started = Command::new("powershell")
@@ -828,7 +1040,13 @@ fn windows_ocr(
             stop,
             "Windows' text recognition",
         ),
-        Err(_) => Err(NO_WINDOWS_OCR.to_string()),
+        // Only a missing PowerShell means that Windows cannot recognise
+        // text at all. Any other failure to start it, such as running out
+        // of handles, is this page's alone.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Err(NO_WINDOWS_OCR.to_string()),
+        Err(e) => Err(format!(
+            "Windows' text recognition could not be started: {e}"
+        )),
     };
     let _ = std::fs::remove_file(&path);
     let (status, stdout) = answer?;
@@ -1372,6 +1590,31 @@ mod tests {
         assert!((at.left - 0.45).abs() < 1e-9 && (at.width - 0.35).abs() < 1e-9);
         // The line's top and height, not the word's own.
         assert!((at.top - 0.1).abs() < 1e-9 && (at.height - 0.12).abs() < 1e-9);
+    }
+
+    /// Tesseract is asked for the languages the system is set to, by its own
+    /// names for them, and for English, and only for those installed.
+    #[test]
+    fn tesseract_is_asked_for_the_readers_languages() {
+        let owned = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let installed = owned(&["chi_tra", "deu", "eng", "fra", "nor", "osd"]);
+        for (locales, asked) in [
+            (&["de_DE.UTF-8"][..], "deu+eng"),
+            (&["en_US.UTF-8", "de_DE.UTF-8"], "eng+deu"),
+            (&["fr-CH", "de-CH", "fr"], "fra+deu+eng"),
+            (&["nb_NO"], "nor+eng"),
+            (&["zh-Hant-TW"], "chi_tra+eng"),
+            // Not installed, no language at all, and no locale.
+            (&["pl_PL.UTF-8"], "eng"),
+            (&["C.UTF-8", "POSIX", ""], "eng"),
+            (&[], "eng"),
+        ] {
+            let found = languages_for(&owned(locales), &installed);
+            assert_eq!(found.as_deref(), Some(asked), "{locales:?}");
+        }
+        assert_eq!(languages_for(&owned(&["de_DE"]), &[]), None);
+        assert_eq!(tesseract_language("zh_CN.UTF-8"), Some("chi_sim"));
+        assert_eq!(tesseract_language("sr_RS@latin"), Some("srp_latn"));
     }
 
     /// Windows' answer is read in any language, with a word given its

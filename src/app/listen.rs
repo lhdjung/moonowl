@@ -24,9 +24,10 @@ pub(super) async fn listen(
             // own. It clears the line only if nothing has been said since.
             Event::NoticeTimeout(token) => {
                 if viewer.read().notice_token.get() == token {
-                    viewer.write().notice.clear();
+                    viewer.write().notice_over();
                 }
             }
+            Event::Recognising(page) => viewer.write().recognising(page),
             // The way back from a link has been up for a while. A later link
             // raised it again with its own timer, and a pointer over the chip
             // keeps it up until it leaves, which starts a timer of its own.
@@ -137,6 +138,8 @@ pub(super) async fn listen(
                 }
             }
             Event::Spoken(token, read) => viewer.write().spoken(token, read),
+            Event::ReadOut => viewer.write().read_out = true,
+            Event::ShowOnPage(page, band) => viewer.write().show_band(page, band),
             // The fingers stopped moving. See [`Viewer::settle_zoom`].
             Event::ZoomSettled(token) => {
                 if viewer.read().zoom_token == token {
@@ -149,8 +152,7 @@ pub(super) async fn listen(
             // A theme worn in this window or another: the settings are one
             // table, and this puts what it says on the pages.
             Event::ThemeWorn => viewer.write().theme_worn(),
-            // A setting changed in another window that this one only has to
-            // draw again to show.
+            // A setting changed in another window that this one shows too.
             Event::SettingsChanged => {
                 let restarted = viewer.write().settings_changed();
                 rescan(viewer, restarted);
@@ -184,6 +186,7 @@ pub(super) async fn listen(
             }
             Event::DocumentOpened => viewer.write().opened(),
             Event::AnnotationsRead => viewer.write().annotations_read(),
+            Event::TextRead => viewer.write().text_read(),
             // A document is over the window, and whether it is one this
             // reader would open. Both answers are worth having: a hint that
             // says "drop to open" over a folder is a promise nothing keeps.
@@ -245,12 +248,9 @@ pub(super) async fn listen(
             // The system's close button, or its Quit: the same question the
             // keymap's ⌘W and ⌘Q ask, and the same answer.
             Event::CloseAsked(quit) => {
-                let may = match quit {
-                    true => !viewer.write().asks_before_closing(Ask::QuitAnswered),
-                    false => viewer.write().may_close(),
-                };
-                if may {
-                    frame.ask(if quit { Ask::QuitAnswered } else { Ask::Close });
+                let ask = if quit { Ask::QuitAnswered } else { Ask::Close };
+                if viewer.write().may_put_down(Going::Leave(ask.clone())) {
+                    frame.ask(ask);
                 }
             }
             // The same document, through the other door: the picker was

@@ -46,6 +46,27 @@ impl Viewer {
                 .into();
             return;
         }
+        // A long document takes a while to be written, so the start is said
+        // too. A job that says something of its own keeps its words.
+        let name = crate::store::file_name(&first);
+        let saving = match choosing {
+            Choosing::SaveParts => format!("Saving the files into {name}…"),
+            _ => format!("Saving {name}…"),
+        };
+        let writes = writes || matches!(choosing, Choosing::SaveParts);
+        let starts = writes && self.making.is_none();
+        let before = std::mem::take(&mut self.notice);
+        self.make(choosing, first, paths);
+        if self.notice.is_empty() {
+            self.notice = match starts && self.making.is_some() {
+                true => saving,
+                false => before,
+            };
+        }
+    }
+
+    /// What was asked for with [`Self::chosen`]'s file.
+    fn make(&mut self, choosing: Choosing, first: String, paths: Vec<String>) {
         match choosing {
             Choosing::ExportHighlights => self.write_highlights(first),
             Choosing::SavePicture(page) => self.write_picture(page, first),
@@ -76,12 +97,6 @@ impl Viewer {
             Choosing::SignaturePicture(_) => self.sign_with_picture(first),
             Choosing::SaveRedacted(areas, read) => self.write_redacted(areas, read, first),
         }
-    }
-
-    /// The document's chapters, read off its contents. See
-    /// [`crate::arrange::chapters`].
-    pub fn chapters(&self) -> Vec<crate::arrange::Chapter> {
-        crate::arrange::chapters(&self.headings, self.document.pages())
     }
 
     /// "Save the page as a picture…": asks where page `page` (one-based)
@@ -667,6 +682,7 @@ impl Viewer {
     pub(super) fn offer_open(&mut self, notice: String, path: String) {
         self.notice = notice.clone();
         self.notice_opens = Some((notice, path));
+        self.offer_aged = false;
     }
 
     /// The file the notice offers to open, while that notice is up.
@@ -676,6 +692,35 @@ impl Viewer {
             .map(|(_, path)| path.clone())
     }
 
+    /// The notice has been up for its four seconds, and goes. One with an
+    /// Open button stays until the reader does something, since a long job
+    /// often ends while nobody is looking ([`put_offer_away`]). And what a
+    /// long job says comes back once another notice has had its time.
+    pub(super) fn notice_over(&mut self) {
+        match self.notice_offers() {
+            Some(_) => self.offer_aged = true,
+            None => self.notice = self.progress.clone(),
+        }
+    }
+
+    /// Say what a long job is doing, on the notice line until the job is
+    /// done ([`Viewer::shelved`]). A notice about something else has its
+    /// time first.
+    pub(super) fn say_progress(&mut self, said: String) {
+        if self.notice.is_empty() || self.notice == self.progress {
+            self.notice = said.clone();
+        }
+        self.progress = said;
+    }
+
+    /// The text of page `page` is being recognised.
+    pub(super) fn recognising(&mut self, page: usize) {
+        if self.runs(Stoppable::Recognising) {
+            let pages = self.document.pages();
+            self.say_progress(format!("Recognising text on page {page} of {pages}…"));
+        }
+    }
+
     /// The notice's Open button.
     pub fn open_offered(&mut self) {
         if let Some(path) = self.notice_offers() {
@@ -683,6 +728,19 @@ impl Viewer {
             self.notice_opens = None;
             self.frame.ask(Ask::NewWindowOn(path));
         }
+    }
+}
+
+/// Take down a notice that offers to open a file, if it has been up for as
+/// long as any notice is: the reader has just scrolled, pressed somewhere or
+/// used a shortcut, so they have seen it.
+pub(super) fn put_offer_away(mut viewer: Signal<Viewer>) {
+    let seen = {
+        let held = viewer.read();
+        held.offer_aged && held.notice_offers().is_some()
+    };
+    if seen {
+        viewer.write().notice.clear();
     }
 }
 
@@ -751,19 +809,29 @@ impl Viewer {
         if edit.moves_nothing(self.document.pages()) {
             return false;
         }
-        // No certification allows a page edit, so nothing is asked first.
-        if self.document.certified().is_some() {
-            self.notice = format!(
-                "{}, so its pages cannot be changed.",
-                crate::markup::CERTIFIED_BY
-            );
-            return false;
-        }
-        if self.document.encrypted() || self.standing.large {
-            self.notice = format!("{}, so its pages cannot be changed.", self.standing.refused);
+        if let Some(why) = self.pages_refused() {
+            self.notice = why;
             return false;
         }
         true
+    }
+
+    /// Why the pages of the document cannot be changed, if they cannot. No
+    /// certification allows a page edit, so nothing is asked about one.
+    pub(super) fn pages_refused(&self) -> Option<String> {
+        let standing = &self.standing;
+        let why = if self.document.certified().is_some() {
+            crate::markup::CERTIFIED_BY
+        } else if self.markup_reading.is_some() && standing.refused.is_empty() {
+            // Until the highlights are read, nothing is known about whether
+            // the document can be changed, and [`Viewer::busy`] asks to wait.
+            return None;
+        } else if !standing.into_file || standing.large || self.document.encrypted() {
+            &standing.refused
+        } else {
+            return None;
+        };
+        Some(format!("{why}, so its pages cannot be changed."))
     }
 
     /// An edit into the document itself, with what is asked first: whether
@@ -838,7 +906,6 @@ impl Viewer {
         let headings = self.headings_on(&edit);
         let labels = matches!(edit, Edit::Arrange(_)) && self.has_own_numbering();
         let them = "removed pages";
-        let marks = self.store.marks().to_vec();
         if let Some(organiser) = self.organiser.as_mut() {
             organiser.busy = true;
         }
@@ -861,7 +928,6 @@ impl Viewer {
         self.write_step_on(
             touched,
             self.store.journal().to_vec(),
-            Some(marks),
             Paging::Edit(edit),
             move |path| {
                 *writes.lock().unwrap() = writing.write_drafted(path, &drafted)?;
@@ -907,6 +973,9 @@ impl Viewer {
                         }
                         if wrote.links_left_behind {
                             said += LINKS_TO_PAGES_LEFT_OUT;
+                        }
+                        if wrote.fields_lost {
+                            said += " The form fields on the pages put in could not be brought along.";
                         }
                         said
                     }
@@ -1015,17 +1084,27 @@ impl Viewer {
             })
             .collect();
         self.store.set_journal(journal);
-        let mut marks: Vec<crate::library::Mark> = (self.store.marks().iter())
-            .filter_map(|mark| {
-                let page = moved.page(mark.page as usize)?;
-                Some(crate::library::Mark {
+        self.store.set_marks(self.marks_moved(moved).0);
+    }
+
+    /// The bookmarks moved with the pages, in the order of the pages, and
+    /// the bookmarks on pages that go nowhere, as they are.
+    pub(super) fn marks_moved(
+        &self,
+        moved: &crate::arrange::Moved,
+    ) -> (Vec<crate::library::Mark>, Vec<crate::library::Mark>) {
+        let (mut kept, mut gone) = (Vec::new(), Vec::new());
+        for mark in self.store.marks().iter().cloned() {
+            match moved.page(mark.page as usize) {
+                Some(page) => kept.push(crate::library::Mark {
                     page: page as u32,
-                    ..mark.clone()
-                })
-            })
-            .collect();
-        marks.sort_by_key(|mark| mark.page);
-        self.store.set_marks(marks);
+                    ..mark
+                }),
+                None => gone.push(mark),
+            }
+        }
+        kept.sort_by_key(|mark| mark.page);
+        (kept, gone)
     }
 }
 
@@ -1039,8 +1118,7 @@ const LINKS_TO_PAGES_LEFT_OUT: &str =
     " Links on the pages put in that lead to pages left out do not work.";
 
 /// Said when the contents give no chapters to save as files.
-pub(super) const NO_CHAPTERS: &str =
-    "The contents of this document have no chapters to split it by.";
+pub(super) const NO_CHAPTERS: &str = "The contents have no chapters to split at.";
 
 /// What "Save the text as a file…" says about a document with no text.
 const NO_TEXT: &str = "This document has no text to save. A scan has none until it has \
@@ -1056,13 +1134,16 @@ impl Viewer {
     /// "Recognise text…" in the Document menu: where to save a copy of the
     /// document with the words on its scanned pages written into them, so
     /// that they can be searched and selected. The document itself is left
-    /// as it is. See `crate::ocr`.
+    /// as it is. A thread looks for a scanned page first, so that no name is
+    /// asked for a copy that is never saved. See `crate::ocr`.
     pub fn recognise_text(&mut self) {
         self.close_menu();
         // While it runs, the menu offers to stop it instead.
-        if let Some((Stoppable::Recognising, stop)) = &self.stoppable {
-            stop.store(true, std::sync::atomic::Ordering::Relaxed);
-            self.notice = "Stopping…".into();
+        if matches!(
+            self.stoppable,
+            Some((Stoppable::Looking | Stoppable::Recognising, _))
+        ) {
+            self.stop_job();
             return;
         }
         if self.refuses_job(Reads::Edition) {
@@ -1074,22 +1155,42 @@ impl Viewer {
             self.notice = refused;
             return;
         }
-        let path = self.document.path();
-        let suggested = crate::arrange::beside(path, "searchable");
-        self.choose.ask(Choosing::SaveRecognised, Some(suggested));
-    }
-
-    /// The words found on a thread, a page at a time, and then the copy
-    /// written to `to` on another.
-    ///
-    /// ponytail: there is one notice for the whole document. If a long scan
-    /// makes the app look stuck, the notice should say how far it has got.
-    fn write_recognised(&mut self, to: String) {
         let document = self.document.clone();
         let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let stopping = Arc::clone(&stop);
         let taken = self.on_thread_reading(
-            move || crate::ocr::recognise(&*document, &stopping),
+            move || crate::ocr::has_scans(&*document, &stopping),
+            |viewer, scans| match scans {
+                Ok(true) => {
+                    let path = viewer.document.path();
+                    let suggested = crate::arrange::beside(path, "searchable");
+                    (viewer.choose).ask(Choosing::SaveRecognised, Some(suggested));
+                }
+                Ok(false) => viewer.notice = crate::ocr::NO_SCANS.into(),
+                Err(said) => viewer.notice = said,
+            },
+        );
+        if taken {
+            let says = "Looking for scanned pages…";
+            self.long_job(Stoppable::Looking, stop, says.into());
+        }
+    }
+
+    /// The words found on a thread, a page at a time, and then the copy
+    /// written to `to` on another. The notice says which page it has come to.
+    fn write_recognised(&mut self, to: String) {
+        let document = self.document.clone();
+        let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let stopping = Arc::clone(&stop);
+        let post = self.post.clone();
+        let at = move |page| {
+            post.send(crate::emit::News {
+                event: Event::Recognising(page),
+                target: None,
+            })
+        };
+        let taken = self.on_thread_reading(
+            move || crate::ocr::recognise_telling(&*document, &stopping, at),
             move |viewer, found| match found {
                 Err(said) => viewer.notice = said,
                 Ok(found) if found.pages.iter().all(|(_, words)| words.is_empty()) => {
@@ -1103,8 +1204,8 @@ impl Viewer {
             },
         );
         if taken {
-            self.notice = "Recognising the text of the scanned pages…".into();
-            self.stoppable = Some((Stoppable::Recognising, stop));
+            let says = "Recognising the text of the scanned pages…";
+            self.long_job(Stoppable::Recognising, stop, says.into());
         }
     }
 
@@ -1117,7 +1218,8 @@ impl Viewer {
         let pages = found.iter().filter(|(_, words)| !words.is_empty()).count();
         let from = self.document.path().to_string();
         let read = self.document.stamp();
-        self.on_thread(
+        let saving = format!("Saving {}…", crate::store::file_name(&to));
+        let taken = self.on_thread(
             {
                 let to = to.clone();
                 move || crate::ocr::write(&from, read, &found, &to, false)
@@ -1139,5 +1241,8 @@ impl Viewer {
                 Err(said) => viewer.notice = said,
             },
         );
+        if taken {
+            self.say_progress(saving);
+        }
     }
 }

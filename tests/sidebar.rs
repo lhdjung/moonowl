@@ -844,3 +844,36 @@ fn a_document_with_files_opens_on_contents_however_it_was_opened() {
     opened.press_chord("mod+b");
     assert_eq!(opened.state().sidebar.as_deref(), Some("contents"));
 }
+
+/// The tabs of a sidebar too narrow for their labels still have names for a
+/// screen reader.
+#[test]
+fn a_narrow_sidebar_keeps_the_names_of_its_tabs() {
+    let mut reader = Reader::open_with(
+        &moonowl::fixture::links_pdf(),
+        Options {
+            settings: vec![("sidebar_width".into(), serde_json::json!(160))],
+            ..Options::default()
+        },
+    );
+    reader.press_chord("mod+b");
+    assert!(reader.harness.query(".tab-label").is_none());
+    assert_eq!(
+        reader.attribute_all(".tab", "aria-label"),
+        ["Contents", "Pages"]
+    );
+}
+
+/// The button that takes a bookmark away names the page as the document
+/// does, not by its place in the file.
+#[test]
+fn removing_a_bookmark_names_the_page_by_its_label() {
+    let mut reader = Reader::open(&moonowl::fixture::links_pdf());
+    reader.press_action(moonowl::keymap::Action::Mark);
+    reader.press_chord("mod+b");
+    reader.click("[data-tab='contents']");
+    assert_eq!(
+        reader.attribute_all(".marks .mark-drop", "aria-label"),
+        ["Remove the bookmark on page i"]
+    );
+}

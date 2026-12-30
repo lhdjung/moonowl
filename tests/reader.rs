@@ -679,3 +679,46 @@ fn the_spread_key_comes_back_to_the_readers_pair() {
         Some(&serde_json::json!("two")),
     );
 }
+
+/// **Another document starts afresh**: in the middle from side to side, with
+/// no menu open and no page number half typed.
+#[test]
+fn another_document_starts_with_no_menu_and_in_the_middle() {
+    let options = Options {
+        settings: vec![
+            ("fit_mode".into(), serde_json::json!("actual")),
+            ("zoom".into(), serde_json::json!(4.0)),
+        ],
+        ..Options::default()
+    };
+    let other = moonowl::fixture::contents_pdf();
+    let middle = Reader::open_with(&other, options)
+        .box_of(".page")
+        .unwrap()
+        .0;
+    let options = Options {
+        settings: vec![
+            ("fit_mode".into(), serde_json::json!("actual")),
+            ("zoom".into(), serde_json::json!(4.0)),
+        ],
+        ..Options::default()
+    };
+    let mut reader = Reader::open_with(&moonowl::fixture::prose_pdf(), options);
+    reader.wheel_across(2000.0);
+    reader.while_opening(|reader| {
+        reader.hand_over(&other);
+        reader.click(".chip.title");
+        assert!(reader.harness.query(".menu").is_some());
+    });
+    assert!(reader.harness.query(".menu").is_none());
+    assert_eq!(reader.box_of(".page").unwrap().0, middle);
+
+    let first = moonowl::fixture::prose_pdf();
+    reader.while_opening(|reader| {
+        reader.hand_over(&first);
+        reader.press("p");
+        reader.type_text("2");
+        assert!(reader.harness.query(".page-field").is_some());
+    });
+    assert!(reader.harness.query(".page-field").is_none());
+}
