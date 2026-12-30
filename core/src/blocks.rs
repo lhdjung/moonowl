@@ -3721,6 +3721,41 @@ fn no_space(text: &PageText, set: &[Set], piece: &Piece, at: usize) -> bool {
         && gap.abs() < 0.13 * piece.size
 }
 
+/// The letters of a piece that begin a word though the text has no space before
+/// them. pdfium leaves out a space where the gap is a little narrower than it
+/// expects. The gap is still as wide as those that have one, and wider than
+/// those between the letters of a word.
+fn lost_spaces(text: &PageText, set: &[Set], odd: &[bool], piece: &Piece) -> Vec<usize> {
+    let drawn: Vec<usize> = (piece.from..piece.to)
+        .filter(|&at| text.boxes[at].width > 0.0 && text.boxes[at].height > 0.0)
+        .filter(|&at| !text.chars[at].is_whitespace())
+        .collect();
+    let word = |at: usize| {
+        text.chars[at].is_alphabetic() && !odd[at] && !set[at].is(Set::MATH | Set::MONO)
+    };
+    // Each with the gap before it.
+    let (mut spaces, mut within) = (Vec::new(), Vec::new());
+    for two in drawn.windows(2) {
+        let (before, at) = (two[0], two[1]);
+        if !word(before) || !word(at) || set[before] != set[at] {
+            continue;
+        }
+        let (one, two) = (text.glyph(before), text.glyph(at));
+        let gap = two.left - one.left - one.width;
+        let spaced = (before..at).any(|at| text.chars[at].is_whitespace());
+        if spaced { &mut spaces } else { &mut within }.push((at, gap));
+    }
+    let middle = |gaps: &mut Vec<(usize, f64)>| {
+        gaps.sort_by(|a, b| a.1.total_cmp(&b.1));
+        gaps.get(gaps.len() / 2).map(|&(_, gap)| gap)
+    };
+    let (Some(space), Some(letters)) = (middle(&mut spaces), middle(&mut within)) else {
+        return Vec::new();
+    };
+    within.retain(|&(_, gap)| gap > 0.75 * space && gap - letters > 0.1 * piece.size);
+    within.into_iter().map(|(at, _)| at).collect()
+}
+
 /// A piece's characters as letters.
 #[allow(clippy::too_many_arguments)]
 fn spell(
@@ -3733,8 +3768,13 @@ fn spell(
     out: &mut Vec<Letter>,
     printed: &mut Vec<Printed>,
 ) {
+    let lost = lost_spaces(text, set, odd, piece);
     for at in piece.from..piece.to {
         let c = text.chars[at];
+        if lost.contains(&at) {
+            let (c, at) = (' ', at as u32);
+            out.push(Letter { c, at, look: 0 });
+        }
         if odd[at] && text.boxes[at].height > 0.0 {
             let size = (set[at].size as f64).min(1.3 * line.size);
             let area = printed_at(text, set, at, size);
@@ -4481,6 +4521,18 @@ mod tests {
                 "See Ruc{PRINTED}er and all of the others who have written about it since."
             )]
         );
+    }
+
+    /// Where the file has no spaces, pdfium puts one into every gap that is wide
+    /// enough. One that is a little narrower than the others gets one as well.
+    #[test]
+    fn a_space_that_the_text_leaves_out_is_put_back() {
+        let line = "[(sind) -150 (nur) -134 (ihre) -150 (Mittel) -150 (in) -150 (der)] TJ";
+        let stream = format!("BT /F1 10 Tf 60 700 Td {line} ET\n");
+        let (text, blocks) = read_first(&crate::fixture::drawn_pdf("lost-space", &[&stream]));
+        let file: String = text.chars.iter().collect();
+        assert_eq!(file, "sind nurihre Mittel in der");
+        assert_eq!(blocks[0].text(), "sind nur ihre Mittel in der");
     }
 
     /// The bullets of a font with no name are not the signs that they are
