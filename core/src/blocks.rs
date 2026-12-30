@@ -1878,11 +1878,18 @@ fn column_between(pieces: &[Piece], column: &[usize], a: &Area, b: &Area) -> boo
     })
 }
 
-/// The type of another size that the lines of a column run around, such as a
-/// quote or a list of prices. It may stand in two columns, with the space
-/// between them right through it, and is shown as it is printed. A caption is
-/// at a picture, which the column runs around as well.
-fn set_into_columns(pieces: &[Piece], column: &[usize], regions: &[Area], body: f64) -> Vec<Area> {
+/// What the lines of a column run around, such as a quote or a list of prices:
+/// type of another size, or type of any size with a line drawn over it and one
+/// under it. It may stand in two columns, with the space between them right
+/// through it, and is shown as it is printed. A caption is at a picture, which
+/// the column runs around as well.
+fn set_into_columns(
+    pieces: &[Piece],
+    column: &[usize],
+    regions: &[Area],
+    rules: &[Area],
+    body: f64,
+) -> Vec<Area> {
     let mut out: Vec<Area> = (pieces.iter())
         .filter(|piece| !piece.turned && (piece.size - body).abs() >= 0.1 * body)
         .map(|piece| piece.area)
@@ -1890,6 +1897,22 @@ fn set_into_columns(pieces: &[Piece], column: &[usize], regions: &[Area], body: 
     merge_unless(&mut out, 2.5 * body, 2.0 * body, |a, b| {
         column_between(pieces, column, a, b)
     });
+    for over in rules {
+        let level = |a: f64, b: f64| (a - b).abs() < 5.0;
+        let ruled = (rules.iter())
+            .filter(|under| level(under.left, over.left) && level(under.right, over.right))
+            .filter(|under| under.top > over.bottom)
+            .min_by(|a, b| a.top.total_cmp(&b.top))
+            .map(|under| over.with(*under));
+        // All that is between the two lines ends where they do.
+        let within = |area: &Area| {
+            let mut held = (pieces.iter())
+                .filter(|piece| piece.area.meets(area))
+                .peekable();
+            held.peek().is_some() && held.all(|piece| piece.area.inside(area) > 0.9)
+        };
+        out.extend(ruled.filter(within));
+    }
     out.retain(|area| {
         let lines = || pieces.iter().zip(column).filter(|(_, &column)| column != 0);
         let beside = lines().filter(|(line, _)| {
@@ -1922,6 +1945,8 @@ fn set_into_columns(pieces: &[Piece], column: &[usize], regions: &[Area], body: 
             && !under.is_empty()
             && { beside }.any(around)
     });
+    // Large type between two lines has been found as both.
+    merge(&mut out, 0.0, 0.0);
     out
 }
 
@@ -3010,7 +3035,7 @@ pub fn blocks(
             words || put || !at_edge || region.width() > 0.1 * page.right
         });
 
-        let boxes = set_into_columns(&pieces, column, &regions, body);
+        let boxes = set_into_columns(&pieces, column, &regions, &rules, body);
         let mut units: Vec<Unit> = (regions.iter())
             .map(|area| Unit {
                 area: *area,
@@ -4057,14 +4082,20 @@ mod tests {
 
     /// A quote in large type, or a list in small type, that two columns run
     /// around is shown as it is printed, and the columns are read as if it were
-    /// not there. A heading in a column is still a heading.
+    /// not there. So is a quote in the size of the text that stands between two
+    /// drawn lines. A heading in a column is still a heading.
     #[test]
     fn columns_run_around_what_is_set_into_them() {
         let words = [
             "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
         ];
         let up = |row: usize| 700.0 - 12.0 * row as f64;
-        for (size, name) in [(14, "box-quote"), (7, "box-list")] {
+        for (size, ruled, name) in [
+            (14, false, "box-quote"),
+            (7, false, "box-list"),
+            (10, true, "box-ruled"),
+            (14, true, "box-quote-ruled"),
+        ] {
             let (mut stream, mut said) = (String::new(), String::new());
             for nth in 0..2 {
                 for row in 0..40 {
@@ -4086,6 +4117,11 @@ mod tests {
             {
                 let up = up(13) - 18.0 * nth as f64;
                 stream += &format!("BT /F1 {size} Tf 145 {up} Td ({line}) Tj ET\n");
+            }
+            if ruled {
+                for up in [up(12) + 3.0, up(17)] {
+                    stream += &format!("0.5 w 140 {up} m 255 {up} l S\n");
+                }
             }
             let blocks = drawn(name, &stream);
             assert_eq!(text_of(&blocks), said, "{name}");
