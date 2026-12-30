@@ -1774,7 +1774,9 @@ fn words_on(
         let space = if broke { '\n' } else { ' ' };
         broke = false;
         // A quotation mark is not an apostrophe: an apostrophe is in a word
-        // only where a letter or a digit comes after it, as in "don't".
+        // only where a letter or a digit comes after it, as in "don't". So is
+        // a minus sign: no typesetter breaks a word with one, and one at the
+        // end of a line is not taken for the hyphen of a broken word.
         let wordy = in_word(chars[at]) && !APOSTROPHES.contains(&chars[at]);
         at += 1;
         // An en dash between two letters or digits, as in "US–China", is
@@ -1821,7 +1823,7 @@ fn words_on(
                 at += step;
             } else if !blank(at)
                 && in_word(chars[at])
-                && (!APOSTROPHES.contains(&chars[at])
+                && (!(APOSTROPHES.contains(&chars[at]) || chars[at] == MINUS)
                     || chars.get(at + 1).is_some_and(|c| c.is_alphanumeric()))
                 && lifted[at] == lifted[from]
             {
@@ -2138,6 +2140,17 @@ mod tests {
             vocabulary: &vocabulary,
         };
         assert!(sides.marked_apart(1, 1).is_some());
+    }
+
+    /// A minus sign at the end of a line is not the hyphen of a broken word,
+    /// so one that the other file lost is a change.
+    #[test]
+    fn a_minus_sign_at_the_end_of_a_line_is_compared() {
+        assert_eq!(
+            keys("of n\u{2212}\r\n1 items"),
+            keys("of n \u{2212} 1 items")
+        );
+        assert_ne!(letters("of n\u{2212}\r\n1 items"), letters("of n1 items"));
     }
 
     /// A hyphen added or taken out is a change, unless it ended a line,
