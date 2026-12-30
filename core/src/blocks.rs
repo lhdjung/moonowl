@@ -1429,6 +1429,27 @@ struct Patch {
     hollow: bool,
 }
 
+impl Ink<'_> {
+    /// How many pixels there are in an area without the page's text, and how
+    /// many of them are drawn. `paper` is the shade that most of it has.
+    fn drawn(&self, area: Area, paper: i32) -> (usize, usize) {
+        let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64) as usize;
+        let (left, right) = [area.left, area.right]
+            .map(|at| edge(at, self.across, self.width))
+            .into();
+        let (top, bottom) = [area.top, area.bottom]
+            .map(|at| edge(at, self.down, self.height))
+            .into();
+        let row = |row: usize| {
+            self.bare
+                .get(row * self.width + left..row * self.width + right)
+        };
+        let count = (top..bottom).filter_map(row).flatten();
+        let count = count.filter(|&&grey| (grey as i32 - paper).abs() > FAINT);
+        ((right - left) * (bottom - top), count.count())
+    }
+}
+
 /// The shade that most of a page has.
 fn paper_of(grey: &[u8]) -> i32 {
     let mut shades = [0usize; 256];
@@ -1448,22 +1469,7 @@ fn without_backdrop(
     body: f64,
 ) {
     let paper = paper_of(ink.bare);
-    // How many pixels there are in an area without the page's text, and how
-    // many of them are drawn.
-    let drawn = |area: Area| -> (usize, usize) {
-        let edge = |at: f64, per: f64, most: usize| (at * per).clamp(0.0, most as f64) as usize;
-        let across =
-            edge(area.left, ink.across, ink.width)..edge(area.right, ink.across, ink.width);
-        let rows = edge(area.top, ink.down, ink.height)..edge(area.bottom, ink.down, ink.height);
-        let pixels = (rows.clone()).filter_map(|row| {
-            ink.bare
-                .get(row * ink.width + across.start..row * ink.width + across.end)
-        });
-        let count = pixels
-            .flatten()
-            .filter(|&&grey| (grey as i32 - paper).abs() > FAINT);
-        (across.len() * rows.len(), count.count())
-    };
+    let drawn = |area: Area| ink.drawn(area, paper);
     let on = (pieces.iter().zip(column)).filter(|(piece, &column)| {
         let (all, drawn) = drawn(piece.area);
         column != 0 && drawn * 5 > all
@@ -2014,6 +2020,72 @@ fn set_into_columns(
     });
     // Large type between two lines has been found as both.
     merge(&mut out, 0.0, 0.0);
+    out
+}
+
+/// The lines that are beside a photo in the rectangle around it, since they
+/// follow its outline, each with the photo's place in `regions`. Nothing is
+/// drawn behind them, and their column has lines outside of the rectangle.
+fn lines_around(
+    pieces: &[Piece],
+    column: &[usize],
+    regions: &[Area],
+    ink: &Ink,
+) -> Vec<(usize, usize)> {
+    let paper = paper_of(ink.bare);
+    let mut out = Vec::new();
+    for (nth, region) in regions.iter().enumerate() {
+        // The lines of a table are drawn as well, but they are few.
+        let (all, drawn) = ink.drawn(*region, paper);
+        if drawn * 25 < all {
+            continue;
+        }
+        let within = |at: &usize| pieces[*at].area.inside(region) > most_outside(column[*at]);
+        let (inside, outside): (Vec<usize>, Vec<usize>) =
+            ((0..pieces.len()).filter(|&at| column[at] != 0)).partition(within);
+        let clear = |at: &&usize| {
+            let (all, drawn) = ink.drawn(pieces[**at].area, paper);
+            drawn * 20 < all
+        };
+        // The photo is behind the text if it is behind more than a few lines.
+        let of = |at: usize| (inside.iter()).filter(move |&&other| column[other] == column[at]);
+        let mut found: Vec<usize> = (inside.iter().copied())
+            .filter(|&at| outside.iter().any(|&other| column[other] == column[at]))
+            .filter(|&at| of(at).filter(clear).count() * 5 >= of(at).count() * 4)
+            .collect();
+        // A narrow line has wide spaces, and what is after one of those is a
+        // piece of its own. It is no wider than its column, as a caption beside
+        // the line would be.
+        let width = |at: usize| -> Area {
+            (pieces.iter().zip(column))
+                .filter(|(_, &of)| of == column[at])
+                .fold(pieces[at].area, |all, (piece, _)| all.with(piece.area))
+        };
+        let mut rows: Vec<(usize, Area)> = (outside.iter().chain(&found))
+            .map(|&at| (at, width(at)))
+            .collect();
+        while let Some((last, width)) = rows.pop() {
+            let next: Vec<usize> = (0..pieces.len())
+                .filter(|&at| {
+                    let (one, two) = (&pieces[last], &pieces[at]);
+                    let gap = (two.area.left - one.area.right).max(one.area.left - two.area.right);
+                    column[at] == 0
+                        && !two.turned
+                        && (one.base - two.base).abs() < 0.1 * one.size
+                        && (one.size - two.size).abs() < 0.1 * one.size
+                        && gap < 4.0 * one.size
+                        && two.area.left > width.left - 1.0
+                        && two.area.right < width.right + 1.0
+                        && within(&at)
+                        && clear(&&at)
+                        && !found.contains(&at)
+                })
+                .collect();
+            found.extend(&next);
+            rows.extend(next.into_iter().map(|at| (at, width)));
+        }
+        out.extend(found.into_iter().map(|at| (at, nth)));
+    }
     out
 }
 
@@ -2791,6 +2863,8 @@ fn paragraphs(
             level && area.left < right && left < area.right
         })
     };
+    // Lines that follow the outline of a photo begin and end anywhere.
+    let outlined = |line: &Line| insets.iter().any(|area| line.area.inside(area) > 0.1);
     // How far to the right a column's long lines go.
     let right_of = |line: &Line| {
         (lines.iter())
@@ -2847,6 +2921,7 @@ fn paragraphs(
     for two in lines.windows(2) {
         let step = two[1].area.left - two[0].area.left;
         if two[1].base - two[0].base < 1.6 * lead * two[0].size
+            && !two.iter().any(|line| outlined(line))
             && (0.7 * two[0].size..5.0 * two[0].size).contains(&step)
         {
             match full(two[0], two[1]) {
@@ -2895,6 +2970,8 @@ fn paragraphs(
                     && !begins_an_item(text, &line, pieces)
                     && (centred && !full(before, &line)
                         || centred && line.size > 11.5
+                        || (outlined(before) || outlined(&line))
+                            && !(stops(before) && line.area.left - before.area.left > 0.7 * size)
                         || (full(before, &line)
                             && match hanging {
                                 // An entry's second line steps in, and the
@@ -3111,7 +3188,13 @@ pub fn blocks(
             words || put || !at_edge || region.width() > 0.1 * page.right
         });
 
-        let boxes = set_into_columns(&pieces, column, &regions, &rules, body);
+        let mut boxes = set_into_columns(&pieces, column, &regions, &rules, body);
+        let wrapped = lines_around(&pieces, column, &regions, ink);
+        for nth in (0..regions.len()).rev() {
+            if wrapped.iter().any(|&(_, of)| of == nth) {
+                boxes.push(regions.remove(nth));
+            }
+        }
         let mut units: Vec<Unit> = (regions.iter())
             .map(|area| Unit {
                 area: *area,
@@ -3121,9 +3204,10 @@ pub fn blocks(
             })
             .collect();
         for (at, piece) in pieces.iter().enumerate() {
+            let held = |region: &Area| piece.area.inside(region) > most_outside(column[at]);
             if piece.turned
-                || (regions.iter().chain(&boxes))
-                    .any(|region| piece.area.inside(region) > most_outside(column[at]))
+                || regions.iter().chain(&boxes).any(held)
+                    && !wrapped.iter().any(|&(line, _)| line == at)
             {
                 continue;
             }
@@ -3184,7 +3268,13 @@ pub fn blocks(
         let at = (parts.iter())
             .position(|(part, _)| under(part) && has(part, &|line| line.top < area.top))
             .map(|at| at + 1)
-            .or_else(|| parts.iter().position(|(part, _)| under(part)));
+            .or_else(|| parts.iter().position(|(part, _)| under(part)))
+            // At the foot of the page, after the first with a line beside it.
+            .or_else(|| {
+                let beside = |line: &Area| line.top < area.bottom && area.top < line.bottom;
+                let at = parts.iter().position(|(part, _)| has(part, &beside));
+                at.map(|at| at + 1)
+            });
         parts.insert(at.unwrap_or(parts.len()), (inset, true));
     }
 
@@ -4306,6 +4396,53 @@ mod tests {
         assert_eq!(text_of(&blocks), said);
         let pictures = blocks.iter().filter(|block| block.kind == Kind::Picture);
         assert_eq!(pictures.count(), 2);
+    }
+
+    /// Lines that follow the outline of a photo are in the rectangle around it,
+    /// and are still the text of their column. So is a word that a wide space
+    /// sets apart from its line. The photo is after the column's text.
+    #[test]
+    fn lines_that_follow_the_outline_of_a_photo_are_text() {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        // A triangle under the diagonal from the left at the foot of row 24 to
+        // the right at the top of row 14.
+        let (foot, top) = (up(24), up(14) + 8.0);
+        for (rows, name) in [(40, "outline"), (25, "outline-at-the-foot")] {
+            let mut stream = format!("0.6 g 60 {foot} m 185 {foot} l 185 {top} l f 0 g\n");
+            let mut said = String::new();
+            for nth in 0..2 {
+                for row in 0..rows {
+                    let count = match row {
+                        14..25 if nth == 0 => [4, 3, 3, 2, 2, 2, 1, 1, 0, 0, 0][row - 14],
+                        _ => 4,
+                    };
+                    let line: Vec<String> = (0..count)
+                        .map(|by| words[(row + nth + by * (row / 7 + 1)) % 7].to_string())
+                        .collect();
+                    let left = 60.0 + 140.0 * nth as f64;
+                    match nth == 0 && row == 18 {
+                        true => {
+                            for (word, left) in line.iter().zip([left, left + 42.0]) {
+                                stream += &lines_at(&[("F1", word, left, up(row))]);
+                            }
+                        }
+                        false => stream += &lines_at(&[("F1", &line.join(" "), left, up(row))]),
+                    }
+                    if count > 0 {
+                        said += &format!("{} ", line.join(" "));
+                    }
+                }
+            }
+            let blocks = drawn(name, &stream);
+            assert_eq!(text_of(&blocks), said, "{name}");
+            let photo = blocks.iter().position(|block| block.kind == Kind::Picture);
+            let photo = photo.unwrap();
+            assert!(photo > 0 && photo < blocks.len() - 1, "{name}");
+            assert!(blocks[photo + 1].area.left > 190.0, "{name}");
+        }
     }
 
     /// A photo behind the text, which the lines cut into pieces, is no figure,
