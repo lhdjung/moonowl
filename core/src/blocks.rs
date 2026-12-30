@@ -2435,6 +2435,88 @@ fn columns(
     }
 }
 
+/// **Short texts beside each other**, as the entries of a timeline are: the
+/// place of each row of them, and its texts from left to right. They have too
+/// few letters for `columns` to go by, so a row is a single unit there. The file
+/// has the texts one after the other, and the rows of a table line by line.
+fn short_texts(
+    units: &[Unit],
+    pieces: &[Piece],
+    column: &[usize],
+    text: &PageText,
+    body: f64,
+) -> Vec<(Area, Vec<Vec<Unit>>)> {
+    let mut lines: Vec<(usize, Unit)> = (units.iter())
+        .filter_map(|unit| Some((unit.piece?, *unit)))
+        .filter(|&(at, _)| column[at] == 0)
+        .collect();
+    lines.sort_by_key(|&(at, _)| at);
+    let around = |lines: &[Unit]| lines.iter().map(|unit| unit.area).reduce(Area::with);
+    let over = |a: &Area, b: &Area| a.left < b.right && b.left < a.right;
+    let level = |a: &Area, b: &Area| a.top < b.bottom && b.top < a.bottom;
+    // The lines that follow each other in the file, each under the last.
+    let mut texts: Vec<Vec<Unit>> = Vec::new();
+    let mut last: Option<usize> = None;
+    for (at, unit) in lines {
+        let goes_on = last.is_some_and(|last| {
+            let (one, two) = (&pieces[last], &pieces[at]);
+            let down = (0.5 * one.size..2.0 * one.size).contains(&(two.base - one.base));
+            last + 1 == at && down && over(&one.area, &two.area)
+        });
+        match texts.last_mut().filter(|_| goes_on) {
+            Some(lines) => lines.push(unit),
+            None => texts.push(vec![unit]),
+        }
+        last = Some(at);
+    }
+    let mut texts: Vec<(Area, Vec<Unit>)> = (texts.into_iter())
+        .filter_map(|lines| Some((around(&lines)?, lines)))
+        .collect();
+    // Three lines or more of words, and not the column of a table.
+    let long = |lines: &[Unit]| {
+        let letters: usize = lines.iter().map(|unit| unit.letters).sum();
+        let words = (lines.iter().filter_map(|unit| unit.piece))
+            .flat_map(|at| &text.chars[pieces[at].from..pieces[at].to])
+            .filter(|c| c.is_alphabetic());
+        lines.len() >= 3 && letters >= 8 * lines.len() && words.count() * 2 > letters
+    };
+    let near = |a: &Area, b: &Area| level(a, b) && a.meets(&b.grown(5.0 * body));
+    let mut out = Vec::new();
+    while let Some(seed) = (0..texts.len()).find(|&one| {
+        long(&texts[one].1)
+            && (texts.iter()).any(|(area, lines)| {
+                long(lines) && near(area, &texts[one].0) && !over(area, &texts[one].0)
+            })
+    }) {
+        let (mut row, lines) = texts.swap_remove(seed);
+        let mut beside = vec![(row, lines)];
+        while let Some(next) = texts.iter().position(|(area, _)| near(area, &row)) {
+            let (area, lines) = texts.swap_remove(next);
+            row = row.with(area);
+            // What is under another text is a part of it.
+            match beside.iter_mut().find(|(other, _)| over(other, &area)) {
+                Some((other, held)) => {
+                    *other = other.with(area);
+                    held.extend(lines);
+                }
+                None => beside.push((area, lines)),
+            }
+        }
+        let of_the_row = |unit: &Unit| {
+            let mut held = beside.iter().flat_map(|(_, lines)| lines);
+            unit.piece.is_some() && held.any(|line| line.piece == unit.piece)
+        };
+        let other = |unit: &&Unit| unit.area.meets(&row) && !of_the_row(unit);
+        if units.iter().any(|unit| other(&unit)) {
+            continue;
+        }
+        beside.sort_by(|a, b| a.0.left.total_cmp(&b.0.left));
+        out.push((row, beside.into_iter().map(|(_, lines)| lines).collect()));
+    }
+    out.sort_by(|a: &(Area, _), b| a.0.top.total_cmp(&b.0.top));
+    out
+}
+
 /// **The photos that columns go on under**, each row of them with its caption,
 /// taken out of `units`. Photos over some of the columns, or over a part of
 /// their width, cut each of those in two, and its text goes on under them.
@@ -3263,7 +3345,40 @@ pub fn blocks(
         let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
         let rows: Vec<Area> = insets.iter().filter_map(around).collect();
         let mut parts = Vec::new();
-        columns(units, body, &[], &rows, 0, &mut parts);
+        columns(units.clone(), body, &[], &rows, 0, &mut parts);
+        // Rows of short texts are only looked at where two of a row's texts are
+        // in the same part, and would be read across.
+        let mut short = short_texts(&units, &pieces, column, text, body);
+        let holds = |all: &[Unit], one: &Unit| all.iter().any(|unit| unit.piece == one.piece);
+        short.retain(|(_, texts)| {
+            let of = |part: &[Unit]| (texts.iter()).filter(|text| holds(part, &text[0])).count();
+            parts.iter().any(|part| of(part) >= 2)
+        });
+        if !short.is_empty() {
+            for (area, texts) in &short {
+                units.retain(|unit| !texts.iter().any(|text| holds(text, unit)));
+                units.push(Unit {
+                    area: *area,
+                    letters: texts.iter().flatten().map(|unit| unit.letters).sum(),
+                    piece: None,
+                    code: false,
+                });
+            }
+            parts.clear();
+            columns(units, body, &[], &rows, 0, &mut parts);
+        }
+        // The texts of each row are parts of their own.
+        for (area, texts) in short {
+            let row = |unit: &Unit| unit.piece.is_none() && unit.area == area;
+            let Some(at) = parts.iter().position(|part| part.iter().any(row)) else {
+                continue;
+            };
+            let (over, under): (Vec<Unit>, Vec<Unit>) = (parts.remove(at).into_iter())
+                .filter(|unit| !row(unit))
+                .partition(|unit| unit.area.top < area.top);
+            let split = std::iter::once(over).chain(texts).chain([under]);
+            parts.splice(at..at, split.filter(|part| !part.is_empty()));
+        }
         (parts, insets, rows, photos)
     };
     // Where two columns cannot be told apart beside a photo, or text is printed
@@ -4451,6 +4566,34 @@ mod tests {
         assert_eq!(kinds, [Kind::Picture, Kind::Text]);
         assert!(blocks[1].text().starts_with("The words around it"));
         assert!(blocks[0].area.top + blocks[0].area.height > 792.0 - 588.0);
+    }
+
+    /// The entries of a timeline stand beside each other and are too short to
+    /// pass for columns. The file has each of them whole, and they are read
+    /// like that. What it has line by line may be a table, and stays in rows.
+    #[test]
+    fn short_texts_beside_each_other_are_read_one_by_one() {
+        let entries = [
+            ["1987", "The first of them", "is a new paper", "in town"],
+            ["1992", "A second name", "is on its cover", "from now"],
+            ["2006", "Number hundred", "is printed with", "colours"],
+        ];
+        let line = |nth: usize, row: usize| {
+            let said = entries[nth][row];
+            // About the middle of its entry.
+            let left = 120.0 + 110.0 * nth as f64 - 2.4 * said.len() as f64;
+            lines_at(&[("F1", said, left, 600.0 - 12.0 * row as f64)])
+        };
+        let read = |name: &str, stream: String| -> String {
+            let said: Vec<String> = (drawn(name, &stream).iter())
+                .map(|block| block.text())
+                .collect();
+            said.join(" ")
+        };
+        let by_entry = (0..12).map(|at| line(at / 4, at % 4)).collect();
+        assert_eq!(read("timeline", by_entry), entries.concat().join(" "));
+        let by_row = (0..12).map(|at| line(at % 3, at / 3)).collect();
+        assert!(read("timeline-rows", by_row).starts_with("1987 1992 2006"));
     }
 
     /// Lines that follow the outline of a photo are in the rectangle around it,

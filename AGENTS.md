@@ -469,6 +469,9 @@ sets it with Parley, and `leaf.rs` draws the letters.
   So is a quote or a list that columns run around (`set_into_columns`).
   Lines that follow the outline of a photo are in its picture as well, and
   stay text (`lines_around`).
+  Short texts beside each other, such as the entries of a timeline, are read
+  one by one if the file has them one by one (`short_texts`). A table has its
+  rows line by line there.
   Left out are running heads, page numbers, text that the page does not show
   (`unseen`), the numbers of numbered lines (`line_numbers`), and the pieces
   that the lines leave of a photo behind them (`without_backdrop`).
