@@ -2200,6 +2200,70 @@ fn lines_around(
     out
 }
 
+/// **What the rows of a table are called**, where a cell beside the name has
+/// several lines: those are a column of text, and the name would be read as the
+/// beginning of its first sentence. So the name is a line of its own here, and is
+/// read before the cell. A bullet or a number begins an item of a list, and stays.
+fn names_apart(
+    items: Vec<Item>,
+    pieces: &[Piece],
+    column: &[usize],
+    text: &PageText,
+    body: f64,
+) -> Vec<Item> {
+    let left_of = |of: usize| {
+        let lines = pieces
+            .iter()
+            .zip(column)
+            .filter(|(_, &column)| column == of);
+        lines
+            .map(|(line, _)| line.area.left)
+            .fold(f64::MAX, f64::min)
+    };
+    // How many pieces of a line are the name.
+    let names: Vec<usize> = (items.iter())
+        .map(|item| {
+            let Item::Line(line) = item else { return 0 };
+            let cell = line.pieces.iter().position(|&at| column[at] != 0);
+            let Some(cell) = cell.filter(|&cell| cell > 0) else {
+                return 0;
+            };
+            let (first, last) = (&pieces[line.pieces[0]], &pieces[line.pieces[cell - 1]]);
+            let apart = left_of(column[line.pieces[cell]]) - last.area.right > 0.6 * body;
+            let listed =
+                text.chars[first.from] == '[' || mark_in(text, first.from, first.to).is_some();
+            if apart && !listed {
+                cell
+            } else {
+                0
+            }
+        })
+        .collect();
+    let mut out = Vec::new();
+    for (nth, item) in items.into_iter().enumerate() {
+        // Lines with a name each are rows of one line, which are read across.
+        let named = |nth: usize| names.get(nth).is_some_and(|&name| name > 0);
+        let alone = named(nth) && !named(nth + 1) && !named(nth.wrapping_sub(1));
+        match item {
+            Item::Line(line) if alone => {
+                let (name, cell) = line.pieces.split_at(names[nth]);
+                for part in [name, cell] {
+                    let unit = |&at: &usize| Unit {
+                        area: pieces[at].area,
+                        letters: pieces[at].letters,
+                        piece: Some(at),
+                        code: false,
+                    };
+                    let units: Vec<Unit> = part.iter().map(unit).collect();
+                    out.extend(lines_of(&units, pieces));
+                }
+            }
+            item => out.push(item),
+        }
+    }
+    out
+}
+
 /// The columns that share a line in one of the `parts` of a page, which would
 /// then be read across both.
 fn mixed_columns(parts: &[Vec<Unit>], pieces: &[Piece], column: &[usize], body: f64) -> Vec<usize> {
@@ -3551,6 +3615,7 @@ pub fn blocks(
             items = programs(items, text, set, &pieces);
         }
         let items = unruled_tables(items, &pieces);
+        let items = names_apart(items, &pieces, &column, text, body);
         let (mut made, begins): (Vec<Block>, Vec<_>) = (paragraphs(text, items, &pieces, &photos)
             .into_iter())
         .map(|paragraph| {
@@ -4622,6 +4687,37 @@ mod tests {
         let heading = |block: &Block| matches!(block.kind, Kind::Heading(_));
         let heading = blocks.iter().find(|block| heading(block)).unwrap();
         assert_eq!(heading.text(), "A heading that is two lines long");
+    }
+
+    /// The name of a table's row is not read as the beginning of the cell beside
+    /// it, which has several lines. The number of an item in a list stays with it.
+    #[test]
+    fn the_name_of_a_row_is_apart_from_the_cell_beside_it() {
+        let cell = [
+            "This is the first of the lines that the cell beside the name has",
+            "in it, and they go on for as long as any paragraph of the text",
+            "does. This is the last one.",
+        ];
+        let page = |name: &str| {
+            let mut stream = String::new();
+            for row in 0..3 {
+                for (nth, said) in cell.into_iter().enumerate() {
+                    let up = 700.0 - 12.0 * nth as f64 - 50.0 * row as f64;
+                    if nth == 0 {
+                        stream += &lines_at(&[("F1", name, 72.0, up)]);
+                    }
+                    stream += &lines_at(&[("F1", said, 150.0, up)]);
+                }
+            }
+            stream
+        };
+        let said = |file: &str, name: &str| -> Vec<String> {
+            drawn(file, &page(name)).iter().map(Block::text).collect()
+        };
+        let cell = cell.join(" ");
+        let row = ["open qa", &cell];
+        assert_eq!(said("row-names", "open qa"), [row, row, row].concat());
+        assert_eq!(said("row-numbers", "1.")[0], format!("1. {cell}"));
     }
 
     /// A small table that the text runs around has a line over it, one under its
