@@ -3807,7 +3807,8 @@ fn breaks(text: &PageText, odd: &[bool], to: usize) -> Option<usize> {
 
 /// Whether the address that `before` ends with, if it does, goes on with the
 /// first word of the line `after` it: one is broken behind a sign, and what
-/// follows has such a sign inside it as well.
+/// follows has such a sign inside it as well. A full stop there can also be
+/// the end of the sentence.
 fn address_goes_on(before: &[Letter], after: &[char]) -> bool {
     let word: Vec<char> = (before.iter().rev())
         .map(|letter| letter.c)
@@ -3820,12 +3821,21 @@ fn address_goes_on(before: &[Letter], after: &[char]) -> bool {
         return next.starts_with("//");
     }
     let sign = |c: char| "/.-_=?&%#~:".contains(c);
+    let next = next.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/');
+    // It is the end after a slash or a bracket, and before a capital letter,
+    // as in "Self-report" or "U.S.", unless that begins the rest of an
+    // address, as in "R-project.org/package".
+    let sentence_ends = word.strip_suffix('.').is_some_and(|word| {
+        !word.ends_with(char::is_alphanumeric)
+            || next.starts_with(char::is_uppercase) && !(next.contains('/') && next.contains('.'))
+    });
     (word.contains("://")
         || ["www.", "doi:"]
             .iter()
             .any(|begins| word.starts_with(begins)))
         && word.ends_with(sign)
-        && (next.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '/')).contains(sign)
+        && next.contains(sign)
+        && !sentence_ends
 }
 
 /// Second halves that nearly always follow a hyphen: "evidence-based".
@@ -5590,6 +5600,13 @@ mod tests {
             "Sterne JAC wrote it."
         ));
         assert!(!goes_on("See http://www.stata.com/", "and the others."));
+        assert!(goes_on("https://doi.org/10.1037/0033-2909.", "112.1.155"));
+        let data = "The data are at https://osf.io/abcd";
+        for next in ["Self-report measures were", "U.S. adults", "Yes/No items"] {
+            assert!(!goes_on(&format!("{data}."), next), "{next}");
+            assert!(!goes_on(&format!("{data}/."), next), "{next}");
+        }
+        assert!(!goes_on(&format!("({data}/)."), "3.5 points were"));
         assert!(!goes_on("It ends here.", "R-project.org/package is next."));
     }
 
