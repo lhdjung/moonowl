@@ -184,13 +184,24 @@ impl Page {
             }
         };
         for block in &self.blocks {
-            let letters: Vec<(char, usize)> = (block.letters.iter())
-                .map(|letter| match letter.c {
+            let mut letters: Vec<(char, usize)> = Vec::new();
+            let mut last: Option<&Letter> = None;
+            for letter in &block.letters {
+                // An exponent touches its number, and the two would be said as
+                // one: "235" for 2³⁵.
+                let height = |letter: &Letter| letter.look & (RAISED | LOWERED);
+                if let Some(last) = last.filter(|last| {
+                    last.c.is_numeric() && letter.c.is_numeric() && height(last) != height(letter)
+                }) {
+                    letters.push((' ', last.at as usize));
+                }
+                last = Some(letter);
+                letters.push(match letter.c {
                     // A symbol nobody can name is not said.
                     PRINTED => (' ', letter.at as usize),
                     c => (c, letter.at as usize),
-                })
-                .collect();
+                });
+            }
             split(&letters, &mut out);
         }
         if out.is_empty() {
@@ -5845,6 +5856,24 @@ mod tests {
             let kinds = blocks.iter().filter(|block| block.kind == Kind::Picture);
             assert_eq!(kinds.count(), 2, "{name}: {said:?}");
         }
+    }
+
+    /// The voice is given a space there between two numbers, or it would read
+    /// both as one.
+    #[test]
+    fn a_number_and_its_exponent_are_said_apart() {
+        let stream = "BT 72 700 Td /F1 10 Tf (There are 2) Tj /F1 7 Tf 4 Ts (35) Tj 0 Ts \
+                      /F1 10 Tf ( of them, and s) Tj /F1 7 Tf 4 Ts (2) Tj 0 Ts /F1 10 Tf \
+                      ( is what the rest of it is about.) Tj ET";
+        let path = crate::fixture::drawn_pdf("exponent-said", &[stream]);
+        let document = crate::render::open(&path).unwrap();
+        let said: Vec<String> = (read(&*document, 0).unwrap().sentences().iter())
+            .map(Sentence::words)
+            .collect();
+        assert_eq!(
+            said,
+            ["There are 2 35 of them, and s2 is what the rest of it is about."]
+        );
     }
 
     /// Words that are not drawn, or that are as white as the page, are not
