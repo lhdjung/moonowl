@@ -1878,6 +1878,53 @@ fn column_between(pieces: &[Piece], column: &[usize], a: &Area, b: &Area) -> boo
     })
 }
 
+/// The type of another size that the lines of a column run around, such as a
+/// quote or a list of prices. It may stand in two columns, with the space
+/// between them right through it, and is shown as it is printed. A caption is
+/// at a picture, which the column runs around as well.
+fn set_into_columns(pieces: &[Piece], column: &[usize], regions: &[Area], body: f64) -> Vec<Area> {
+    let mut out: Vec<Area> = (pieces.iter())
+        .filter(|piece| !piece.turned && (piece.size - body).abs() >= 0.1 * body)
+        .map(|piece| piece.area)
+        .collect();
+    merge_unless(&mut out, 2.5 * body, 2.0 * body, |a, b| {
+        column_between(pieces, column, a, b)
+    });
+    out.retain(|area| {
+        let lines = || pieces.iter().zip(column).filter(|(_, &column)| column != 0);
+        let beside = lines().filter(|(line, _)| {
+            let middle = (line.area.top + line.area.bottom) / 2.0;
+            let apart = line.area.right <= area.left + 1.0 || area.right <= line.area.left + 1.0;
+            (area.top..area.bottom).contains(&middle) && apart
+        });
+        // The columns with a line right over it or under it that is as wide as
+        // those beside it are not.
+        let whole = |from: f64, to: f64| -> Vec<usize> {
+            lines()
+                .filter(|(line, _)| {
+                    let Area { left, right, .. } = line.area;
+                    let shared = right.min(area.right) - left.max(area.left);
+                    shared > 2.0 * body && (from..to).contains(&line.base)
+                })
+                .map(|(_, &column)| column)
+                .collect()
+        };
+        let near = 4.0 * body;
+        let over = whole(area.top - near, area.top + 0.5 * body);
+        let under = whole(area.bottom, area.bottom + near);
+        // An indented line after it may have begun another column.
+        let around = |(_, of): (&Piece, &usize)| over.contains(of) || under.contains(of);
+        area.height() > 2.0 * body
+            && !regions
+                .iter()
+                .any(|region| region.meets(&area.grown(2.0 * body)))
+            && !over.is_empty()
+            && !under.is_empty()
+            && { beside }.any(around)
+    });
+    out
+}
+
 /// The columns that share a line in one of the `parts` of a page, which would
 /// then be read across both.
 fn mixed_columns(parts: &[Vec<Unit>], pieces: &[Piece], column: &[usize], body: f64) -> Vec<usize> {
@@ -2959,6 +3006,7 @@ pub fn blocks(
             words || put || !at_edge || region.width() > 0.1 * page.right
         });
 
+        let boxes = set_into_columns(&pieces, column, &regions, body);
         let mut units: Vec<Unit> = (regions.iter())
             .map(|area| Unit {
                 area: *area,
@@ -2969,8 +3017,7 @@ pub fn blocks(
             .collect();
         for (at, piece) in pieces.iter().enumerate() {
             if piece.turned
-                || regions
-                    .iter()
+                || (regions.iter().chain(&boxes))
                     .any(|region| piece.area.inside(region) > most_outside(column[at]))
             {
                 continue;
@@ -2985,7 +3032,16 @@ pub fn blocks(
         let photos: Vec<Area> = (units.iter().filter(|unit| unit.is_photo()))
             .map(|unit| unit.area)
             .collect();
-        let insets = insets(&mut units, body);
+        let mut insets = insets(&mut units, body);
+        insets.extend(boxes.into_iter().map(|area| {
+            let (letters, piece, code) = (0, None, false);
+            vec![Unit {
+                area,
+                letters,
+                piece,
+                code,
+            }]
+        }));
         // A row of them counts as one, with its caption.
         let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
         let rows: Vec<Area> = insets.iter().filter_map(around).collect();
@@ -3973,6 +4029,58 @@ mod tests {
         stream += "0.4 g 366 150 210 340 re f 0 g\n";
         let blocks = drawn("photo-and-picture", &(stream + &text));
         assert_eq!(text_of(&blocks), said);
+    }
+
+    /// A quote in large type, or a list in small type, that two columns run
+    /// around is shown as it is printed, and the columns are read as if it were
+    /// not there. A heading in a column is still a heading.
+    #[test]
+    fn columns_run_around_what_is_set_into_them() {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        for (size, name) in [(14, "box-quote"), (7, "box-list")] {
+            let (mut stream, mut said) = (String::new(), String::new());
+            for nth in 0..2 {
+                for row in 0..40 {
+                    // The lines beside it are shorter, and end or begin at it.
+                    let beside = (12..18).contains(&row);
+                    let count = if beside { 2 } else { 4 };
+                    let line: Vec<&str> = (0..count)
+                        .map(|by| words[(row + nth + by * (row / 7 + 1)) % 7])
+                        .collect();
+                    let line = format!("{nth}{}", line.join(" "));
+                    let left = [60.0, if beside { 265.0 } else { 200.0 }][nth];
+                    stream += &lines_at(&[("F1", &line, left, up(row))]);
+                    said += &format!("{line} ");
+                }
+            }
+            for (nth, line) in ["Set into the", "two columns", "around it"]
+                .iter()
+                .enumerate()
+            {
+                let up = up(13) - 18.0 * nth as f64;
+                stream += &format!("BT /F1 {size} Tf 145 {up} Td ({line}) Tj ET\n");
+            }
+            let blocks = drawn(name, &stream);
+            assert_eq!(text_of(&blocks), said, "{name}");
+            let pictures = blocks.iter().filter(|block| block.kind == Kind::Picture);
+            assert_eq!(pictures.count(), 1, "{name}");
+        }
+
+        let (mut stream, _) = columns_drawn(&[
+            (60.0, 0, 40),
+            (230.0, 0, 12),
+            (230.0, 16, 40),
+            (400.0, 0, 40),
+        ]);
+        stream += "BT /F1 13 Tf 230 591 Td (A heading that is) Tj ET\n";
+        stream += "BT /F1 13 Tf 230 575 Td (two lines long) Tj ET\n";
+        let blocks = drawn("box-heading", &stream);
+        let heading = |block: &Block| matches!(block.kind, Kind::Heading(_));
+        let heading = blocks.iter().find(|block| heading(block)).unwrap();
+        assert_eq!(heading.text(), "A heading that is two lines long");
     }
 
     /// The lines of a narrow column are as short as a figure's labels. They are
