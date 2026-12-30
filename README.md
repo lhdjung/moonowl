@@ -3,8 +3,8 @@
 # Moonowl: a calm PDF reader for people who read a lot
 
 Made for papers, books and reports. The page takes the colors of your theme,
-and the figures keep theirs. Any document can become one column in your own
-font. And when a journal sends you the proofs of your paper, Moonowl shows
+and the figures keep theirs. Almost any document can become one column in your
+own font. And when a journal sends you the proofs of your paper, Moonowl shows
 you which words are different.
 
 ![A paper in the default light theme](./site/static/images/themes/moonowl-light.webp)
