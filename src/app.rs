@@ -4481,6 +4481,14 @@ impl Viewer {
         }
     }
 
+    /// A panel the search borrowed stays open for the Differences tab when the
+    /// press on it closes the find bar, and is shut with the comparison.
+    pub fn lend_sidebar_to_changes(&mut self) {
+        if let Some((_, shut)) = self.before_changes.as_mut() {
+            *shut |= std::mem::take(&mut self.results_borrowed);
+        }
+    }
+
     /// The panel stays open once the comparison is put away. Answers whether
     /// it would have been shut.
     fn keep_changes_panel(&mut self) -> bool {

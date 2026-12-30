@@ -649,15 +649,15 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
             // are three tabs nobody can tell apart. An
             // icon on its own is still the thing it is a drawing of.
             div { class: if tight { "tabs tight" } else if crowded { "tabs crowded" } else { "tabs" },
-                // Before the root's own press, which closes the find bar and
-                // a borrowed panel with it. The Results tab stops its press
-                // on the way here, so only Contents and Pages adopt.
-                onmousedown: move |_| viewer.write().adopt_sidebar(),
                 button {
                     class: if tab == Tab::Contents { "tab on" } else { "tab" },
                     "data-tab": "contents",
                     // Said even when the tabs are too narrow for their labels.
                     "aria-label": "Contents",
+                    // Before the root's own press, which closes the find bar
+                    // and a borrowed panel with it. Contents and Pages are the
+                    // reader's own tabs, so they keep the panel open for good.
+                    onmousedown: move |_| viewer.write().adopt_sidebar(),
                     onclick: move |_| viewer.write().show_tab(Tab::Contents),
                     Icon { name: "contents", stroke: if tab == Tab::Contents { ink_on.clone() } else { ink.clone() } }
                     if worded(Tab::Contents) { span { class: "tab-label", "Contents" } }
@@ -666,6 +666,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                     class: if tab == Tab::Pages { "tab on" } else { "tab" },
                     "data-tab": "pages",
                     "aria-label": "Pages",
+                    onmousedown: move |_| viewer.write().adopt_sidebar(),
                     onclick: move |_| viewer.write().show_tab(Tab::Pages),
                     Icon { name: "pages", stroke: if tab == Tab::Pages { ink_on.clone() } else { ink.clone() } }
                     if worded(Tab::Pages) { span { class: "tab-label", "Pages" } }
@@ -690,6 +691,7 @@ pub fn Sidebar(mut viewer: Signal<Viewer>, chosen: Chosen) -> Element {
                         class: if tab == Tab::Changes { "tab on" } else { "tab" },
                         "data-tab": "changes",
                         "aria-label": "Differences",
+                        onmousedown: move |_| viewer.write().lend_sidebar_to_changes(),
                         onclick: move |_| viewer.write().show_tab(Tab::Changes),
                         Icon { name: "edit", stroke: if tab == Tab::Changes { ink_on.clone() } else { ink.clone() } }
                         if worded(Tab::Changes) { span { class: "tab-label", "Differences" } }

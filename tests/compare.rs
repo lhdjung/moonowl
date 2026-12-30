@@ -352,6 +352,33 @@ fn the_sidebar_is_shut_again_after_a_comparison() {
     assert_eq!(tab_shown(&mut reader).as_deref(), Some("pages"));
 }
 
+/// A click on the Differences tab itself does not keep the sidebar open for
+/// good, also where a search had opened the sidebar.
+#[test]
+fn a_click_on_the_differences_tab_does_not_keep_the_sidebar() {
+    let mut reader = comparing();
+    reader.click("[data-tab='changes']");
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader), None);
+
+    let (earlier, later) = fixture::compared_pdfs();
+    let options = moonowl::harness::Options {
+        settings: vec![("search_shows_sidebar".into(), serde_json::json!(true))],
+        ..Default::default()
+    };
+    let mut reader = comparing_in(&later, earlier, options);
+    reader.click("[aria-label='Sidebar']");
+    assert_eq!(tab_shown(&mut reader), None);
+    reader.press_chord("mod+f");
+    reader.type_text("fox");
+    reader.scan_out();
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("results"));
+    reader.click("[data-tab='changes']");
+    assert_eq!(tab_shown(&mut reader).as_deref(), Some("changes"));
+    reader.click(".changes-stop");
+    assert_eq!(tab_shown(&mut reader), None);
+}
+
 /// A scan with no words, compared with a version that has some, is one
 /// change at the top of its first page, and going to it goes there.
 #[test]
