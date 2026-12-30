@@ -1421,6 +1421,7 @@ fn body_size(set: &[Set], text: &PageText) -> f64 {
 }
 
 /// A patch of ink that no character explains.
+#[derive(Clone)]
 struct Patch {
     area: Area,
     /// Nearly all of it is along its edges, or it is of one shade: a frame,
@@ -1578,6 +1579,7 @@ fn names_a_figure(text: &PageText, from: usize, to: usize) -> bool {
 fn regions(
     text: &PageText,
     pieces: &[Piece],
+    column: &[usize],
     rules: &[Area],
     rest: Vec<Patch>,
     body: f64,
@@ -1705,31 +1707,41 @@ fn regions(
     }
 
     // Figures drawn in parts are one, with the labels in and around them.
-    merge(&mut found, 1.4 * body, 1.2 * body);
+    let between = |a: &Area, b: &Area| column_between(pieces, column, a, b);
+    merge_unless(&mut found, 1.4 * body, 1.2 * body, between);
     for _ in 0..6 {
         let before = found.clone();
         for region in &mut found {
             for (at, piece) in pieces.iter().enumerate() {
-                let within = piece.area.inside(region) > 0.35;
+                let within = piece.area.inside(region) > most_outside(column[at]);
                 let near = piece.area.meets(&region.grown(0.9 * body));
                 // The title of a plot, which stands in the middle of it.
                 let middle = |area: &Area| (area.left + area.right) / 2.0;
                 let centred = (middle(&piece.area) - middle(region)).abs() < 1.5 * body
                     && piece.area.width() < 0.8 * region.width();
-                let label = !running[at] && !captions[at] && (piece.letters < 40 || piece.turned);
+                let label = !running[at]
+                    && column[at] == 0
+                    && !captions[at]
+                    && (piece.letters < 40 || piece.turned);
                 if within && !(captions[at] && piece.area.inside(region) < 0.8)
-                    || near && label && (!is_heading(piece, body) || centred)
+                    || near
+                        && label
+                        && (!is_heading(piece, body) || centred)
+                        && !between(region, &piece.area)
                 {
                     *region = region.with(piece.area);
                 }
             }
             for rule in rules {
-                if rule.meets(&region.grown(4.0)) && rule.width() < region.width() * 1.5 {
+                if rule.meets(&region.grown(4.0))
+                    && rule.width() < region.width() * 1.5
+                    && !between(region, rule)
+                {
                     *region = region.with(*rule);
                 }
             }
         }
-        merge(&mut found, 1.4 * body, 1.2 * body);
+        merge_unless(&mut found, 1.4 * body, 1.2 * body, between);
         if found == before {
             break;
         }
@@ -1799,8 +1811,46 @@ fn regions(
         }
     }
     found.extend(shown);
-    merge(&mut found, 0.0, 0.0);
+    merge_unless(&mut found, 0.0, 0.0, between);
     found
+}
+
+/// Which column of text each piece is a line of, however narrow that is: one of
+/// three lines or more in the size of the page's text, each under the other.
+/// The lines of a newspaper are as short as the labels of a figure. The columns
+/// are numbered from 1, and what is in none has a 0.
+fn in_columns(pieces: &[Piece], body: f64) -> Vec<usize> {
+    let text = |piece: &Piece| !piece.turned && (piece.size - body).abs() < 0.1 * body;
+    let follows = |over: &Piece, under: &Piece| {
+        let (a, b) = (&over.area, &under.area);
+        let level = |a: f64, b: f64| (a - b).abs() < 0.3 * body;
+        (0.9 * body..1.6 * body).contains(&(under.base - over.base))
+            && (level(a.left, b.left) || level(a.right, b.right))
+    };
+    let mut out = vec![0; pieces.len()];
+    let mut seen: Vec<bool> = pieces.iter().map(|piece| !text(piece)).collect();
+    for first in 0..pieces.len() {
+        if std::mem::replace(&mut seen[first], true) {
+            continue;
+        }
+        let mut lines = vec![first];
+        let mut nth = 0;
+        while let Some(&at) = lines.get(nth) {
+            for other in 0..pieces.len() {
+                let (one, two) = (&pieces[at], &pieces[other]);
+                if !seen[other] && (follows(one, two) || follows(two, one)) {
+                    seen[other] = true;
+                    lines.push(other);
+                }
+            }
+            nth += 1;
+        }
+        let letters: usize = lines.iter().map(|&at| pieces[at].letters).sum();
+        if lines.len() >= 3 && letters >= 80 {
+            lines.into_iter().for_each(|at| out[at] = first + 1);
+        }
+    }
+    out
 }
 
 /// Large or bold type, which a figure under it does not take in.
@@ -1809,8 +1859,55 @@ fn is_heading(piece: &Piece, body: f64) -> bool {
         || piece.bold * 10 >= piece.letters * 9 && piece.letters >= 8 && piece.size >= 0.95 * body
 }
 
+/// How much of a piece may be in a picture before it is a part of that. A
+/// photo may reach into the lines of a column beside it.
+fn most_outside(column: usize) -> f64 {
+    match column {
+        0 => 0.35,
+        _ => 0.8,
+    }
+}
+
+/// Whether a picture of both areas would have lines of a column in it that
+/// neither has.
+fn column_between(pieces: &[Piece], column: &[usize], a: &Area, b: &Area) -> bool {
+    let both = a.with(*b);
+    pieces.iter().zip(column).any(|(piece, &column)| {
+        let within = |area: &Area| piece.area.inside(area) > 0.35;
+        column != 0 && within(&both) && !within(a) && !within(b)
+    })
+}
+
+/// The columns that share a line in one of the `parts` of a page, which would
+/// then be read across both.
+fn mixed_columns(parts: &[Vec<Unit>], pieces: &[Piece], column: &[usize], body: f64) -> Vec<usize> {
+    let mut out = Vec::new();
+    for item in parts.iter().flat_map(|part| lines_of(part, pieces)) {
+        let Item::Line(line) = item else { continue };
+        for two in line.pieces.windows(2) {
+            let (left, right) = (two[0], two[1]);
+            let gap = pieces[right].area.left - pieces[left].area.right;
+            let both = [column[left], column[right]];
+            if gap > 0.6 * body && !both.contains(&0) && both[0] != both[1] {
+                out.extend(both);
+            }
+        }
+    }
+    out
+}
+
 /// Makes one of every two areas no further apart than `across` and `down`.
 fn merge(areas: &mut Vec<Area>, across: f64, down: f64) {
+    merge_unless(areas, across, down, |_, _| false);
+}
+
+/// The same, but for two that are to stay `apart`.
+fn merge_unless(
+    areas: &mut Vec<Area>,
+    across: f64,
+    down: f64,
+    apart: impl Fn(&Area, &Area) -> bool,
+) {
     let mut at = 0;
     while at < areas.len() {
         let reach = Area {
@@ -1821,7 +1918,9 @@ fn merge(areas: &mut Vec<Area>, across: f64, down: f64) {
         };
         // One before it as well: that one was out of reach until this one
         // grew. No two of those before it reach each other.
-        match (0..areas.len()).find(|&other| other != at && areas[other].meets(&reach)) {
+        match (0..areas.len()).find(|&other| {
+            other != at && areas[other].meets(&reach) && !apart(&areas[at], &areas[other])
+        }) {
             Some(other) => {
                 areas[at] = areas[at].with(areas[other]);
                 areas.remove(other);
@@ -2129,7 +2228,8 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
                 return false;
             }
             if unit.piece.is_none() {
-                return unit.is_photo() && level(&unit.area, &area);
+                let above = unit.area.bottom < foot + 2.0 * body;
+                return unit.is_photo() && level(&unit.area, &area) && above;
             }
             let gap = unit.area.top - foot;
             let alone = || {
@@ -2179,12 +2279,12 @@ fn inset(units: &[Unit], seed: usize, body: f64) -> Option<Vec<usize>> {
                     .any(|line| (from..from + near).contains(&middle(line)) && on_side(&line.area))
             })
         };
-        // The photo may also be where the columns begin, with nothing over it
-        // but a heading.
+        // No line over it runs across the space between the columns, but a
+        // heading may. The photo may also be where one of them begins.
         let begins = (above.iter().filter(|line| over(line, &area)))
-            .all(|line| crosses(line, gutter) && line.area.height() > 1.15 * body);
+            .all(|line| !crosses(line, gutter) || line.area.height() > 1.15 * body);
         let goes_on = held.iter().any(|&at| crosses(&units[at], gutter))
-            && (begins || parted(area.top - near..area.top))
+            && begins
             && parted(area.bottom..area.bottom + near)
             && (beside(&|line| (area.left - 2.0 * near..=area.left).contains(&line.right))
                 || beside(&|line| (area.right..=area.right + 2.0 * near).contains(&line.left)));
@@ -2484,8 +2584,8 @@ enum Leader {
     Gap,
 }
 
-/// The paragraphs in the lines of a column. `insets` are the photos it goes on
-/// under, which may take a part of its width.
+/// The paragraphs in the lines of a column. `insets` are the photos on the
+/// page, which may take a part of its width.
 fn paragraphs(
     text: &PageText,
     items: Vec<Item>,
@@ -2798,69 +2898,96 @@ pub fn blocks(
             }
         }
     }
-    let mut regions = regions(text, &pieces, &rules, rest, body);
-    // Type set sideways in the margin is the publisher's stamp. Anywhere
-    // else it is shown as it is printed.
-    let mut sideways: Vec<Area> = Vec::new();
-    for piece in pieces.iter().filter(|piece| piece.turned) {
-        let margin = piece.area.right < 0.1 * page.right || piece.area.left > 0.9 * page.right;
-        if !margin {
-            sideways.push(piece.area);
-        }
-    }
-    // More than a label or two is a table set sideways, with whatever is
-    // drawn between its cells.
-    if sideways.len() > 200 {
-        let table = sideways
-            .iter()
-            .fold(sideways[0], |all, area| all.with(*area));
-        sideways = vec![table];
-    }
-    merge(&mut sideways, 1.5 * body, 1.5 * body);
-    regions.extend(sideways);
-    merge(&mut regions, 2.0, 2.0);
-    // A coloured strip or a tab at the page's edge is the publisher's too.
-    regions.retain(|region| {
-        let at_edge = region.left < 6.0 || region.right > page.right - 6.0;
-        let words = (pieces.iter()).any(|piece| !piece.turned && piece.area.inside(region) > 0.5);
-        let put = added.iter().any(|area| Area::of(*area).meets(region));
-        words || put || !at_edge || region.width() > 0.1 * page.right
-    });
-
     let mono = set.iter().filter(|how| how.is(Set::MONO)).count();
     let typewritten = mono * 5 > set.len() * 3;
-    let mut units: Vec<Unit> = (regions.iter())
-        .map(|area| Unit {
-            area: *area,
-            letters: ((area.height() / body * area.width() / body) as usize).max(4),
-            piece: None,
-            code: false,
-        })
-        .collect();
-    for (at, piece) in pieces.iter().enumerate() {
-        if piece.turned
-            || regions
-                .iter()
-                .any(|region| piece.area.inside(region) > 0.35)
-        {
-            continue;
+    // The parts of the page in the order they are read, the photos that columns
+    // go on under, and all the photos.
+    let taken_apart = |column: &[usize]| {
+        let mut regions = regions(text, &pieces, column, &rules, rest.clone(), body);
+        // Type set sideways in the margin is the publisher's stamp. Anywhere
+        // else it is shown as it is printed.
+        let mut sideways: Vec<Area> = Vec::new();
+        for piece in pieces.iter().filter(|piece| piece.turned) {
+            let margin = piece.area.right < 0.1 * page.right || piece.area.left > 0.9 * page.right;
+            if !margin {
+                sideways.push(piece.area);
+            }
         }
-        units.push(Unit {
-            area: piece.area,
-            letters: piece.letters,
-            piece: Some(at),
-            code: !typewritten && is_code(text, set, piece),
+        // More than a label or two is a table set sideways, with whatever is
+        // drawn between its cells.
+        if sideways.len() > 200 {
+            let table = sideways
+                .iter()
+                .fold(sideways[0], |all, area| all.with(*area));
+            sideways = vec![table];
+        }
+        merge(&mut sideways, 1.5 * body, 1.5 * body);
+        regions.extend(sideways);
+        merge_unless(&mut regions, 2.0, 2.0, |a, b| {
+            column_between(&pieces, column, a, b)
         });
-    }
-    let insets = insets(&mut units, body);
-    let mut parts = Vec::new();
-    columns(units, body, &[], 0, &mut parts);
+        // A coloured strip or a tab at the page's edge is the publisher's too.
+        regions.retain(|region| {
+            let at_edge = region.left < 6.0 || region.right > page.right - 6.0;
+            let words =
+                (pieces.iter()).any(|piece| !piece.turned && piece.area.inside(region) > 0.5);
+            let put = added.iter().any(|area| Area::of(*area).meets(region));
+            words || put || !at_edge || region.width() > 0.1 * page.right
+        });
+
+        let mut units: Vec<Unit> = (regions.iter())
+            .map(|area| Unit {
+                area: *area,
+                letters: ((area.height() / body * area.width() / body) as usize).max(4),
+                piece: None,
+                code: false,
+            })
+            .collect();
+        for (at, piece) in pieces.iter().enumerate() {
+            if piece.turned
+                || regions
+                    .iter()
+                    .any(|region| piece.area.inside(region) > most_outside(column[at]))
+            {
+                continue;
+            }
+            units.push(Unit {
+                area: piece.area,
+                letters: piece.letters,
+                piece: Some(at),
+                code: !typewritten && is_code(text, set, piece),
+            });
+        }
+        let photos: Vec<Area> = (units.iter().filter(|unit| unit.is_photo()))
+            .map(|unit| unit.area)
+            .collect();
+        let insets = insets(&mut units, body);
+        let mut parts = Vec::new();
+        columns(units, body, &[], 0, &mut parts);
+        (parts, insets, photos)
+    };
+    // Where two columns cannot be told apart beside a photo, or text is printed
+    // over one, their lines may be a part of it after all: no text is better
+    // than sentences that run into each other.
+    let mut column = in_columns(&pieces, body);
+    let (parts, insets, mut photos) = loop {
+        let apart = taken_apart(&column);
+        let mixed = mixed_columns(&apart.0, &pieces, &column, body);
+        if mixed.is_empty() {
+            break apart;
+        }
+        for column in column.iter_mut().filter(|column| mixed.contains(column)) {
+            *column = 0;
+        }
+    };
     let mut parts: Vec<(Vec<Unit>, bool)> = parts.into_iter().map(|part| (part, false)).collect();
     // Photos that columns go on under are read after the first of those, and
     // before it if it begins under them.
     let around = |inset: &Vec<Unit>| inset.iter().map(|unit| unit.area).reduce(Area::with);
-    let photos: Vec<Area> = insets.iter().filter_map(around).collect();
-    for (inset, area) in insets.into_iter().zip(photos.iter().copied()) {
+    // A line beside none of them may be beside a row of them, or its caption.
+    let rows: Vec<Area> = insets.iter().filter_map(around).collect();
+    photos.extend(&rows);
+    for (inset, area) in insets.into_iter().zip(rows) {
         let has = |part: &[Unit], side: &dyn Fn(&Area) -> bool| {
             part.iter().any(|unit| {
                 let Area { left, right, .. } = unit.area;
@@ -2996,14 +3123,22 @@ pub fn blocks(
             block.letters.push(Letter { c, at, ..last });
         }
     }
-    // The characters in a picture, for a word found there.
+    // The characters in a picture, for a word found there. Each is in one
+    // block only, also where a photo reaches into a line or into another photo.
+    let mut held = vec![false; text.chars.len()];
+    for &(from, to) in out.iter().flat_map(|block| &block.runs) {
+        held[from..to].fill(true);
+    }
     for block in out.iter_mut().filter(|block| block.kind == Kind::Picture) {
         let area = Area::of(block.area);
         if block.runs.is_empty() {
             block.runs = (pieces.iter())
-                .filter(|piece| piece.area.inside(&area) > 0.35)
+                .filter(|piece| piece.area.inside(&area) > 0.35 && !held[piece.from])
                 .map(|piece| (piece.from, piece.to))
                 .collect();
+            for &(from, to) in &block.runs {
+                held[from..to].fill(true);
+            }
         }
         block.area = with_room(area, page, &pieces);
     }
@@ -3747,6 +3882,71 @@ mod tests {
                 let photo = Kind::Picture;
                 assert_eq!(kinds, [Kind::Text, photo, photo, Kind::Caption]);
                 assert!(blocks[1].area.left < blocks[2].area.left, "{name}");
+            }
+        }
+    }
+
+    /// The lines of a narrow column are as short as a figure's labels. They are
+    /// not taken for a part of the photo close beside them, also where its
+    /// credit is set sideways between the two.
+    #[test]
+    fn a_narrow_column_is_not_a_part_of_the_photo_beside_it() {
+        let words = [
+            "amber", "birch", "cedar", "delta", "ember", "fjord", "grove",
+        ];
+        let line = |row: usize| {
+            [row, row / 7 + 1, 3]
+                .map(|by| words[(row + by) % 7])
+                .join(" ")
+        };
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let mut stream = format!("0.6 g 155 {} 300 250 re f 0 g\n", up(24));
+        stream += &format!(
+            "BT /F1 6 Tf 0 1 -1 0 152 {} Tm (Photo: A. Name) Tj ET\n",
+            up(16)
+        );
+        for row in 0..40 {
+            stream += &lines_at(&[("F1", &line(row), 60.0, up(row))]);
+            if row > 25 {
+                let line = format!("The article under the photo goes on in its line {row}, here.");
+                stream += &lines_at(&[("F1", &line, 170.0, up(row))]);
+            }
+        }
+        let blocks = drawn("photo-narrow", &stream);
+        let said: Vec<String> = (blocks.iter())
+            .filter(|block| block.kind == Kind::Text)
+            .map(Block::text)
+            .collect();
+        let column: Vec<String> = (0..40).map(line).collect();
+        assert!(said.join(" ").contains(&column.join(" ")), "{said:?}");
+        let photo = blocks.iter().find(|block| block.kind == Kind::Picture);
+        assert!(photo.unwrap().area.left > 140.0);
+    }
+
+    /// Where two columns cannot be told apart beside a photo that reaches into
+    /// one of them, no line is read from one into the other. They may be shown
+    /// as they are printed.
+    #[test]
+    fn columns_beside_a_photo_are_never_read_across() {
+        let up = |row: usize| 700.0 - 12.0 * row as f64;
+        let mut stream = format!("0.6 g 312 {} 238 340 re f 0 g\n", up(27));
+        let heading = "A heading over two of the columns, beside it";
+        stream += &lines_at(&[("F2", heading, 60.0, up(0))]);
+        for row in 2..44 {
+            for (column, left) in [("left", 60.0), ("middle", 210.0), ("right", 390.0)] {
+                if column != "right" || row > 28 {
+                    let line = format!("Line {row} of the {column} one");
+                    stream += &lines_at(&[("F1", &line, left, up(row))]);
+                }
+            }
+        }
+        let blocks = drawn("photo-columns", &stream);
+        for block in blocks.iter().filter(|block| block.kind != Kind::Picture) {
+            let said = block.text();
+            // The middle column begins with line 2, after the end of the left.
+            for row in 3..44 {
+                let across = format!("left one Line {row} of the middle one");
+                assert!(!said.contains(&across), "{said}");
             }
         }
     }
