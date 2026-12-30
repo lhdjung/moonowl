@@ -1712,7 +1712,31 @@ fn regions(
         else {
             continue;
         };
-        let between = rule.with(*next);
+        let mut between = rule.with(*next);
+        // Not every table has a line at its foot. The rows under the last line
+        // are three cells or more, none of them a line of the text.
+        loop {
+            let under: Vec<usize> = (0..pieces.len())
+                .filter(|&at| {
+                    let area = &pieces[at].area;
+                    (between.bottom - 2.0..between.bottom + 1.2 * body).contains(&area.top)
+                        && area.bottom > between.bottom
+                        && area.right > rule.left
+                        && area.left < rule.right
+                })
+                .collect();
+            let cell = |&at: &usize| {
+                let piece = &pieces[at];
+                let level = (piece.base - pieces[under[0]].base).abs() < 0.4 * body;
+                let within =
+                    piece.area.left > rule.left - 5.0 && piece.area.right < rule.right + 5.0;
+                level && within && column[at] == 0 && !running[at] && !piece.turned
+            };
+            if under.len() < 3 || !under.iter().all(cell) {
+                break;
+            }
+            between = (under.iter()).fold(between, |all, &at| all.with(pieces[at].area));
+        }
         let inside: Vec<usize> = (0..pieces.len())
             .filter(|&at| pieces[at].area.inside(&between.grown(2.0)) > 0.6)
             .collect();
@@ -4400,6 +4424,33 @@ mod tests {
         assert_eq!(text_of(&blocks), said);
         let pictures = blocks.iter().filter(|block| block.kind == Kind::Picture);
         assert_eq!(pictures.count(), 2);
+    }
+
+    /// A table with no line at its foot is one picture with all its rows, also
+    /// where its cells are centred and begin at other places in each row.
+    #[test]
+    fn a_table_with_no_line_at_its_foot_is_whole() {
+        let mut stream = String::from("72 700 m 460 700 l S 72 684 m 460 684 l S\n");
+        stream += &lines_at(&[("F1", "Name Factor First Second Third", 76.0, 689.0)]);
+        for row in 0..8 {
+            let up = 672.0 - 12.0 * row as f64;
+            let shift = [0.0, 7.0, 3.5][row % 3];
+            for (nth, cell) in ["MDI", "0.301", "0.113", "0.129", "0.041"]
+                .iter()
+                .enumerate()
+            {
+                let left = 80.0 + 80.0 * nth as f64 + shift;
+                stream += &lines_at(&[("F1", cell, left, up)]);
+            }
+        }
+        for row in 0..3 {
+            stream += &lines_at(&[("F1", PROSE, 72.0, 556.0 - 12.0 * row as f64)]);
+        }
+        let blocks = drawn("table-no-foot", &stream);
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture, Kind::Text]);
+        assert!(blocks[1].text().starts_with("The words around it"));
+        assert!(blocks[0].area.top + blocks[0].area.height > 792.0 - 588.0);
     }
 
     /// Lines that follow the outline of a photo are in the rectangle around it,
