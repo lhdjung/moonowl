@@ -436,7 +436,16 @@ impl Viewer {
                 organiser.reveal(first);
             }
         } else if let Some((first, last)) = organiser.moves_between() {
-            self.notice = format!("Type the page to move them to, from {first} to {last}.");
+            // Pages taken out leave gaps in the numbers, so one between the
+            // two can be missing.
+            let missing = match organiser.moving_to.trim() {
+                typed if to.is_none() && !typed.is_empty() => {
+                    format!("There is no page {typed} here. ")
+                }
+                _ => String::new(),
+            };
+            self.notice =
+                format!("{missing}Type the page to move them to, from {first} to {last}.");
         }
     }
 

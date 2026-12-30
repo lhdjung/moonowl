@@ -1190,7 +1190,7 @@ fn a_page_moves_to_the_page_typed_in_its_menu() {
     reader.settle();
     assert_eq!(
         reader.state().notice,
-        "Type the page to move them to, from 1 to 6."
+        "There is no page 9 here. Type the page to move them to, from 1 to 6."
     );
     reader.right_click_at(x, y);
     reader.click(".organiser-move");
@@ -1208,6 +1208,28 @@ fn a_page_moves_to_the_page_typed_in_its_menu() {
     let first = wanted.remove(0);
     wanted.push(first);
     assert_eq!(words(&path), wanted);
+}
+
+/// A page taken out leaves a gap in the numbers, and is not between the first
+/// and the last page that can be typed.
+#[test]
+fn a_page_taken_out_is_no_place_to_move_to() {
+    let dir = folder("move-gap");
+    let path = prose_in(&dir);
+    let mut reader = Reader::open(&path);
+    arrange(&mut reader);
+    let (x, y) = sheet(&mut reader, 2);
+    reader.click_at(x, y);
+    reader.press("Delete");
+    let (x, y) = sheet(&mut reader, 0);
+    reader.right_click_at(x, y);
+    reader.click(".organiser-move");
+    reader.type_text("3");
+    reader.press("Enter");
+    assert_eq!(
+        reader.state().notice,
+        "There is no page 3 here. Type the page to move them to, from 1 to 6."
+    );
 }
 
 /// The pages of a book with numbers of its own are typed by those numbers,
@@ -1231,7 +1253,7 @@ fn pages_are_typed_as_the_grid_calls_them() {
     reader.settle();
     assert_eq!(
         reader.state().notice,
-        "Type the page to move them to, from i to 3."
+        "There is no page 9 here. Type the page to move them to, from i to 3."
     );
     reader.press("Escape");
     reader.click("[data-item=select]");
