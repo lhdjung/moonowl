@@ -19,8 +19,8 @@
 //!   space after a full stop. A space before punctuation is not compared,
 //!   since a picture or a raised mark beside a word leaves one, and neither
 //!   are the shapes of quotation marks, apostrophes and dashes, or the
-//!   spaces around a dash or a slash, or between the full stops of an
-//!   ellipsis. A space where a line ended is not known, since a web address
+//!   spaces around a dash, a minus sign or a slash, or between the full
+//!   stops of an ellipsis. A space where a line ended is not known, since a web address
 //!   is broken after a full stop with no space, so it is the same as a
 //!   space and as none.
 //! - A range of numbers is the same however its dash is spaced, and a dash
@@ -910,9 +910,35 @@ impl Sides<'_> {
     /// dash with spaces is punctuation between two words. A house style
     /// chooses between them, so that is no change.
     fn dashed_alike(&self, old: &Range<usize>, new: &Range<usize>) -> bool {
-        if old.is_empty() || new.is_empty() || old.len() == new.len() {
-            return false;
-        }
+        !old.is_empty()
+            && !new.is_empty()
+            && old.len() != new.len()
+            && self.written_alike(old, new)
+            && !self.marks_differ(old.end - 1, new.end - 1)
+    }
+
+    /// Whether the word `old` of the other file and the word after it are
+    /// the same as the word `new` of the document and the one after it, but
+    /// for the spaces around a minus sign between them. In "n − 1" the sign
+    /// is punctuation, and in "n −1" it is part of the "1".
+    fn signed_alike(&self, old: usize, new: usize) -> bool {
+        let (old, new) = (old..old + 2, new..new + 2);
+        old.end <= self.theirs.len()
+            && new.end <= self.ours.len()
+            && (self.signed(&self.theirs[old.clone()]) || self.signed(&self.ours[new.clone()]))
+            && self.written_alike(&old, &new)
+    }
+
+    /// Whether there is a minus sign in these words.
+    fn signed(&self, words: &[Word]) -> bool {
+        (words.iter()).any(|word| self.vocabulary.words[word.shown as usize].contains(MINUS))
+    }
+
+    /// Whether the words `old` of the other file and `new` of the document
+    /// have the same letters, hyphens and dashes, and the same between them.
+    /// The spaces around a minus sign are not compared, since a PDF does not
+    /// say whether there is one: "n −1" is the same as "n−1".
+    fn written_alike(&self, old: &Range<usize>, new: &Range<usize>) -> bool {
         // The words with their hyphens, and what stands between them: a
         // dash, other punctuation, or a space.
         let written = |words: &[Word]| -> String {
@@ -929,8 +955,10 @@ impl Sides<'_> {
             }
             out
         };
-        written(&self.theirs[old.clone()]) == written(&self.ours[new.clone()])
-            && !self.marks_differ(old.end - 1, new.end - 1)
+        let (old, new) = (&self.theirs[old.clone()], &self.ours[new.clone()]);
+        let (one, other) = (written(old), written(new));
+        let close = |words: &str| words.replace(" -", "-").replace("- ", "-");
+        one == other || (self.signed(old) || self.signed(new)) && close(&one) == close(&other)
     }
 
     /// The words as they were written, cut short after `SHOWN` characters.
@@ -1060,6 +1088,13 @@ impl Sides<'_> {
         let next = (self.theirs.get(old + 1)).map(|word| word.key)
             == (self.ours.get(new + 1)).map(|word| word.key);
         let marked = self.marks_differ(old, new);
+        if !hyphened && (!marked || !next) {
+            return None;
+        }
+        // A minus sign that is only spaced differently is in the punctuation
+        // of one word or the hyphens of the next.
+        let hyphened = hyphened && !(old > 0 && new > 0 && self.signed_alike(old - 1, new - 1));
+        let marked = marked && !self.signed_alike(old, new);
         if !hyphened && (!marked || !next) {
             return None;
         }
@@ -2504,6 +2539,45 @@ mod tests {
         assert!(alike(0, 1) && alike(1, 0));
         assert!(!alike(0, 2));
         assert!(!alike(0, 3));
+    }
+
+    /// The spaces around a minus sign are not a change, and the sign is.
+    #[test]
+    fn the_spaces_around_a_minus_sign_are_not_compared() {
+        let listed = |theirs: &str, ours: &str| {
+            let (vocabulary, words) = read(&[theirs, ours]);
+            let sides = Sides {
+                ours: &words[1],
+                theirs: &words[0],
+                vocabulary: &vocabulary,
+            };
+            // The first word and the last are the same in both.
+            let (old, new) = (words[0].len(), words[1].len());
+            match super::keys(&words[0]) == super::keys(&words[1]) {
+                true => (0..old).any(|at| sides.marked_width(at, at).is_some()),
+                false => !sides.dashed_alike(&(1..old - 1), &(1..new - 1)),
+            }
+        };
+        let ways = [
+            "of n\u{2212}1 items",
+            "of n \u{2212}1 items",
+            "of n\u{2212} 1 items",
+            "of n \u{2212} 1 items",
+            "of n\u{2212}\r\n1 items",
+        ];
+        for one in ways {
+            for other in ways {
+                assert!(!listed(one, other), "{one:?} {other:?}");
+            }
+            for other in ["of n1 items", "of n 1 items", "of n + 1 items"] {
+                assert!(listed(one, other), "{one:?} {other:?}");
+                assert!(listed(other, one), "{other:?} {one:?}");
+            }
+        }
+        assert!(!listed("k = \u{2212}1 or", "k =\u{2212}1 or"));
+        assert!(listed("k = \u{2212}1 or", "k = 1 or"));
+        // A hyphen in place of a space is still a change.
+        assert!(listed("a well -known one", "a well-known one"));
     }
 
     /// "0/3%" against "0% to 3%": the slash taken out is part of the change
