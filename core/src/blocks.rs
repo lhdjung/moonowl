@@ -1915,8 +1915,36 @@ fn regions(
 /// Which column of text each piece is a line of, however narrow that is: one of
 /// three lines or more in the size of the page's text, each under the other.
 /// The lines of a newspaper are as short as the labels of a figure. The columns
-/// are numbered from 1, and what is in none has a 0.
-fn in_columns(pieces: &[Piece], body: f64) -> Vec<usize> {
+/// are numbered from 1, and what is in none has a 0. So has a table's column of
+/// numbers, and that of what its rows are called.
+fn in_columns(text: &PageText, pieces: &[Piece], rules: &[Area], body: f64) -> Vec<usize> {
+    // A number, or a word as short as "yes".
+    let value: Vec<bool> = (pieces.iter())
+        .map(|piece| {
+            let said = &text.chars[piece.from..piece.to];
+            piece.letters <= 4 || !said.iter().any(|c| c.is_alphabetic())
+        })
+        .collect();
+    // Whether most of these lines are values, or have two values or more beside
+    // them. A line drawn over the table or under it is over all of them.
+    let of_a_table = |lines: &[usize]| {
+        let whole = (lines.iter().map(|&at| pieces[at].area)).reduce(Area::with);
+        let near: Vec<&Area> = (rules.iter())
+            .filter(|rule| whole.is_some_and(|area| rule.meets(&area.grown(2.5 * body))))
+            .collect();
+        let named = |at: usize| {
+            let line = &pieces[at];
+            near.iter().any(|rule| {
+                let under =
+                    |area: &Area| area.left > rule.left - 5.0 && area.right < rule.right + 5.0;
+                let values = (pieces.iter().zip(&value)).filter(|(piece, &value)| {
+                    value && (piece.base - line.base).abs() < 0.3 * body && under(&piece.area)
+                });
+                under(&line.area) && values.count() >= 2
+            })
+        };
+        lines.iter().filter(|&&at| value[at] || named(at)).count() * 2 >= lines.len()
+    };
     let text = |piece: &Piece| !piece.turned && (piece.size - body).abs() < 0.1 * body;
     let follows = |over: &Piece, under: &Piece| {
         let (a, b) = (&over.area, &under.area);
@@ -1943,7 +1971,7 @@ fn in_columns(pieces: &[Piece], body: f64) -> Vec<usize> {
             nth += 1;
         }
         let letters: usize = lines.iter().map(|&at| pieces[at].letters).sum();
-        if lines.len() >= 3 && letters >= 80 {
+        if lines.len() >= 3 && letters >= 80 && !of_a_table(&lines) {
             lines.into_iter().for_each(|at| out[at] = first + 1);
         }
     }
@@ -3197,7 +3225,7 @@ pub fn blocks(
         odd[at] |= index;
     }
     let mut pieces = pieces(text, &level, furniture, &odd);
-    let mut column = in_columns(&pieces, body);
+    let mut column = in_columns(text, &pieces, &rules, body);
     let paper = paper_of(ink.bare);
     without_backdrop(&mut rest, added, ink, paper, &pieces, &column, body);
     // A small sign drawn in a line of text, as "⊥⊥" often is, is shown with
@@ -4566,6 +4594,49 @@ mod tests {
         assert_eq!(kinds, [Kind::Picture, Kind::Text]);
         assert!(blocks[1].text().starts_with("The words around it"));
         assert!(blocks[0].area.top + blocks[0].area.height > 792.0 - 588.0);
+    }
+
+    /// The rows of a table, from `up` the page down, each with its cells at
+    /// these places.
+    fn rows_at(rows: &[&[&str]], places: &[f64], up: f64) -> String {
+        let mut stream = String::new();
+        for (row, cells) in rows.iter().enumerate() {
+            for (cell, left) in cells.iter().zip(places) {
+                stream += &lines_at(&[("F1", cell, *left, up - 12.0 * row as f64)]);
+            }
+        }
+        stream
+    }
+
+    /// What the rows of a table are called may have as many letters as a narrow
+    /// column of text. The table is still one picture, with the header over its
+    /// first line and the rows under its last one.
+    #[test]
+    fn what_the_rows_of_a_table_are_called_is_no_column_of_text() {
+        let places = [76.0, 220.0, 300.0, 380.0];
+        let mut stream = String::from("72 684 m 460 684 l S 72 633 m 460 633 l S\n");
+        stream += &rows_at(&[&["variable", "estimate", "error", "p"]], &places, 688.0);
+        let rows: [&[&str]; 4] = [
+            &["the intercept", "0.301", "0.113", "0.041"],
+            &["a shootout", "0.386", "0.049", "0.000"],
+            &["repeated appearance", "0.305", "0.058", "0.000"],
+            &["only in the game", "0.223", "0.061", "0.001"],
+        ];
+        stream += &rows_at(&rows, &places, 673.0);
+        let rows: [&[&str]; 3] = [
+            &["a national cup", "0.235", "0.036", "0.000"],
+            &["an international cup", "0.180", "0.079", "0.113"],
+            &["the home team", "0.038", "0.022", "0.332"],
+        ];
+        stream += &rows_at(&rows, &places, 622.0);
+        for row in 0..3 {
+            stream += &lines_at(&[("F1", PROSE, 72.0, 556.0 - 12.0 * row as f64)]);
+        }
+        let blocks = drawn("table-names", &stream);
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture, Kind::Text]);
+        let area = Area::of(blocks[0].area);
+        assert!(area.top < 792.0 - 695.0 && area.bottom > 792.0 - 598.0);
     }
 
     /// The entries of a timeline stand beside each other and are too short to
