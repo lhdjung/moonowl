@@ -1713,9 +1713,29 @@ fn regions(
             continue;
         };
         let mut between = rule.with(*next);
+        let held = |between: &Area| -> Vec<usize> {
+            (0..pieces.len())
+                .filter(|&at| pieces[at].area.inside(&between.grown(2.0)) > 0.6)
+                .collect()
+        };
+        let inside = held(&between);
+        let long = inside.iter().filter(|&&at| running[at]).count();
+        let beside = inside.iter().any(|&a| {
+            inside.iter().any(|&b| {
+                a != b
+                    && (pieces[a].base - pieces[b].base).abs() < 0.4 * body
+                    && pieces[b].area.left > pieces[a].area.right
+            })
+        });
+        let mut table = beside && long * 2 <= inside.len();
+        // The words of a header may be so close that they are one piece. What is
+        // between two tables is a caption or text.
+        let header = !inside.is_empty()
+            && between.height() < 4.0 * body
+            && !inside.iter().any(|&at| running[at] || captions[at]);
         // Not every table has a line at its foot. The rows under the last line
         // are three cells or more, none of them a line of the text.
-        loop {
+        while table || header {
             let under: Vec<usize> = (0..pieces.len())
                 .filter(|&at| {
                     let area = &pieces[at].area;
@@ -1736,19 +1756,9 @@ fn regions(
                 break;
             }
             between = (under.iter()).fold(between, |all, &at| all.with(pieces[at].area));
+            table = true;
         }
-        let inside: Vec<usize> = (0..pieces.len())
-            .filter(|&at| pieces[at].area.inside(&between.grown(2.0)) > 0.6)
-            .collect();
-        let long = inside.iter().filter(|&&at| running[at]).count();
-        let beside = inside.iter().any(|&a| {
-            inside.iter().any(|&b| {
-                a != b
-                    && (pieces[a].base - pieces[b].base).abs() < 0.4 * body
-                    && pieces[b].area.left > pieces[a].area.right
-            })
-        });
-        if beside && long * 2 <= inside.len() {
+        if table {
             found.push(between);
         }
     }
@@ -4637,6 +4647,30 @@ mod tests {
         assert_eq!(kinds, [Kind::Picture, Kind::Text]);
         let area = Area::of(blocks[0].area);
         assert!(area.top < 792.0 - 695.0 && area.bottom > 792.0 - 598.0);
+    }
+
+    /// The last line of a table and the first of the next one have only the
+    /// caption between them, and that is no table.
+    #[test]
+    fn a_caption_between_two_tables_is_not_in_either() {
+        let places = [76.0, 220.0, 300.0];
+        let rows: [&[&str]; 3] = [
+            &["The first model", "44M", "1.18"],
+            &["The second", "38M", "1.11"],
+            &["Ours", "41M", "1.10"],
+        ];
+        let mut stream = String::new();
+        for up in [700.0, 590.0] {
+            for line in [up, up - 16.0, up - 56.0] {
+                stream += &format!("72 {line} m 360 {line} l S\n");
+            }
+            stream += &rows_at(&[&["Model", "Size", "Test"]], &places, up - 11.0);
+            stream += &rows_at(&rows, &places, up - 28.0);
+        }
+        stream += &lines_at(&[("F1", "Table 2: How the small models do", 120.0, 616.0)]);
+        let blocks = drawn("two-tables", &stream);
+        let kinds: Vec<Kind> = blocks.iter().map(|block| block.kind).collect();
+        assert_eq!(kinds, [Kind::Picture, Kind::Caption, Kind::Picture]);
     }
 
     /// The entries of a timeline stand beside each other and are too short to
